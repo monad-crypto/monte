@@ -1333,11 +1333,9 @@ fn pnl_mark_signals_for_config(
 
     let mut valuations = BTreeMap::new();
     for actor in &config.actors {
-        if let (Some(instrument), Some(valuation)) = (&actor.instrument, &actor.valuation) {
-            valuations
-                .entry(instrument.clone())
-                .or_insert_with(|| valuation.clone());
-        }
+        valuations
+            .entry(actor.instrument().clone())
+            .or_insert_with(|| actor.valuation().clone());
     }
     if valuations.is_empty() {
         return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
@@ -1384,7 +1382,7 @@ fn pnl_mark_instruments(
     config
         .actors
         .iter()
-        .filter_map(|actor| actor.instrument.clone())
+        .map(|actor| actor.instrument().clone())
         .chain(options.starting_positions.keys().cloned())
         .collect()
 }

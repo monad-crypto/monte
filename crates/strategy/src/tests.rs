@@ -1855,7 +1855,10 @@ fn an_aggressor_is_refused_a_side_valuation() {
     }"#;
     let mut config = starting_position_config(&[aggressor.to_owned()]);
     // Config validation refuses it too; the runtime build checks on its own.
-    config.actors[0].ask_valuation = Some(SignalId::from("Midpoint:fair"));
+    let algo_mm_config::ActorConfig::Aggressor(aggressor) = &mut config.actors[0] else {
+        panic!("expected an Aggressor");
+    };
+    aggressor.ask_valuation = Some(SignalId::from("Midpoint:fair"));
 
     let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
         .err()

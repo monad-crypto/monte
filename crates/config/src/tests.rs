@@ -154,11 +154,6 @@ fn reads_strategy_files_written_with_the_old_pnl_mark_names() {
         old.pnl_monitor_params.pnl_mark_resume_delay_seconds,
         Some(7.0)
     );
-    assert!(
-        !old.pnl_monitor_params
-            .params
-            .contains_key("pnl_valuation_resume_delay_seconds")
-    );
 }
 
 /// An old and a new name for the same setting cannot both be given: one
@@ -209,10 +204,7 @@ fn parses_global_position_projectors() {
         Some("LinearProjector:mon_bigmon")
     );
     assert_eq!(
-        config.actors[0]
-            .params
-            .get("global_position_projector")
-            .and_then(Value::as_str),
+        config.actors[0].fields().global_position_projector,
         Some("LinearProjector:mon_bigmon")
     );
 }
@@ -602,15 +594,14 @@ fn parses_quoter_side_valuations() {
     let config = StrategyConfig::from_json(&json).unwrap();
 
     assert_eq!(
-        config.actors[0].bid_valuation,
-        Some(SignalId::from("Midpoint:okx"))
+        config.actors[0].fields().bid_valuation,
+        Some(&SignalId::from("Midpoint:okx"))
     );
     assert_eq!(
-        config.actors[0].ask_valuation,
-        Some(SignalId::from("PriceForSize:coinbase"))
+        config.actors[0].fields().ask_valuation,
+        Some(&SignalId::from("PriceForSize:coinbase"))
     );
-    assert!(!config.actors[0].params.contains_key("bid_valuation"));
-    assert_eq!(config.actors[1].bid_valuation, None);
+    assert_eq!(config.actors[1].fields().bid_valuation, None);
 }
 
 #[test]
@@ -718,11 +709,144 @@ fn rejects_negative_max_short_position() {
 
 #[test]
 fn rejects_quoter_without_prop_maintain() {
-    let json = VALID_STRATEGY.replace("\"prop_maintain\": 0.3", "\"ignored\": true");
+    let json = VALID_STRATEGY.replace("\"prop_maintain\": 0.3", "\"post_only\": true");
 
-    assert_validation_message_contains(
+    assert_json_error_contains(
         StrategyConfig::from_json(&json),
-        "Quoter:q1.prop_maintain: missing numeric field",
+        "actors[0] (Quoter:q1): missing field `prop_maintain`",
+    );
+}
+
+/// Every section of a strategy config rejects a key it does not take,
+/// naming the key and where it is: a misspelt optional key would otherwise
+/// leave its setting at the default.
+#[test]
+fn rejects_unknown_keys_naming_the_key_and_section() {
+    for (from, to, expected) in [
+        (
+            "\"max_short_position\": 500000",
+            "\"max_short_postion\": 500000",
+            "unknown field `max_short_postion`, expected one of",
+        ),
+        (
+            "\"prop_maintain\": 0.3",
+            "\"prop_maintain\": 0.3, \"postOnly\": true",
+            "actors[0] (Quoter:q1): unknown field `postOnly`, expected one of",
+        ),
+        (
+            "\"prop_skew_exit\": 0.15",
+            "\"prop_skew_exit\": 0.15, \"post_only\": true",
+            "actors[1] (Aggressor:a1): unknown field `post_only`, expected one of",
+        ),
+        (
+            "\"drawdown_shutdown\": 1500",
+            "\"drawdown_shutdown\": 1500, \"drawdown_shutdwon\": 1000",
+            "pnl_monitor_params: unknown field `drawdown_shutdwon`, expected one of",
+        ),
+        (
+            "\"drawdown_shutdown\": 1500",
+            "\"drawdown_shutdown\": 1500, \"pnl_mark_resume_delay_secs\": 600",
+            "pnl_monitor_params: unknown field `pnl_mark_resume_delay_secs`, expected one of",
+        ),
+    ] {
+        assert_eq!(VALID_STRATEGY.matches(from).count(), 1, "{from}");
+        assert_json_error_contains(
+            StrategyConfig::from_json(&VALID_STRATEGY.replace(from, to)),
+            expected,
+        );
+    }
+}
+
+/// A number serde_json writes in exponent form still reads as an f64. With
+/// `arbitrary_precision` (on here, as in every binary), serde's
+/// `#[serde(tag = "type")]` read `1e-05` as a map and refused it.
+#[test]
+fn reads_an_exponent_form_number_in_an_actor() {
+    let json = VALID_STRATEGY.replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3, \"num_levels\": 3, \"level_spacing\": 1e-05",
+    );
+
+    let config = StrategyConfig::from_json(&json).unwrap();
+
+    assert_eq!(
+        config.actors[0].as_quoter().unwrap().level_spacing,
+        Some(1e-05)
+    );
+}
+
+/// An Actor's config is picked by its `type`, and each type's struct still
+/// rejects keys it does not take.
+#[test]
+fn each_actor_type_rejects_keys_it_does_not_take() {
+    let quoter = r#"{"type": "Quoter", "id": "Quoter:q", "valuation": "Midpoint:m",
+        "instrument": "KURU2.MONUSDC", "quantity": 1, "iterations_widen": 1,
+        "iterations_max": 1, "baseline_edge_bps": 0, "prop_skew_entry": 0,
+        "prop_skew_exit": 0, "prop_maintain": 0"#;
+    let parse = |extra: &str| serde_json::from_str::<ActorConfig>(&format!("{quoter}{extra}}}"));
+
+    let ActorConfig::Quoter(config) = parse("").unwrap() else {
+        panic!("expected a Quoter");
+    };
+    assert_eq!(config.price_change_mode, PriceChangeMode::CancelAndSubmit);
+    assert_eq!(config.num_levels, 1);
+    assert!(!config.post_only);
+    assert!(
+        parse(r#", "typo": 1"#)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown field `typo`")
+    );
+    // The Aggressor's struct has no Quoter fields, so the same keys fail
+    // there on `prop_maintain`.
+    let aggressor = quoter.replace("\"Quoter\",", "\"Aggressor\",");
+    assert!(
+        serde_json::from_str::<ActorConfig>(&format!("{aggressor}}}"))
+            .unwrap_err()
+            .to_string()
+            .contains("unknown field `prop_maintain`")
+    );
+}
+
+#[test]
+fn rejects_wrongly_typed_and_unknown_type_actors() {
+    for (from, to, expected) in [
+        (
+            "\"quantity\": 1000,\n          \"iterations_widen\"",
+            "\"quantity\": \"10\",\n          \"iterations_widen\"",
+            "actors[0] (Quoter:q1): invalid type: string \"10\", expected f64",
+        ),
+        (
+            "\"type\": \"Aggressor\"",
+            "\"type\": \"Aggresor\"",
+            "actors[1] (Aggressor:a1): unknown variant `Aggresor`, expected `Quoter` or `Aggressor`",
+        ),
+        (
+            "\"type\": \"Aggressor\",",
+            "",
+            "actors[1] (Aggressor:a1): missing field `type`",
+        ),
+    ] {
+        assert_eq!(VALID_STRATEGY.matches(from).count(), 1, "{from}");
+        assert_json_error_contains(
+            StrategyConfig::from_json(&VALID_STRATEGY.replace(from, to)),
+            expected,
+        );
+    }
+}
+
+/// The runtime config embeds the strategy file, and says so in its errors.
+#[test]
+fn runtime_config_names_the_strategy_in_its_errors() {
+    let strategy = VALID_STRATEGY.replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3, \"postOnly\": true",
+    );
+    let json = format!(r#"{{"venue": {{"type": "Perpl"}}, "strategy": {strategy}}}"#);
+
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&json),
+        "strategy: actors[0] (Quoter:q1): unknown field `postOnly`",
     );
 }
 
@@ -859,9 +983,9 @@ fn rejects_invalid_quoter_price_change_mode() {
         "\"prop_maintain\": 0.3, \"price_change_mode\": \"cancelish\"",
     );
 
-    assert_validation_message_contains(
+    assert_json_error_contains(
         StrategyConfig::from_json(&json),
-        "Quoter:q1.price_change_mode: must be one of cancel_then_submit, cancel_and_submit, submit_then_cancel, modify",
+        "actors[0] (Quoter:q1): unknown variant `cancelish`, expected one of `cancel_then_submit`, `cancel_and_submit`, `submit-then-cancel`, `submit_then_cancel`, `modify`",
     );
 }
 
@@ -911,9 +1035,9 @@ fn rejects_invalid_quoter_post_only() {
         "\"prop_maintain\": 0.3, \"post_only\": \"yes\"",
     );
 
-    assert_validation_message_contains(
+    assert_json_error_contains(
         StrategyConfig::from_json(&json),
-        "Quoter:q1.post_only: must be a boolean",
+        "actors[0] (Quoter:q1): invalid type: string \"yes\", expected a boolean",
     );
 }
 

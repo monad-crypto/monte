@@ -2,13 +2,10 @@
 //! (`iterations_widen`, `iterations_max`, the entry widen, and an Aggressor's
 //! `iterations_max_with_inflights`), local and global.
 
-use serde_json::{Map, Value};
+use crate::IterationConfig;
+use crate::validation::{ValidationError, validate_non_negative_option, validate_positive_option};
 
-use crate::validation::{
-    ValidationError, validate_optional_non_negative_param, validate_positive_param,
-};
-
-/// An actor's position limits, in iterations of its quantity, and the field
+/// The names of an actor's position limits, for messages, and of the field
 /// they replaced.
 #[derive(Clone, Copy)]
 pub(crate) struct IterationFields {
@@ -44,13 +41,14 @@ pub(crate) const GLOBAL_ITERATION_FIELDS: IterationFields = IterationFields {
 /// an Aggressor takes `iterations_max > 0` and, if set,
 /// `iterations_max_with_inflights >= iterations_max`.
 pub(crate) fn validate_iteration_params(
-    params: &Map<String, Value>,
+    config: &IterationConfig,
     owner: &str,
     is_quoter: bool,
     fields: IterationFields,
     errors: &mut Vec<ValidationError>,
 ) {
-    if params.contains_key(fields.replaced) {
+    let path = |field: &str| format!("{owner}.{field}");
+    if config.names_replaced_field {
         let replacement = if is_quoter {
             format!(
                 "replaced by {} and {}, in multiples of quantity",
@@ -62,17 +60,18 @@ pub(crate) fn validate_iteration_params(
                 fields.iterations_max
             )
         };
-        errors.push(ValidationError::new(
-            format!("{owner}.{}", fields.replaced),
-            replacement,
-        ));
+        errors.push(ValidationError::new(path(fields.replaced), replacement));
     }
-    let iterations_max = validate_positive_param(params, owner, fields.iterations_max, errors);
+    let iterations_max =
+        validate_positive_option(config.iterations_max, &path(fields.iterations_max), errors);
     if !is_quoter {
-        for field in [fields.iterations_widen, fields.widen] {
-            if params.contains_key(field) {
+        for (field, value) in [
+            (fields.iterations_widen, config.iterations_widen),
+            (fields.widen, config.entry_widen),
+        ] {
+            if value.is_some() {
                 errors.push(ValidationError::new(
-                    format!("{owner}.{field}"),
+                    path(field),
                     format!(
                         "only applies to a Quoter; an Aggressor stops at {}",
                         fields.iterations_max
@@ -80,33 +79,42 @@ pub(crate) fn validate_iteration_params(
                 ));
             }
         }
-        if params.contains_key(fields.with_inflights)
-            && let Some(with_inflights) =
-                validate_positive_param(params, owner, fields.with_inflights, errors)
+        if config.iterations_max_with_inflights.is_some()
+            && let Some(with_inflights) = validate_positive_option(
+                config.iterations_max_with_inflights,
+                &path(fields.with_inflights),
+                errors,
+            )
             && let Some(iterations_max) = iterations_max
             && with_inflights < iterations_max
         {
             errors.push(ValidationError::new(
-                format!("{owner}.{}", fields.with_inflights),
+                path(fields.with_inflights),
                 format!("must be at least {}", fields.iterations_max),
             ));
         }
         return;
     }
-    if params.contains_key(fields.with_inflights) {
+    if config.iterations_max_with_inflights.is_some() {
         errors.push(ValidationError::new(
-            format!("{owner}.{}", fields.with_inflights),
+            path(fields.with_inflights),
             "only applies to an Aggressor; a Quoter sends no IOCs",
         ));
     }
-    let iterations_widen = validate_positive_param(params, owner, fields.iterations_widen, errors);
+    let iterations_widen = validate_positive_option(
+        config.iterations_widen,
+        &path(fields.iterations_widen),
+        errors,
+    );
     // Optional: without it the entry side does not widen at iterations_widen.
-    validate_optional_non_negative_param(params, owner, fields.widen, errors);
+    if config.entry_widen.is_some() {
+        validate_non_negative_option(config.entry_widen, &path(fields.widen), errors);
+    }
     if let (Some(iterations_widen), Some(iterations_max)) = (iterations_widen, iterations_max)
         && iterations_max < iterations_widen
     {
         errors.push(ValidationError::new(
-            format!("{owner}.{}", fields.iterations_max),
+            path(fields.iterations_max),
             format!("must be at least {}", fields.iterations_widen),
         ));
     }

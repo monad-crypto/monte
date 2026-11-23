@@ -1,10 +1,15 @@
-use algo_mm_core::{ActorId, InstrumentId, SignalId, StrategyId};
+use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+mod actor_config;
 mod iteration_validation;
 mod validation;
+
+pub use actor_config::{
+    ActorConfig, ActorFields, AggressorConfig, IterationConfig, PriceChangeMode, QuoterConfig,
+};
 
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
 use validation::{
@@ -21,6 +26,7 @@ pub struct RuntimeConfig {
     #[serde(default)]
     pub strategy_id: Option<StrategyId>,
     pub venue: VenueConfig,
+    #[serde(deserialize_with = "deserialize_strategy")]
     pub strategy: StrategyConfig,
     #[serde(default)]
     pub post_trade: Option<PostTradeConfig>,
@@ -366,8 +372,9 @@ pub struct PostTradeConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StrategyConfig {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "actor_config::deserialize_actors")]
     pub actors: Vec<ActorConfig>,
     #[serde(default)]
     pub signals: Vec<SignalConfig>,
@@ -390,7 +397,23 @@ pub struct StrategyConfig {
     /// hosts may still say so, and both are read until they are rewritten.
     #[serde(default, alias = "pnl_valuation")]
     pub pnl_mark_signal: Option<PnlMarkSignalConfig>,
+    #[serde(deserialize_with = "deserialize_pnl_monitor_params")]
     pub pnl_monitor_params: PnlMonitorParams,
+}
+
+/// The runtime config embeds the strategy file, so errors in it say so.
+fn deserialize_strategy<'de, D>(deserializer: D) -> Result<StrategyConfig, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    actor_config::from_value_at("strategy", Value::deserialize(deserializer)?)
+}
+
+fn deserialize_pnl_monitor_params<'de, D>(deserializer: D) -> Result<PnlMonitorParams, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    actor_config::from_value_at("pnl_monitor_params", Value::deserialize(deserializer)?)
 }
 
 /// What a feed does with its market data, beyond subscribing to it. Keyed by
@@ -472,7 +495,6 @@ impl StrategyConfig {
             &self.actors,
             &signal_graph.signal_ids,
             &global_projectors,
-            registry,
             &mut errors,
         );
         validate_feeds(&self.feeds, &mut errors);
@@ -614,26 +636,6 @@ pub struct SignalConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct ActorConfig {
-    #[serde(default)]
-    pub id: Option<ActorId>,
-    #[serde(default, rename = "type")]
-    pub actor_type: Option<String>,
-    #[serde(default)]
-    pub valuation: Option<SignalId>,
-    /// A Quoter's bid is priced against this signal instead of `valuation`.
-    #[serde(default)]
-    pub bid_valuation: Option<SignalId>,
-    /// A Quoter's ask is priced against this signal instead of `valuation`.
-    #[serde(default)]
-    pub ask_valuation: Option<SignalId>,
-    #[serde(default)]
-    pub instrument: Option<InstrumentId>,
-    #[serde(flatten)]
-    pub params: Map<String, Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct GlobalPositionProjectorConfig {
     #[serde(default)]
     pub id: Option<String>,
@@ -670,6 +672,7 @@ pub struct FeedConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PnlMonitorParams {
     #[serde(default)]
     pub drawdown_reduce: Option<f64>,
@@ -679,8 +682,6 @@ pub struct PnlMonitorParams {
     /// rename; read either way.
     #[serde(default, alias = "pnl_valuation_resume_delay_seconds")]
     pub pnl_mark_resume_delay_seconds: Option<f64>,
-    #[serde(flatten)]
-    pub params: Map<String, Value>,
 }
 
 #[cfg(test)]

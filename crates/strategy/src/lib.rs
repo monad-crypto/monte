@@ -37,10 +37,6 @@ pub enum StrategyBuildError {
         field: &'static str,
         message: String,
     },
-    UnknownActorType {
-        owner: String,
-        actor_type: String,
-    },
     UnknownValuationSignal {
         owner: String,
         valuation: SignalId,
@@ -66,9 +62,6 @@ impl fmt::Display for StrategyBuildError {
                 message,
             } => {
                 write!(f, "{owner}.{field}: {message}")
-            }
-            Self::UnknownActorType { owner, actor_type } => {
-                write!(f, "{owner}.type: unknown actor type {actor_type}")
             }
             Self::UnknownValuationSignal { owner, valuation } => {
                 write!(f, "{owner}.valuation: unknown signal {valuation}")

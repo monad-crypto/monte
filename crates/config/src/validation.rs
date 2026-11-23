@@ -1,7 +1,8 @@
 use crate::{
-    ActorConfig, CrystalVenueConfig, FeedConfig, FeedSettings, GlobalPositionProjectorConfig,
-    HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig,
-    PnlMonitorParams, PostTradeConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
+    ActorConfig, ActorFields, CrystalVenueConfig, FeedConfig, FeedSettings,
+    GlobalPositionProjectorConfig, HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig,
+    PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode,
+    QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -25,19 +26,16 @@ impl SignalConfig {
 #[derive(Clone, Debug)]
 pub struct ValidationRegistry {
     signal_types: BTreeSet<String>,
-    actor_types: BTreeSet<String>,
     sampler_types: BTreeSet<String>,
 }
 
 impl ValidationRegistry {
     pub fn new(
         signal_types: impl IntoIterator<Item = impl Into<String>>,
-        actor_types: impl IntoIterator<Item = impl Into<String>>,
         sampler_types: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
         Self {
             signal_types: signal_types.into_iter().map(Into::into).collect(),
-            actor_types: actor_types.into_iter().map(Into::into).collect(),
             sampler_types: sampler_types.into_iter().map(Into::into).collect(),
         }
     }
@@ -48,10 +46,6 @@ impl ValidationRegistry {
 
     pub fn signal_types(&self) -> impl Iterator<Item = &str> {
         self.signal_types.iter().map(String::as_str)
-    }
-
-    pub fn contains_actor_type(&self, actor_type: &str) -> bool {
-        self.actor_types.contains(actor_type)
     }
 
     pub fn contains_sampler_type(&self, sampler_type: &str) -> bool {
@@ -88,7 +82,6 @@ impl Default for ValidationRegistry {
                 "MarketDataCounter",
                 "Now",
             ],
-            ["Quoter", "Aggressor"],
             [
                 "BookSampler",
                 "TradeSampler",
@@ -358,70 +351,36 @@ pub(crate) fn validate_actors(
     actors: &[ActorConfig],
     signal_ids: &BTreeSet<SignalId>,
     global_projectors: &BTreeMap<String, usize>,
-    registry: &ValidationRegistry,
     errors: &mut Vec<ValidationError>,
 ) {
     let mut actor_ids = BTreeSet::new();
 
     for (index, actor) in actors.iter().enumerate() {
         let path = format!("actors[{index}]");
-        let owner = actor
-            .id
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| path.clone());
+        let fields = actor.fields();
+        let owner = fields.id.to_string();
 
-        let Some(actor_id) = &actor.id else {
+        if !actor_ids.insert(fields.id.clone()) {
             errors.push(ValidationError::new(
                 format!("{path}.id"),
-                "missing actor id",
-            ));
-            continue;
-        };
-
-        if !actor_ids.insert(actor_id.clone()) {
-            errors.push(ValidationError::new(
-                format!("{path}.id"),
-                format!("duplicate actor id {actor_id}"),
+                format!("duplicate actor id {}", fields.id),
             ));
         }
 
-        let Some(actor_type) = &actor.actor_type else {
+        if !signal_ids.contains(fields.valuation) {
             errors.push(ValidationError::new(
-                format!("{path}.type"),
-                "missing actor type",
-            ));
-            continue;
-        };
-
-        if !registry.contains_actor_type(actor_type) {
-            errors.push(ValidationError::new(
-                format!("{path}.type"),
-                format!("unknown actor type {actor_type}"),
-            ));
-        }
-
-        match &actor.valuation {
-            Some(valuation) if !signal_ids.contains(valuation) => {
-                errors.push(ValidationError::new(
-                    format!("{path}.valuation"),
-                    format!("unknown valuation signal {valuation}"),
-                ));
-            }
-            None => errors.push(ValidationError::new(
                 format!("{path}.valuation"),
-                "missing valuation signal",
-            )),
-            _ => {}
+                format!("unknown valuation signal {}", fields.valuation),
+            ));
         }
         for (field, side_valuation) in [
-            ("bid_valuation", &actor.bid_valuation),
-            ("ask_valuation", &actor.ask_valuation),
+            ("bid_valuation", fields.bid_valuation),
+            ("ask_valuation", fields.ask_valuation),
         ] {
             let Some(side_valuation) = side_valuation else {
                 continue;
             };
-            if actor_type != "Quoter" {
+            if actor.as_quoter().is_none() {
                 errors.push(ValidationError::new(
                     format!("{path}.{field}"),
                     format!("only a Quoter takes {field}"),
@@ -434,40 +393,43 @@ pub(crate) fn validate_actors(
             }
         }
 
-        if actor.instrument.is_none() {
-            errors.push(ValidationError::new(
-                format!("{path}.instrument"),
-                "missing instrument",
-            ));
-        }
-
         // Iterations divide by the quantity, so it must be positive.
-        validate_positive_param(&actor.params, &owner, "quantity", errors);
-        for field in ["baseline_edge_bps", "prop_skew_entry", "prop_skew_exit"] {
-            validate_non_negative_param(&actor.params, &owner, field, errors);
+        validate_positive_option(Some(fields.quantity), &format!("{owner}.quantity"), errors);
+        for (field, value) in [
+            ("baseline_edge_bps", fields.baseline_edge_bps),
+            ("prop_skew_entry", fields.prop_skew_entry),
+            ("prop_skew_exit", fields.prop_skew_exit),
+        ] {
+            validate_non_negative_option(Some(value), &format!("{owner}.{field}"), errors);
         }
-        let is_quoter = actor_type == "Quoter";
+        let is_quoter = actor.as_quoter().is_some();
         validate_iteration_params(
-            &actor.params,
+            &fields.iterations,
             &owner,
             is_quoter,
             LOCAL_ITERATION_FIELDS,
             errors,
         );
         validate_actor_global_position_params(
-            &actor.params,
+            &fields,
             &owner,
             is_quoter,
             global_projectors,
             errors,
         );
 
-        if actor_type == "Quoter" {
-            validate_non_negative_param(&actor.params, &owner, "prop_maintain", errors);
-            validate_optional_non_negative_param(&actor.params, &owner, "prop_improve", errors);
-            validate_quoter_price_change_mode(&actor.params, &owner, errors);
-            validate_optional_bool_param(&actor.params, &owner, "post_only", errors);
-            validate_quoter_levels(&actor.params, &owner, errors);
+        if let Some(quoter) = actor.as_quoter() {
+            validate_non_negative_option(
+                Some(quoter.prop_maintain),
+                &format!("{owner}.prop_maintain"),
+                errors,
+            );
+            validate_non_negative_option(
+                Some(quoter.prop_improve),
+                &format!("{owner}.prop_improve"),
+                errors,
+            );
+            validate_quoter_levels(quoter, &owner, errors);
         }
     }
 }
@@ -600,39 +562,14 @@ fn validate_linear_projector(
 }
 
 fn validate_actor_global_position_params(
-    params: &Map<String, Value>,
+    fields: &ActorFields<'_>,
     owner: &str,
     is_quoter: bool,
     global_projectors: &BTreeMap<String, usize>,
     errors: &mut Vec<ValidationError>,
 ) {
-    let global_fields = [
-        "global_iterations_widen",
-        "global_iterations_max",
-        "global_iterations_max_with_inflights",
-        "prop_skew_global_entry_widen",
-        "max_global_position",
-        "prop_skew_global_entry",
-        "prop_skew_global_exit",
-        "global_position_projector_output_index",
-    ];
-    let projector = match params.get("global_position_projector") {
-        Some(Value::String(projector)) => Some(projector.as_str()),
-        Some(_) => {
-            errors.push(ValidationError::new(
-                format!("{owner}.global_position_projector"),
-                "must be a string",
-            ));
-            None
-        }
-        None => None,
-    };
-
-    let any_global_field = global_fields
-        .iter()
-        .any(|field| params.contains_key(*field));
-    let Some(projector) = projector else {
-        if any_global_field {
+    let Some(projector) = fields.global_position_projector else {
+        if fields.any_global_field() || fields.global_iterations.names_replaced_field {
             errors.push(ValidationError::new(
                 owner,
                 "global position params require global_position_projector",
@@ -652,21 +589,35 @@ fn validate_actor_global_position_params(
         }
     };
 
-    validate_iteration_params(params, owner, is_quoter, GLOBAL_ITERATION_FIELDS, errors);
-    validate_non_negative_param(params, owner, "prop_skew_global_entry", errors);
-    validate_non_negative_param(params, owner, "prop_skew_global_exit", errors);
-    if let Some(output_index) = validate_non_negative_integer_param(
-        params,
+    validate_iteration_params(
+        &fields.global_iterations,
         owner,
-        "global_position_projector_output_index",
+        is_quoter,
+        GLOBAL_ITERATION_FIELDS,
         errors,
-    ) && let Some(projector_len) = projector_len
-        && output_index as usize >= projector_len
-    {
-        errors.push(ValidationError::new(
-            format!("{owner}.global_position_projector_output_index"),
-            format!("must be less than projector output length {projector_len}"),
-        ));
+    );
+    for (field, value) in [
+        ("prop_skew_global_entry", fields.prop_skew_global_entry),
+        ("prop_skew_global_exit", fields.prop_skew_global_exit),
+    ] {
+        validate_non_negative_option(value, &format!("{owner}.{field}"), errors);
+    }
+    let output_index_path = format!("{owner}.global_position_projector_output_index");
+    match fields.global_position_projector_output_index {
+        None => errors.push(ValidationError::new(
+            output_index_path,
+            "missing integer field",
+        )),
+        Some(output_index) => {
+            if let Some(projector_len) = projector_len
+                && output_index as usize >= projector_len
+            {
+                errors.push(ValidationError::new(
+                    output_index_path,
+                    format!("must be less than projector output length {projector_len}"),
+                ));
+            }
+        }
     }
 }
 
@@ -1220,9 +1171,8 @@ pub(crate) fn validate_strategy_venue_compatibility(
         ));
     }
     for (index, actor) in strategy.actors.iter().enumerate() {
-        if let Some(actor_instrument) = &actor.instrument
-            && actor_instrument != venue_instrument
-        {
+        let actor_instrument = actor.instrument();
+        if actor_instrument != venue_instrument {
             errors.push(ValidationError::new(
                 format!("strategy.actors[{index}].instrument"),
                 format!(
@@ -1234,8 +1184,7 @@ pub(crate) fn validate_strategy_venue_compatibility(
         // so a Quoter left at the default post_only=false would have every
         // order rejected.
         if matches!(venue, VenueConfig::Crystal(_) | VenueConfig::Perpl(_))
-            && actor.actor_type.as_deref() == Some("Quoter")
-            && actor.params.get("post_only").and_then(Value::as_bool) != Some(true)
+            && actor.as_quoter().is_some_and(|quoter| !quoter.post_only)
         {
             errors.push(ValidationError::new(
                 format!("strategy.actors[{index}].post_only"),
@@ -1261,12 +1210,9 @@ fn validate_modify_support(
         return;
     }
     for (index, actor) in strategy.actors.iter().enumerate() {
-        if actor.actor_type.as_deref() == Some("Quoter")
-            && actor
-                .params
-                .get("price_change_mode")
-                .and_then(Value::as_str)
-                == Some("modify")
+        if actor
+            .as_quoter()
+            .is_some_and(|quoter| quoter.price_change_mode == PriceChangeMode::Modify)
         {
             errors.push(ValidationError::new(
                 format!("strategy.actors[{index}].price_change_mode"),
@@ -1328,19 +1274,6 @@ pub(crate) fn validate_non_negative_param(
     validate_non_negative_value(value, &path, errors)
 }
 
-pub(crate) fn validate_optional_non_negative_param(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &str,
-    errors: &mut Vec<ValidationError>,
-) -> Option<f64> {
-    let path = format!("{owner}.{field}");
-    let Some(value) = params.get(field) else {
-        return None;
-    };
-    validate_non_negative_value(value, &path, errors)
-}
-
 pub(crate) fn validate_positive_param(
     params: &Map<String, Value>,
     owner: &str,
@@ -1384,27 +1317,7 @@ fn validate_positive_integer_param(
     }
 }
 
-fn validate_non_negative_integer_param(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &str,
-    errors: &mut Vec<ValidationError>,
-) -> Option<u64> {
-    let path = format!("{owner}.{field}");
-    match params.get(field).and_then(Value::as_u64) {
-        Some(value) => Some(value),
-        None if params.contains_key(field) => {
-            errors.push(ValidationError::new(path, "must be a non-negative integer"));
-            None
-        }
-        None => {
-            errors.push(ValidationError::new(path, "missing integer field"));
-            None
-        }
-    }
-}
-
-fn validate_non_negative_option(
+pub(crate) fn validate_non_negative_option(
     value: Option<f64>,
     path: &str,
     errors: &mut Vec<ValidationError>,
@@ -1546,91 +1459,38 @@ fn validate_string_param(
     }
 }
 
-fn validate_quoter_price_change_mode(
-    params: &Map<String, Value>,
-    owner: &str,
-    errors: &mut Vec<ValidationError>,
-) {
-    let Some(value) = params.get("price_change_mode") else {
-        return;
-    };
-    let path = format!("{owner}.price_change_mode");
-    match value.as_str() {
-        Some(
-            "cancel_then_submit" | "cancel_and_submit" | "submit_then_cancel"
-            | "submit-then-cancel" | "modify",
-        ) => {}
-        Some(_) => errors.push(ValidationError::new(
-            path,
-            "must be one of cancel_then_submit, cancel_and_submit, submit_then_cancel, modify",
-        )),
-        None => errors.push(ValidationError::new(path, "must be a string")),
-    }
-}
-
 /// The strategy build also checks `level_spacing` against the tick size,
 /// which a strategy config does not carry.
-fn validate_quoter_levels(
-    params: &Map<String, Value>,
-    owner: &str,
-    errors: &mut Vec<ValidationError>,
-) {
-    let num_levels = match params.get("num_levels") {
-        None => 1,
-        Some(value) => match value.as_u64() {
-            Some(num_levels) if num_levels >= 1 => num_levels,
-            _ => {
-                errors.push(ValidationError::new(
-                    format!("{owner}.num_levels"),
-                    "must be a positive integer",
-                ));
-                return;
-            }
-        },
-    };
-    let level_spacing = match params.get("level_spacing") {
-        None | Some(Value::Null) => None,
-        Some(value) => match value.as_f64() {
-            Some(spacing) if spacing.is_finite() && spacing > 0.0 => Some(spacing),
-            _ => {
-                errors.push(ValidationError::new(
-                    format!("{owner}.level_spacing"),
-                    "must be a positive number",
-                ));
-                return;
-            }
-        },
-    };
-    if num_levels > 1 {
-        if level_spacing.is_none() {
+fn validate_quoter_levels(quoter: &QuoterConfig, owner: &str, errors: &mut Vec<ValidationError>) {
+    if quoter.num_levels < 1 {
+        errors.push(ValidationError::new(
+            format!("{owner}.num_levels"),
+            "must be a positive integer",
+        ));
+        return;
+    }
+    if let Some(spacing) = quoter.level_spacing
+        && !(spacing.is_finite() && spacing > 0.0)
+    {
+        errors.push(ValidationError::new(
+            format!("{owner}.level_spacing"),
+            "must be a positive number",
+        ));
+        return;
+    }
+    if quoter.num_levels > 1 {
+        if quoter.level_spacing.is_none() {
             errors.push(ValidationError::new(
                 format!("{owner}.level_spacing"),
                 "is required when num_levels is greater than 1",
             ));
         }
-        if params.get("price_change_mode").and_then(Value::as_str) == Some("modify") {
+        if quoter.price_change_mode == PriceChangeMode::Modify {
             errors.push(ValidationError::new(
                 format!("{owner}.price_change_mode"),
                 "modify is not supported when num_levels is greater than 1",
             ));
         }
-    }
-}
-
-fn validate_optional_bool_param(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &str,
-    errors: &mut Vec<ValidationError>,
-) {
-    let Some(value) = params.get(field) else {
-        return;
-    };
-    if !value.is_boolean() {
-        errors.push(ValidationError::new(
-            format!("{owner}.{field}"),
-            "must be a boolean",
-        ));
     }
 }
 

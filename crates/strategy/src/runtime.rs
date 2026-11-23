@@ -7,7 +7,8 @@ use algo_mm_actors::{
     OrderSizeRules, QuoterPriceChangeMode, RestingOrder, StrategyMode, preferred_resting_order,
 };
 use algo_mm_config::{
-    ActorConfig, GlobalPositionProjectorConfig, PnlMonitorParams, StrategyConfig,
+    ActorConfig, ActorFields, GlobalPositionProjectorConfig, IterationConfig, PnlMonitorParams,
+    PriceChangeMode, QuoterConfig, StrategyConfig,
 };
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
 use algo_mm_execution::{CancelOrderIdentifier, OrderManager};
@@ -324,10 +325,9 @@ impl StrategyRuntime {
             build_global_position_projectors(&config.global_position_projectors)?;
         let mut runtime = Self::new(state);
         runtime.global_position_projectors = global_position_projectors;
-        for (index, actor) in config.actors.iter().enumerate() {
+        for actor in &config.actors {
             runtime.add_actor(build_actor_slot(
                 actor,
-                index,
                 &signal_ids,
                 &runtime.global_position_projectors,
                 options,
@@ -865,23 +865,20 @@ fn starting_positions(
 
 fn build_actor_slot(
     config: &ActorConfig,
-    index: usize,
     signal_ids: &BTreeSet<SignalId>,
     global_projectors: &BTreeMap<String, GlobalPositionProjector>,
     options: &RuntimeBuildOptions,
 ) -> Result<ActorSlot, StrategyBuildError> {
-    let owner = actor_owner(config, index);
-    let actor_id = required_actor_id(config, index)?;
-    let actor_type = required_actor_type(config, index)?;
-    let valuation = required_valuation(config, index)?;
+    let fields = config.fields();
+    let owner = fields.id.to_string();
+    let valuation = fields.valuation.clone();
     if !signal_ids.contains(&valuation) {
         return Err(StrategyBuildError::UnknownValuationSignal { owner, valuation });
     }
-    let (bid_valuation, ask_valuation) = side_valuations(config, index, &actor_type, signal_ids)?;
-    let instrument = required_instrument(config, index)?;
-    let global_projector_ref =
-        optional_actor_global_projector_ref(config, index, global_projectors)?;
-    let params = actor_params(config, &actor_type, actor_id, instrument.clone(), index)?;
+    let (bid_valuation, ask_valuation) = side_valuations(config, signal_ids)?;
+    let instrument = fields.instrument.clone();
+    let global_projector_ref = optional_actor_global_projector_ref(&fields, global_projectors)?;
+    let params = actor_params(&fields, config.as_quoter().is_some())?;
     let tick_size = options.tick_size_for(&instrument)?;
     let order_rules = options.order_rules_for(&instrument);
     // A configured size is sent as it is, so it must be one the venue takes.
@@ -907,32 +904,28 @@ fn build_actor_slot(
         });
     }
 
-    let actor: Box<dyn Actor> = match actor_type.as_str() {
-        "Quoter" => {
-            let owner = actor_owner(config, index);
-            let price_change_mode = optional_quoter_price_change_mode(&config.params, &owner)?;
+    let actor: Box<dyn Actor> = match config {
+        ActorConfig::Quoter(quoter) => {
+            let price_change_mode = quoter_price_change_mode(quoter.price_change_mode);
             let (num_levels, level_spacing) =
-                quoter_levels(&config.params, &owner, price_change_mode, tick_size)?;
+                quoter_levels(quoter, &owner, price_change_mode, tick_size)?;
             Box::new(
                 algo_mm_actors::Quoter::with_price_change_mode_prop_improve_and_post_only(
                     params,
-                    required_numeric_param(&config.params, &owner, "prop_maintain")?,
-                    optional_numeric_param(&config.params, &owner, "prop_improve", 0.0)?,
+                    finite(quoter.prop_maintain, &owner, "prop_maintain")?,
+                    finite(quoter.prop_improve, &owner, "prop_improve")?,
                     price_change_mode,
-                    optional_bool_param(&config.params, "post_only"),
+                    quoter.post_only,
                 )
                 .with_levels(num_levels, level_spacing),
             )
         }
-        "Aggressor" => Box::new(algo_mm_actors::Aggressor::new(params)),
-        _ => {
-            return Err(StrategyBuildError::UnknownActorType { owner, actor_type });
-        }
+        ActorConfig::Aggressor(_) => Box::new(algo_mm_actors::Aggressor::new(params)),
     };
 
     let mut slot = ActorSlot::new(actor, valuation, instrument, tick_size)
         .with_side_valuations(bid_valuation, ask_valuation)
-        .with_actor_type(actor_type)
+        .with_actor_type(config.type_name())
         .with_order_rules(order_rules);
     slot.can_cancel_pending_submit = options
         .cancel_identifier_for(&slot.instrument)
@@ -944,14 +937,11 @@ fn build_actor_slot(
 }
 
 fn actor_params(
-    config: &ActorConfig,
-    actor_type: &str,
-    actor_id: ActorId,
-    instrument: InstrumentId,
-    index: usize,
+    fields: &ActorFields<'_>,
+    is_quoter: bool,
 ) -> Result<algo_mm_actors::ActorParams, StrategyBuildError> {
-    let owner = actor_owner(config, index);
-    let quantity = required_numeric_param(&config.params, &owner, "quantity")?;
+    let owner = fields.id.to_string();
+    let quantity = finite(fields.quantity, &owner, "quantity")?;
     if !(quantity > 0.0) {
         // Iterations divide by it.
         return Err(StrategyBuildError::InvalidField {
@@ -961,13 +951,13 @@ fn actor_params(
         });
     }
     let mut params = algo_mm_actors::ActorParams::new(
-        actor_id,
-        instrument,
+        fields.id.clone(),
+        fields.instrument.clone(),
         quantity,
         iteration_limits(
-            &config.params,
+            &fields.iterations,
             &owner,
-            actor_type,
+            is_quoter,
             [
                 "iterations_widen",
                 "iterations_max",
@@ -975,16 +965,16 @@ fn actor_params(
                 "iterations_max_with_inflights",
             ],
         )?,
-        required_numeric_param(&config.params, &owner, "baseline_edge_bps")?,
-        required_numeric_param(&config.params, &owner, "prop_skew_entry")?,
-        required_numeric_param(&config.params, &owner, "prop_skew_exit")?,
+        finite(fields.baseline_edge_bps, &owner, "baseline_edge_bps")?,
+        finite(fields.prop_skew_entry, &owner, "prop_skew_entry")?,
+        finite(fields.prop_skew_exit, &owner, "prop_skew_exit")?,
     );
-    if config.params.contains_key("global_position_projector") {
+    if fields.global_position_projector.is_some() {
         params = params.with_global_skew(
             iteration_limits(
-                &config.params,
+                &fields.global_iterations,
                 &owner,
-                actor_type,
+                is_quoter,
                 [
                     "global_iterations_widen",
                     "global_iterations_max",
@@ -992,21 +982,18 @@ fn actor_params(
                     "global_iterations_max_with_inflights",
                 ],
             )?,
-            required_numeric_param(&config.params, &owner, "prop_skew_global_entry")?,
-            required_numeric_param(&config.params, &owner, "prop_skew_global_exit")?,
+            required(
+                fields.prop_skew_global_entry,
+                &owner,
+                "prop_skew_global_entry",
+            )?,
+            required(
+                fields.prop_skew_global_exit,
+                &owner,
+                "prop_skew_global_exit",
+            )?,
         );
-    } else if [
-        "global_iterations_widen",
-        "global_iterations_max",
-        "global_iterations_max_with_inflights",
-        "prop_skew_global_entry",
-        "prop_skew_global_exit",
-        "prop_skew_global_entry_widen",
-        "global_position_projector_output_index",
-    ]
-    .iter()
-    .any(|field| config.params.contains_key(*field))
-    {
+    } else if fields.any_global_field() {
         return Err(StrategyBuildError::InvalidField {
             owner,
             field: "global_position_projector",
@@ -1023,9 +1010,9 @@ fn actor_params(
 /// when absent (no widening at `iterations_widen`), and
 /// `iterations_max_with_inflights >= iterations_max`.
 fn iteration_limits(
-    params: &Map<String, Value>,
+    config: &IterationConfig,
     owner: &str,
-    actor_type: &str,
+    is_quoter: bool,
     [iterations_widen, iterations_max, widen, with_inflights]: [&'static str; 4],
 ) -> Result<algo_mm_actors::IterationLimits, StrategyBuildError> {
     let invalid = |field: &'static str, message: &str| StrategyBuildError::InvalidField {
@@ -1033,12 +1020,16 @@ fn iteration_limits(
         field,
         message: message.to_owned(),
     };
-    let limit = required_numeric_param(params, owner, iterations_max)?;
+    let limit = required(config.iterations_max, owner, iterations_max)?;
     if !(limit > 0.0) {
         return Err(invalid(iterations_max, "must be positive"));
     }
-    if actor_type != "Quoter" {
-        let with_inflights_limit = optional_numeric_param(params, owner, with_inflights, limit)?;
+    if !is_quoter {
+        let with_inflights_limit = finite(
+            config.iterations_max_with_inflights.unwrap_or(limit),
+            owner,
+            with_inflights,
+        )?;
         if !(with_inflights_limit >= limit) {
             return Err(invalid(
                 with_inflights,
@@ -1049,8 +1040,8 @@ fn iteration_limits(
             algo_mm_actors::IterationLimits::aggressor(limit).with_inflights(with_inflights_limit)
         );
     }
-    let full_at = required_numeric_param(params, owner, iterations_widen)?;
-    let extra = optional_numeric_param(params, owner, widen, 0.0)?;
+    let full_at = required(config.iterations_widen, owner, iterations_widen)?;
+    let extra = finite(config.entry_widen.unwrap_or(0.0), owner, widen)?;
     if !(full_at > 0.0) {
         return Err(invalid(iterations_widen, "must be positive"));
     }
@@ -1068,14 +1059,6 @@ fn iteration_limits(
     ))
 }
 
-fn actor_owner(config: &ActorConfig, index: usize) -> String {
-    config
-        .id
-        .as_ref()
-        .map(ToString::to_string)
-        .unwrap_or_else(|| format!("actors[{index}]"))
-}
-
 fn projector_owner(config: &GlobalPositionProjectorConfig, index: usize) -> String {
     config
         .id
@@ -1084,132 +1067,59 @@ fn projector_owner(config: &GlobalPositionProjectorConfig, index: usize) -> Stri
         .unwrap_or_else(|| format!("global_position_projectors[{index}]"))
 }
 
-fn required_actor_id(config: &ActorConfig, index: usize) -> Result<ActorId, StrategyBuildError> {
-    config
-        .id
-        .clone()
-        .ok_or_else(|| StrategyBuildError::MissingField {
-            owner: format!("actors[{index}]"),
-            field: "id",
-        })
-}
-
-fn required_actor_type(config: &ActorConfig, index: usize) -> Result<String, StrategyBuildError> {
-    config
-        .actor_type
-        .clone()
-        .ok_or_else(|| StrategyBuildError::MissingField {
-            owner: actor_owner(config, index),
-            field: "type",
-        })
-}
-
 /// A Quoter's optional `bid_valuation` and `ask_valuation`. Only a Quoter
 /// quotes a side at a time, so any other Actor is refused them.
 fn side_valuations(
     config: &ActorConfig,
-    index: usize,
-    actor_type: &str,
     signal_ids: &BTreeSet<SignalId>,
 ) -> Result<(Option<SignalId>, Option<SignalId>), StrategyBuildError> {
+    let fields = config.fields();
     for (field, side_valuation) in [
-        ("bid_valuation", &config.bid_valuation),
-        ("ask_valuation", &config.ask_valuation),
+        ("bid_valuation", fields.bid_valuation),
+        ("ask_valuation", fields.ask_valuation),
     ] {
         let Some(side_valuation) = side_valuation else {
             continue;
         };
-        if actor_type != "Quoter" {
+        if config.as_quoter().is_none() {
             return Err(StrategyBuildError::InvalidField {
-                owner: actor_owner(config, index),
+                owner: fields.id.to_string(),
                 field,
                 message: format!("only a Quoter takes {field}"),
             });
         }
         if !signal_ids.contains(side_valuation) {
             return Err(StrategyBuildError::InvalidField {
-                owner: actor_owner(config, index),
+                owner: fields.id.to_string(),
                 field,
                 message: format!("unknown signal {side_valuation}"),
             });
         }
     }
-    Ok((config.bid_valuation.clone(), config.ask_valuation.clone()))
+    Ok((fields.bid_valuation.cloned(), fields.ask_valuation.cloned()))
 }
 
-fn required_valuation(config: &ActorConfig, index: usize) -> Result<SignalId, StrategyBuildError> {
-    config
-        .valuation
-        .clone()
-        .ok_or_else(|| StrategyBuildError::MissingField {
-            owner: actor_owner(config, index),
-            field: "valuation",
-        })
-}
-
-fn required_instrument(
-    config: &ActorConfig,
-    index: usize,
-) -> Result<InstrumentId, StrategyBuildError> {
-    config
-        .instrument
-        .clone()
-        .ok_or_else(|| StrategyBuildError::MissingField {
-            owner: actor_owner(config, index),
-            field: "instrument",
-        })
-}
-
-fn required_numeric_param(
-    params: &Map<String, Value>,
+/// A field that only some configs take, so it is optional in the config;
+/// this one needs it.
+fn required(
+    value: Option<f64>,
     owner: &str,
     field: &'static str,
 ) -> Result<f64, StrategyBuildError> {
-    let value = params
-        .get(field)
-        .ok_or_else(|| StrategyBuildError::MissingField {
-            owner: owner.to_owned(),
-            field,
-        })?
-        .as_f64()
-        .ok_or_else(|| StrategyBuildError::InvalidNumericField {
-            owner: owner.to_owned(),
-            field,
-        })?;
+    let value = value.ok_or_else(|| StrategyBuildError::MissingField {
+        owner: owner.to_owned(),
+        field,
+    })?;
+    finite(value, owner, field)
+}
 
+fn finite(value: f64, owner: &str, field: &'static str) -> Result<f64, StrategyBuildError> {
     if !value.is_finite() {
         return Err(StrategyBuildError::InvalidNumericField {
             owner: owner.to_owned(),
             field,
         });
     }
-
-    Ok(value)
-}
-
-fn optional_numeric_param(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &'static str,
-    default: f64,
-) -> Result<f64, StrategyBuildError> {
-    let Some(value) = params.get(field) else {
-        return Ok(default);
-    };
-    let value = value
-        .as_f64()
-        .ok_or_else(|| StrategyBuildError::InvalidNumericField {
-            owner: owner.to_owned(),
-            field,
-        })?;
-
-    if !value.is_finite() {
-        return Err(StrategyBuildError::InvalidNumericField {
-            owner: owner.to_owned(),
-            field,
-        });
-    }
-
     Ok(value)
 }
 
@@ -1285,35 +1195,27 @@ fn required_numeric_array_param(
 }
 
 fn optional_actor_global_projector_ref(
-    config: &ActorConfig,
-    index: usize,
+    fields: &ActorFields<'_>,
     global_projectors: &BTreeMap<String, GlobalPositionProjector>,
 ) -> Result<Option<(String, usize)>, StrategyBuildError> {
-    let owner = actor_owner(config, index);
-    let Some(projector) = config.params.get("global_position_projector") else {
+    let owner = fields.id.to_string();
+    let Some(projector) = fields.global_position_projector else {
         return Ok(None);
     };
-    let projector = projector
-        .as_str()
-        .ok_or_else(|| StrategyBuildError::InvalidField {
-            owner: owner.clone(),
-            field: "global_position_projector",
-            message: "must be a string".to_owned(),
-        })?
-        .to_owned();
     let projector_config =
         global_projectors
-            .get(&projector)
+            .get(projector)
             .ok_or_else(|| StrategyBuildError::InvalidField {
                 owner: owner.clone(),
                 field: "global_position_projector",
                 message: format!("unknown global position projector {projector}"),
             })?;
-    let output_index = required_usize_param(
-        &config.params,
-        &owner,
-        "global_position_projector_output_index",
-    )?;
+    let output_index = fields
+        .global_position_projector_output_index
+        .ok_or_else(|| StrategyBuildError::MissingField {
+            owner: owner.clone(),
+            field: "global_position_projector_output_index",
+        })? as usize;
     if output_index >= projector_config.output_len() {
         return Err(StrategyBuildError::InvalidField {
             owner,
@@ -1324,63 +1226,22 @@ fn optional_actor_global_projector_ref(
             ),
         });
     }
-    Ok(Some((projector, output_index)))
+    Ok(Some((projector.to_owned(), output_index)))
 }
 
-fn required_usize_param(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &'static str,
-) -> Result<usize, StrategyBuildError> {
-    let value = params
-        .get(field)
-        .ok_or_else(|| StrategyBuildError::MissingField {
-            owner: owner.to_owned(),
-            field,
-        })?
-        .as_u64()
-        .ok_or_else(|| StrategyBuildError::InvalidField {
-            owner: owner.to_owned(),
-            field,
-            message: "must be a non-negative integer".to_owned(),
-        })?;
-    Ok(value as usize)
-}
-
-fn optional_quoter_price_change_mode(
-    params: &Map<String, Value>,
-    owner: &str,
-) -> Result<QuoterPriceChangeMode, StrategyBuildError> {
-    let Some(value) = params.get("price_change_mode") else {
-        return Ok(QuoterPriceChangeMode::CancelAndSubmit);
-    };
-    let Some(value) = value.as_str() else {
-        return Err(StrategyBuildError::InvalidField {
-            owner: owner.to_owned(),
-            field: "price_change_mode",
-            message: "must be a string".to_owned(),
-        });
-    };
-
-    match value {
-        "cancel_then_submit" => Ok(QuoterPriceChangeMode::CancelThenSubmit),
-        "cancel_and_submit" => Ok(QuoterPriceChangeMode::CancelAndSubmit),
-        "submit_then_cancel" | "submit-then-cancel" => Ok(QuoterPriceChangeMode::SubmitThenCancel),
-        "modify" => Ok(QuoterPriceChangeMode::Modify),
-        _ => Err(StrategyBuildError::InvalidField {
-            owner: owner.to_owned(),
-            field: "price_change_mode",
-            message:
-                "must be one of cancel_then_submit, cancel_and_submit, submit_then_cancel, modify"
-                    .to_owned(),
-        }),
+fn quoter_price_change_mode(mode: PriceChangeMode) -> QuoterPriceChangeMode {
+    match mode {
+        PriceChangeMode::CancelThenSubmit => QuoterPriceChangeMode::CancelThenSubmit,
+        PriceChangeMode::CancelAndSubmit => QuoterPriceChangeMode::CancelAndSubmit,
+        PriceChangeMode::SubmitThenCancel => QuoterPriceChangeMode::SubmitThenCancel,
+        PriceChangeMode::Modify => QuoterPriceChangeMode::Modify,
     }
 }
 
 /// A Quoter's `num_levels` (default 1) and `level_spacing`. More than one
 /// level needs a spacing; a spacing must be a whole number of ticks.
 fn quoter_levels(
-    params: &Map<String, Value>,
+    quoter: &QuoterConfig,
     owner: &str,
     price_change_mode: QuoterPriceChangeMode,
     tick_size: f64,
@@ -1390,19 +1251,14 @@ fn quoter_levels(
         field,
         message: message.to_owned(),
     };
-    let num_levels = match params.get("num_levels") {
-        None => 1,
-        Some(value) => match value.as_u64() {
-            Some(num_levels) if num_levels >= 1 => num_levels as usize,
-            _ => return Err(invalid("num_levels", "must be a positive integer")),
-        },
-    };
-    let level_spacing = match params.get("level_spacing") {
-        None | Some(Value::Null) => None,
-        Some(value) => match value.as_f64() {
-            Some(spacing) if spacing.is_finite() && spacing > 0.0 => Some(spacing),
-            _ => return Err(invalid("level_spacing", "must be a positive number")),
-        },
+    if quoter.num_levels < 1 {
+        return Err(invalid("num_levels", "must be a positive integer"));
+    }
+    let num_levels = quoter.num_levels as usize;
+    let level_spacing = match quoter.level_spacing {
+        None => None,
+        Some(spacing) if spacing.is_finite() && spacing > 0.0 => Some(spacing),
+        Some(_) => return Err(invalid("level_spacing", "must be a positive number")),
     };
     if let Some(spacing) = level_spacing {
         let ticks = spacing / tick_size;
@@ -1428,10 +1284,6 @@ fn quoter_levels(
         }
     }
     Ok((num_levels, level_spacing))
-}
-
-fn optional_bool_param(params: &Map<String, Value>, field: &str) -> bool {
-    params.get(field).and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn signal_value_dirty_for(
