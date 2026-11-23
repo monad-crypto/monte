@@ -373,6 +373,36 @@ fn is_timeout_error(error: &std::io::Error) -> bool {
     )
 }
 
+/// The live stream channel every recorder publishes on.
+pub const DEFAULT_CHANNEL: &str = "default";
+/// The channel an on-chain recorder also publishes proposed blocks on.
+pub const PROPOSED_CHANNEL: &str = "proposed";
+
+/// Every live stream channel `instrument`'s recorder publishes on. Each
+/// carries the whole feed under its own publisher session, so a consumer
+/// reads one of them per instrument.
+pub fn live_channels(instrument: &InstrumentId) -> &'static [&'static str] {
+    match SourceExchange::from_instrument(instrument).is_onchain() {
+        true => &[DEFAULT_CHANNEL, PROPOSED_CHANNEL],
+        false => &[DEFAULT_CHANNEL],
+    }
+}
+
+/// Whether NATS delivers `subject` to a subscription on `pattern`: `*`
+/// matches one token, and a final `>` one or more.
+pub fn subject_matches(pattern: &str, subject: &str) -> bool {
+    let mut subject = subject.split('.');
+    for token in pattern.split('.') {
+        match (token, subject.next()) {
+            (">", Some(_)) => return true,
+            ("*", Some(_)) => {}
+            (token, Some(value)) if token == value => {}
+            _ => return false,
+        }
+    }
+    subject.next().is_none()
+}
+
 pub fn market_data_subject_for_instrument(instrument: &InstrumentId, channel: &str) -> String {
     let raw = instrument.as_str();
     match raw.split_once('.') {
@@ -1528,6 +1558,35 @@ mod tests {
                 "{payload}"
             );
         }
+    }
+
+    #[test]
+    fn subject_matches_follows_nats_wildcards() {
+        let subject = "md.kuru2.monusdc.proposed";
+        for pattern in [subject, "md.*.*.*", "md.kuru2.*.proposed", "md.>", ">"] {
+            assert!(subject_matches(pattern, subject), "{pattern}");
+        }
+        for pattern in [
+            "md.kuru2.monusdc.default",
+            "md.*.*",
+            "md.*.*.*.*",
+            "md.kuru2.monusdc.proposed.>",
+            "md.kuru.*.*",
+        ] {
+            assert!(!subject_matches(pattern, subject), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn only_onchain_instruments_publish_proposed() {
+        assert_eq!(
+            live_channels(&InstrumentId::from("KURU2.MONUSDC")),
+            [DEFAULT_CHANNEL, PROPOSED_CHANNEL]
+        );
+        assert_eq!(
+            live_channels(&InstrumentId::from("BINANCE.BTCUSDTP")),
+            [DEFAULT_CHANNEL]
+        );
     }
 
     #[test]

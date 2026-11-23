@@ -91,6 +91,11 @@ md.kuru2.xaut0usdc.default
 md.okx.xauusdtp.default
 ```
 
+Overriding subjects must give each feed exactly one channel, or the bot
+refuses to start. An on-chain venue publishes both `default` and `proposed`,
+so `md.>` or `md.kuru2.*.*` would deliver a KURU2 feed twice; name the channel
+instead, as in `md.kuru2.*.default`.
+
 ### Smoke Test
 
 - `--max-messages 0` validates config loading, post-trade sink opening,

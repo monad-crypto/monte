@@ -36,8 +36,6 @@ use algo_mm_engine::MarketDataUpdate;
 use anyhow::Result;
 use std::collections::BTreeMap;
 
-/// The live stream channel the proposed channel publishes on.
-pub(crate) const PROPOSED_CHANNEL: &str = "proposed";
 /// Heights of proposals kept waiting to apply. Proposals arrive about 2.5 a
 /// second and are applied or dropped within one or two, so this only bounds
 /// a backlog while finalized blocks stop arriving.
