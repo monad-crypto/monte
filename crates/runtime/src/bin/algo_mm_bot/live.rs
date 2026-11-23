@@ -824,8 +824,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
 
     /// Run the timed event due by `now`, the wall clock: a clock tick first,
     /// whose cycle may also do what the others are for, then the cycle a
-    /// released feed hold is owed, then a PnL-mark resume. The loop calls this
-    /// only when no packet is waiting.
+    /// released feed hold is owed, then a PnL-mark resume or trading hours
+    /// boundary. The loop calls this only when no packet is waiting.
     fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         if live_event_due(self.event_loop.next_live_clock_ns(), now) {
             let cycles = self.on_live_clock(now)?;
@@ -839,7 +839,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         let trigger = if std::mem::take(&mut self.feed_sequences.release_cycle_due) {
             ActionTriggerType::FeedHoldReleased
         } else if live_event_due(self.runner.engine.next_deadline_ns(), now) {
-            ActionTriggerType::PnlMarkResume
+            self.runner.engine.deadline_trigger_at(now)
         } else {
             return Ok(Vec::new());
         };

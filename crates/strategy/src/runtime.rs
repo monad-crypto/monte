@@ -314,6 +314,9 @@ impl StrategyRuntime {
         if let Some(max_short_position) = config.max_short_position {
             state = state.with_max_short_position(max_short_position);
         }
+        if let Some(trading_hours) = &config.trading_hours {
+            state = state.with_trading_hours(trading_hours.clone());
+        }
 
         let signal_ids = config
             .signals
@@ -665,6 +668,8 @@ impl StrategyRuntime {
             StrategyMode::Normal => Some(intent),
             StrategyMode::NormalPaused
             | StrategyMode::ReducePositionPaused
+            | StrategyMode::NormalOutsideTradingHours
+            | StrategyMode::ReducePositionOutsideTradingHours
             | StrategyMode::Stopped => match intent {
                 OrderIntent::Cancel { .. }
                 | OrderIntent::CancelOrder { .. }

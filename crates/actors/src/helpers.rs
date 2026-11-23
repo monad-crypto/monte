@@ -147,9 +147,11 @@ pub(crate) fn side_allowed(
                     )
                 })
         }
-        StrategyMode::NormalPaused | StrategyMode::ReducePositionPaused | StrategyMode::Stopped => {
-            false
-        }
+        StrategyMode::NormalPaused
+        | StrategyMode::ReducePositionPaused
+        | StrategyMode::NormalOutsideTradingHours
+        | StrategyMode::ReducePositionOutsideTradingHours
+        | StrategyMode::Stopped => false,
         StrategyMode::ReducePosition => match side {
             Side::Buy => position + in_flight < 0.0,
             Side::Sell => position + in_flight > 0.0,

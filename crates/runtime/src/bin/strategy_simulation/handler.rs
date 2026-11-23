@@ -155,15 +155,17 @@ impl SimulationReplayHandler {
         Ok(())
     }
 
-    /// The cycle for a PnL-mark resume that came due, unless an order event
-    /// polled since already ran the mark that resumed the strategy.
+    /// The cycle for a PnL-mark resume or trading hours boundary that came
+    /// due, unless an order event polled since already ran the mark that
+    /// resumed the strategy.
     fn run_deadline_cycle(&mut self, timestamp: Timestamp) -> Result<()> {
         if !deadline_due(self.runner.engine.next_deadline_ns(), timestamp) {
             return Ok(());
         }
+        let trigger = self.runner.engine.deadline_trigger_at(timestamp);
         let cycle = self
             .runner
-            .on_deadline(timestamp, ActionTriggerType::PnlMarkResume)
+            .on_deadline(timestamp, trigger)
             .map_err(|error| anyhow!("failed to process deadline: {error:?}"))?;
         self.record_strategy_cycle(timestamp, &cycle);
         Ok(())
@@ -670,9 +672,9 @@ impl MultiSimulationReplayHandler {
             .min()
     }
 
-    /// A cycle for each case whose PnL-mark resume came due by `timestamp`,
-    /// against the shared engine advanced to it. The other cases run nothing,
-    /// as each would alone.
+    /// A cycle for each case whose PnL-mark resume or trading hours boundary
+    /// came due by `timestamp`, against the shared engine advanced to it. The
+    /// other cases run nothing, as each would alone.
     fn run_deadline_cycles(&mut self, timestamp: Timestamp) -> Result<()> {
         let due = self
             .cases
@@ -689,11 +691,12 @@ impl MultiSimulationReplayHandler {
             if !due {
                 continue;
             }
+            let trigger = case.runner.engine.deadline_trigger_at(timestamp);
             let cycle = case
                 .runner
                 .on_shared_deadline_cycle(
                     timestamp,
-                    ActionTriggerType::PnlMarkResume,
+                    trigger,
                     &signal_notifications,
                     &fair_values,
                     &books,

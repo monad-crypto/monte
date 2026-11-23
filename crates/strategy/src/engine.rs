@@ -820,6 +820,14 @@ impl StrategyEngine {
         let prior_mode = self.strategy.state.mode;
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
         let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);
+        // After the marks, whose pause and resume it overrides, and before the
+        // Actors, so they see the mode it sets. Only here: a change of mode
+        // must evaluate every Actor, which an order event's cycle does not.
+        self.strategy.state.apply_trading_hours(timestamp);
+        let metrics = metrics.map(|metrics| StrategyMetrics {
+            mode: self.strategy.state.mode,
+            ..metrics
+        });
         let notifications = signal_notifications.as_slice();
         let crossed_cancels =
             self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;

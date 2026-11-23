@@ -1,20 +1,47 @@
 //! Cycles for time-based transitions that come due with no packet or clock
 //! tick to run one: a paused strategy whose PnL marks have stayed valid for the
-//! resume delay, or, live, a feed whose hold for lost messages ran out. Each
-//! runs one plain cycle at its deadline; the mode change or the feeds valid
-//! again inside it evaluate every Actor.
+//! resume delay, a trading hours boundary, or, live, a feed whose hold for lost
+//! messages ran out. Each runs one plain cycle at its deadline; the mode change
+//! or the feeds valid again inside it evaluate every Actor.
 
 use super::*;
 
 impl StrategyEngine {
     /// When this strategy next needs a cycle with nothing else to run one, or
-    /// `None`: the PnL-mark resume of a paused strategy, unless a deadline
-    /// cycle already ran for it.
+    /// `None`: the PnL-mark resume of a paused strategy or the next trading
+    /// hours boundary, whichever is first, unless a deadline cycle already ran
+    /// for it.
     pub fn next_deadline_ns(&self) -> Option<Timestamp> {
-        self.strategy
-            .state
-            .pnl_mark_resume_deadline_ns()
-            .filter(|&deadline_ns| self.last_deadline_ns != Some(deadline_ns))
+        self.next_deadline().map(|(deadline_ns, _)| deadline_ns)
+    }
+
+    /// [`Self::next_deadline_ns`] and the trigger its cycle records: a trading
+    /// hours boundary when one is due at the same time as a resume.
+    pub fn next_deadline(&self) -> Option<(Timestamp, ActionTriggerType)> {
+        let state = &self.strategy.state;
+        [
+            (
+                state.trading_hours_deadline_ns(),
+                ActionTriggerType::TradingHours,
+            ),
+            (
+                state.pnl_mark_resume_deadline_ns(),
+                ActionTriggerType::PnlMarkResume,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(deadline_ns, trigger)| Some((deadline_ns?, trigger)))
+        .filter(|&(deadline_ns, _)| self.last_deadline_ns != Some(deadline_ns))
+        .min_by_key(|&(deadline_ns, _)| deadline_ns)
+    }
+
+    /// The trigger for a deadline cycle at `timestamp`: what
+    /// [`Self::next_deadline`] has due by then, else a PnL-mark resume.
+    pub fn deadline_trigger_at(&self, timestamp: Timestamp) -> ActionTriggerType {
+        match self.next_deadline() {
+            Some((deadline_ns, trigger)) if deadline_ns <= timestamp => trigger,
+            _ => ActionTriggerType::PnlMarkResume,
+        }
     }
 
     /// Note that a deadline cycle at `timestamp` serves the deadline due by

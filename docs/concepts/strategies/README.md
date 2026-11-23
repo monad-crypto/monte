@@ -14,8 +14,10 @@
   realized PnL and marked inventory. Past `drawdown_reduce` the Strategy only
   reduces its position; past `drawdown_shutdown` it stops.
 - **Its mode decides what it may do:** `Normal`, `ReducePosition`, paused
-  variants while the PnL mark is invalid, and `Stopped`, which only an
-  operator can lift. Live starts in `Stopped` by default.
+  variants while the PnL mark is invalid, outside-trading-hours variants
+  outside its optional [trading hours](config.md#trading-hours), and
+  `Stopped`, which only an operator can lift. Live starts in `Stopped` by
+  default.
 - **Every order goes through the order manager,** the same way live and in
   simulation. Repeated submit rejects block a side, then stop the Strategy.
 
@@ -133,6 +135,7 @@ Set in [`pnl_monitor_params`](config.md#actor-signal-and-pnl-monitor-configs):
 | `Normal` | May increase or reduce risk. |
 | `ReducePosition` | Only risk-reducing: sells when long, buys when short, nothing when flat. Sized down so it does not overshoot through flat. |
 | `NormalPaused`, `ReducePositionPaused` | Cancels working orders; places none. For transient PnL mark invalidity. |
+| `NormalOutsideTradingHours`, `ReducePositionOutsideTradingHours` | Cancels working orders; places none. Outside the Strategy's [trading hours](config.md#trading-hours). |
 | `Stopped` | Cancels only: no new passive orders, no IOC orders, resting orders canceled. |
 
 Transitions:
@@ -147,6 +150,18 @@ Transitions:
   - This happens at the deadline itself, in replay and live alike: if no
     packet or clock tick runs a cycle then, one runs for it, with action
     trigger `pnl_mark_resume`.
+- **Trading hours** (only with `trading_hours` set): when they close,
+  `Normal` and `ReducePosition`, paused or not, move to
+  `NormalOutsideTradingHours` and `ReducePositionOutsideTradingHours`. When
+  they open, each returns to its active mode, or to its paused mode if the PnL
+  mark has not been valid for the resume delay.
+  - An operator setting `Normal` or `ReducePosition` outside them gets the
+    outside variant at the next cycle; `Stopped` is unaffected.
+  - Drawdown past `drawdown_reduce` outside them moves to
+    `ReducePositionOutsideTradingHours`.
+  - Like the PnL-mark resume, each boundary runs a cycle at its time, with
+    action trigger `trading_hours`, unless a clock tick at the same time runs
+    one first.
 - **`Stopped` needs human review:** an operator must change the mode before
   the Strategy submits new orders.
 - **Live starts in `Stopped`** unless `--initial-strategy-mode` says
@@ -162,6 +177,11 @@ stateDiagram-v2
     NormalPaused --> Normal: PnL mark valid for resume delay
     ReducePosition --> ReducePositionPaused: PnL mark invalid
     ReducePositionPaused --> ReducePosition: PnL mark valid for resume delay
+    Normal --> NormalOutsideTradingHours: trading hours close
+    NormalPaused --> NormalOutsideTradingHours: trading hours close
+    NormalOutsideTradingHours --> Normal: trading hours open
+    ReducePosition --> ReducePositionOutsideTradingHours: trading hours close
+    ReducePositionOutsideTradingHours --> ReducePosition: trading hours open
     Stopped --> Normal: manual reset
 ```
 

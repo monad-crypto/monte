@@ -52,6 +52,10 @@ pub enum StrategyMode {
     ReducePosition,
     NormalPaused,
     ReducePositionPaused,
+    /// `Normal` or `ReducePosition` outside the strategy's trading hours: only
+    /// cancels, until the next window opens.
+    NormalOutsideTradingHours,
+    ReducePositionOutsideTradingHours,
     Stopped,
 }
 
@@ -60,8 +64,15 @@ impl StrategyMode {
         matches!(self, Self::NormalPaused | Self::ReducePositionPaused)
     }
 
+    pub fn is_outside_trading_hours(self) -> bool {
+        matches!(
+            self,
+            Self::NormalOutsideTradingHours | Self::ReducePositionOutsideTradingHours
+        )
+    }
+
     pub fn allows_only_cancels(self) -> bool {
-        self.is_paused() || self == Self::Stopped
+        self.is_paused() || self.is_outside_trading_hours() || self == Self::Stopped
     }
 }
 

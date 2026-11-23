@@ -25,6 +25,8 @@ pub enum RecordStrategyMode {
     ReducePosition,
     NormalPaused,
     ReducePositionPaused,
+    NormalOutsideTradingHours,
+    ReducePositionOutsideTradingHours,
     Stopped,
 }
 
@@ -35,6 +37,8 @@ impl RecordStrategyMode {
             Self::ReducePosition => "reduce_position",
             Self::NormalPaused => "normal_paused",
             Self::ReducePositionPaused => "reduce_position_paused",
+            Self::NormalOutsideTradingHours => "normal_outside_trading_hours",
+            Self::ReducePositionOutsideTradingHours => "reduce_position_outside_trading_hours",
             Self::Stopped => "stopped",
         }
     }
@@ -47,6 +51,10 @@ impl From<StrategyMode> for RecordStrategyMode {
             StrategyMode::ReducePosition => Self::ReducePosition,
             StrategyMode::NormalPaused => Self::NormalPaused,
             StrategyMode::ReducePositionPaused => Self::ReducePositionPaused,
+            StrategyMode::NormalOutsideTradingHours => Self::NormalOutsideTradingHours,
+            StrategyMode::ReducePositionOutsideTradingHours => {
+                Self::ReducePositionOutsideTradingHours
+            }
             StrategyMode::Stopped => Self::Stopped,
         }
     }
@@ -81,6 +89,9 @@ pub enum ActionTriggerType {
     /// A paused strategy's PnL marks stayed valid for the resume delay, so it
     /// resumed at that deadline with nothing else to run a cycle.
     PnlMarkResume,
+    /// The strategy's trading hours opened or closed, so it ran a cycle at
+    /// that boundary with nothing else to run one.
+    TradingHours,
     /// Live only: a feed's hold for lost messages ran out, so the strategy
     /// priced again with nothing else to run a cycle.
     FeedHoldReleased,

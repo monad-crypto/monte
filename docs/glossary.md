@@ -273,9 +273,16 @@ A live strategy has three independent properties. Never collapse them into
   - their `*Paused` variants: entered automatically while a PnL mark signal is
     invalid, left once the marks have been valid for
     `pnl_mark_resume_delay_seconds`.
+  - their `*OutsideTradingHours` variants: entered automatically outside the
+    strategy's trading hours, left when they open. They override the
+    `*Paused` variants.
   - `Stopped`: cancels orders and sends no new ones until an operator sets a
     mode. Entered on startup by default, by operator command, on shutdown, or by
     the submit-reject policy. Say "in `Stopped` mode", never just "stopped".
+- **Trading hours**: the daily window, in a named IANA time zone, in which a
+  strategy may place orders (`trading_hours` in the strategy config). Outside
+  it, `Normal` and `ReducePosition` become their `*OutsideTradingHours`
+  variants and only cancel. Without it, any time is inside.
 - **Process health** (from telemetry freshness): **online**, **stale**, or
   **offline**.
   - Replaces: "running" for the process; the viewer's `Live` telemetry label.

@@ -23,6 +23,7 @@ from algo_trading.strategy import (
     Strategy,
     StrategySimulation,
     StrategySimulationBatch,
+    TradingHours,
 )
 from algo_trading.strategy.simulation import run_strategy_simulation_binary
 
@@ -657,6 +658,56 @@ class StrategySimulationTests(unittest.TestCase):
                 [row["state"] for row in state_rows],
                 ["normal_paused", "normal"],
             )
+
+    def test_trading_hours_confine_orders_to_their_window(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        # The fixture runs 01:00-01:15 UTC on 2026-06-29: 21:00-21:15 on
+        # 2026-06-28 in New York, on daylight saving time (UTC-4).
+        open_ns = self.START_NS + 3 * 60 * 1_000_000_000
+        close_ns = self.START_NS + 8 * 60 * 1_000_000_000
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+            self._simulation(
+                output,
+                trading_hours=TradingHours("America/New_York", "21:03", "21:08"),
+            ).run(self.REPO_ROOT, cargo=cargo)
+
+            strategy_json = json.loads((Path(tmp) / "strategy.json").read_text())
+            self.assertEqual(
+                strategy_json["trading_hours"],
+                {"time_zone": "America/New_York", "start": "21:03", "end": "21:08"},
+            )
+            with output.actions_csv.open() as handle:
+                action_rows = list(csv.DictReader(handle))
+            with output.states_csv_path.open() as handle:
+                state_rows = list(csv.DictReader(handle))
+
+        submits = [row for row in action_rows if row["action_type"] == "submit"]
+        self.assertTrue(submits)
+        self.assertEqual(int(submits[0]["timestamp"]), open_ns, "quotes as they open")
+        self.assertTrue(
+            all(int(row["timestamp"]) < close_ns for row in submits),
+            "every submit is inside trading hours",
+        )
+        # A clock tick at a boundary runs before its deadline cycle and applies
+        # it, so the boundary's actions can carry the tick's trigger.
+        closing = [row for row in action_rows if int(row["timestamp"]) == close_ns]
+        self.assertTrue(closing, "closing cancels the resting orders")
+        self.assertTrue(all(row["action_type"] == "cancel" for row in closing))
+        self.assertEqual(
+            [(row["state"], int(row["timestamp"])) for row in state_rows],
+            [
+                ("normal_outside_trading_hours", self.START_NS),
+                ("normal", open_ns),
+                ("normal_outside_trading_hours", close_ns),
+            ],
+        )
 
     def test_kuru_coinbase_modify_quoter_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
@@ -2010,6 +2061,7 @@ class StrategySimulationTests(unittest.TestCase):
         pnl_mark_resume_delay_seconds: float = 0,
         iterations_max: int = 3,
         max_short_position: float = 10_000,
+        trading_hours: TradingHours | None = None,
     ) -> StrategySimulation:
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(
@@ -2033,6 +2085,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "pnl_mark_resume_delay_seconds": pnl_mark_resume_delay_seconds,
             },
             max_short_position=max_short_position,
+            trading_hours=trading_hours,
         )
         return StrategySimulation(
             strategy=strategy,

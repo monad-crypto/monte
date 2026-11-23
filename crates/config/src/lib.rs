@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 
 mod actor_config;
 mod iteration_validation;
+mod trading_hours;
 mod validation;
 
 pub use actor_config::{
     ActorConfig, ActorFields, AggressorConfig, IterationConfig, PriceChangeMode, QuoterConfig,
 };
+pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
 use validation::{
@@ -399,6 +401,10 @@ pub struct StrategyConfig {
     pub pnl_mark_signal: Option<PnlMarkSignalConfig>,
     #[serde(deserialize_with = "deserialize_pnl_monitor_params")]
     pub pnl_monitor_params: PnlMonitorParams,
+    /// When the strategy may place orders. Outside them it only cancels;
+    /// without them it may at any time.
+    #[serde(default)]
+    pub trading_hours: Option<TradingHours>,
 }
 
 /// The runtime config embeds the strategy file, so errors in it say so.

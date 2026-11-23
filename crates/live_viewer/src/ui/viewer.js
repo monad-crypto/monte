@@ -1323,7 +1323,9 @@ function draftForStrategy(strategyId) {
 }
 
 function settableMode(mode) {
-  if (mode === "ReducePosition" || mode === "ReducePositionPaused") return "ReducePosition";
+  if (mode === "ReducePosition" || mode === "ReducePositionPaused" || mode === "ReducePositionOutsideTradingHours") {
+    return "ReducePosition";
+  }
   if (mode === "Stopped") return "Stopped";
   return "Normal";
 }

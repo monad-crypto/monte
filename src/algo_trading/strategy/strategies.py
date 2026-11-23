@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 from typing import Any, Mapping, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from algo_trading.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from algo_trading.signals import Signal
@@ -12,6 +14,61 @@ from .projectors import GlobalPositionProjector
 
 JsonObject = dict[str, Any]
 PnlMarkSignal = Signal | str | Mapping[str, Signal | str]
+
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_LOCAL_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$")
+
+
+@dataclass(frozen=True)
+class TradingHours:
+    """When a Strategy may place orders: each listed day from ``start`` to
+    ``end``, 24-hour local times in the IANA ``time_zone``, so the window
+    follows daylight saving time. An ``end`` at or before ``start`` closes the
+    next day. Without ``days``, every day has a window.
+
+    ``TradingHours("America/New_York", "09:30", "16:00", days=("Mon", "Tue",
+    "Wed", "Thu", "Fri"))``
+    """
+
+    time_zone: str
+    start: str
+    end: str
+    days: Sequence[str] | None = None
+
+    def __post_init__(self) -> None:
+        try:
+            ZoneInfo(self.time_zone)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(
+                f"time_zone must be an IANA time zone such as America/New_York; got {self.time_zone!r}"
+            ) from error
+        for field, value in (("start", self.start), ("end", self.end)):
+            if not _LOCAL_TIME.match(value):
+                raise ValueError(
+                    f"{field} must be a 24-hour local time HH:MM or HH:MM:SS; got {value!r}"
+                )
+        if _with_seconds(self.start) == _with_seconds(self.end):
+            raise ValueError(f"start and end must differ; both are {self.start}")
+        if self.days is not None:
+            if isinstance(self.days, str) or not self.days:
+                raise ValueError("days must list at least one day, or be None for every day")
+            unknown = [day for day in self.days if day not in _WEEKDAYS]
+            if unknown:
+                raise ValueError(f"days must be among {', '.join(_WEEKDAYS)}; got {unknown}")
+
+    def to_json(self) -> JsonObject:
+        payload: JsonObject = {
+            "time_zone": self.time_zone,
+            "start": self.start,
+            "end": self.end,
+        }
+        if self.days is not None:
+            payload["days"] = list(self.days)
+        return payload
+
+
+def _with_seconds(local_time: str) -> str:
+    return local_time if local_time.count(":") == 2 else f"{local_time}:00"
 
 
 @dataclass(frozen=True)
@@ -26,6 +83,9 @@ class Strategy:
     feed_settings: Mapping[str, Mapping[str, Any]] | None = None
     pnl_mark_signal: PnlMarkSignal | None = None
     global_position_projectors: Sequence[GlobalPositionProjector] | None = None
+    #: When the Strategy may place orders; outside them it only cancels.
+    #: ``None`` trades at any time.
+    trading_hours: TradingHours | None = None
 
     def to_dict(self) -> JsonObject:
         signal_objects = self._signal_closure()
@@ -53,6 +113,8 @@ class Strategy:
             payload["max_short_position"] = self.max_short_position
         if self.pnl_mark_signal is not None:
             payload["pnl_mark_signal"] = _pnl_mark_signal_to_json(self.pnl_mark_signal)
+        if self.trading_hours is not None:
+            payload["trading_hours"] = self.trading_hours.to_json()
         return canonicalize_payload(payload)
 
     def to_json(self, *, indent: int | None = 2) -> str:

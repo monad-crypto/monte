@@ -274,6 +274,8 @@ fn strategy_mode_text(mode: StrategyMode) -> &'static str {
         StrategyMode::ReducePosition => "ReducePosition",
         StrategyMode::NormalPaused => "NormalPaused",
         StrategyMode::ReducePositionPaused => "ReducePositionPaused",
+        StrategyMode::NormalOutsideTradingHours => "NormalOutsideTradingHours",
+        StrategyMode::ReducePositionOutsideTradingHours => "ReducePositionOutsideTradingHours",
         StrategyMode::Stopped => "Stopped",
     }
 }

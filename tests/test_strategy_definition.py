@@ -6,7 +6,7 @@ import unittest
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
 from algo_trading.strategy import Aggressor, LinearProjector, Quoter
 from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
-from algo_trading.strategy import Strategy, StrategyRun
+from algo_trading.strategy import Strategy, StrategyRun, TradingHours
 
 
 class StrategyDefinitionTests(unittest.TestCase):
@@ -232,6 +232,68 @@ class StrategyDefinitionTests(unittest.TestCase):
             configured["feeds"],
             [{"instrument": "COINBASE.MONUSD"}, {"instrument": "KURU1.MONUSDC"}],
         )
+
+    def test_trading_hours_serialize_only_when_set(self) -> None:
+        quoter = Quoter(
+            valuation=Midpoint("COINBASE.MONUSD"),
+            instrument="KURU1.MONUSDC",
+            quantity=1000,
+            iterations_widen=100,
+            iterations_max=100,
+            baseline_edge_bps=2,
+            prop_skew_entry=0.5,
+            prop_skew_exit=0.25,
+            prop_maintain=0.3,
+        )
+        self.assertNotIn(
+            "trading_hours", Strategy(actors=[quoter], pnl_monitor_params={}).to_dict()
+        )
+
+        every_day = Strategy(
+            actors=[quoter],
+            pnl_monitor_params={},
+            trading_hours=TradingHours("America/New_York", "09:00", "16:00"),
+        ).to_dict()
+        self.assertEqual(
+            every_day["trading_hours"],
+            {"time_zone": "America/New_York", "start": "09:00", "end": "16:00"},
+        )
+        weekdays = Strategy(
+            actors=[quoter],
+            pnl_monitor_params={},
+            trading_hours=TradingHours(
+                "Europe/London", "22:00:30", "02:00", days=("Mon", "Fri")
+            ),
+        ).to_dict()
+        self.assertEqual(
+            weekdays["trading_hours"],
+            {
+                "time_zone": "Europe/London",
+                "start": "22:00:30",
+                "end": "02:00",
+                "days": ["Mon", "Fri"],
+            },
+        )
+
+    def test_trading_hours_reject_invalid_values(self) -> None:
+        for kwargs, message in [
+            ({"time_zone": "Eastern"}, "IANA time zone"),
+            ({"start": "9:00"}, "start must be a 24-hour local time"),
+            ({"end": "24:00"}, "end must be a 24-hour local time"),
+            ({"start": "16:00", "end": "16:00:00"}, "start and end must differ"),
+            ({"days": ()}, "at least one day"),
+            ({"days": "Mon"}, "at least one day"),
+            ({"days": ("Monday",)}, "days must be among"),
+        ]:
+            arguments = {
+                "time_zone": "America/New_York",
+                "start": "09:00",
+                "end": "16:00",
+                **kwargs,
+            }
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(ValueError, message):
+                    TradingHours(**arguments)
 
     def test_actor_ids_are_deterministic(self) -> None:
         valuation = Midpoint("OKX.MONUSDT")

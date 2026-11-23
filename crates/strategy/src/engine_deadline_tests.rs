@@ -1,6 +1,6 @@
 use super::*;
-use crate::RuntimeBuildOptions;
-use algo_mm_core::Side;
+use crate::{DrawdownParams, RuntimeBuildOptions, StrategyState};
+use algo_mm_core::{Side, VenueOrderId};
 use algo_mm_engine::BookSnapshot;
 use algo_mm_execution::OrderRequest;
 use algo_mm_feed::{BookUpdate, FeedBookLevel};
@@ -11,7 +11,12 @@ const RESUME_DELAY_NS: Timestamp = 5_000_000_000;
 /// A quoter on KURU valued off REF's midpoint, which is also its PnL mark,
 /// with a 5 s resume delay.
 fn engine() -> StrategyEngine {
-    let config = StrategyConfig::from_json(
+    engine_with_trading_hours(None)
+}
+
+/// [`engine`], with `trading_hours` set to this JSON when given.
+fn engine_with_trading_hours(trading_hours: Option<&str>) -> StrategyEngine {
+    let mut config_json: serde_json::Value = serde_json::from_str(
         r#"
         {
           "actors": [
@@ -42,6 +47,10 @@ fn engine() -> StrategyEngine {
         "#,
     )
     .unwrap();
+    if let Some(trading_hours) = trading_hours {
+        config_json["trading_hours"] = serde_json::from_str(trading_hours).unwrap();
+    }
+    let config = StrategyConfig::from_json(&config_json.to_string()).unwrap();
     let mut engine = StrategyEngine::from_config(
         &config,
         &RuntimeBuildOptions::new(0.01),
@@ -160,4 +169,181 @@ fn a_deadline_is_not_reported_once_a_cycle_ran_for_it() {
         Some(deadline_ns)
     );
     assert_eq!(engine.next_deadline_ns(), None);
+}
+
+const SECOND_NS: Timestamp = 1_000_000_000;
+
+/// Trading hours from 10 s to 20 s past midnight UTC: the engine's packets,
+/// at a few nanoseconds past the Unix epoch, start outside them.
+const TEN_TO_TWENTY_SECONDS: &str =
+    r#"{"time_zone": "UTC", "start": "00:00:10", "end": "00:00:20"}"#;
+
+fn cancels(cycle: &StrategyEngineCycle) -> usize {
+    cycle
+        .order_requests
+        .iter()
+        .filter(|request| matches!(request, OrderRequest::Cancel(_)))
+        .count()
+}
+
+#[test]
+fn trading_hours_hold_orders_until_they_open_and_cancel_when_they_close() {
+    let mut engine = engine_with_trading_hours(Some(TEN_TO_TWENTY_SECONDS));
+    assert_eq!(
+        engine.strategy.state.mode,
+        StrategyMode::NormalOutsideTradingHours
+    );
+    // The marks have been valid since 1 ns, so the resume delay has run out by
+    // 6 s; outside trading hours that changes nothing.
+    let cycle = ref_ask(&mut engine, 6 * SECOND_NS, 10_000.0);
+    assert_eq!(submits(&cycle), 0);
+    assert_eq!(
+        engine.strategy.state.mode,
+        StrategyMode::NormalOutsideTradingHours
+    );
+    assert_eq!(
+        engine.next_deadline(),
+        Some((10 * SECOND_NS, ActionTriggerType::TradingHours))
+    );
+
+    let open = 10 * SECOND_NS;
+    let trigger = engine.deadline_trigger_at(open);
+    let cycle = engine.on_deadline(open, trigger).unwrap();
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
+    assert!(submits(&cycle) > 0, "the strategy quotes once they open");
+    assert!(
+        cycle
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::TradingHours)
+    );
+    assert_eq!(
+        engine.next_deadline(),
+        Some((20 * SECOND_NS, ActionTriggerType::TradingHours))
+    );
+    // The venue acknowledges the orders, so they can be cancelled.
+    for request in cycle.order_requests.clone() {
+        let OrderRequest::Submit(submit) = request else {
+            continue;
+        };
+        engine
+            .on_order_event(OrderEvent::Accepted {
+                timestamp: 11 * SECOND_NS,
+                internal_order_id: submit.internal_order_id.clone(),
+                venue_order_id: VenueOrderId::from(submit.internal_order_id.as_str()),
+                transaction_hash: None,
+            })
+            .unwrap();
+    }
+
+    let close = 20 * SECOND_NS;
+    let cycle = engine
+        .on_deadline(close, engine.deadline_trigger_at(close))
+        .unwrap();
+    assert_eq!(
+        engine.strategy.state.mode,
+        StrategyMode::NormalOutsideTradingHours
+    );
+    assert_eq!(submits(&cycle), 0);
+    assert!(cancels(&cycle) > 0, "closing cancels the resting orders");
+    assert_eq!(
+        engine
+            .strategy
+            .state
+            .take_mode_changes()
+            .iter()
+            .map(|change| (change.to, change.reason.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            // Paused while REF's book was one-sided, before the first cycle
+            // looked at the trading hours.
+            (StrategyMode::NormalPaused, "PnL marks invalid"),
+            (
+                StrategyMode::NormalOutsideTradingHours,
+                "outside trading hours"
+            ),
+            (StrategyMode::Normal, "inside trading hours"),
+            (
+                StrategyMode::NormalOutsideTradingHours,
+                "outside trading hours"
+            ),
+        ]
+    );
+    // The next day's window.
+    assert_eq!(
+        engine.next_deadline_ns(),
+        Some(86_400 * SECOND_NS + 10 * SECOND_NS)
+    );
+}
+
+/// Trading hours that open before the PnL marks have been valid for the
+/// resume delay open paused, and the resume follows at its own deadline.
+#[test]
+fn trading_hours_opening_before_the_resume_delay_open_paused() {
+    let mut engine = engine_with_trading_hours(Some(
+        r#"{"time_zone": "UTC", "start": "00:00:03", "end": "00:00:20"}"#,
+    ));
+    let open = 3 * SECOND_NS;
+    let cycle = engine
+        .on_deadline(open, engine.deadline_trigger_at(open))
+        .unwrap();
+    assert_eq!(engine.strategy.state.mode, StrategyMode::NormalPaused);
+    assert_eq!(submits(&cycle), 0);
+    assert_eq!(
+        engine.next_deadline(),
+        Some((1 + RESUME_DELAY_NS, ActionTriggerType::PnlMarkResume))
+    );
+}
+
+/// An operator setting `Normal` or `ReducePosition` outside trading hours
+/// gets the outside-trading-hours mode at the next cycle; `Stopped` stays.
+#[test]
+fn modes_set_outside_trading_hours_wait_for_them() {
+    let mut engine = engine_with_trading_hours(Some(TEN_TO_TWENTY_SECONDS));
+    for (set, expected) in [
+        (
+            StrategyMode::Normal,
+            StrategyMode::NormalOutsideTradingHours,
+        ),
+        (
+            StrategyMode::ReducePosition,
+            StrategyMode::ReducePositionOutsideTradingHours,
+        ),
+        (StrategyMode::Stopped, StrategyMode::Stopped),
+    ] {
+        engine
+            .strategy
+            .state
+            .set_mode(set, "set by control command");
+        let cycle = engine.on_manual_control(2 * SECOND_NS).unwrap();
+        assert_eq!(engine.strategy.state.mode, expected, "set {set:?}");
+        assert_eq!(submits(&cycle), 0, "set {set:?}");
+    }
+    // Stopped stays Stopped when trading hours open.
+    engine
+        .on_deadline(10 * SECOND_NS, ActionTriggerType::TradingHours)
+        .unwrap();
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+}
+
+#[test]
+fn drawdown_outside_trading_hours_reduces_without_trading() {
+    let mut state = StrategyState::new(100.0, 0.0, DrawdownParams::new(50.0, 0.0))
+        .with_trading_hours(serde_json::from_str(TEN_TO_TWENTY_SECONDS).unwrap());
+    state.apply_trading_hours(SECOND_NS);
+    assert_eq!(state.mode, StrategyMode::NormalOutsideTradingHours);
+
+    state.mark_to_position_value_at(100.0, -60.0, 0.0, 2 * SECOND_NS);
+    state.apply_trading_hours(2 * SECOND_NS);
+    assert_eq!(state.mode, StrategyMode::ReducePositionOutsideTradingHours);
+
+    state.apply_trading_hours(10 * SECOND_NS);
+    assert_eq!(state.mode, StrategyMode::ReducePosition);
+}
+
+/// Without trading hours there is no trading hours deadline.
+#[test]
+fn no_trading_hours_no_trading_hours_deadline() {
+    let engine = engine();
+    assert_eq!(engine.strategy.state.trading_hours_deadline_ns(), None);
 }

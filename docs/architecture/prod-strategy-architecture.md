@@ -183,8 +183,10 @@ Status includes:
 Controls are deliberately narrower than telemetry:
 
 - Operators may set only `Normal`, `ReducePosition`, or `Stopped`.
-- The internal paused modes (`NormalPaused`, `ReducePositionPaused`) show in
-  telemetry but cannot be set.
+- The internal paused modes (`NormalPaused`, `ReducePositionPaused`) and
+  outside-trading-hours modes (`NormalOutsideTradingHours`,
+  `ReducePositionOutsideTradingHours`) show in telemetry but cannot be set.
+  The LiveViewer's mode dropdown shows the mode each one comes from.
 - Drawdown parameter changes and the high-water mark reset are in-memory only.
   A raised `drawdown_reduce` or `drawdown_shutdown` is lost on restart unless
   the strategy artifact is regenerated.
@@ -369,6 +371,8 @@ Execution limits, and sends that cannot be made at all, are fatal; see
 | `ReducePosition` | New orders only if they reduce position. Cancels allowed. |
 | `NormalPaused` | Entered from `Normal` when the PnL mark is invalid. Cancels only. |
 | `ReducePositionPaused` | Entered from `ReducePosition` when the PnL mark is invalid. Cancels only. |
+| `NormalOutsideTradingHours` | Entered from `Normal` or `NormalPaused` outside the strategy's trading hours. Cancels only. |
+| `ReducePositionOutsideTradingHours` | Entered from `ReducePosition` or `ReducePositionPaused` outside the strategy's trading hours. Cancels only. |
 | `Stopped` | Cancels only, until an operator changes the mode. |
 
 - In the cancel-only modes, Quoters cancel their resting orders.
@@ -376,6 +380,8 @@ Execution limits, and sends that cannot be made at all, are fatal; see
   moves to `ReducePosition`, `drawdown_shutdown` to `Stopped`.
 - An invalid PnL mark pauses the active mode until the mark is valid again for
   the configured delay.
+- Outside the strategy's `trading_hours`, if it has them, the active mode
+  becomes its outside-trading-hours mode until they open.
 
 ### Submit Rejects
 

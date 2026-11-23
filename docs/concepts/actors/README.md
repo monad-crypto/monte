@@ -177,7 +177,7 @@ types:
 | --- | --- |
 | `Normal` | Trade either side, subject to edge and the limits above. |
 | `ReducePosition` | Trade only the side that reduces absolute `instrument_position`, sized `min(quantity, abs(position))` so it does not overshoot flat. Flat means no new orders. |
-| `NormalPaused`, `ReducePositionPaused`, `Stopped` | Send no new orders; resting orders are canceled. |
+| `NormalPaused`, `ReducePositionPaused`, `NormalOutsideTradingHours`, `ReducePositionOutsideTradingHours`, `Stopped` | Send no new orders; resting orders are canceled. |
 
 A reducing order is sized by the venue's size rules for the instrument
 (`OrderSizeRules`), which live trading reads from the venue at startup

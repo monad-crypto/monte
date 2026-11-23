@@ -1,4 +1,5 @@
 use algo_mm_actors::StrategyMode;
+use algo_mm_config::{TradingHours, TradingHoursStatus};
 use algo_mm_core::{Side, Timestamp};
 use std::collections::VecDeque;
 
@@ -69,6 +70,45 @@ pub struct StrategyState {
     pub pnl_marks_valid_since: Option<Timestamp>,
     /// Mode changes not yet taken; see [`StrategyState::take_mode_changes`].
     pub mode_changes: VecDeque<ModeChange>,
+    pub trading_hours: Option<TradingHoursClock>,
+}
+
+/// A strategy's trading hours and whether they were open at the last cycle.
+/// The status is looked up again only once a cycle reaches its next change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TradingHoursClock {
+    hours: TradingHours,
+    /// The status and the time it was looked up at, once a cycle has run.
+    status: Option<(Timestamp, TradingHoursStatus)>,
+}
+
+impl TradingHoursClock {
+    pub fn new(hours: TradingHours) -> Self {
+        Self {
+            hours,
+            status: None,
+        }
+    }
+
+    fn open_at(&mut self, timestamp: Timestamp) -> bool {
+        match self.status {
+            Some((looked_up_at, status))
+                if looked_up_at <= timestamp && timestamp < status.next_change_ns =>
+            {
+                status.open
+            }
+            _ => {
+                let status = self.hours.status_at(timestamp);
+                self.status = Some((timestamp, status));
+                status.open
+            }
+        }
+    }
+
+    /// The next window boundary after the last cycle, or `None` before one.
+    pub fn next_change_ns(&self) -> Option<Timestamp> {
+        self.status.map(|(_, status)| status.next_change_ns)
+    }
 }
 
 impl StrategyState {
@@ -89,6 +129,7 @@ impl StrategyState {
             max_short_position: None,
             pnl_marks_valid_since: None,
             mode_changes: VecDeque::new(),
+            trading_hours: None,
         }
     }
 
@@ -104,7 +145,13 @@ impl StrategyState {
             max_short_position: None,
             pnl_marks_valid_since: None,
             mode_changes: VecDeque::new(),
+            trading_hours: None,
         }
+    }
+
+    pub fn with_trading_hours(mut self, trading_hours: TradingHours) -> Self {
+        self.trading_hours = Some(TradingHoursClock::new(trading_hours));
+        self
     }
 
     pub fn with_max_short_position(mut self, max_short_position: f64) -> Self {
@@ -162,6 +209,53 @@ impl StrategyState {
             drawdown,
             mode: self.mode,
         })
+    }
+
+    /// Move `Normal` and `ReducePosition`, paused or not, to their
+    /// outside-trading-hours mode when `timestamp` is outside the trading
+    /// hours, and back when it is inside. Coming back, a strategy whose PnL
+    /// marks have not been valid for the resume delay comes back paused.
+    /// Runs after the PnL marks, so they see the mode an operator set.
+    pub fn apply_trading_hours(&mut self, timestamp: Timestamp) {
+        let Some(clock) = &mut self.trading_hours else {
+            return;
+        };
+        let open = clock.open_at(timestamp);
+        let marks_ready = self.pnl_marks_valid_since.is_some_and(|valid_since| {
+            timestamp.saturating_sub(valid_since) >= self.drawdown_params.pnl_mark_resume_delay_ns
+        });
+        let mode = match (open, self.mode) {
+            (false, StrategyMode::Normal | StrategyMode::NormalPaused) => {
+                StrategyMode::NormalOutsideTradingHours
+            }
+            (false, StrategyMode::ReducePosition | StrategyMode::ReducePositionPaused) => {
+                StrategyMode::ReducePositionOutsideTradingHours
+            }
+            (true, StrategyMode::NormalOutsideTradingHours) if marks_ready => StrategyMode::Normal,
+            (true, StrategyMode::NormalOutsideTradingHours) => StrategyMode::NormalPaused,
+            (true, StrategyMode::ReducePositionOutsideTradingHours) if marks_ready => {
+                StrategyMode::ReducePosition
+            }
+            (true, StrategyMode::ReducePositionOutsideTradingHours) => {
+                StrategyMode::ReducePositionPaused
+            }
+            (_, mode) => mode,
+        };
+        self.set_mode_with(mode, || {
+            if open {
+                "inside trading hours".to_owned()
+            } else {
+                "outside trading hours".to_owned()
+            }
+        });
+    }
+
+    /// The next trading hours boundary after the last cycle, when the
+    /// strategy has trading hours and a cycle has run.
+    pub fn trading_hours_deadline_ns(&self) -> Option<Timestamp> {
+        self.trading_hours
+            .as_ref()
+            .and_then(TradingHoursClock::next_change_ns)
     }
 
     pub fn mark_invalid_pnl_marks(&mut self) {
@@ -252,6 +346,10 @@ impl StrategyState {
         let mode = match self.mode {
             StrategyMode::NormalPaused | StrategyMode::ReducePositionPaused => {
                 StrategyMode::ReducePositionPaused
+            }
+            StrategyMode::NormalOutsideTradingHours
+            | StrategyMode::ReducePositionOutsideTradingHours => {
+                StrategyMode::ReducePositionOutsideTradingHours
             }
             StrategyMode::Stopped => StrategyMode::Stopped,
             _ => StrategyMode::ReducePosition,

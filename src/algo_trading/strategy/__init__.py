@@ -11,7 +11,7 @@ from .simulation import (
     StrategySimulation,
     StrategySimulationBatch,
 )
-from .strategies import Strategy, StrategyRun
+from .strategies import Strategy, StrategyRun, TradingHours
 
 __all__ = [
     "Actor",
@@ -28,4 +28,5 @@ __all__ = [
     "StrategySimulationBatch",
     "StrategySimulation",
     "StrategyRun",
+    "TradingHours",
 ]

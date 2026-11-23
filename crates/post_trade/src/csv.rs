@@ -891,6 +891,7 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
         ActionTriggerType::CrossedBook => "crossed_book",
         ActionTriggerType::FeedGap => "feed_gap",
         ActionTriggerType::PnlMarkResume => "pnl_mark_resume",
+        ActionTriggerType::TradingHours => "trading_hours",
         ActionTriggerType::FeedHoldReleased => "feed_hold_released",
         ActionTriggerType::Accepted => "accepted",
         ActionTriggerType::Rejected => "rejected",

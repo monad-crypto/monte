@@ -54,6 +54,7 @@ strategy simulation.
 | `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
+| `trading_hours` | no | `{"time_zone", "start", "end", "days"?}`: when the Strategy may place orders. IANA `time_zone`, `HH:MM` or `HH:MM:SS` local times; `days` from `Mon`..`Sun`, default every day. See [Trading hours](../concepts/strategies/config.md#trading-hours). |
 
 Where a run starts is not part of the strategy config: live, it is read from
 the account (see [Position At Startup](../operations/live-strategies.md#position-at-startup)),
