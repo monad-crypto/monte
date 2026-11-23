@@ -89,13 +89,21 @@ pub(crate) fn discover_live_instruments(
     }
 }
 
+/// The subject an open ladder reads: its instrument's on one channel, within
+/// what the configured subjects allow, or none if they allow none.
+///
+/// A ladder holds one book, so it reads one channel: `default` (finalized
+/// blocks, for an on-chain venue) whenever the configuration allows it, else
+/// the channel the configuration names. Subscribing to `md.<venue>.<symbol>.*`
+/// would apply each update twice for an on-chain venue, once from `default`
+/// and once from `proposed`, and interleave two publisher sessions.
 pub(crate) fn ladder_subjects(instrument: &str, allowed: &[String]) -> Vec<String> {
     let subject = algo_mm_market_data::live_consume::market_data_subject_for_instrument(
         &InstrumentId::from(instrument),
         "default",
     );
     let prefix: Vec<_> = subject.split('.').take(3).collect();
-    let mut subjects = std::collections::BTreeSet::new();
+    let mut channels = std::collections::BTreeSet::new();
     for pattern in allowed {
         let tokens: Vec<_> = pattern.split('.').collect();
         let mut matches = true;
@@ -114,26 +122,28 @@ pub(crate) fn ladder_subjects(instrument: &str, allowed: &[String]) -> Vec<Strin
                 }
             }
         }
-        if matches {
-            let channel = if tail {
-                Some("*")
-            } else if tokens.len() == 4 {
-                Some(if tokens[3] == ">" { "*" } else { tokens[3] })
-            } else {
-                None
-            };
-            if let Some(channel) = channel {
-                subjects.insert(format!("{}.{}", prefix.join("."), channel));
-            }
+        if !matches {
+            continue;
         }
+        let channel = match (tail, tokens.get(3).copied()) {
+            (true, _) | (false, Some("*" | ">")) => DEFAULT_CHANNEL,
+            (false, Some(channel)) if tokens.len() == 4 => channel,
+            _ => continue,
+        };
+        channels.insert(channel);
     }
-    // A wildcard already includes any specific channel.
-    let wildcard = format!("{}.*", prefix.join("."));
-    if subjects.contains(&wildcard) {
-        return vec![wildcard];
-    }
-    subjects.into_iter().collect()
+    let channel = match channels.contains(DEFAULT_CHANNEL) {
+        true => Some(DEFAULT_CHANNEL),
+        false => channels.into_iter().next(),
+    };
+    channel
+        .map(|channel| vec![format!("{}.{channel}", prefix.join("."))])
+        .unwrap_or_default()
 }
+
+/// The live stream channel every recorder publishes on; on-chain recorders
+/// also publish `proposed`.
+const DEFAULT_CHANNEL: &str = "default";
 
 pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result<()> {
     let mut client = NatsClient::connect(&config.nats_addr, "algo-mm-live-viewer", &[])?;

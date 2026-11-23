@@ -32,6 +32,10 @@ For changing the viewer's backend or UI. Using it: [LiveViewer](README.md).
   request. The default `md.*.*.*` allows all instruments but subscribes to
   none of them. The status line names any ladder the `--subject` list
   excludes.
+- A ladder reads one channel: `default` whenever the subjects allow it, else
+  the one they name, so `--subject 'md.kuru2.*.proposed'` shows on-chain
+  books built from proposed blocks. A ladder never reads both: that would
+  apply each on-chain update twice.
 - `/events` sends at most 5 snapshots a second, each carrying every open book
   and every strategy.
 - It is one compressed stream flushed after each event: zstd with an 8 MB

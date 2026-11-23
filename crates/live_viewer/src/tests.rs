@@ -634,7 +634,7 @@ fn subscription_status_names_ladders_the_subjects_exclude() {
         ("COINBASE.BTCUSD".to_owned(), vec![]),
         (
             "KURU1.MONUSDC".to_owned(),
-            vec!["md.kuru.monusdc.*".to_owned()],
+            vec!["md.kuru.monusdc.default".to_owned()],
         ),
     ]
     .into();
@@ -651,9 +651,23 @@ fn subscription_status_names_ladders_the_subjects_exclude() {
 #[test]
 fn ladder_subjects_intersect_config_without_broad_subscriptions() {
     use crate::nats::ladder_subjects;
+    // One channel only: a wildcard would also bring in an on-chain venue's
+    // `proposed` channel and apply every update to the book twice.
     assert_eq!(
         ladder_subjects("KURU1.MONUSDC", &["md.*.*.*".into()]),
-        vec!["md.kuru.monusdc.*"]
+        vec!["md.kuru.monusdc.default"]
+    );
+    assert_eq!(
+        ladder_subjects("KURU2.MONUSDC", &["md.kuru2.monusdc.proposed".into()]),
+        vec!["md.kuru2.monusdc.proposed"],
+        "a configuration naming only proposed gets proposed"
+    );
+    assert_eq!(
+        ladder_subjects(
+            "KURU2.MONUSDC",
+            &["md.kuru2.*.proposed".into(), "md.kuru2.*.default".into()]
+        ),
+        vec!["md.kuru2.monusdc.default"]
     );
     assert!(ladder_subjects("COINBASE.BTCUSD", &["md.kuru.*.*".into()]).is_empty());
     assert_eq!(
@@ -665,7 +679,7 @@ fn ladder_subjects_intersect_config_without_broad_subscriptions() {
             "KURU1.MONUSDC",
             &["md.>".into(), "md.kuru.*.default".into()]
         ),
-        vec!["md.kuru.monusdc.*"]
+        vec!["md.kuru.monusdc.default"]
     );
     assert!(ladder_subjects("KURU1.MONUSDC", &["strategy.>".into()]).is_empty());
 }
@@ -695,7 +709,7 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
     // No SUB before a browser asks for a ladder.
     assert_eq!(read_line(&mut reader), "PING");
     let first = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
-    assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.* 1");
+    assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.default 1");
     let second = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
     drop(first);
     // PING/PONG makes any unintended UNSUB visible before PONG.
@@ -739,7 +753,7 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let reopened = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
-    assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.* 2");
+    assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.default 2");
     publish(&mut socket, true, 1); // queued data from the closed subscription
     publish(&mut socket, false, 2);
     wait_for_book(false);

@@ -58,7 +58,8 @@ venue / chain
 - Both live consumers run the same `MarketDataEngine` and rebuild the book
   from the same messages.
 - The strategy subscribes to its config's instruments; the viewer subscribes
-  to `md.*.*.*` and rebuilds every feed.
+  to each open ladder's instrument on the `default` channel and rebuilds its
+  feed.
 - Nothing downstream of the Engine maintains a book: a browser ladder reads
   the viewer process's reconstruction over SSE.
 
