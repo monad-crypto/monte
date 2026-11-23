@@ -242,7 +242,8 @@ fn shutdown_logs_pending_mode_changes() {
 
 /// Markouts are scored by their own timer tick, not by packets: a packet that
 /// moves the marks scores nothing, and the first tick at or after a fill's
-/// horizon scores it. The shorter horizons score before the longer ones.
+/// horizon scores it. The shorter horizons score before the longer ones. The
+/// 0s horizon is the exception: the fill scores it as it is recorded.
 #[test]
 fn the_markout_timer_scores_fills_and_packets_do_not() {
     // The markout timer's schedule starts once the runtime is built.
@@ -293,7 +294,12 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
     // so read the clock after: read before, a slow run can apply the fill more
     // than a tick later, and the ticks below stop short of its 1s horizon.
     let fill_ns = now_timestamp_ns();
-    assert_eq!(markouts(&runtime), [0.0; 5], "no horizon has passed yet");
+    let at_fill = markouts(&runtime);
+    assert_ne!(
+        at_fill[0], 0.0,
+        "the 0s horizon scored with the fill: {at_fill:?}"
+    );
+    assert_eq!(at_fill[1..], [0.0; 5], "no later horizon has passed yet");
 
     // A packet moves the marks and still scores nothing: scoring is the
     // timer's job, so the trading path never pays for it.
@@ -317,7 +323,7 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
     }
     assert_eq!(
         markouts(&runtime),
-        [0.0; 5],
+        at_fill,
         "a packet must not score markouts"
     );
 
@@ -333,9 +339,10 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
     }
 
     let scored = markouts(&runtime);
-    assert_ne!(scored[0], 0.0, "the 1s horizon scored: {scored:?}");
+    assert_eq!(scored[0], at_fill[0], "the 0s horizon scored only once");
+    assert_ne!(scored[1], 0.0, "the 1s horizon scored: {scored:?}");
     assert_eq!(
-        scored[1..],
+        scored[2..],
         [0.0; 4],
         "only the 1s horizon has passed: {scored:?}"
     );

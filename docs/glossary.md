@@ -325,7 +325,8 @@ telemetry, and accepting control commands, but not trading.
   ours or anyone's.
 - **Markout**: a fill marked to its instrument's PnL mark signal a fixed time
   (the horizon) after it, in the quote currency: `signed quantity × (mark − fill
-  price)`, positive when the market moved our way.
+  price)`, positive when the market moved our way. The 0s horizon marks it to
+  the mark in effect when the fill is applied.
 - **Quote**: the quote currency only (`quote_pnl`, `fee_quote`). Resting orders
   are orders.
 - **Wallet**: the on-chain account a strategy trades from. **Private key**: the
