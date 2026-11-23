@@ -111,6 +111,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "zstd 0.13.3",
 ]
 
 [[package]]

@@ -9,6 +9,7 @@ import shlex
 import subprocess
 from typing import Any, Callable
 
+from algo_trading.deployment import segment_compaction
 from algo_trading.deployment.cpu_weights import DROPIN_FILE_NAME, DROPINS
 from algo_trading.deployment.market_stats_job import (
     MARKET_STATS_TIMER,
@@ -653,6 +654,7 @@ def _install_services_command(
             if runs_stats
             else retire_market_stats_job_command(become)
         ),
+        *segment_compaction.install_commands(services_config, become),
         enable_recording,
     ]
     return _join_remote_commands_in_dir(repo_path_q, commands)

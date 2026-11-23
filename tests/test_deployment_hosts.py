@@ -246,6 +246,41 @@ class DeploymentHostsTests(unittest.TestCase):
             ),
         )
 
+    def test_install_starts_the_compactor_before_recorders_restart_into_its_spool(self) -> None:
+        def install_command(enabled: bool) -> str:
+            plan = build_host_deploy_plan(
+                host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
+                services_config=DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "segment_compaction": {"enabled": enabled},
+                        "recorders": [
+                            {
+                                "name": "coinbase",
+                                "binary": "coinbase_recorder",
+                                "instruments": [{"product_id": "MON-USD"}],
+                            }
+                        ],
+                    }
+                ),
+                services_config_path="production-services.json",
+            )
+            return next(
+                action.argv[-1]
+                for action in plan.actions
+                if action.description == "generate and install systemd services"
+            )
+
+        install = install_command(True)
+        self.assertIn(
+            "install -d -m 0755 -o algo -g algo /data/algo-mm-compaction-spool", install
+        )
+        self.assertLess(
+            install.index("systemctl restart algo-mm-segment-compactor.service"),
+            install.index("systemctl restart algo-mm-recorder-coinbase.service"),
+        )
+        self.assertNotIn("algo-mm-segment-compactor", install_command(False))
+
     def test_install_puts_recorded_instruments_files_where_units_read_them(self) -> None:
         def install_command(instruments: object) -> str:
             plan = build_host_deploy_plan(

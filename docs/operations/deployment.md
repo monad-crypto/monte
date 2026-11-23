@@ -34,6 +34,7 @@ How the pieces fit together:
   - [LiveViewer](#liveviewer)
   - [CPU weights](#cpu-weights)
   - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
+  - [Segment compaction](#segment-compaction)
   - [Recorder diagnostics](#recorder-diagnostics)
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
@@ -327,6 +328,49 @@ sudo systemctl start algo-mm-spool-ingest.service
   include newly ingested rows; later upload runs pick them up.
 - The daily object-store manifest export is separate and normally exports
   only yesterday, so new PostgreSQL rows do not immediately update manifests.
+
+### Segment compaction
+
+Recorders compressing at a high zstd level all do it at once, when every
+segment closes on the same boundary, and that burst competes with the live
+stream for CPU. Compaction moves the archive level out of the recorders:
+
+```json
+"segment_compaction": {"enabled": true}
+```
+
+- **Recorders write at `recording_zstd_level`** (default 3) and announce
+  finalized segments to `spool_root` (default `/data/algo-mm-compaction-spool`).
+  The generator sets both on every recorder unit, so a recorder's `extra_env`
+  may not set `AVRO_ZSTD_LEVEL` or `MARKET_DATA_SEGMENT_SPOOL`.
+- **`algo-mm-segment-compactor.service`** recompresses each segment to
+  `archive_zstd_level` (default 9), `workers` at a time (default 2), then
+  forwards its event, unchanged, to `segment_spool_root` for ingestion. It
+  runs at `Nice=19`, `CPUWeight=20`, and idle I/O priority.
+- **Rows are untouched:** each Avro block is decompressed and compressed
+  again, and the header keeps its schema and metadata, plus
+  `archive_zstd_level`. A segment already at that level is forwarded
+  without being rewritten.
+- **A segment that will not read** stays in the compaction spool and is
+  retried every pass, with an error in the journal; the rest go on.
+- **Level 9 keeps up with room to spare; 19 is tighter.** On the busiest
+  15-minute window measured (118 segments, 402 MB at level 3), two workers
+  took 57 seconds and 99 CPU seconds to reach level 9 (370 MB), and 405
+  seconds and 702 CPU seconds to reach 19 (325 MB). Ingestion and upload
+  wait for it, so a window's segments are registered that much later.
+- **The install step starts the compactor before it restarts recorders**
+  into its spool.
+- **Turning it off** points recorders back at the segment spool. Let the
+  compactor empty its spool first (`ls /data/algo-mm-compaction-spool`), or
+  forward what is left by hand: events there are never ingested.
+
+Check it on the host:
+
+```sh
+systemctl status algo-mm-segment-compactor.service
+journalctl -u algo-mm-segment-compactor.service -n 50 --no-pager
+ls /data/algo-mm-compaction-spool | wc -l
+```
 
 ### Recorder diagnostics
 

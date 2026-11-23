@@ -40,6 +40,7 @@ pub mod recorded_instruments;
 pub mod recorder_common;
 pub mod replay;
 mod rotating_writer;
+pub mod segment_compaction;
 mod stale_orders;
 #[cfg(test)]
 mod latency_bench;

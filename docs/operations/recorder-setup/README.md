@@ -148,6 +148,11 @@ default, 3; setting it with any other codec is a startup error.
 - **Level 19** writes about 20% fewer bytes than the default on exchange order
   books, for roughly ten times the compression CPU (about 0.2 of a core
   across every recorder in the busiest window measured).
+- **Production compacts instead:** with
+  [segment compaction](../deployment.md#segment-compaction) on, recorders
+  write at a fast level and a separate low-priority service recompresses
+  each finalized segment to the archive level, so the cost never lands on a
+  recorder.
 - **It does not hold up the feed:** compression runs on each recorder's
   writer threads (on-chain recorders: one window writer thread), never on the
   thread that reads the venue and publishes, and zstd reads back at the same
