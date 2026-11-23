@@ -1055,3 +1055,65 @@ fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPac
         TradeUpdate::new(timestamp_ns, side, 1.0, size),
     )
 }
+
+/// `EndSampler` writes exactly one row, at `end_ts`, after the last packet.
+/// With an `Aggregate` whose `start_ns` is the window start, that row holds
+/// the window's total and leaves out a packet from before it.
+#[test]
+fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
+    let json = r#"{
+          "samplers": [{ "id": "EndSampler:end", "type": "EndSampler" }],
+          "signals": [
+            {
+              "id": "TradePacketAccumulatorImpulse:quantity",
+              "type": "TradePacketAccumulatorImpulse",
+              "instrument": "KURU1.MONUSDC",
+              "attr": "quantity"
+            },
+            {
+              "id": "Aggregate:volume",
+              "type": "Aggregate",
+              "input_signal": "TradePacketAccumulatorImpulse:quantity",
+              "mode": "sum",
+              "start_ns": 100
+            },
+            { "id": "Now:now", "type": "Now" }
+          ],
+          "output_signals": ["Aggregate:volume", "Now:now"],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
+          "start_ts": 100,
+          "end_ts": 1000,
+          "output_format": "csv"
+        }"#;
+    let config = SignalSamplingConfig::from_json(json).unwrap();
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, 100, 1000).unwrap();
+
+    for (timestamp_ns, size) in [(50, 100.0), (100, 7.0), (900, 3.0)] {
+        apply_packet_to_sampling(
+            MarketDataPacket::new(vec![MarketDataUpdate::trade_update(
+                "KURU1.MONUSDC",
+                TradeUpdate::new(timestamp_ns, Side::Buy, 1.0, size),
+            )]),
+            &mut market_data,
+            &mut signal_sampling,
+        );
+        finish_packet_sampling(timestamp_ns, &mut market_data, &mut signal_sampling);
+    }
+    assert_eq!(
+        signal_sampling.to_csv(),
+        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n"
+    );
+
+    signal_sampling.sample_end(&mut market_data);
+
+    assert_eq!(
+        signal_sampling.to_csv(),
+        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10.000000,1000\n"
+    );
+}

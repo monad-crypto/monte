@@ -619,6 +619,18 @@ impl SignalSamplingProcess {
         }
     }
 
+    /// The `EndSampler` row: one row at `end_ts`, after every packet and
+    /// clock tick before it. Like a sampler-only clock tick, it advances
+    /// `now_ns` first, so signals that follow it read `end_ts`.
+    pub(crate) fn sample_end(&mut self, engine: &mut MarketDataEngine) {
+        let sampler_fired: Vec<bool> = self.samplers.iter().map(SamplerNode::is_end).collect();
+        if !sampler_fired.iter().any(|fired| *fired) {
+            return;
+        }
+        engine.set_now_ns(self.end_ns);
+        self.append_row(self.end_ns, sampler_fired, engine);
+    }
+
     pub(crate) fn fulfill_time_lookaheads_before(
         &mut self,
         timestamp_ns: Timestamp,

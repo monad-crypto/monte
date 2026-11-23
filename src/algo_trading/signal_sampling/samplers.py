@@ -204,3 +204,18 @@ class ImpulseSampler(Sampler):
     @property
     def required_instruments(self) -> set[str]:
         return find_instruments(self.input_signal)
+
+
+@dataclass(frozen=True)
+class EndSampler(Sampler):
+    """Emit one row at ``end_ts``, after every packet and clock tick before it.
+
+    Pair it with ``Aggregate`` signals to get a run's totals in a single row.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(type="EndSampler", params={})
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return set()

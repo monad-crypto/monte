@@ -39,6 +39,7 @@ from algo_trading.signal_sampling import (
     BookSampler,
     ClockSampler,
     EOPSignalSampler,
+    EndSampler,
     ImpulseSampler,
     TradeSampler,
 )
@@ -68,6 +69,13 @@ from algo_trading.signal_sampling import (
 - `ImpulseSampler`: fires during market-data update processing when its
   `input_signal` emits a value or validity notification. Meant for impulses
   such as `TradeAttrImpulse`, but not restricted to them.
+- `EndSampler`: fires once, at `end_ts`, after every packet and clock tick
+  before it. Paired with `Aggregate` Signals whose `start_ns` is the window
+  start, its row holds a window's statistics, such as one hour's trade count,
+  volume, price range, and average spread. Give the run warmup, an `init_ts`
+  well before `start_ts`: replay begins with no book, so without it a
+  book-derived sample at the window start, such as a clocked midpoint, is
+  invalid and skipped. `start_ns` keeps the warmup out of every total.
 
 `BookSampler` and `TradeSampler` coalesce matching updates into one row at the
 end of the packet by default; `intra_packet=True` writes one row per matching
@@ -125,6 +133,7 @@ Where each sampler writes:
 | `ImpulseSampler` | During market-data update processing, before pre-reset end-of-packet callbacks; never from end-of-packet or cleanup callbacks | Notifications from book or trade update callbacks |
 | `EOPSignalSampler` | In the same packet-tail pass as default `BookSampler`/`TradeSampler` | Packet-final impulse values and Signals derived from them, such as `Accumulator` |
 | `ClockSampler` | One row per tick | Pre-cleanup values at the tick |
+| `EndSampler` | One row at `end_ts`, after the last packet and clock tick; advances `now_ns` to `end_ts` first, like a `ClockSampler` tick with no packet | Values after the last packet's cleanup |
 
 - No rows are written during after-packet cleanup; impulses reset after
   signal sampling has observed the packet-final state.

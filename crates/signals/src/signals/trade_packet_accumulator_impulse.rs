@@ -2,8 +2,9 @@
 //!
 //! Parameters:
 //! - `instrument`: feed instrument to observe.
-//! - `attr`: one of `count`, `quantity`, `signed_quantity`, or
-//!   `average_price`.
+//! - `attr`: one of `count`, `quantity`, `signed_quantity`, `average_price`,
+//!   `notional`, `buy_notional`, `sell_notional`, `min_price`, or
+//!   `max_price`.
 //!
 //! Behavior:
 //! - Subscribes to trade updates for `instrument`.
@@ -12,8 +13,14 @@
 //! - `quantity` emits the sum of trade sizes.
 //! - `signed_quantity` emits the sum of trade size multiplied by side sign.
 //! - `average_price` emits the size-weighted average trade price in the packet.
-//! - Starts valid at `0.0`.
-//! - After the packet, resets its accumulator and value to `0.0`.
+//! - `notional` emits the sum of trade size multiplied by price;
+//!   `buy_notional` and `sell_notional` sum it over buys and over sells.
+//! - `min_price` and `max_price` emit the lowest and highest trade price in
+//!   the packet. They are invalid until the packet's first trade, and again
+//!   after it, since a packet without a trade has no price range.
+//! - Every other attr starts valid at `0.0`.
+//! - After the packet, resets its accumulator and value to `0.0`, or to
+//!   invalid for `min_price` and `max_price`.
 
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, Side, SignalId};
@@ -30,6 +37,18 @@ enum TradePacketAccumulatorAttr {
     Quantity,
     SignedQuantity,
     AveragePrice,
+    Notional,
+    BuyNotional,
+    SellNotional,
+    MinPrice,
+    MaxPrice,
+}
+
+impl TradePacketAccumulatorAttr {
+    /// Whether the attr has a value in a packet without a trade.
+    fn valid_without_trades(self) -> bool {
+        !matches!(self, Self::MinPrice | Self::MaxPrice)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +60,10 @@ struct TradePacketAccumulatorImpulseSignal {
     signed_quantity: f64,
     total_quantity: f64,
     total_notional: f64,
+    buy_notional: f64,
+    sell_notional: f64,
+    min_price: f64,
+    max_price: f64,
     value: SignalValue,
     is_valid: bool,
     dependencies: Vec<SignalId>,
@@ -67,7 +90,14 @@ impl Signal for TradePacketAccumulatorImpulseSignal {
         self.trade_count += 1;
         self.signed_quantity += side_sign(event.update.side) * event.update.size;
         self.total_quantity += event.update.size;
-        self.total_notional += event.update.price * event.update.size;
+        let notional = event.update.price * event.update.size;
+        self.total_notional += notional;
+        match event.update.side {
+            Side::Buy => self.buy_notional += notional,
+            Side::Sell => self.sell_notional += notional,
+        }
+        self.min_price = self.min_price.min(event.update.price);
+        self.max_price = self.max_price.max(event.update.price);
 
         let next = match self.attr {
             TradePacketAccumulatorAttr::Count => self.trade_count as f64,
@@ -80,6 +110,11 @@ impl Signal for TradePacketAccumulatorImpulseSignal {
                     self.total_notional / self.total_quantity
                 }
             }
+            TradePacketAccumulatorAttr::Notional => self.total_notional,
+            TradePacketAccumulatorAttr::BuyNotional => self.buy_notional,
+            TradePacketAccumulatorAttr::SellNotional => self.sell_notional,
+            TradePacketAccumulatorAttr::MinPrice => self.min_price,
+            TradePacketAccumulatorAttr::MaxPrice => self.max_price,
         };
         self.set_number_and_validity(Some(next))
     }
@@ -89,7 +124,11 @@ impl Signal for TradePacketAccumulatorImpulseSignal {
         self.signed_quantity = 0.0;
         self.total_quantity = 0.0;
         self.total_notional = 0.0;
-        self.set_number_and_validity(Some(0.0))
+        self.buy_notional = 0.0;
+        self.sell_notional = 0.0;
+        self.min_price = f64::INFINITY;
+        self.max_price = f64::NEG_INFINITY;
+        self.set_number_and_validity(self.attr.valid_without_trades().then_some(0.0))
     }
 
     fn value(&self) -> SignalValue {
@@ -119,12 +158,18 @@ pub(crate) fn build_trade_packet_accumulator_impulse_signal(
         "quantity" => TradePacketAccumulatorAttr::Quantity,
         "signed_quantity" => TradePacketAccumulatorAttr::SignedQuantity,
         "average_price" => TradePacketAccumulatorAttr::AveragePrice,
+        "notional" => TradePacketAccumulatorAttr::Notional,
+        "buy_notional" => TradePacketAccumulatorAttr::BuyNotional,
+        "sell_notional" => TradePacketAccumulatorAttr::SellNotional,
+        "min_price" => TradePacketAccumulatorAttr::MinPrice,
+        "max_price" => TradePacketAccumulatorAttr::MaxPrice,
         other => {
             return Err(BuildError::InvalidField {
                 signal: config.id.clone(),
                 field: "attr".to_owned(),
                 message: format!(
-                    "must be count, quantity, signed_quantity, or average_price, got {other}"
+                    "must be count, quantity, signed_quantity, average_price, notional, \
+                     buy_notional, sell_notional, min_price, or max_price, got {other}"
                 ),
             });
         }
@@ -138,8 +183,12 @@ pub(crate) fn build_trade_packet_accumulator_impulse_signal(
         signed_quantity: 0.0,
         total_quantity: 0.0,
         total_notional: 0.0,
+        buy_notional: 0.0,
+        sell_notional: 0.0,
+        min_price: f64::INFINITY,
+        max_price: f64::NEG_INFINITY,
         value: SignalValue::default(),
-        is_valid: true,
+        is_valid: attr.valid_without_trades(),
         dependencies: Vec::new(),
     }))
 }
@@ -273,9 +322,59 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(
-            format!("{err}").contains("must be count, quantity, signed_quantity, or average_price")
-        );
+        assert!(format!("{err}").contains("must be count, quantity, signed_quantity"));
+    }
+
+    #[test]
+    fn splits_notional_by_side_and_tracks_the_price_range() {
+        let attrs = [
+            "notional",
+            "buy_notional",
+            "sell_notional",
+            "min_price",
+            "max_price",
+        ];
+        let configs = attrs
+            .iter()
+            .map(|attr| {
+                signal_config(
+                    &format!("TradePacketAccumulatorImpulse:{attr}"),
+                    "TradePacketAccumulatorImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String((*attr).to_owned())),
+                    ],
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut runtime =
+            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        let id = |attr: &str| format!("TradePacketAccumulatorImpulse:{attr}");
+
+        assert_zero_and_valid(&runtime, &id("notional"));
+        assert!(!runtime.is_valid(&SignalId::from(id("min_price").as_str())));
+        assert!(!runtime.is_valid(&SignalId::from(id("max_price").as_str())));
+
+        apply_trade(&mut runtime, 1, Side::Buy, 10.0, 2.0);
+        apply_trade(&mut runtime, 1, Side::Sell, 20.0, 3.0);
+        apply_trade(&mut runtime, 1, Side::Buy, 15.0, 1.0);
+        assert_signal_number_close(&runtime, &id("notional"), 95.0);
+        assert_signal_number_close(&runtime, &id("buy_notional"), 35.0);
+        assert_signal_number_close(&runtime, &id("sell_notional"), 60.0);
+        assert_signal_number_close(&runtime, &id("min_price"), 10.0);
+        assert_signal_number_close(&runtime, &id("max_price"), 20.0);
+
+        let updates = runtime.on_after_packet();
+        assert_notification(&updates, &id("min_price"), false, true);
+        assert_zero_and_valid(&runtime, &id("buy_notional"));
+        assert!(!runtime.is_valid(&SignalId::from(id("min_price").as_str())));
+        assert!(!runtime.is_valid(&SignalId::from(id("max_price").as_str())));
+
+        // The next packet's range starts over.
+        apply_trade(&mut runtime, 2, Side::Sell, 30.0, 1.0);
+        assert_signal_number_close(&runtime, &id("min_price"), 30.0);
+        assert_signal_number_close(&runtime, &id("max_price"), 30.0);
+        assert_signal_number_close(&runtime, &id("buy_notional"), 0.0);
     }
 
     fn assert_zero_and_valid(runtime: &SignalGraph, id: &str) {

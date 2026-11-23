@@ -16,6 +16,8 @@ enum SamplerState {
     Clock(ClockSamplerState),
     EopSignal(EopSignalSamplerState),
     Impulse(ImpulseSamplerState),
+    /// Fires once, at `end_ts`, after every packet and clock tick before it.
+    End,
 }
 
 impl SamplerNode {
@@ -36,9 +38,10 @@ impl SamplerNode {
                 SamplerState::EopSignal(EopSignalSamplerState::from_config(config)?)
             }
             "ImpulseSampler" => SamplerState::Impulse(ImpulseSamplerState::from_config(config)?),
+            "EndSampler" => SamplerState::End,
             other => {
                 bail!(
-                    "signal sampling currently supports BookSampler, TradeSampler, ClockSampler, EOPSignalSampler, and ImpulseSampler, got {other}"
+                    "signal sampling currently supports BookSampler, TradeSampler, ClockSampler, EOPSignalSampler, ImpulseSampler, and EndSampler, got {other}"
                 )
             }
         };
@@ -49,8 +52,7 @@ impl SamplerNode {
         match &mut self.state {
             SamplerState::Book(sampler) => sampler.on_market_data_cycle(cycle),
             SamplerState::Trade(sampler) => sampler.on_market_data_cycle(cycle),
-            SamplerState::Clock(_) => false,
-            SamplerState::EopSignal(_) => false,
+            SamplerState::Clock(_) | SamplerState::EopSignal(_) | SamplerState::End => false,
             SamplerState::Impulse(sampler) => sampler.on_market_data_cycle(cycle),
         }
     }
@@ -58,10 +60,14 @@ impl SamplerNode {
     pub(crate) fn on_end_of_packet(&mut self, engine: &MarketDataEngine) -> bool {
         match &mut self.state {
             SamplerState::Book(sampler) => sampler.on_end_of_packet(),
-            SamplerState::Clock(_) | SamplerState::Impulse(_) => false,
+            SamplerState::Clock(_) | SamplerState::Impulse(_) | SamplerState::End => false,
             SamplerState::Trade(sampler) => sampler.on_end_of_packet(),
             SamplerState::EopSignal(sampler) => sampler.on_end_of_packet(engine),
         }
+    }
+
+    pub(crate) fn is_end(&self) -> bool {
+        matches!(self.state, SamplerState::End)
     }
 
     pub(crate) fn clock_interval_ns(&self) -> Option<u64> {

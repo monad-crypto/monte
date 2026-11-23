@@ -78,6 +78,7 @@ impl Default for ValidationRegistry {
                 "BollingerBand",
                 "Expression",
                 "Accumulator",
+                "Aggregate",
                 "Hold",
                 "PreviousPacket",
                 "BookField",
@@ -94,6 +95,7 @@ impl Default for ValidationRegistry {
                 "ClockSampler",
                 "EOPSignalSampler",
                 "ImpulseSampler",
+                "EndSampler",
             ],
         )
     }

@@ -117,7 +117,7 @@ See [Running Live Strategies](../operations/live-strategies.md) for each venue.
 | --- | --- | --- |
 | `signals` | no | Signal definitions available to output columns, samplers, and lookaheads. |
 | `output_signals` | yes | Signal IDs to write as columns. |
-| `samplers` | no | Samplers that decide when a sample is written, such as `BookSampler`, `TradeSampler`, `ClockSampler`, `EOPSignalSampler`, and `ImpulseSampler`. |
+| `samplers` | no | Samplers that decide when a sample is written, such as `BookSampler`, `TradeSampler`, `ClockSampler`, `EOPSignalSampler`, `ImpulseSampler`, and `EndSampler`. |
 | `lookaheads` | no | Lookahead columns: a signal's value at a later time, added to each sample. |
 | `feeds` | no | Feed instruments. Python helpers infer these from Signals, samplers, and lookaheads. |
 | `init_ts` | no | Warmup start timestamp. Market data before `start_ts` updates Signals but does not write rows. |
@@ -136,6 +136,7 @@ Sampler and lookahead objects also use `id` and `type`. Common sampler fields:
 | `ClockSampler` | `interval_ms` |
 | `EOPSignalSampler` | `input_signal`, `threshold`, `mode` |
 | `ImpulseSampler` | `input_signal` |
+| `EndSampler` | none |
 
 Common lookahead fields:
 

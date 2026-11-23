@@ -43,7 +43,8 @@ Trade and metadata Signals:
 - `TradeAttrImpulse`: trade `side`, `price`, `quantity`, or
   `signed_quantity`.
 - `TradePacketAccumulatorImpulse`: packet-local trade `count`, `quantity`,
-  `signed_quantity`, or `average_price`.
+  `signed_quantity`, `average_price`, `notional`, `buy_notional`,
+  `sell_notional`, `min_price`, or `max_price`.
 - `BlockchainAttr`: chain metadata such as block number, transaction index,
   log index, and transaction hash.
 - `MarketDataCounter`: cumulative packet or update count.
@@ -60,6 +61,9 @@ Composition Signals:
 - `BollingerBand`: exponentially weighted Bollinger bands on a signal clock.
 - `Accumulator`: rolling sum that snapshots an input at the pre-reset
   end-of-packet boundary when a snap signal is nonzero.
+- `Aggregate`: sum, change, min, max, mean, first, last, or count of an
+  input's samples over a run, from an optional start time. With
+  `EndSampler`, one row holds a window's statistics.
 - `Hold`: stores the latest input value observed when an update signal is
   nonzero, for example last trade price from trade price and quantity impulses.
 - `Expression`: arithmetic expression over inputs. Supports numeric literals,
@@ -100,8 +104,14 @@ This differs from `PriceForRestingQuantity`, which uses its resting-side referen
 | `TradeAttrImpulse` | `instrument`<br>`attr` | `attr`: `side`, `price`, `quantity`, `signed_quantity` | Subscribes to trade updates for `instrument`.<br>`side` emits `+1` for buys and `-1` for sells.<br>`signed_quantity` emits side sign times trade size.<br>Starts valid at `0.0`.<br>Resets to `0.0` during after-packet cleanup after downstream consumers can observe the trade value. |
 
 `TradePacketAccumulatorImpulse(instrument, attr)` aggregates trades within a packet.
-Its `attr` can be `count`, `quantity`, `signed_quantity`, or `average_price`.
+Its `attr` can be `count`, `quantity`, `signed_quantity`, `average_price`,
+`notional`, `buy_notional`, `sell_notional`, `min_price`, or `max_price`.
 `average_price` is quantity-weighted.
+`notional` sums `price * quantity`; `buy_notional` and `sell_notional` sum it
+over buys and over sells.
+`min_price` and `max_price` are the packet's trade price range. They are
+invalid until the packet's first trade and after the packet, since a packet
+without a trade has no range; every other attr is `0.0` there.
 The signal resets during after-packet cleanup.
 
 ## Counter Signals
@@ -120,6 +130,7 @@ The signal resets during after-packet cleanup.
 | `Now` | none | | Emits the graph's `now_ns`, the timestamp of the packet, time-clock event, or signal sampling `ClockSampler` tick being applied, as integer nanoseconds. Live, a packet's is the time the strategy process received it.<br>Updates before the event is applied and holds through the event's tail, so every callback for one packet reads the same value.<br>Starts invalid until the first event.<br>Arithmetic in `Expression` converts it to a float, which rounds a current timestamp to a multiple of 256 ns. |
 | `Cond` | `condition`<br>`signal_if_true`<br>`signal_if_false` | parameters are signal ids | Emits `signal_if_true` when `condition != 0.0`, otherwise emits `signal_if_false`.<br>Valid only when `condition` and the selected branch are valid. |
 | `Accumulator` | `input_signal`<br>`snap_signal`<br>`reset_signal` | parameters are signal ids<br>`reset_signal` may be omitted or `null` | Maintains a rolling numeric value starting at `0.0`.<br>During the pre-reset end-of-packet phase, a nonzero `reset_signal` resets to `0.0`.<br>Otherwise, a nonzero `snap_signal` adds `input_signal`.<br>Invalid if a required dependency is invalid or non-numeric. |
+| `Aggregate` | `input_signal`<br>`mode`<br>`sample_signal`<br>`start_ns` | `input_signal`, `sample_signal` are signal ids<br>`mode`: `sum`, `delta`, `min`, `max`, `mean`, `first`, `last`, `count`<br>`sample_signal` may be omitted or `null`<br>`start_ns`: integer nanoseconds, may be omitted or `null` | Samples `input_signal` during every pre-reset end-of-packet phase, which a time-clock tick also runs, or, with `sample_signal`, each time `sample_signal` turns valid and nonzero, as a `TimeClock` does on each tick.<br>Leaves out samples while `now_ns < start_ns`, so replay's book seeding and warmup before a window do not count, and samples whose input is invalid or not finite.<br>`sum` and `count` add each sample, or one per sample. `delta` adds the input's change since its previous sample, taking it as `0.0` before the first, so over a `MarketDataCounter` it is the window's increase; samples before `start_ns` move its baseline only. These start valid at `0.0`.<br>`min`, `max`, `mean`, `first`, and `last` start invalid and become valid with the first counted sample.<br>Never resets: aggregate a new window with a new run, sampled by `EndSampler`. |
 | `Hold` | `input_signal`<br>`update_signal` | parameters are signal ids<br>`update_signal` must be numeric to trigger | Holds the most recent valid `input_signal` value observed when `update_signal` is valid, finite, and nonzero.<br>Starts invalid.<br>Keeps the prior held value when `update_signal` is zero or invalid.<br>Becomes invalid if a triggered update occurs while `input_signal` is invalid. |
 | `PreviousPacket` | `input_signal` | parameter is a signal id | Publishes the value that `input_signal` had at the pre-cleanup end of the previous packet.<br>Starts invalid.<br>Captures the input value during every pre-reset end-of-packet phase, then exposes it during after-packet cleanup so current end-of-packet consumers still see the previous packet. |
 | `Expression` | `expression`<br>`signals` | `signals` is an ordered list of signal ids | Evaluates `expression` using `s0`, `s1`, ... as variables for the listed signals.<br>Valid only when every referenced signal needed for evaluation is valid. |

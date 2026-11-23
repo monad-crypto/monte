@@ -104,6 +104,71 @@ class Accumulator(Signal):
         return _find_instruments(self.params)
 
 
+AGGREGATE_MODES = ("sum", "delta", "min", "max", "mean", "first", "last", "count")
+
+
+@dataclass(frozen=True)
+class Aggregate(Signal):
+    """Aggregate an input's samples over a run, from ``start_ns`` on.
+
+    Samples at every end of packet, or each time ``sample_signal`` turns
+    nonzero (as a ``TimeClock`` does on each tick). Invalid samples are
+    skipped. ``delta`` sums the input's change between samples, which turns a
+    running count such as ``MarketDataCounter`` into the window's increase.
+    """
+
+    def __init__(
+        self,
+        input_signal: Signal | Mapping[str, Any],
+        mode: str,
+        sample_signal: Signal | Mapping[str, Any] | None = None,
+        start_ns: int | None = None,
+    ) -> None:
+        if mode not in AGGREGATE_MODES:
+            raise ValueError("mode must be one of " + ", ".join(AGGREGATE_MODES))
+        if start_ns is not None and (
+            isinstance(start_ns, bool) or not isinstance(start_ns, int) or start_ns < 0
+        ):
+            raise ValueError("start_ns must be a non-negative integer or None")
+        super().__init__(
+            name="Aggregate",
+            params={
+                "input_signal": input_signal,
+                "mode": mode,
+                "sample_signal": sample_signal,
+                "start_ns": start_ns,
+            },
+        )
+
+    @property
+    def input_signal(self) -> Signal | Mapping[str, Any]:
+        return self.params["input_signal"]
+
+    @property
+    def mode(self) -> str:
+        return str(self.params["mode"])
+
+    @property
+    def sample_signal(self) -> Signal | Mapping[str, Any] | None:
+        return self.params["sample_signal"]
+
+    @property
+    def start_ns(self) -> int | None:
+        return self.params["start_ns"]
+
+    def _readable_str(self) -> str:
+        label = f"Aggregate({self.mode}, input={_readable_ref(self.input_signal)}"
+        if self.sample_signal is not None:
+            label += f", sample={_readable_ref(self.sample_signal)}"
+        if self.start_ns is not None:
+            label += f", start_ns={self.start_ns}"
+        return f"{label})"
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return _find_instruments(self.params)
+
+
 @dataclass(frozen=True)
 class Hold(Signal):
     """Hold the latest input value when an update signal permits a refresh."""

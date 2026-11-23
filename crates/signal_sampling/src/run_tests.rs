@@ -47,6 +47,7 @@ fn unchunked_csv(config: SignalSamplingConfig) -> String {
         writer: None,
     };
     run.event_loop.run_replay(packets, &mut handler).unwrap();
+    run.signal_sampling.sample_end(&mut run.market_data);
     run.signal_sampling
         .fulfill_remaining_time_lookaheads(&run.market_data);
     run.signal_sampling.to_csv()

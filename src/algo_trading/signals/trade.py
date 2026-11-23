@@ -35,14 +35,31 @@ class TradeAttrImpulse(Signal):
         return {self.instrument}
 
 
+TRADE_PACKET_ACCUMULATOR_ATTRS = (
+    "count",
+    "quantity",
+    "signed_quantity",
+    "average_price",
+    "notional",
+    "buy_notional",
+    "sell_notional",
+    "min_price",
+    "max_price",
+)
+
+
 @dataclass(frozen=True)
 class TradePacketAccumulatorImpulse(Signal):
-    """Impulse signal that emits a packet-level aggregate over trades."""
+    """Impulse signal that emits a packet-level aggregate over trades.
+
+    ``min_price`` and ``max_price`` are invalid in a packet without a trade;
+    every other attr is ``0.0`` there.
+    """
 
     def __init__(self, instrument: str, attr: str) -> None:
-        if attr not in {"count", "quantity", "signed_quantity", "average_price"}:
+        if attr not in TRADE_PACKET_ACCUMULATOR_ATTRS:
             raise ValueError(
-                "attr must be 'count', 'quantity', 'signed_quantity', or 'average_price'"
+                "attr must be one of " + ", ".join(repr(a) for a in TRADE_PACKET_ACCUMULATOR_ATTRS)
             )
         super().__init__(
             name="TradePacketAccumulatorImpulse",

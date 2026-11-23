@@ -104,7 +104,7 @@ A new signal sampling test should read
 
 | Variable | Test files |
 | --- | --- |
-| `REGENERATE_SIGNAL_SAMPLING_FIXTURES=1` | `test_signal_sampling`, `test_coinbase_trade_age_signal_sampling`, `test_now_signal_sampling`, `test_kuru2_signal_sampling` |
+| `REGENERATE_SIGNAL_SAMPLING_FIXTURES=1` | `test_signal_sampling`, `test_coinbase_trade_age_signal_sampling`, `test_now_signal_sampling`, `test_kuru2_signal_sampling`, `test_aggregate_signal_sampling` |
 | `UPDATE_BOOK_SAMPLER_ANY_UPDATE_FIXTURES=1` | `test_book_sampler_any_update_signal_sampling` |
 | `UPDATE_BBO_CHANGE_LOOKAHEAD_FIXTURES=1` | `test_bbo_change_lookahead_signal_sampling` |
 | `UPDATE_LEVEL_BOOK_FIXTURES=1` | `test_level_book_signal_sampling` |

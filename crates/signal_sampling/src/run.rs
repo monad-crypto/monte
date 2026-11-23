@@ -131,6 +131,7 @@ impl HistoricalSignalSamplingRun {
             self.signal_sampling.profile.packets_loaded = packets.packet_count() as u64;
             self.signal_sampling.profile.updates_loaded = packets.update_count() as u64;
         }
+        self.signal_sampling.sample_end(&mut self.market_data);
         self.signal_sampling
             .fulfill_remaining_time_lookaheads(&self.market_data);
         Ok(())

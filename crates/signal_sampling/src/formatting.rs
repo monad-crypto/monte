@@ -52,6 +52,11 @@ pub(crate) fn signal_column(signal: &SignalConfig) -> String {
                 "quantity" => "trade_packet_quantity".to_owned(),
                 "signed_quantity" => "trade_packet_signed_quantity".to_owned(),
                 "average_price" => "trade_packet_average_price".to_owned(),
+                "notional" => "trade_packet_notional".to_owned(),
+                "buy_notional" => "trade_packet_buy_notional".to_owned(),
+                "sell_notional" => "trade_packet_sell_notional".to_owned(),
+                "min_price" => "trade_packet_min_price".to_owned(),
+                "max_price" => "trade_packet_max_price".to_owned(),
                 _ => signal
                     .id
                     .as_ref()
