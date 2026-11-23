@@ -1713,28 +1713,29 @@ class StrategySimulationTests(unittest.TestCase):
         """BYBIT.BTCUSDT, a level venue that sends changes to its levels after
         the trades that move them.
 
-        10 fills, 7 orders filled in full, 8 of the fills from trades
-        printing through our quotes and one from a change showing a bid above
-        our ask. At 02:30:37.250 a bid at 79624.1 that joined at the front of
-        an empty level 21 ms earlier fills on a 0.001256 sell there.
+        13 fills, 10 orders filled in full. At 02:30:37.250 a bid at 79624.1
+        that joined at the front of an empty level 21 ms earlier fills on a
+        0.001256 sell there. Its 15 post-only crosses hold sides but never
+        stop the strategy: expected rejects stop it only by their own run.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdt", "BYBIT.BTCUSDT")
-        self.assertEqual(stats["num_fills"], 10)
-        self.assertAlmostEqual(stats["pass_volume"], 0.007)
-        self.assertEqual(stats["num_submit_rejects"], 8)
+        self.assertEqual(stats["num_fills"], 13)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01)
+        self.assertEqual(stats["num_submit_rejects"], 15)
         (queued,) = self.fills_at(responses, "79624.1")
         self.assertEqual((queued["side"], queued["quantity"]), ("buy", "0.001"))
 
     def test_bybit_btcusdtp_simulation_matches_fixtures(self) -> None:
         """BYBIT.BTCUSDTP, Bybit's BTC perpetual. Its book is dense enough
-        that 6 of our 20 orders join behind real quantity, but the minute is
-        quiet at 0.25 bp: two fills, one each side. A trade prints through
-        our ask, and at 02:30:25.186 a change shows an ask at our bid's price.
+        that our orders often join behind real quantity, and the minute is
+        quiet at 0.25 bp: six fills, three each side. The first two are a
+        trade printing through our ask and, at 02:30:25.186, a change showing
+        an ask at our bid's price.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdtp", "BYBIT.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 2)
-        self.assertAlmostEqual(stats["pass_volume"], 0.002)
-        self.assertEqual(stats["num_submit_rejects"], 7)
+        self.assertEqual(stats["num_fills"], 6)
+        self.assertAlmostEqual(stats["pass_volume"], 0.006)
+        self.assertEqual(stats["num_submit_rejects"], 13)
 
     def test_coinbase_btcusd_simulation_matches_fixtures(self) -> None:
         """COINBASE.BTCUSD, a level venue whose changes usually show a trade
@@ -1793,28 +1794,27 @@ class StrategySimulationTests(unittest.TestCase):
     def test_okx_btcusdt_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDT, a level venue that sends changes after its trades.
         Its prints are small, so changes showing the other side through our
-        quotes as the price moves fill more: 7 fills over 6 orders, all
-        filled in full, 6 of the fills from changes. The post-only quotes sent
-        after five of them arrive crossed, and the sixth reject in ten seconds
-        stops the strategy at 02:30:29.787.
+        quotes as the price moves fill more: 21 fills over 17 orders. Six
+        post-only quotes arrive crossed within ten seconds by 02:30:29.787;
+        they hold the side but do not stop the strategy, as expected rejects
+        stop it only by their own run.
         """
         stats, _ = self.run_level_venue_quoter("okx_btcusdt", "OKX.BTCUSDT")
-        self.assertEqual(stats["num_fills"], 7)
-        self.assertAlmostEqual(stats["pass_volume"], 0.006)
-        self.assertEqual(stats["num_submit_rejects"], 6)
+        self.assertEqual(stats["num_fills"], 21)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01609815)
+        self.assertEqual(stats["num_submit_rejects"], 11)
 
     def test_okx_btcusdtp_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDTP, OKX's BTC swap, quantities in BTC rather than
-        contracts. 62 fills over 19 orders, 11 of the fills from changes
-        showing the other side at or through our quotes; 63 of 213 orders
-        join behind real quantity. Three fills come from trades at the order's
-        own price once the quantity ahead had gone: 0.0001 at 79569.3, and
-        0.0002 at 79558.8 and at 79556.6.
+        contracts. 70 fills over 21 orders, many orders joining behind real
+        quantity. Three fills come from trades at the order's own price once
+        the quantity ahead had gone: 0.0001 at 79569.3, and 0.0002 at 79558.8
+        and at 79556.6.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 62)
-        self.assertAlmostEqual(stats["pass_volume"], 0.019)
-        self.assertEqual(stats["num_submit_rejects"], 10)
+        self.assertEqual(stats["num_fills"], 70)
+        self.assertAlmostEqual(stats["pass_volume"], 0.021)
+        self.assertEqual(stats["num_submit_rejects"], 13)
         for price, quantity in [("79569.3", "0.0001"), ("79558.8", "0.0002"), ("79556.6", "0.0002")]:
             self.assertIn(quantity, [fill["quantity"] for fill in self.fills_at(responses, price)])
 

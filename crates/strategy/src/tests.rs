@@ -2569,7 +2569,7 @@ fn submit_reject_policy_stop_records_why() {
             ..SubmitRejectPolicyConfig::minimal_live()
         });
     let (mut engine, _, _) = requote_after_buy_reject_with(
-        RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned()),
+        RejectReason::Reverted("transaction reverted".to_owned()),
         options,
     );
 
@@ -2583,7 +2583,7 @@ fn submit_reject_policy_stop_records_why() {
         stop.message(),
         format!(
             "strategy mode {:?} -> Stopped: submit reject policy: 1 rejects for Quoter:engine \
-             on KURU1.MONUSDC within 10s (threshold 1); last: post-only order would cross",
+             on KURU1.MONUSDC within 10s (threshold 1); last: transaction reverted",
             stop.from
         )
     );

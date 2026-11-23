@@ -14,9 +14,11 @@
 - **A modify is a cancel plus a new order,** sent as one request, and only on
   a venue with a native modify (Crystal, Perpl, the simulator). Startup
   rejects a `modify` Quoter anywhere else.
-- **Rejects escalate.** Repeated submit rejects hold back, then block a side,
-  then stop the strategy; live, three cancel rejects for one order start a
-  graceful shutdown and six stop the process.
+- **Rejects escalate.** Every reject has a kind. Repeated submit rejects hold
+  back the order, then block a side, then stop the strategy, after a run of
+  one kind on a side or a burst of rejects other than expected ones; live,
+  three cancel rejects for one order start a graceful shutdown and six stop
+  the process.
 
 Simulator timing and fills:
 [Execution And Simulator Semantics](execution-and-simulator-semantics.md).
@@ -230,25 +232,49 @@ when a cancel is accepted.
 
 ## Rejects
 
-| Reject | Effect |
-| --- | --- |
-| Submit, including the new order of a failed modify | Counts toward the submit-reject policy: the identical submit or modify is held back for 5 s, three on one side in 10 s block that side for 30 s, and six for one Actor and instrument in 10 s stop the strategy. A run of one kind of reject on one side, with no submit on that side accepted since, also stops it (below). |
-| New order of a modify whose parent had already left the book | Holds nothing back, but counts toward a run of expected rejects. |
-| Cancel | Live only: three for one order start a graceful shutdown, six stop the process. |
-| Cancel rolled back with a batch, including a failed modify's parent | Not counted as a cancel reject. |
+Every reject carries a `RejectReason`, and every reason belongs to one of
+four kinds:
 
-Every reject carries a `RejectReason`, and each reason one of four kinds.
-A run of one kind on one Actor's side, with no submit on that side accepted
-since, stops the strategy at that kind's limit. Only an accepted submit
-resets the count, so the cooldowns above, which slow a stuck side to a few
-attempts a minute, cannot keep it under the limit.
-
-| Kind | Reasons | Stops after |
+| Kind | Meaning | Reasons |
 | --- | --- | --- |
-| Local check: refused before anything was sent | `InvalidPrice`, `InvalidSize`, `BelowMinimumValue`, `InvalidOrder` | 3 in a row |
-| Expected: what a moving market does to orders | `PostOnlyWouldCross`, `OrderAlreadyFilled`, `OrderNotLive`, `ReplacedOrderGone`, `BatchRolledBack`, `NoFreeSlot` | 50 in a row |
-| Unexpected: the venue refused for another reason | `Reverted`, `VenueError` | 25 in a row |
-| Unknown outcome: not known to have reached the venue | `NotSent` | 10 in a row |
+| Local check | Refused before anything was sent. The same order fails the same way every time. | `InvalidPrice`, `InvalidSize`, `BelowMinimumValue`, `InvalidOrder` |
+| Expected | What a moving market does to orders. Routine, though a long run of them means the venue or our view of it is wrong. | `PostOnlyWouldCross`, `OrderAlreadyFilled`, `OrderNotLive`, `ReplacedOrderGone`, `BatchRolledBack`, `NoFreeSlot` |
+| Unexpected | The venue refused for another reason. | `Reverted`, `VenueError` |
+| Unknown outcome | Not known to have reached the venue. | `NotSent` |
+
+### Submit rejects
+
+A submit reject, including the new order of a failed modify, goes through
+four rules at once, in simulation and live:
+
+| Rule | Effect | Counts | Reset by |
+| --- | --- | --- | --- |
+| Hold the identical order | The same submit or modify is held back for 5 s. | Every submit reject except `ReplacedOrderGone` | Time |
+| Block the side | 3 rejects on one Actor's side within 10 s block that side for 30 s. | Every submit reject except `ReplacedOrderGone` | Time |
+| Run stop, per kind | Rejects of one kind in a row on one Actor's side stop the strategy: **3 local checks, 50 expected, 25 unexpected, or 10 of unknown outcome.** | Every submit reject, each in its kind's own count | Only a submit accepted on that side |
+| Burst stop | 6 rejects for one Actor and instrument within 10 s stop the strategy. | Local check, unexpected, and unknown-outcome rejects. **Not expected ones.** | Time |
+
+How the rules relate:
+
+- **Only the run stop is per kind.** It keeps a separate count for each kind
+  on each Actor's side. The hold and the side block treat every kind alike,
+  expected ones included: sending the same crossing order again would only
+  cross again. The burst stop counts every kind except expected.
+- **Kinds do not reset each other.** Two local checks with crosses between
+  them still stop the strategy at the third local check. Only an accepted
+  submit on that side resets that side's counts.
+- **The cooldowns cannot keep a stuck side below the run stop.** The hold and
+  the side block slow a side that keeps failing to a few attempts a minute,
+  which never reaches the burst stop's 6 in 10 s. The run stop has no
+  window, so it is reached however slowly the side retries.
+- **Expected rejects stop the strategy only by their run limit of 50.** A fast
+  market makes bursts of crossing post-only quotes with nothing wrong, so they
+  do not count toward the burst stop.
+- **`ReplacedOrderGone`**, the new order of a modify whose parent had already
+  left the book, holds nothing back: nothing was wrong with the order. It
+  still counts toward the run of expected rejects.
+- **A stop sets the mode to `Stopped`.** The strategy cancels its orders and
+  sends no new ones; the process keeps running until an operator sets a mode.
 
 The limits (`ConsecutiveRejectLimits::live`) follow from what each kind
 means. A local check fails the same way every time, so three in a row is
@@ -256,6 +282,17 @@ already a stuck loop. Expected and unexpected rejects come in runs during
 normal trading, such as crossing post-only quotes or undecoded reverts, so
 their limits sit well above those runs while still stopping a side that
 never succeeds. A dropped connection resolves within a few attempts.
+
+### Cancel rejects
+
+Cancel rejects follow a per-order rule, live only, which does not use kinds
+apart from two reasons it treats specially:
+
+| Cancel reject | Effect |
+| --- | --- |
+| Any reason not below | Counts for that order: 3 start a graceful shutdown, 6 stop the process at once. The count clears when the order's cancel is accepted, it expires, or it is rejected. |
+| `BatchRolledBack`: rolled back with its batch, including a failed modify's parent | Not counted. The order rests untouched and is cancelled on its own (below). |
+| `OrderAlreadyFilled` | Not counted. The order waits in `PendingFill` for its fill; if the fill has not arrived 60 s later, a graceful shutdown. |
 
 After a reverted Kuru cancel-and-submit batch, the order whose cancel rolled
 back is cancelled on its own, and new limit orders on that side wait until it

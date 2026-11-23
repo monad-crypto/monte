@@ -12,6 +12,9 @@ pub struct SubmitRejectPolicyConfig {
     pub side_reject_threshold: usize,
     pub side_reject_window_ns: Timestamp,
     pub side_cooldown_ns: Timestamp,
+    /// Rejects for one actor and instrument within the window that stop the
+    /// strategy. Expected rejects do not count: a fast market makes bursts
+    /// of them with nothing wrong.
     pub actor_reject_threshold: usize,
     pub actor_reject_window_ns: Timestamp,
     pub stop_strategy_on_actor_threshold: bool,
@@ -167,9 +170,10 @@ impl SubmitRejectPolicy {
 
     /// Count `order`'s reject, and hold back what it calls for: the
     /// identical submit, the side after a burst, and the strategy after a
-    /// burst on the actor or a run of one kind with nothing accepted. A
-    /// replace whose parent had already left the book holds nothing back,
-    /// but counts toward the run of expected rejects.
+    /// run of one kind with nothing accepted, or after a burst of rejects
+    /// other than expected ones on the actor. A replace whose parent had
+    /// already left the book holds nothing back, but counts toward the run
+    /// of expected rejects.
     pub fn record_rejected_order(
         &mut self,
         order: &LiveOrder,
@@ -209,6 +213,11 @@ impl SubmitRejectPolicy {
                 side_key,
                 timestamp.saturating_add(self.config.side_cooldown_ns),
             );
+        }
+        // Expected rejects come in bursts in a fast market with nothing
+        // wrong, so they stop the strategy only by their own run limit.
+        if kind == RejectKind::Expected {
+            return SubmitRejectPolicyAction { stop_reason };
         }
         let actor_rejects = self.actor_rejects.entry(actor_key).or_default();
         push_recent(actor_rejects, timestamp, self.config.actor_reject_window_ns);
@@ -561,6 +570,38 @@ mod tests {
                     "{reason:?} attempt {attempt}"
                 );
             }
+        }
+    }
+
+    /// A burst of expected rejects, as a fast market makes, does not stop
+    /// the strategy; the same burst of unexpected ones does. Both hold back
+    /// the identical order and block the side alike.
+    #[test]
+    fn a_burst_stops_the_strategy_unless_its_rejects_are_expected() {
+        let cross = RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned());
+        for (reason, stops) in [(cross, false), (venue_error(), true)] {
+            let mut policy = policy();
+            let mut action = SubmitRejectPolicyAction::default();
+            for idx in 0..6 {
+                let side = if idx % 2 == 0 { Side::Buy } else { Side::Sell };
+                action = policy.record_rejected_order(
+                    &live_order(side, 100.0 + idx as f64, 1.0),
+                    &reason,
+                    idx * NANOS_PER_SECOND,
+                );
+            }
+            assert_eq!(action.stop_reason.is_some(), stops, "{reason:?}");
+            assert!(!policy.allows_intent(
+                &OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q"),
+                    instrument: InstrumentId::from("KURU1.XAUT0USDC"),
+                    side: Side::Buy,
+                    price: 104.0,
+                    quantity: 1.0,
+                    post_only: true,
+                },
+                6 * NANOS_PER_SECOND,
+            ));
         }
     }
 
