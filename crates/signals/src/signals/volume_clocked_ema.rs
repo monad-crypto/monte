@@ -6,13 +6,21 @@
 //!   increment for this update.
 //! - `half_life`: signal id whose positive numeric value controls the volume
 //!   half-life in the same units as `weight`.
+//! - `bias_corrected`: optional bool, default `false`.
 //!
 //! Behavior:
 //! - Depends on `input`, `weight`, and `half_life`.
 //! - Updates only when `weight` is valid, finite, and positive.
 //! - Uses `alpha = 1.0 - 2.0^(-weight / half_life)`.
-//! - The first valid positive-weight input initializes the EMA to the input.
-//! - Later updates emit `alpha * input + (1.0 - alpha) * previous`.
+//! - By default, the first valid positive-weight input initializes the EMA to
+//!   the input, and later updates emit `alpha * input + (1.0 - alpha) *
+//!   previous`.
+//! - With `bias_corrected`, the EMA instead starts from zero and is divided by
+//!   the same EMA of a constant 1, so every input keeps its own `alpha` weight
+//!   rather than the first standing in for all earlier volume. The first update
+//!   still emits the input, and once far more than `half_life` volume has
+//!   traded the two forms agree.
+//! - Invalidation resets the state; the next update starts over.
 //! - A large update has the same effect as many smaller same-price updates
 //!   whose weights sum to the same volume.
 
@@ -21,7 +29,7 @@ use algo_mm_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    required_id, required_signal_id_param,
+    optional_bool_param, required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
@@ -30,6 +38,11 @@ struct VolumeClockedEmaSignal {
     input: Dependency,
     weight: Dependency,
     half_life: Dependency,
+    bias_corrected: bool,
+    /// Zero-started EMAs of `input` and of a constant 1, used only when
+    /// `bias_corrected`.
+    input_sum: f64,
+    weight_sum: f64,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -93,11 +106,19 @@ impl VolumeClockedEmaSignal {
             return self.set_number_and_validity(None);
         };
 
-        let next = if self.is_valid {
+        let alpha = volume_alpha(weight, half_life);
+        let next = if self.bias_corrected {
+            if !self.is_valid {
+                self.input_sum = 0.0;
+                self.weight_sum = 0.0;
+            }
+            self.input_sum = alpha * input + (1.0 - alpha) * self.input_sum;
+            self.weight_sum = alpha + (1.0 - alpha) * self.weight_sum;
+            self.input_sum / self.weight_sum
+        } else if self.is_valid {
             let Some(previous) = self.value.as_f64() else {
                 return self.set_number_and_validity(None);
             };
-            let alpha = volume_alpha(weight, half_life);
             alpha * input + (1.0 - alpha) * previous
         } else {
             input
@@ -126,6 +147,7 @@ pub(crate) fn build_volume_clocked_ema_signal(
     let input = required_signal_id_param(config, "input")?;
     let weight = required_signal_id_param(config, "weight")?;
     let half_life = required_signal_id_param(config, "half_life")?;
+    let bias_corrected = optional_bool_param(config, "bias_corrected", false)?;
     let dependencies = vec![input.clone(), weight.clone(), half_life.clone()];
 
     Ok(Box::new(VolumeClockedEmaSignal {
@@ -133,6 +155,9 @@ pub(crate) fn build_volume_clocked_ema_signal(
         input: Dependency::new(input),
         weight: Dependency::new(weight),
         half_life: Dependency::new(half_life),
+        bias_corrected,
+        input_sum: 0.0,
+        weight_sum: 0.0,
         dependencies,
         value: SignalValue::default(),
         is_valid: false,
@@ -191,6 +216,63 @@ mod tests {
     }
 
     #[test]
+    fn bias_corrected_weights_the_first_input_by_its_own_volume() {
+        let mut seeded = volume_clocked_runtime(10.0);
+        let mut corrected = bias_corrected_runtime(10.0);
+
+        for runtime in [&mut seeded, &mut corrected] {
+            apply_trade(runtime, 1, 1.0, 1.0);
+            runtime.on_after_packet();
+        }
+        // Both emit the first input.
+        assert_signal_number_close(&seeded, "VolumeClockedEMA:trade_price", 1.0);
+        assert_signal_number_close(&corrected, "VolumeClockedEMA:trade_price", 1.0);
+
+        for runtime in [&mut seeded, &mut corrected] {
+            apply_trade(runtime, 2, -1.0, 10.0);
+            runtime.on_after_packet();
+        }
+        let first = 1.0 - 2.0_f64.powf(-0.1);
+        let second = 1.0 - 2.0_f64.powf(-1.0);
+        // The seeded form gives the first input all the weight the second did
+        // not take; the corrected form gives it only its own alpha.
+        assert_signal_number_close(
+            &seeded,
+            "VolumeClockedEMA:trade_price",
+            -second + (1.0 - second),
+        );
+        assert_signal_number_close(
+            &corrected,
+            "VolumeClockedEMA:trade_price",
+            (-second + (1.0 - second) * first) / (second + (1.0 - second) * first),
+        );
+    }
+
+    #[test]
+    fn bias_corrected_large_update_matches_many_small_updates() {
+        let mut single = bias_corrected_runtime(10.0);
+        let mut split = bias_corrected_runtime(10.0);
+
+        apply_trade(&mut single, 1, 10.0, 1.0);
+        single.on_after_packet();
+        apply_trade(&mut split, 1, 10.0, 1.0);
+        split.on_after_packet();
+
+        apply_trade(&mut single, 2, 20.0, 30.0);
+        for timestamp_ns in 2..32 {
+            apply_trade(&mut split, timestamp_ns, 20.0, 1.0);
+            split.on_after_packet();
+        }
+
+        let first = 1.0 - 2.0_f64.powf(-0.1);
+        let decay = 2.0_f64.powf(-3.0);
+        let expected =
+            (20.0 * (1.0 - decay) + 10.0 * first * decay) / ((1.0 - decay) + first * decay);
+        assert_signal_number_close(&single, "VolumeClockedEMA:trade_price", expected);
+        assert_signal_number_close(&split, "VolumeClockedEMA:trade_price", expected);
+    }
+
+    #[test]
     fn negative_weight_invalidates_signal() {
         let runtime = SignalGraph::from_configs(
             &[
@@ -227,6 +309,25 @@ mod tests {
     }
 
     fn volume_clocked_runtime(half_life: f64) -> SignalGraph {
+        volume_clocked_runtime_with(half_life, false)
+    }
+
+    fn bias_corrected_runtime(half_life: f64) -> SignalGraph {
+        volume_clocked_runtime_with(half_life, true)
+    }
+
+    fn volume_clocked_runtime_with(half_life: f64, bias_corrected: bool) -> SignalGraph {
+        let mut ema_params = vec![
+            ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+            (
+                "weight",
+                Value::String("TradeAttrImpulse:quantity".to_owned()),
+            ),
+            ("half_life", Value::String("Constant:half_life".to_owned())),
+        ];
+        if bias_corrected {
+            ema_params.push(("bias_corrected", Value::Bool(true)));
+        }
         SignalGraph::from_configs(
             &[
                 signal_config(
@@ -253,14 +354,7 @@ mod tests {
                 signal_config(
                     "VolumeClockedEMA:trade_price",
                     "VolumeClockedEMA",
-                    vec![
-                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
-                        (
-                            "weight",
-                            Value::String("TradeAttrImpulse:quantity".to_owned()),
-                        ),
-                        ("half_life", Value::String("Constant:half_life".to_owned())),
-                    ],
+                    ema_params,
                 ),
             ],
             &SignalRegistry::with_builtins(),
