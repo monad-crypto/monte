@@ -309,6 +309,12 @@ def compute_daily_hourly_market_stats(
                     InstrumentStatsFailure(instrument, f"{instrument}: {failure_detail(error)}")
                 )
                 continue
+            finally:
+                # A day's sample table runs to gigabytes on a busy market, and
+                # the temp dir is often a RAM-backed tmpfs: keeping every
+                # instrument's table until the day ends fills it, and every
+                # later instrument fails.
+                output_path.unlink(missing_ok=True)
             rows.extend(instrument_rows)
 
     return DailyHourlyMarketStatsResult(

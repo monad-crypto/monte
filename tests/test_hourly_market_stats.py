@@ -193,6 +193,49 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertIn("1783185300000000000.avro", result.failures[0].error)
             self.assertIn("Failed to read header", result.failures[0].error)
 
+    def test_each_sample_table_is_deleted_before_the_next_instrument_runs(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seen = root / "seen.jsonl"
+            fake = root / "fake_signal_sampling.py"
+            fake.write_text(
+                "\n".join(
+                    [
+                        "#!/usr/bin/env python3",
+                        "import json, os, pathlib, sys",
+                        "spec = json.loads(sys.stdin.read())",
+                        "out = pathlib.Path(spec['output_path'])",
+                        f"with open({str(seen)!r}, 'a', encoding='utf-8') as log:",
+                        "    log.write(json.dumps(sorted(os.listdir(out.parent))) + '\\n')",
+                        "if spec['feeds'][0]['instrument'] == 'BYBIT.BTCUSDT':",
+                        "    out.write_text('partial', encoding='utf-8')",
+                        "    sys.exit(1)",
+                        "samplers = {s['type']: s['id'] for s in spec['samplers']}",
+                        "packets, updates = spec['output_signals'][11:13]",
+                        "header = f\"timestamp,{samplers['TradeSampler']},trade_side,trade_quantity,trade_price,{packets},{updates}\"",
+                        "out.write_text(header + '\\n1782000061000000000,1,1,2,3,1,1\\n', encoding='utf-8')",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+
+            result = compute_daily_hourly_market_stats(
+                day=date(2026, 6, 21),
+                instruments=["BINANCE.BTCUSDT", "BYBIT.BTCUSDT", "KURU1.MONUSDC"],
+                market_data_root=root / "market_data",
+                catalog_root=root / "catalog",
+                signal_sampling_binary_path=fake,
+                keep_going=True,
+            )
+
+            self.assertEqual(
+                {row.instrument for row in result.rows}, {"BINANCE.BTCUSDT", "KURU1.MONUSDC"}
+            )
+            # Neither a finished table nor a failed run's partial one is left behind.
+            listings = [json.loads(line) for line in seen.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(listings, [[], [], []])
+
     def test_without_keep_going_a_failed_instrument_aborts_the_day(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
