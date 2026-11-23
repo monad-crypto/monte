@@ -3,9 +3,11 @@
 //! An on-chain venue signs on the calling thread, sends each transaction on
 //! its own thread, and makes several blocking RPC calls per poll. A live venue
 //! owns it on a worker thread, so the strategy only enqueues requests and
-//! drains events, as it does with Kuru's async client. The worker polls when a
-//! send returns, so a receipt is applied as soon as polling reaches its block,
-//! and otherwise on an interval for other users' fills. It times every
+//! drains events, as it does with Kuru's async client. Polling's reads run on
+//! a thread of their own, so a request never waits behind a poll's round trips
+//! to the node. The worker polls when a send returns or a read is answered, so
+//! a receipt is applied as soon as polling reaches its block, and otherwise on
+//! an interval for other users' fills. It times every
 //! request, so the strategy's action records carry the send times.
 //!
 //! A request the venue refuses before sending (off tick, below minimum size,
@@ -67,6 +69,9 @@ pub trait PolledVenue: ExecutionVenue {
     fn behind(&self) -> bool;
     /// Call `waker` whenever a send returns.
     fn on_send_done(&mut self, waker: SendWaker);
+    /// Make polling's RPC reads off the worker thread, waking it with each
+    /// answer, so that requests never wait behind a poll.
+    fn read_off_thread(&mut self) -> Result<(), ExecutionError>;
     /// What the venue's sends have spent on gas so far.
     fn gas_spent(&self) -> GasSpent;
 }
@@ -94,6 +99,7 @@ where
             let _ = inputs.try_send(Input::SendDone);
         }
     }));
+    venue.read_off_thread()?;
     WorkerVenue::spawn(name, thread_name, Inbox(inputs), move |output| {
         Worker {
             name,

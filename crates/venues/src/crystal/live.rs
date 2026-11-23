@@ -46,6 +46,10 @@ impl<T: ChainTransport> PolledVenue for CrystalExecutionVenue<T> {
         self.transport_mut().on_send_done(waker);
     }
 
+    fn read_off_thread(&mut self) -> Result<(), ExecutionError> {
+        self.transport_mut().read_off_thread()
+    }
+
     fn gas_spent(&self) -> GasSpent {
         self.transport().gas_spent()
     }

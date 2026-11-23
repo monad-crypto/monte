@@ -118,6 +118,9 @@ count each fill twice.
   still in flight could land in, so own receipts and other users' fills apply
   in chain order.
 - **Cadence**: it polls when a send returns, otherwise every 250 ms.
+- **Reads off the worker**: polling's reads run on their own thread, so an
+  order request goes out between any two of them instead of waiting for the
+  whole poll.
 - **Missing blocks**: a node answers an empty log list for a block it does not
   have yet. So an empty answer for the newest block waits for the next block,
   and a block missing this account's own logs is read again.

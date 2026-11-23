@@ -555,3 +555,114 @@ fn startup_sends_wait_for_their_receipts() {
     assert_eq!(client.next_block, 11);
     server.join().unwrap();
 }
+
+/// Poll with reads off the thread until a poll finishes, waiting for a wake
+/// between runs; returns that poll's result and how many runs waited.
+fn poll_until_finished(
+    client: &mut RpcTransport,
+    done: &mpsc::Receiver<()>,
+) -> (Result<Vec<ChainReceipt>>, usize) {
+    let finished = client.reader.as_ref().unwrap().polls_finished();
+    let mut waits = 0;
+    loop {
+        let polled = client.poll();
+        if client.reader.as_ref().unwrap().polls_finished() > finished {
+            return (polled, waits);
+        }
+        // A waiting run changes nothing and comes back soon.
+        assert!(polled.unwrap().is_empty());
+        assert!(client.behind());
+        waits += 1;
+        wait(done);
+    }
+}
+
+/// With reads off the thread, each run stops at the first read not yet
+/// answered, and the run that has every answer returns what a blocking poll
+/// would.
+#[test]
+fn reads_off_the_thread_return_what_a_blocking_poll_does() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xc"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockByNumber", header(12)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    let done = on_send_done(&mut client);
+    client.read_off_thread().unwrap();
+    client.pending.insert(
+        hash.clone(),
+        pending(9, SendState::Executed(executed(&hash, 10, "0x1"))),
+    );
+    let (polled, waits) = poll_until_finished(&mut client, &done);
+    let receipts = polled.unwrap();
+    assert_eq!(waits, 7, "one wait per read");
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].transaction_hash, hash);
+    assert!(client.pending.is_empty());
+    assert_eq!(client.next_block, 12);
+    assert!(!client.behind());
+    server.join().unwrap();
+}
+
+/// A send made while a poll waits for an answer is in flight when the poll
+/// runs again, so polling stops before any block it could land in, as it
+/// does for a send made before the poll.
+#[test]
+fn a_send_while_a_poll_waits_holds_polling_before_its_block() {
+    let (send_url, send_server) = mock_rpc(vec![(
+        "eth_sendRawTransactionSync",
+        json!({"result": null}),
+    )]);
+    let (url, server) = mock_rpc(vec![("eth_blockNumber", json!({"result":"0xc"}))]);
+    let mut client = client(send_url);
+    client.rpc = JsonRpc::new(url, None).unwrap();
+    let done = on_send_done(&mut client);
+    client.read_off_thread().unwrap();
+
+    assert!(client.poll().unwrap().is_empty());
+    wait(&done);
+    // The head has been answered but not yet taken in by a poll.
+    client.send(vec![1], 300_000).unwrap();
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.reader.as_ref().unwrap().polls_finished(), 1);
+    assert_eq!(client.head, 12);
+    assert_eq!(
+        client.next_block, 10,
+        "nothing past the send's block loaded"
+    );
+    server.join().unwrap();
+    send_server.join().unwrap();
+}
+
+/// A failed read fails that poll, leaving the cursor in place, and the next
+/// poll asks again rather than reuse it.
+#[test]
+fn a_failed_read_fails_only_its_poll() {
+    let (url, server) = mock_rpc(vec![
+        (
+            "eth_blockNumber",
+            json!({"error":{"code":-32000,"message":"unavailable"}}),
+        ),
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    let done = on_send_done(&mut client);
+    client.read_off_thread().unwrap();
+    let (polled, waits) = poll_until_finished(&mut client, &done);
+    assert!(polled.is_err());
+    assert_eq!(waits, 1);
+    assert_eq!(client.next_block, 10);
+    let (polled, waits) = poll_until_finished(&mut client, &done);
+    assert!(polled.unwrap().is_empty());
+    assert_eq!(waits, 3);
+    assert_eq!(client.next_block, 10);
+    server.join().unwrap();
+}

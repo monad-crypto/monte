@@ -22,6 +22,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+mod reader;
+use reader::Reader;
+
 type Result<T> = std::result::Result<T, ExecutionError>;
 
 fn error(message: impl Into<String>) -> ExecutionError {
@@ -85,6 +88,13 @@ pub trait ChainTransport {
     /// Call `waker` whenever a send returns, so the owner polls for its
     /// receipt instead of waiting out its poll interval.
     fn on_send_done(&mut self, _waker: SendWaker) {}
+    /// Make polling's RPC reads on a thread of their own, which calls the
+    /// waker given to [`Self::on_send_done`] with each answer, so that a poll
+    /// never holds up a send. A poll waiting for an answer returns nothing
+    /// and reports itself [`Self::behind`]. Call after `on_send_done`.
+    fn read_off_thread(&mut self) -> Result<()> {
+        Ok(())
+    }
     /// The last poll left something it could load right away.
     fn behind(&self) -> bool {
         false
@@ -197,6 +207,9 @@ pub struct RpcTransport {
     /// venue then stops.
     fault: Option<ExecutionError>,
     last_outside_sender_check: Option<Instant>,
+    /// Makes polling's reads off the caller's thread, once
+    /// [`ChainTransport::read_off_thread`] starts it.
+    reader: Option<Reader>,
 }
 
 impl RpcTransport {
@@ -280,6 +293,7 @@ impl RpcTransport {
             behind: false,
             fault: None,
             last_outside_sender_check: None,
+            reader: None,
         })
     }
 
@@ -350,7 +364,7 @@ impl RpcTransport {
             return Ok(());
         };
         let confirmed =
-            self.number("eth_getTransactionCount", json!([self.address(), "latest"]))?;
+            self.read_number("eth_getTransactionCount", json!([self.address(), "latest"]))?;
         self.last_outside_sender_check = Some(Instant::now());
         if confirmed > issued_end {
             let fault = self.outside_sender(format!(
@@ -361,6 +375,25 @@ impl RpcTransport {
             return Err(fault);
         }
         Ok(())
+    }
+
+    /// A read during polling: on the reader thread when there is one.
+    fn read(&mut self, method: &str, params: Value) -> Result<Value> {
+        let Some(reader) = &mut self.reader else {
+            return self.rpc(method, params);
+        };
+        reader
+            .read(method, params)
+            .unwrap_or_else(|| Err(error("waiting for an RPC answer")))
+    }
+
+    /// [`Self::read`] of a hex number.
+    fn read_number(&mut self, method: &str, params: Value) -> Result<u64> {
+        let value = self.read(method, params)?;
+        let hex = value
+            .as_str()
+            .ok_or_else(|| error(format!("rpc {method} returned no number")))?;
+        Ok(parse_hex_u64(hex)?)
     }
 
     fn number(&self, method: &str, params: Value) -> Result<u64> {
@@ -438,7 +471,7 @@ impl RpcTransport {
             .map(|(hash, _)| hash.clone())
             .collect();
         for hash in unconfirmed {
-            let receipt = self.rpc("eth_getTransactionReceipt", json!([hash]))?;
+            let receipt = self.read("eth_getTransactionReceipt", json!([hash]))?;
             if !receipt.is_null()
                 && let Some(pending) = self.pending.get_mut(&hash)
             {
@@ -475,82 +508,14 @@ impl RpcTransport {
         }
         Ok((by_block, limit))
     }
-}
 
-impl ChainTransport for RpcTransport {
-    fn fault(&self) -> Option<ExecutionError> {
-        self.fault.clone()
-    }
-
-    fn send(&mut self, data: Vec<u8>, gas_limit: u64) -> Result<String> {
-        if let Some(fault) = &self.fault {
-            return Err(fault.clone());
-        }
-        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
-        let to = parse_contract_address(&self.contract)?;
-        // The sequence is local: a node's pending count can omit a transaction
-        // this transport sent moments earlier (see `evm::nonce`).
-        let (rpc, owner) = (&self.rpc, self.address());
-        let nonce = self
-            .sender
-            .next_nonce(|| rpc.hex_u64("eth_getTransactionCount", json!([owner, "pending"])))?;
-        let transaction = Eip1559Transaction {
-            chain_id: self.chain_id,
-            nonce,
-            max_priority_fee_per_gas,
-            max_fee_per_gas,
-            gas_limit,
-            to,
-            value: 0,
-            data,
-        };
-        let raw = match self.signer.sign_eip1559(&transaction) {
-            Ok(raw) => raw,
-            Err(_) => {
-                self.sender.release_nonce(nonce);
-                return Err(error(format!("{} transaction signing failed", self.venue)));
-            }
-        };
-        let signed = SignedTransaction::new(raw, nonce, gas_limit);
-        let hash = signed.hash.clone();
-        let (sent, waker, sent_hash) = (self.sent_tx.clone(), self.waker.clone(), hash.clone());
-        let started = self
-            .sender
-            .send(signed, format!("nonce {nonce}"), move |outcome, timing| {
-                let _ = sent.send(Sent {
-                    hash: sent_hash,
-                    outcome,
-                    timing,
-                });
-                if let Some(waker) = waker {
-                    waker();
-                }
-            });
-        if let Err(refused) = started {
-            // Nothing was sent, but the sender only refuses once sends have
-            // stopped completing.
-            let fault = error(format!("{} send not started: {refused}", self.venue));
-            self.fault = Some(fault.clone());
-            return Err(fault);
-        }
-        self.pending.insert(
-            hash.clone(),
-            Pending {
-                submitted: Instant::now(),
-                after_block: self.head,
-                gas_limit,
-                state: SendState::InFlight,
-            },
-        );
-        Ok(hash)
-    }
-
-    fn poll(&mut self) -> Result<Vec<ChainReceipt>> {
+    /// One poll, all of whose reads go through [`Self::read`].
+    fn poll_once(&mut self) -> Result<Vec<ChainReceipt>> {
         let venue = self.venue;
         self.collect_sent()?;
         self.check_outside_sender()?;
-        if let Some((block, hash)) = &self.anchor {
-            let header = self.rpc(
+        if let Some((block, hash)) = self.anchor.clone() {
+            let header = self.read(
                 "eth_getBlockByNumber",
                 json!([format!("0x{block:x}"), false]),
             )?;
@@ -560,7 +525,7 @@ impl ChainTransport for RpcTransport {
                 )));
             }
         }
-        let head = self.number("eth_blockNumber", json!([]))?;
+        let head = self.read_number("eth_blockNumber", json!([]))?;
         // Nodes behind a load balancer can disagree; keep the newest seen.
         self.head = self.head.max(head);
         let (mut pending_by_block, limit) = self.pending_receipts(head)?;
@@ -571,7 +536,7 @@ impl ChainTransport for RpcTransport {
         // Set when a block is not ready on the node that answered, to retry soon.
         let mut retry = false;
         for block in self.next_block..=stop {
-            let header = self.rpc(
+            let header = self.read(
                 "eth_getBlockByNumber",
                 json!([format!("0x{block:x}"), false]),
             )?;
@@ -606,7 +571,7 @@ impl ChainTransport for RpcTransport {
             let timestamp = parse_hex_u64(string(&header, "timestamp")?)?
                 .checked_mul(1_000_000_000)
                 .ok_or_else(|| error("timestamp overflow"))?;
-            let logs = self.rpc(
+            let logs = self.read(
                 "eth_getLogs",
                 json!([{"address": self.contract, "blockHash": hash, "topics": self.log_filter()}]),
             )?;
@@ -703,6 +668,90 @@ impl ChainTransport for RpcTransport {
             || pending_by_block.keys().any(|&block| block > head);
         Ok(output)
     }
+}
+
+impl ChainTransport for RpcTransport {
+    fn fault(&self) -> Option<ExecutionError> {
+        self.fault.clone()
+    }
+
+    fn send(&mut self, data: Vec<u8>, gas_limit: u64) -> Result<String> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
+        let to = parse_contract_address(&self.contract)?;
+        // The sequence is local: a node's pending count can omit a transaction
+        // this transport sent moments earlier (see `evm::nonce`).
+        let (rpc, owner) = (&self.rpc, self.address());
+        let nonce = self
+            .sender
+            .next_nonce(|| rpc.hex_u64("eth_getTransactionCount", json!([owner, "pending"])))?;
+        let transaction = Eip1559Transaction {
+            chain_id: self.chain_id,
+            nonce,
+            max_priority_fee_per_gas,
+            max_fee_per_gas,
+            gas_limit,
+            to,
+            value: 0,
+            data,
+        };
+        let raw = match self.signer.sign_eip1559(&transaction) {
+            Ok(raw) => raw,
+            Err(_) => {
+                self.sender.release_nonce(nonce);
+                return Err(error(format!("{} transaction signing failed", self.venue)));
+            }
+        };
+        let signed = SignedTransaction::new(raw, nonce, gas_limit);
+        let hash = signed.hash.clone();
+        let (sent, waker, sent_hash) = (self.sent_tx.clone(), self.waker.clone(), hash.clone());
+        let started = self
+            .sender
+            .send(signed, format!("nonce {nonce}"), move |outcome, timing| {
+                let _ = sent.send(Sent {
+                    hash: sent_hash,
+                    outcome,
+                    timing,
+                });
+                if let Some(waker) = waker {
+                    waker();
+                }
+            });
+        if let Err(refused) = started {
+            // Nothing was sent, but the sender only refuses once sends have
+            // stopped completing.
+            let fault = error(format!("{} send not started: {refused}", self.venue));
+            self.fault = Some(fault.clone());
+            return Err(fault);
+        }
+        self.pending.insert(
+            hash.clone(),
+            Pending {
+                submitted: Instant::now(),
+                after_block: self.head,
+                gas_limit,
+                state: SendState::InFlight,
+            },
+        );
+        Ok(hash)
+    }
+
+    fn poll(&mut self) -> Result<Vec<ChainReceipt>> {
+        let polled = self.poll_once();
+        let Some(reader) = &mut self.reader else {
+            return polled;
+        };
+        if reader.take_waiting() {
+            // The answer wakes the owner, and this poll runs again with it;
+            // behind brings it back soon should the wake be lost.
+            self.behind = true;
+            return Ok(Vec::new());
+        }
+        reader.finish();
+        polled
+    }
 
     fn send_timings(&mut self) -> Vec<(String, ActionLifecycleTimestamps)> {
         // A refusal recorded here surfaces through `fault`.
@@ -712,6 +761,17 @@ impl ChainTransport for RpcTransport {
 
     fn on_send_done(&mut self, waker: SendWaker) {
         self.waker = Some(waker);
+    }
+
+    fn read_off_thread(&mut self) -> Result<()> {
+        if self.reader.is_none() {
+            self.reader = Some(Reader::spawn(
+                self.venue,
+                self.rpc.clone(),
+                self.waker.clone(),
+            )?);
+        }
+        Ok(())
     }
 
     fn behind(&self) -> bool {
