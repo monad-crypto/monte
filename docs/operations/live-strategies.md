@@ -182,14 +182,14 @@ the same on every venue:
 
 ### Check Before Trading
 
-1. Offline: builds the strategy and opens the post-trade output, without
-   secrets or network.
+1. Offline: builds the strategy, without secrets, network, or output files.
 
    ```sh
    algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
    ```
 
-2. Against the venue: loads secrets, takes the wallet lock, and runs the
+2. Against the venue: loads secrets, opens the run's
+   [output files](#output-files), takes the wallet lock, and runs the
    venue's startup checks (see [Live Venues](live-venues/README.md)), without sending an order or
    connecting to NATS.
 
