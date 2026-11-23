@@ -96,6 +96,7 @@ mod tests {
             quantity: Some(120.0),
             message: None,
             transaction_hash: None,
+            reject_reason: None,
         }
     }
 

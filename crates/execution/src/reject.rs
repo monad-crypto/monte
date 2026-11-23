@@ -89,6 +89,26 @@ impl RejectReason {
         }
     }
 
+    /// A stable name for the reason, for logs a reader filters on rather
+    /// than parsing venue text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidPrice(_) => "invalid_price",
+            Self::InvalidSize(_) => "invalid_size",
+            Self::BelowMinimumValue(_) => "below_minimum_value",
+            Self::InvalidOrder(_) => "invalid_order",
+            Self::PostOnlyWouldCross(_) => "post_only_would_cross",
+            Self::OrderAlreadyFilled => "order_already_filled",
+            Self::OrderNotLive(_) => "order_not_live",
+            Self::ReplacedOrderGone => "replaced_order_gone",
+            Self::BatchRolledBack => "batch_rolled_back",
+            Self::NoFreeSlot(_) => "no_free_slot",
+            Self::Reverted(_) => "reverted",
+            Self::VenueError(_) => "venue_error",
+            Self::NotSent(_) => "not_sent",
+        }
+    }
+
     /// The venue's description, or the fixed one of a reason that has none.
     pub fn message(&self) -> &str {
         match self {
@@ -190,5 +210,47 @@ mod tests {
         ] {
             assert_eq!(reason.kind(), kind, "{reason:?}");
         }
+    }
+
+    /// Codes are a log contract: the live viewer, for one, filters on them.
+    #[test]
+    fn every_reason_has_its_own_code() {
+        let text = || "x".to_owned();
+        let codes: Vec<_> = [
+            RejectReason::InvalidPrice(text()),
+            RejectReason::InvalidSize(text()),
+            RejectReason::BelowMinimumValue(text()),
+            RejectReason::InvalidOrder(text()),
+            RejectReason::PostOnlyWouldCross(text()),
+            RejectReason::OrderAlreadyFilled,
+            RejectReason::OrderNotLive(text()),
+            RejectReason::ReplacedOrderGone,
+            RejectReason::BatchRolledBack,
+            RejectReason::NoFreeSlot(text()),
+            RejectReason::Reverted(text()),
+            RejectReason::VenueError(text()),
+            RejectReason::NotSent(text()),
+        ]
+        .iter()
+        .map(RejectReason::code)
+        .collect();
+        assert_eq!(
+            codes,
+            [
+                "invalid_price",
+                "invalid_size",
+                "below_minimum_value",
+                "invalid_order",
+                "post_only_would_cross",
+                "order_already_filled",
+                "order_not_live",
+                "replaced_order_gone",
+                "batch_rolled_back",
+                "no_free_slot",
+                "reverted",
+                "venue_error",
+                "not_sent",
+            ]
+        );
     }
 }

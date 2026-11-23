@@ -16,6 +16,17 @@ const feeds = new Map();
 const strategies = new Map();
 // Unread errors received by this page; opening a log acknowledges them.
 const strategyErrorCounts = new Map();
+// A cancel or modify refused because the order had already filled is logged
+// as an error but not counted: a quoting strategy races its own fills all the
+// time. The bot names the reason (`RejectReason::code`); a replace whose
+// parent had already left the book is one where the fill won.
+const FILL_RACE_KINDS = new Set(["cancel_reject", "modify_reject"]);
+const FILL_RACE_REASONS = new Set(["order_already_filled", "replaced_order_gone"]);
+
+function countsAsError(line) {
+  if (line.level !== "error") return false;
+  return !(FILL_RACE_KINDS.has(line.kind) && FILL_RACE_REASONS.has(line.reject_reason));
+}
 const strategyControlDrafts = new Map();
 const strategyControlBusy = new Set();
 const strategyDetailsOpen = new Map();
@@ -1140,7 +1151,7 @@ window.addEventListener("resize", () => {
 function applyStrategyLog(update) {
   const lines = update.lines || [];
   if (update.strategy_id !== logStrategyId) {
-    const errors = lines.filter(line => line.level === "error").length;
+    const errors = lines.filter(countsAsError).length;
     if (errors > 0) {
       strategyErrorCounts.set(update.strategy_id,
         (strategyErrorCounts.get(update.strategy_id) || 0) + errors);

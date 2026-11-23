@@ -47,6 +47,11 @@ pub(crate) struct StrategyLogEntry {
     pub(crate) quantity: Option<f64>,
     pub(crate) message: Option<String>,
     pub(crate) transaction_hash: Option<String>,
+    /// A reject's reason as `RejectReason::code`, for readers that filter on
+    /// it: the viewer leaves a cancel or modify refused because the order had
+    /// filled out of its error count. Absent from every other entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reject_reason: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -128,6 +133,7 @@ impl StrategyLog {
             quantity: None,
             message: Some(message.into()),
             transaction_hash: None,
+            reject_reason: None,
         }]);
     }
 }
@@ -144,7 +150,7 @@ pub(crate) fn order_event_entry(
 ) -> Option<StrategyLogEntry> {
     let order = orders.live_order(event.internal_order_id());
     let parent = order.and_then(|order| order.parent_internal_order_id.as_ref());
-    let (kind, message, transaction_hash) = match event {
+    let (kind, message, transaction_hash, reject_reason) = match event {
         OrderEvent::Accepted {
             transaction_hash, ..
         } => match parent {
@@ -152,8 +158,9 @@ pub(crate) fn order_event_entry(
                 StrategyLogKind::ModifyAck,
                 Some(format!("replaces {parent}")),
                 transaction_hash,
+                None,
             ),
-            None => (StrategyLogKind::Ack, None, transaction_hash),
+            None => (StrategyLogKind::Ack, None, transaction_hash, None),
         },
         OrderEvent::CancelAccepted {
             transaction_hash, ..
@@ -164,7 +171,7 @@ pub(crate) fn order_event_entry(
             if order.is_some_and(|order| order.replaced_by.is_some()) {
                 return None;
             }
-            (StrategyLogKind::CancelAck, None, transaction_hash)
+            (StrategyLogKind::CancelAck, None, transaction_hash, None)
         }
         OrderEvent::Rejected {
             reason,
@@ -178,6 +185,7 @@ pub(crate) fn order_event_entry(
             },
             Some(reason.to_string()),
             transaction_hash,
+            Some(reason.code()),
         ),
         OrderEvent::CancelRejected {
             reason,
@@ -187,6 +195,7 @@ pub(crate) fn order_event_entry(
             StrategyLogKind::CancelReject,
             Some(reason.to_string()),
             transaction_hash,
+            Some(reason.code()),
         ),
         OrderEvent::Filled {
             timestamp,
@@ -207,6 +216,7 @@ pub(crate) fn order_event_entry(
                 quantity: Some(*quantity),
                 message: None,
                 transaction_hash: transaction_hash.clone(),
+                reject_reason: None,
             });
         }
         OrderEvent::Expired { .. } => return None,
@@ -229,6 +239,7 @@ pub(crate) fn order_event_entry(
         quantity,
         message,
         transaction_hash: transaction_hash.clone(),
+        reject_reason,
     })
 }
 
@@ -303,6 +314,7 @@ mod tests {
                 quantity: Some(120.0),
                 message: Some("transaction reverted: PostOnlyError()".to_owned()),
                 transaction_hash: Some("0xabc".to_owned()),
+                reject_reason: Some("reverted"),
             })
         );
     }
@@ -324,8 +336,9 @@ mod tests {
                 side: Some("sell"),
                 price: Some(0.0345),
                 quantity: Some(12.5),
-                message: Some("transaction reverted: OrderAlreadyFilledOrCancelled()".to_owned()),
+                message: Some("order already filled".to_owned()),
                 transaction_hash: None,
+                reject_reason: Some("order_already_filled"),
             }],
         };
         assert_eq!(
@@ -344,8 +357,9 @@ mod tests {
                     "side": "sell",
                     "price": 0.0345,
                     "quantity": 12.5,
-                    "message": "transaction reverted: OrderAlreadyFilledOrCancelled()",
-                    "transaction_hash": null
+                    "message": "order already filled",
+                    "transaction_hash": null,
+                    "reject_reason": "order_already_filled"
                 }]
             })
         );
@@ -442,6 +456,7 @@ mod tests {
                 quantity: Some(120.0),
                 message: None,
                 transaction_hash: Some("0xsubmit".to_owned()),
+                reject_reason: None,
             })
         );
     }
@@ -513,6 +528,7 @@ mod tests {
                 quantity: Some(100.0),
                 message: Some(format!("replaces {BID}")),
                 transaction_hash: Some("0xmodify".to_owned()),
+                reject_reason: None,
             }]
         );
     }
@@ -534,6 +550,7 @@ mod tests {
 
         assert_eq!(kinds(&entries), [StrategyLogKind::ModifyReject]);
         assert_eq!(entries[0].price, Some(0.0342));
+        assert_eq!(entries[0].reject_reason, Some("reverted"));
     }
 
     /// A rolled-back modify leaves the parent resting, so a later plain cancel
@@ -558,6 +575,7 @@ mod tests {
             kinds(&entries),
             [StrategyLogKind::CancelReject, StrategyLogKind::ModifyReject]
         );
+        assert_eq!(entries[0].reject_reason, Some("batch_rolled_back"));
         assert_eq!(entries[1].price, Some(0.0342));
 
         cancel_bid(&mut manager);

@@ -30,6 +30,9 @@ pub(crate) struct StrategyLogEntry {
     pub(crate) quantity: Option<f64>,
     pub(crate) message: Option<String>,
     pub(crate) transaction_hash: Option<String>,
+    /// A reject's reason code; bots from before it was published send none.
+    #[serde(default)]
+    pub(crate) reject_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -45,6 +48,9 @@ pub(crate) struct ViewerLogLine {
     pub(crate) side: Option<String>,
     pub(crate) internal_order_id: Option<String>,
     pub(crate) transaction_hash: Option<String>,
+    /// Carried through so the client can leave a cancel or modify refused
+    /// because the order had filled out of its error count.
+    pub(crate) reject_reason: Option<String>,
 }
 
 #[derive(Default)]
@@ -89,6 +95,7 @@ impl StrategyLogs {
                 side: None,
                 internal_order_id: None,
                 transaction_hash: None,
+                reject_reason: None,
             });
         }
         for entry in batch.entries {
@@ -101,6 +108,7 @@ impl StrategyLogs {
                 side: entry.side,
                 internal_order_id: entry.internal_order_id,
                 transaction_hash: entry.transaction_hash,
+                reject_reason: entry.reject_reason,
             });
         }
 
@@ -241,6 +249,7 @@ mod tests {
             quantity: Some(quantity),
             message: None,
             transaction_hash: None,
+            reject_reason: None,
         }
     }
 
@@ -377,6 +386,36 @@ mod tests {
         let json = serde_json::to_value(&lines[1]).unwrap();
         assert_eq!(json["side"], "sell");
         assert_eq!(json["kind"], "cancel");
+    }
+
+    /// The client counts errors by a reject's reason, so it reaches the line;
+    /// a bot that publishes none still parses.
+    #[test]
+    fn lines_carry_the_reject_reason_the_client_counts_by() {
+        let filled: StrategyLogEntry = serde_json::from_value(serde_json::json!({
+            "timestamp_ns": 1,
+            "kind": "cancel_reject",
+            "message": "order already filled",
+            "reject_reason": "order_already_filled"
+        }))
+        .unwrap();
+        let older: StrategyLogEntry = serde_json::from_value(serde_json::json!({
+            "timestamp_ns": 1,
+            "kind": "cancel_reject",
+            "message": "order already filled"
+        }))
+        .unwrap();
+        let mut logs = StrategyLogs::default();
+        let lines = logs.apply(batch("s1", 1, vec![filled, older]));
+        assert_eq!(
+            lines[0].reject_reason.as_deref(),
+            Some("order_already_filled")
+        );
+        assert_eq!(
+            serde_json::to_value(&lines[0]).unwrap()["reject_reason"],
+            "order_already_filled"
+        );
+        assert_eq!(lines[1].reject_reason, None);
     }
 
     #[test]

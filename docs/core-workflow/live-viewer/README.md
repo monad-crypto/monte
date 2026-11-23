@@ -242,6 +242,14 @@ are account balances, not funds allocated only to this strategy.
 - Submit, cancel, and modify acks take the ladder's side colours (bid blue,
   ask red); anything at error level is orange. The text names the action
   either way, so colour is only a scanning aid.
+- The strategy table's **Errors** column counts error-level lines that
+  arrived while another log was showing, until that strategy's log is
+  opened. It leaves out a cancel or modify refused because the order had
+  already filled: a `cancel_reject` or `modify_reject` whose `reject_reason`
+  is `order_already_filled`, or `replaced_order_gone` (the order a modify
+  replaced had already left the book). Racing its own fills is routine for a
+  quoting strategy. Every other reject counts, and these still show at error
+  level in the log and under **Errors only**.
 - Kuru rejects carry the decoded revert: the venue traces reverted
   transactions with `debug_traceTransaction` and names the
   OrderBook/MarginAccount custom error, `Error(string)` message, panic code,
