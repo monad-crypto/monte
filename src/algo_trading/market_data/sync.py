@@ -21,6 +21,7 @@ from algo_trading.market_data.psql import (
     run_psql_file,
     sql_literal as _sql_literal,
 )
+from algo_trading.market_data.fetch_batch import download_segment_batch, segment_batches
 from algo_trading.market_data.legacy_market import LEGACY_MARKET_FILE
 from algo_trading.market_data.metadata_db import (
     DEFAULT_DATABASE_URL_ENV,
@@ -718,7 +719,13 @@ def execute_fetch_plan(
 ) -> list[subprocess.CompletedProcess[str]]:
     runner = runner or _run_checked
     results: list[subprocess.CompletedProcess[str]] = []
+    # Segments under one root go in one rclone process, after the manifest
+    # and sidecars; see `fetch_batch`.
+    batches = segment_batches(plan.actions)
+    batched = {id(action) for batch in batches for action in batch.actions}
     for action in plan.actions:
+        if id(action) in batched:
+            continue
         local_path = Path(action.local_path)
         local_path.parent.mkdir(parents=True, exist_ok=True)
         if action.kind == "download_sidecar":
@@ -747,6 +754,8 @@ def execute_fetch_plan(
                     f"downloaded checksum mismatch for {local_path}: "
                     f"expected {action.sha256}, got {actual}"
                 )
+    for batch in batches:
+        results.append(download_segment_batch(batch, rclone_bin=rclone_bin, runner=runner))
     return results
 
 

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from typing import Callable
 import unittest
 
 from algo_trading.market_data.sync import (
@@ -615,6 +616,70 @@ class MarketDataSyncTests(unittest.TestCase):
                     str(market_data_root / "coinbase/events/MON-USD"),
                 ],
             )
+
+    def test_execute_fetch_plan_fetches_a_days_segments_in_one_rclone_copy(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market_data"
+            catalog_root = root / "catalog"
+            relatives = [
+                f"coinbase/events/MON-USD/2026/06/20/{start}_{start + 100}.avro"
+                for start in (100, 200, 300)
+            ]
+            self._write_manifest(
+                catalog_root / "COINBASE" / "MONUSD" / "default" / "2026-06-20" / "manifest.json",
+                [
+                    {
+                        "path": relative,
+                        "source_stream": "events",
+                        "closed": True,
+                        "sha256": hashlib.sha256(relative.encode()).hexdigest(),
+                    }
+                    for relative in relatives
+                ],
+            )
+            # The sidecar is already here, so the plan is only segments.
+            self._write_file(market_data_root / "coinbase/events/MON-USD/legacy-market.json", b"{}")
+            plan = build_fetch_partition_plan(
+                market_data_root=market_data_root,
+                catalog_root=catalog_root,
+                store=ObjectStore("hetzner:team-bucket"),
+                partition="COINBASE/MONUSD/default/2026-06-20",
+            )
+            calls: list[list[str]] = []
+            listed: list[str] = []
+
+            def fake_rclone(corrupt: str | None) -> Callable[[list[str]], subprocess.CompletedProcess[str]]:
+                def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+                    calls.append(argv)
+                    names = Path(argv[argv.index("--files-from-raw") + 1]).read_text().split()
+                    listed.extend(names)
+                    for name in names:
+                        target = Path(argv[-1]) / name
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(b"bad" if name == corrupt else name.encode())
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                return run
+
+            execute_fetch_plan(plan, runner=fake_rclone(None))
+
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["rclone", "copy"])
+            self.assertIn("--no-traverse", calls[0])
+            self.assertEqual(
+                calls[0][-2:],
+                ["hetzner:team-bucket/market-data/v1", str(market_data_root)],
+            )
+            self.assertEqual(listed, relatives)
+            for relative in relatives:
+                self.assertTrue((market_data_root / relative).exists())
+
+            # Each segment is still checked against its manifest hash.
+            for relative in relatives:
+                (market_data_root / relative).unlink()
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                execute_fetch_plan(plan, runner=fake_rclone(relatives[1]))
 
     def test_cli_upload_dry_run_outputs_actions(self) -> None:
         with TemporaryDirectory() as tmp:
