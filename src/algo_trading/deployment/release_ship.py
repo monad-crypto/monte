@@ -106,13 +106,17 @@ def build_release_ship_plan(
     return HostDeployPlan(actions=tuple(actions))
 
 
-def install_bundle_script(upload: str = REMOTE_UPLOAD) -> str:
+def install_bundle_script(branch: str, upload: str = REMOTE_UPLOAD) -> str:
     """The service user's commands that install an uploaded bundle.
 
-    Every check runs before the checkout or `target/release` changes, so a
-    refused bundle leaves the host as it was.
+    `branch` is the target host's configured branch: the bundle's commit must
+    already be on it at origin, so a build host left on another branch cannot
+    move this host off it. Every check runs before the checkout or
+    `target/release` changes, so a refused bundle leaves the host as it was.
     """
     incoming = INCOMING_DIR
+    branch_q = shlex.quote(branch)
+    remote_branch_q = shlex.quote(f"origin/{branch}")
     return "\n".join(
         [
             "set -eu",
@@ -131,9 +135,19 @@ def install_bundle_script(upload: str = REMOTE_UPLOAD) -> str:
             "  fi",
             "done",
             # The checkout must match the binaries, for the scripts and
-            # configs services read beside them. Fast-forward only: a checkout
-            # ahead of the bundle or diverged from it is refused.
+            # configs services read beside them, and stay on its branch: the
+            # bundle's commit must already be on that branch at origin.
+            # Fast-forward only: a checkout ahead of the bundle or diverged
+            # from it is refused.
             "git fetch --quiet origin",
+            f'if [ "$(git symbolic-ref -q --short HEAD)" != {branch_q} ]; then',
+            f'  echo "ship-release: checkout is not on branch "{branch_q} >&2',
+            "  exit 1",
+            "fi",
+            f'if ! git merge-base --is-ancestor "$commit" {remote_branch_q}; then',
+            f'  echo "ship-release: bundle commit $commit is not on "{remote_branch_q} >&2',
+            "  exit 1",
+            "fi",
             'git merge --ff-only --quiet "$commit"',
             'if [ "$(git rev-parse HEAD)" != "$commit" ]; then',
             '  echo "ship-release: checkout is at $(git rev-parse --short HEAD), ahead of the bundle\'s $commit" >&2',
@@ -155,7 +169,7 @@ def _install_bundle_command(
 ) -> str:
     repo = shlex.quote(_repo_path(host, services_config))
     install = _as_service_user(
-        services_config, f"cd {repo} && {install_bundle_script()}"
+        services_config, f"cd {repo} && {install_bundle_script(host.branch)}"
     )
     # The SSH user uploaded it, so can remove it, whether or not the install
     # succeeded; the command keeps the install's exit status.

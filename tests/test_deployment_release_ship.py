@@ -62,7 +62,9 @@ class ReleaseShipPlanTests(unittest.TestCase):
         )
         targets = [
             HostDeployConfig.from_dict({"host": "prod-a.example", "ssh_port": 2222}),
-            HostDeployConfig.from_dict({"host": "prod-b.example", "ssh_user": "ops"}),
+            HostDeployConfig.from_dict(
+                {"host": "prod-b.example", "ssh_user": "ops", "branch": "release"}
+            ),
         ]
 
         plan = build_release_ship_plan(
@@ -119,9 +121,14 @@ class ReleaseShipPlanTests(unittest.TestCase):
         )
         self.assertEqual(
             _service_user_command(install[-1].split("; status=$?", 1)[0]),
-            "cd /srv/algo-mm && " + install_bundle_script(),
+            "cd /srv/algo-mm && " + install_bundle_script("main"),
         )
         self.assertEqual(plan.actions[5].argv[1], "ops@prod-b.example")
+        # Each target checks the bundle against its own configured branch.
+        self.assertEqual(
+            _service_user_command(plan.actions[5].argv[-1].split("; status=$?", 1)[0]),
+            "cd /srv/algo-mm && " + install_bundle_script("release"),
+        )
 
     def test_requires_a_target_host(self) -> None:
         with self.assertRaisesRegex(ValueError, "target host"):
@@ -167,6 +174,12 @@ class InstallBundleScriptTests(unittest.TestCase):
         (self.origin / "file").write_text("two\n")
         _git(self.origin, "commit", "-qam", "two")
         self.second = _git(self.origin, "rev-parse", "HEAD")
+        # Ahead of main at origin, but not on it.
+        _git(self.origin, "checkout", "-qb", "feature")
+        (self.origin / "file").write_text("feature\n")
+        _git(self.origin, "commit", "-qam", "feature")
+        self.feature = _git(self.origin, "rev-parse", "HEAD")
+        _git(self.origin, "checkout", "-q", "main")
 
         self.checkout = root / "checkout"
         _git(root, "clone", "-q", str(self.origin), str(self.checkout))
@@ -194,7 +207,7 @@ class InstallBundleScriptTests(unittest.TestCase):
 
     def _install(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["sh", "-c", install_bundle_script(str(self.bundle))],
+            ["sh", "-c", install_bundle_script("main", str(self.bundle))],
             cwd=self.checkout,
             capture_output=True,
             text=True,
@@ -229,6 +242,28 @@ class InstallBundleScriptTests(unittest.TestCase):
         self.assertIn("ahead of the bundle", result.stderr)
         self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
 
+    def test_refuses_a_bundle_not_on_the_hosts_branch(self) -> None:
+        # A fast-forward to it would succeed: it is a descendant of main.
+        self._write_bundle(self.feature)
+
+        result = self._install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"bundle commit {self.feature} is not on origin/main", result.stderr)
+        self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.first)
+        self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+
+    def test_refuses_a_checkout_on_another_branch(self) -> None:
+        _git(self.checkout, "checkout", "-qb", "scratch")
+        self._write_bundle(self.second)
+
+        result = self._install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checkout is not on branch main", result.stderr)
+        self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.first)
+        self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+
     def test_refuses_a_binary_this_host_cannot_link(self) -> None:
         self._write_bundle(self.second)
         fake_ldd = self.fake_bin / "ldd"
@@ -245,6 +280,71 @@ class InstallBundleScriptTests(unittest.TestCase):
         # Refused before the checkout or any binary changed.
         self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.first)
         self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+
+
+@unittest.skipIf(os.geteuid() == 0, "build-release.sh refuses root")
+class BuildReleaseStageTests(unittest.TestCase):
+    """Run build-release.sh's checkout check with a fake cargo."""
+
+    def setUp(self) -> None:
+        self._tmp = TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.repo = root / "repo"
+        script = self.repo / "scripts" / "deployment" / "build-release.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copy(
+            Path(__file__).resolve().parents[1] / "scripts" / "deployment" / "build-release.sh",
+            script,
+        )
+        (self.repo / "crates").mkdir()
+        (self.repo / "crates" / "lib.rs").write_text("")
+        (self.repo / "Cargo.toml").write_text("")
+        (self.repo / "README.md").write_text("")
+        _git(self.repo, "init", "-q", "-b", "main")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-qm", "init")
+        self.home = root / "home"
+        cargo = self.home / ".cargo" / "bin" / "cargo"
+        cargo.parent.mkdir(parents=True)
+        # Reports no artifacts, so a check that passes fails at staging.
+        cargo.write_text("#!/bin/sh\nexit 0\n")
+        cargo.chmod(0o755)
+        self.script = script
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _stage(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(self.script), "--stage", str(Path(self._tmp.name) / "stage")],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "HOME": str(self.home)},
+        )
+
+    def test_refuses_an_untracked_file_binaries_are_built_from(self) -> None:
+        (self.repo / "crates" / "scratch.rs").write_text("fn main() {}")
+
+        result = self._stage()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uncommitted changes", result.stderr)
+
+    def test_refuses_a_tracked_change_anywhere(self) -> None:
+        (self.repo / "README.md").write_text("changed")
+
+        result = self._stage()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uncommitted changes", result.stderr)
+
+    def test_allows_an_untracked_file_outside_the_sources(self) -> None:
+        (self.repo / "notes.txt").write_text("research")
+
+        result = self._stage()
+
+        self.assertNotIn("uncommitted changes", result.stderr)
+        self.assertIn("cargo reported no binaries to stage", result.stderr)
 
 
 if __name__ == "__main__":

@@ -401,7 +401,8 @@ install on several hosts from one build.
 
 - The build host runs `build-release.sh --pull --stage`, which builds as
   usual, then copies the binaries it built and their commit into a bundle.
-  It refuses a checkout with uncommitted changes. Research jobs running there
+  It refuses a checkout with uncommitted changes, including untracked files
+  under `crates/`, which cargo can build. Research jobs running there
   meanwhile slow down.
 - The bundle goes through the machine running the plan, so the hosts need no
   SSH access to each other.
@@ -409,8 +410,10 @@ install on several hosts from one build.
   libraries, since a binary built against a newer glibc fails only when its
   service next starts. Then it fast-forwards its checkout to the bundle's
   commit, so scripts and configs match the binaries, and renames each binary
-  into `target/release`. A check that fails, or a checkout ahead of or
-  diverged from that commit, leaves the host unchanged.
+  into `target/release`. The commit must already be on the target's
+  configured `branch` at origin, and its checkout on that branch, so a build
+  host left on another branch cannot move it. A check that fails, or a
+  checkout ahead of or diverged from that commit, leaves the host unchanged.
 - Nothing is restarted. As after a rebuild in place, a running service keeps
   its old binary until it restarts, and then logs the bundle's commit.
 - Set `"build_release": false` in a target's host config so the deployment

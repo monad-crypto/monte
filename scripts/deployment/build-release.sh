@@ -46,7 +46,13 @@ main() {
     if $pull; then
         git pull --ff-only
     fi
-    if [ -n "$stage" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    # Untracked files count only where the binaries are built from, the same
+    # paths crates/build_git_commit.rs stamps -dirty for: cargo builds an
+    # untracked src/bin/*.rs too.
+    if [ -n "$stage" ] && {
+        [ -n "$(git status --porcelain --untracked-files=no)" ] ||
+            [ -n "$(git status --porcelain -- crates Cargo.toml Cargo.lock)" ]
+    }; then
         echo "build-release.sh: refusing to stage a build of a checkout with uncommitted changes" >&2
         exit 1
     fi
