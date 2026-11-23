@@ -145,8 +145,16 @@ default, 3; setting it with any other codec is a startup error.
 - **Level 19** writes about 20% fewer bytes than the default on exchange order
   books, for roughly ten times the compression CPU (about 0.2 of a core
   across every recorder in the busiest window measured).
-- **It never holds up the feed:** compression runs on each recorder's writer
-  thread, and zstd reads back at the same speed whatever the level.
+- **On websocket recorders it never holds up the feed:** compression runs on
+  each recorder's writer thread, and zstd reads back at the same speed
+  whatever the level.
+- **On-chain recorders compress inline, so use level 9 there.** The shared
+  on-chain recorder compresses each closing window on the thread that
+  follows the chain, so both live channels go silent until it finishes. At
+  level 19 that was 16 s for a quiet KURU2 window (27 MB raw) and about 40 s
+  for a busy one (60 MB), past the 30 s at which a strategy marks its feed
+  stale and cancels its orders. Level 9 takes under a second for about 18%
+  more bytes.
 
 ## Venues
 

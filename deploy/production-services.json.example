@@ -213,7 +213,7 @@
         "START_BLOCK": "106077779",
         "BATCH_BLOCKS": "100",
         "SEGMENT_SECONDS": "900",
-        "AVRO_ZSTD_LEVEL": "19"
+        "AVRO_ZSTD_LEVEL": "9"
       }
     },
     {
@@ -274,7 +274,7 @@
       "extra_env": {
         "FOLLOW": "true",
         "SEGMENT_SECONDS": "900",
-        "AVRO_ZSTD_LEVEL": "19"
+        "AVRO_ZSTD_LEVEL": "9"
       }
     },
     {
@@ -416,7 +416,7 @@
         "START_BLOCK": "113639000",
         "BATCH_BLOCKS": "100",
         "SEGMENT_SECONDS": "900",
-        "AVRO_ZSTD_LEVEL": "19"
+        "AVRO_ZSTD_LEVEL": "9"
       }
     },
     {
@@ -561,7 +561,7 @@
         "BATCH_BLOCKS": "100",
         "SEGMENT_SECONDS": "900",
         "START_BLOCK": "54773010",
-        "AVRO_ZSTD_LEVEL": "19"
+        "AVRO_ZSTD_LEVEL": "9"
       }
     }
   ]
