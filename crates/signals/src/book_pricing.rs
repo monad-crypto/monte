@@ -10,10 +10,18 @@ pub(crate) struct BookPricingCache {
 }
 
 impl BookPricingCache {
+    /// Forgets every cached level, keeping the space they took: the cache is
+    /// cleared on every book change and refilled by the next price read.
     pub(crate) fn clear(&mut self) {
         self.instrument = None;
-        self.bid = None;
-        self.ask = None;
+        self.clear_sides();
+    }
+
+    fn clear_sides(&mut self) {
+        for side in [&mut self.bid, &mut self.ask].into_iter().flatten() {
+            side.levels.clear();
+            side.next_level_index = 0;
+        }
     }
 
     pub(crate) fn price_for_size(
@@ -126,8 +134,7 @@ impl BookPricingCache {
     fn ensure_feed(&mut self, feed: &Feed) {
         if self.instrument.as_ref() != Some(feed.instrument()) {
             self.instrument = Some(feed.instrument().clone());
-            self.bid = None;
-            self.ask = None;
+            self.clear_sides();
         }
     }
 }

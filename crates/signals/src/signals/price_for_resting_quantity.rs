@@ -97,11 +97,11 @@ pub(crate) fn build_price_for_resting_quantity_signal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
     };
+    use algo_mm_core::SignalId;
     use serde_json::Value;
 
     #[test]

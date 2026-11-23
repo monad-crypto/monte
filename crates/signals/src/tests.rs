@@ -475,11 +475,7 @@ fn every_built_in_signal_type_passes_config_validation() {
     // graph is built, so a type registered only here fails to load as
     // `unknown signal type`, and one listed only there fails to build.
     let registry = SignalRegistry::with_builtins();
-    let built: BTreeSet<&str> = registry
-        .constructors
-        .keys()
-        .map(String::as_str)
-        .collect();
+    let built: BTreeSet<&str> = registry.constructors.keys().map(String::as_str).collect();
     let validation = algo_mm_config::ValidationRegistry::default();
     let validated: BTreeSet<&str> = validation.signal_types().collect();
 
