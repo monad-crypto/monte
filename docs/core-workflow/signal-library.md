@@ -126,14 +126,16 @@ These build a nontrivial graph from lower-level Signals:
   window.
 - `TopOfBookImbalanceFitSignal`: best-level quantity imbalance,
   `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)`, in
-  `[-1, 1]`. Zero-centered.
+  `[-1, 1]`. Invalid, like `MicropriceFitSignal`, when a side is empty or
+  the book is crossed. Zero-centered.
 - `MicropriceFitSignal`: the midpoint moved toward the best-level side with
   less resting quantity, `(bid * ask_quantity + ask * bid_quantity) /
-  (bid_quantity + ask_quantity)`. Invalid when the book is empty on a side,
-  crossed, or locked, like `Midpoint`.
+  (bid_quantity + ask_quantity)`. Invalid when the book is empty on a side or
+  crossed, like `Midpoint`; a locked book gives the shared price.
 - `TradeFlowImbalanceFitSignal`: net aggressor flow as a fraction of recent
-  volume, in `[-1, 1]`: a `VolumeClockedEMA` of trade side weighted by
-  quantity. `half_life` is in traded quantity. Zero-centered.
+  volume, in `[-1, 1]`: a bias-corrected `VolumeClockedEMA` of trade side
+  weighted by quantity, so the first trades count only for their own volume.
+  `half_life` is in traded quantity. Zero-centered.
 
 ## Common Recipes
 

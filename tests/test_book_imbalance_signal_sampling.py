@@ -2,8 +2,8 @@
 
 Runs on real Binance MON/USDT perpetual data. `TopOfBookImbalanceFitSignal`
 and `MicropriceFitSignal` read the best level; `TradeFlowImbalanceFitSignal`
-averages trade side weighted by quantity, with a half-life of 50,000 MON of
-traded volume. Prices print in ticks of 0.00001, since sample tables print six
+averages trade side weighted by quantity, bias-corrected, with a half-life of
+50,000 MON of traded volume. Prices print in ticks of 0.00001, since sample tables print six
 decimals and the microprice on a $0.02 instrument moves by fractions of a tick.
 Rows come from every trade, and from every packet where the imbalance has moved
 by at least 0.5 since the last such row. Set
@@ -100,9 +100,26 @@ class BookImbalanceSignalSamplingTests(unittest.TestCase):
 
         flow_signs = set()
         for row in rows:
+            flow = number(row, TRADE_FLOW)
+            if flow is not None:
+                self.assertTrue(-1 <= flow <= 1)
+                flow_signs.add(flow > 0)
+
+            bid, ask = number(row, BID), number(row, ASK)
             bid_quantity = number(row, BID_QUANTITY)
             ask_quantity = number(row, ASK_QUANTITY)
             imbalance = number(row, TOP_IMBALANCE)
+            microprice = number(row, MICROPRICE_TICKS)
+            usable = (
+                None not in (bid, ask, bid_quantity, ask_quantity)
+                and min(bid, ask, bid_quantity, ask_quantity) > 0
+                and bid <= ask
+            )
+            if not usable:
+                # An empty side or a crossed book invalidates both signals.
+                self.assertIsNone(imbalance, row)
+                self.assertIsNone(microprice, row)
+                continue
             self.assertAlmostEqual(
                 imbalance,
                 (bid_quantity - ask_quantity) / (bid_quantity + ask_quantity),
@@ -110,19 +127,14 @@ class BookImbalanceSignalSamplingTests(unittest.TestCase):
             )
             # The microprice sits between the best prices, on the side of the
             # midpoint with less resting quantity.
-            microprice = number(row, MICROPRICE_TICKS)
             midpoint = number(row, MIDPOINT_TICKS)
-            self.assertLessEqual(number(row, BID) * 100000, microprice + 1e-6)
-            self.assertLessEqual(microprice, number(row, ASK) * 100000 + 1e-6)
+            self.assertLessEqual(bid * 100000, microprice + 1e-6)
+            self.assertLessEqual(microprice, ask * 100000 + 1e-6)
             self.assertAlmostEqual(
                 microprice - midpoint,
-                imbalance * (number(row, ASK) - number(row, BID)) * 100000 / 2,
+                imbalance * (ask - bid) * 100000 / 2,
                 places=5,
             )
-            flow = number(row, TRADE_FLOW)
-            if flow is not None:
-                self.assertTrue(-1 <= flow <= 1)
-                flow_signs.add(flow > 0)
         # The window has both net buying and net selling.
         self.assertEqual(flow_signs, {True, False})
 

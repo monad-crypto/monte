@@ -379,6 +379,20 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assertEqual(fit_signal.get_signal(), expected)
         self.assertEqual(expected.required_instruments, {"BINANCE.MONUSDTP"})
 
+    @staticmethod
+    def top_of_book_guard(instrument: str, signal: Expression) -> Cond:
+        fields = [
+            BookField(instrument, "bid", "price"),
+            BookField(instrument, "bid", "quantity"),
+            BookField(instrument, "ask", "quantity"),
+            BookField(instrument, "ask", "price"),
+        ]
+        return Cond(
+            Expression("(min(s0, s1, s2, s3) > 0) * (s3 >= s0)", fields),
+            signal,
+            Invalid(),
+        )
+
     def test_top_of_book_imbalance_fit_signal_is_zero_centered_quantity_ratio(
         self,
     ) -> None:
@@ -389,12 +403,15 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assertFalse(fit_signal.price_centered)
         self.assertEqual(
             fit_signal.get_signal(),
-            Expression(
-                "(s0 - s1) / (s0 + s1)",
-                [
-                    BookField("OKX.MONUSDT", "bid", "quantity"),
-                    BookField("OKX.MONUSDT", "ask", "quantity"),
-                ],
+            self.top_of_book_guard(
+                "OKX.MONUSDT",
+                Expression(
+                    "(s0 - s1) / (s0 + s1)",
+                    [
+                        BookField("OKX.MONUSDT", "bid", "quantity"),
+                        BookField("OKX.MONUSDT", "ask", "quantity"),
+                    ],
+                ),
             ),
         )
 
@@ -409,13 +426,12 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assertTrue(fit_signal.price_centered)
         self.assertEqual(
             fit_signal.get_signal(),
-            Cond(
-                Expression("s1 > s0", [bid, ask]),
+            self.top_of_book_guard(
+                "OKX.MONUSDT",
                 Expression(
                     "(s0 * s2 + s3 * s1) / (s1 + s2)",
                     [bid, bid_quantity, ask_quantity, ask],
                 ),
-                Invalid(),
             ),
         )
 
@@ -445,9 +461,15 @@ class SignalFamiliesTests(unittest.TestCase):
                     input=TradeAttrImpulse("BINANCE.MONUSDTP", "side"),
                     weight=TradeAttrImpulse("BINANCE.MONUSDTP", "quantity"),
                     half_life=Constant(half_life),
+                    bias_corrected=True,
                 )
                 for half_life in (1000, 10000)
             ],
+        )
+        # 1000.0 and 1000 name the same signal.
+        self.assertEqual(
+            get_trade_flow_imbalance_signals("BINANCE.MONUSDTP", [1000.0])[0].name,
+            fit_signals[0].name,
         )
         with self.assertRaisesRegex(ValueError, "half_lives"):
             get_trade_flow_imbalance_signals("BINANCE.MONUSDTP", half_lives=[0])
