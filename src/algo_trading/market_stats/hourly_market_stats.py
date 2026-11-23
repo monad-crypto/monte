@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 from dataclasses import dataclass
 from datetime import date
@@ -12,7 +13,7 @@ import sys
 import tempfile
 from typing import Any, Mapping, Sequence
 
-from algo_trading.signal_sampling import BookSampler, ClockSampler, SignalSamplingSpec, TradeSampler
+from algo_trading.signal_sampling import EndSampler, SignalSamplingSpec
 from algo_trading.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
 from algo_trading.market_stats.hourly_volume import (
     DAY_HOURS,
@@ -29,22 +30,25 @@ from algo_trading.market_stats.hourly_volume import (
     safe_name,
 )
 from algo_trading.signals import (
+    Aggregate,
     BookField,
     Expression,
     MarketDataCounter,
     PriceForNotional,
     Signal,
-    TradeAttrImpulse,
+    TimeClock,
+    TradePacketAccumulatorImpulse,
 )
 
 JsonObject = dict[str, Any]
 DEFAULT_SAMPLE_INTERVAL_MS = 60_000
+# Replay starts this long before each hour, so its first clock sample has a
+# book; a fresh replay has none until data arrives.
+DEFAULT_WARMUP_SECONDS = 900
+DEFAULT_JOBS = 4
 TARGET_NOTIONALS = (100, 1_000, 10_000, 25_000, 50_000, 100_000)
-SPREAD_EXPRESSION = "(s1-s0)/((s1+s0)/2)"
+SPREAD_BPS_EXPRESSION = "(s1-s0)/((s1+s0)/2)*10000"
 MIDPOINT_EXPRESSION = "(s0+s1)/2"
-TRADE_SIDE_COLUMN = "trade_side"
-TRADE_QUANTITY_COLUMN = "trade_quantity"
-TRADE_PRICE_COLUMN = "trade_price"
 # Enough of signal_sampling's stderr to show the error and the file it names.
 FAILURE_DETAIL_CHARS = 2_000
 
@@ -112,6 +116,7 @@ class HourlyMarketStatsRow:
 class InstrumentStatsFailure:
     instrument: str
     error: str
+    hour: int | None = None
 
 
 @dataclass(frozen=True)
@@ -121,7 +126,7 @@ class DailyHourlyMarketStatsResult:
     end_ns: int
     instruments: tuple[str, ...]
     rows: tuple[HourlyMarketStatsRow, ...]
-    # Instruments skipped under `keep_going`; their rows are absent.
+    # Instrument-hours skipped under `keep_going`; their rows are absent.
     failures: tuple[InstrumentStatsFailure, ...] = ()
 
     def to_dict(
@@ -139,7 +144,7 @@ class DailyHourlyMarketStatsResult:
             "instrument_count": len(self.instruments),
             "instruments": list(self.instruments),
             "failures": [
-                {"instrument": failure.instrument, "error": failure.error}
+                {"instrument": failure.instrument, "hour": failure.hour, "error": failure.error}
                 for failure in self.failures
             ],
             "hourly": [
@@ -154,72 +159,102 @@ class DailyHourlyMarketStatsResult:
         }
 
 
-@dataclass(frozen=True)
-class MarketStatsSignals:
-    trade_side: TradeAttrImpulse
-    trade_quantity: TradeAttrImpulse
-    trade_price: TradeAttrImpulse
-    bbo_bid: BookField
-    bbo_ask: BookField
-    bbo_midpoint: Expression
-    bbo_spread: Expression
-    notional_bids: tuple[PriceForNotional, ...]
-    notional_asks: tuple[PriceForNotional, ...]
-    notional_spreads: tuple[Expression, ...]
-    packet_counter: MarketDataCounter
-    update_counter: MarketDataCounter
-
-    @property
-    def all_signals(self) -> list[Signal]:
-        return [
-            self.trade_side,
-            self.trade_quantity,
-            self.trade_price,
-            self.bbo_bid,
-            self.bbo_ask,
-            self.bbo_midpoint,
-            self.bbo_spread,
-            *self.notional_bids,
-            *self.notional_asks,
-            *self.notional_spreads,
-            self.packet_counter,
-            self.update_counter,
-        ]
-
-    @property
-    def output_signals(self) -> list[Signal]:
-        return [
-            self.trade_side,
-            self.trade_quantity,
-            self.trade_price,
-            self.bbo_midpoint,
-            self.bbo_spread,
-            *self.notional_spreads,
-            self.packet_counter,
-            self.update_counter,
-        ]
+# Each hour's statistic, in output order, and how its signal computes it.
+STAT_NAMES = (
+    "trade_count",
+    "base_volume",
+    "notional",
+    "buy_notional",
+    "sell_notional",
+    "avg_bbo_spread_bps",
+    *(f"spread_bps_{target}" for target in TARGET_NOTIONALS),
+    "start_price",
+    "min_trade_price",
+    "max_trade_price",
+    "packet_count",
+    "update_count",
+)
 
 
-@dataclass(frozen=True)
-class MarketStatsSamplers:
-    book: BookSampler
-    trade: TradeSampler
-    clock: ClockSampler
+def market_stats_signals(
+    *, instrument: str, start_ns: int, sample_interval_ms: int
+) -> dict[str, Aggregate]:
+    """One `Aggregate` per statistic, counting from `start_ns`.
 
-    @property
-    def all_samplers(self) -> list[object]:
-        return [self.book, self.trade, self.clock]
+    Trade statistics sum or bound each packet's trades. Spreads and the start
+    price sample on a `TimeClock` every `sample_interval_ms`; spreads are in
+    basis points, since signal sampling writes six decimals.
+    """
+    clock = TimeClock(sample_interval_ms / 1000)
+    bid = BookField(instrument, "bid", "price", 0)
+    ask = BookField(instrument, "ask", "price", 0)
+
+    def window(signal: Signal, mode: str, sample_signal: Signal | None = None) -> Aggregate:
+        return Aggregate(signal, mode, sample_signal, start_ns=start_ns)
+
+    def packet(attr: str) -> TradePacketAccumulatorImpulse:
+        return TradePacketAccumulatorImpulse(instrument, attr)
+
+    def spread_bps(bid_signal: Signal, ask_signal: Signal) -> Aggregate:
+        return window(Expression(SPREAD_BPS_EXPRESSION, [bid_signal, ask_signal]), "mean", clock)
+
+    signals = {
+        "trade_count": window(packet("count"), "sum"),
+        "base_volume": window(packet("quantity"), "sum"),
+        "notional": window(packet("notional"), "sum"),
+        "buy_notional": window(packet("buy_notional"), "sum"),
+        "sell_notional": window(packet("sell_notional"), "sum"),
+        "avg_bbo_spread_bps": spread_bps(bid, ask),
+        **{
+            f"spread_bps_{target}": spread_bps(
+                PriceForNotional(
+                    instrument=instrument,
+                    target_notional=target,
+                    metric="bid",
+                    invalid_if_out_of_size=True,
+                ),
+                PriceForNotional(
+                    instrument=instrument,
+                    target_notional=target,
+                    metric="ask",
+                    invalid_if_out_of_size=True,
+                ),
+            )
+            for target in TARGET_NOTIONALS
+        },
+        "start_price": window(Expression(MIDPOINT_EXPRESSION, [bid, ask]), "first", clock),
+        "min_trade_price": window(packet("min_price"), "min"),
+        "max_trade_price": window(packet("max_price"), "max"),
+        "packet_count": window(MarketDataCounter(instrument, "packets"), "delta"),
+        "update_count": window(MarketDataCounter(instrument, "updates"), "delta"),
+    }
+    assert tuple(signals) == STAT_NAMES
+    return signals
 
 
-@dataclass(frozen=True)
-class MarketStatsColumns:
-    trade_sampler: str
-    clock_sampler: str
-    bbo_midpoint: str
-    bbo_spread: str
-    notional_spreads: Mapping[int, str]
-    packet_counter: str
-    update_counter: str
+def market_stats_signal_sampling_spec(
+    *,
+    start_ns: int,
+    end_ns: int,
+    warmup_ns: int,
+    output_path: str | Path,
+    signals: Mapping[str, Aggregate],
+) -> SignalSamplingSpec:
+    """One `EndSampler` row holding the window's statistics.
+
+    Replay starts `warmup_ns` early so the book is built by the window's first
+    clock sample; the `Aggregate`s leave the warmup out.
+    """
+    return SignalSamplingSpec(
+        signals=list(signals.values()),
+        output_signals=list(signals.values()),
+        samplers=[EndSampler()],
+        init_ts=start_ns - warmup_ns,
+        start_ts=start_ns,
+        end_ts=end_ns,
+        output_path=output_path,
+        output_format="csv",
+    )
 
 
 def compute_daily_hourly_market_stats(
@@ -236,10 +271,20 @@ def compute_daily_hourly_market_stats(
     refresh_manifest: bool = False,
     fetch_runner: Runner | None = None,
     sample_interval_ms: int = DEFAULT_SAMPLE_INTERVAL_MS,
+    warmup_seconds: int = DEFAULT_WARMUP_SECONDS,
+    jobs: int = DEFAULT_JOBS,
     keep_going: bool = False,
 ) -> DailyHourlyMarketStatsResult:
+    """Replay each instrument-hour on its own, `jobs` at a time.
+
+    Each replay writes one row, so nothing larger than that is ever on disk.
+    """
     if sample_interval_ms <= 0:
         raise ValueError("sample_interval_ms must be positive")
+    if warmup_seconds < 0:
+        raise ValueError("warmup_seconds must not be negative")
+    if jobs <= 0:
+        raise ValueError("jobs must be positive")
     market_data_root = Path(market_data_root)
     catalog_root_path = Path(catalog_root) if catalog_root is not None else None
     selected_instruments = tuple(
@@ -257,6 +302,7 @@ def compute_daily_hourly_market_stats(
 
     start_ns = day_start_ns(day)
     end_ns = start_ns + DAY_HOURS * HOUR_NS
+    warmup_ns = warmup_seconds * 1_000_000_000
     client = HistoricalResearchClient(
         HistoricalResearchConfig(
             market_data_root=market_data_root,
@@ -267,57 +313,133 @@ def compute_daily_hourly_market_stats(
             signal_sampling_binary_path=signal_sampling_binary_path,
         )
     )
+    if fetch:
+        # One fetch covers every hour's replay, warmup included.
+        client.prefetch(
+            list(selected_instruments),
+            start=start_ns - warmup_ns,
+            end=end_ns,
+            execute=True,
+            refresh_manifest=refresh_manifest,
+            runner=fetch_runner,
+        )
 
-    rows: list[HourlyMarketStatsRow] = []
+    tasks = [(instrument, hour) for instrument in selected_instruments for hour in range(DAY_HOURS)]
+    rows: dict[tuple[str, int], HourlyMarketStatsRow] = {}
     failures: list[InstrumentStatsFailure] = []
-    with tempfile.TemporaryDirectory(prefix="algo-mm-hourly-market-stats-") as tmpdir:
-        tmpdir_path = Path(tmpdir)
-        for instrument in selected_instruments:
-            output_path = tmpdir_path / f"{safe_name(instrument)}.csv"
-            signals = market_stats_signals(instrument=instrument)
-            samplers = MarketStatsSamplers(
-                book=BookSampler(instrument),
-                trade=TradeSampler(instrument, intra_packet=True),
-                clock=ClockSampler(sample_interval_ms),
-            )
-            spec = market_stats_signal_sampling_spec(
-                start_ns=start_ns,
-                end_ns=end_ns,
-                output_path=output_path,
-                signals=signals,
-                samplers=samplers,
-            )
+    with (
+        tempfile.TemporaryDirectory(prefix="algo-mm-hourly-market-stats-") as tmpdir,
+        ThreadPoolExecutor(max_workers=jobs) as executor,
+    ):
+        futures = {
+            executor.submit(
+                compute_hour,
+                client=client,
+                instrument=instrument,
+                day=day,
+                hour=hour,
+                warmup_ns=warmup_ns,
+                sample_interval_ms=sample_interval_ms,
+                output_path=Path(tmpdir) / f"{safe_name(instrument)}-{hour:02d}.csv",
+            ): (instrument, hour)
+            for instrument, hour in tasks
+        }
+        for future in as_completed(futures):
+            instrument, hour = futures[future]
             try:
-                client.sample_signals(
-                    spec,
-                    output_path=output_path,
-                    fetch=fetch,
-                    refresh_manifest=refresh_manifest,
-                    fetch_runner=fetch_runner,
-                )
-                instrument_rows = aggregate_sampling_csv(
-                    output_path,
-                    instrument=instrument,
-                    day=day,
-                    start_ns=start_ns,
-                    columns=market_stats_columns(signals=signals, samplers=samplers),
-                )
+                rows[(instrument, hour)] = future.result()
             except Exception as error:
                 if not keep_going:
+                    for pending in futures:
+                        pending.cancel()
                     raise
                 failures.append(
-                    InstrumentStatsFailure(instrument, f"{instrument}: {failure_detail(error)}")
+                    InstrumentStatsFailure(
+                        instrument, f"{instrument} hour {hour}: {failure_detail(error)}", hour
+                    )
                 )
-                continue
-            rows.extend(instrument_rows)
 
     return DailyHourlyMarketStatsResult(
         date=day,
         start_ns=start_ns,
         end_ns=end_ns,
         instruments=selected_instruments,
-        rows=tuple(rows),
-        failures=tuple(failures),
+        rows=tuple(rows[task] for task in tasks if task in rows),
+        failures=tuple(sorted(failures, key=lambda failure: (failure.instrument, failure.hour))),
+    )
+
+
+def compute_hour(
+    *,
+    client: HistoricalResearchClient,
+    instrument: str,
+    day: date,
+    hour: int,
+    warmup_ns: int,
+    sample_interval_ms: int,
+    output_path: Path,
+) -> HourlyMarketStatsRow:
+    start_ns = day_start_ns(day) + hour * HOUR_NS
+    signals = market_stats_signals(
+        instrument=instrument, start_ns=start_ns, sample_interval_ms=sample_interval_ms
+    )
+    spec = market_stats_signal_sampling_spec(
+        start_ns=start_ns,
+        end_ns=start_ns + HOUR_NS,
+        warmup_ns=warmup_ns,
+        output_path=output_path,
+        signals=signals,
+    )
+    try:
+        client.sample_signals(spec, output_path=output_path, fetch=False)
+        return hourly_row(output_path, instrument=instrument, day=day, hour=hour, signals=signals)
+    finally:
+        output_path.unlink(missing_ok=True)
+
+
+def hourly_row(
+    path: str | Path,
+    *,
+    instrument: str,
+    day: date,
+    hour: int,
+    signals: Mapping[str, Signal],
+) -> HourlyMarketStatsRow:
+    """The statistics in an hour's single `EndSampler` row."""
+    with Path(path).open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    if len(rows) != 1:
+        raise ValueError(f"expected one EndSampler row in {path}, got {len(rows)}")
+    row = rows[0]
+
+    def number(name: str) -> float | None:
+        raw = row[signals[name].id]
+        return float(raw) if raw else None
+
+    def total(name: str) -> float:
+        return number(name) or 0.0
+
+    return HourlyMarketStatsRow(
+        instrument=instrument,
+        date=day,
+        hour=hour,
+        trade_count=round(total("trade_count")),
+        base_volume=total("base_volume"),
+        notional=total("notional"),
+        buy_notional=total("buy_notional"),
+        sell_notional=total("sell_notional"),
+        avg_bbo_spread_bps=number("avg_bbo_spread_bps"),
+        spread_bps_100=number("spread_bps_100"),
+        spread_bps_1000=number("spread_bps_1000"),
+        spread_bps_10000=number("spread_bps_10000"),
+        spread_bps_25000=number("spread_bps_25000"),
+        spread_bps_50000=number("spread_bps_50000"),
+        spread_bps_100000=number("spread_bps_100000"),
+        start_price=number("start_price"),
+        min_trade_price=number("min_trade_price"),
+        max_trade_price=number("max_trade_price"),
+        packet_count=round(total("packet_count")),
+        update_count=round(total("update_count")),
     )
 
 
@@ -333,288 +455,6 @@ def failure_detail(error: BaseException) -> str:
     if not output:
         return str(error)
     return f"{error}\n{output[-FAILURE_DETAIL_CHARS:]}"
-
-
-def market_stats_signals(*, instrument: str) -> MarketStatsSignals:
-    trade_side = TradeAttrImpulse(instrument, "side")
-    trade_quantity = TradeAttrImpulse(instrument, "quantity")
-    trade_price = TradeAttrImpulse(instrument, "price")
-    bbo_bid = BookField(instrument, "bid", "price", 0)
-    bbo_ask = BookField(instrument, "ask", "price", 0)
-    bbo_midpoint = Expression(MIDPOINT_EXPRESSION, [bbo_bid, bbo_ask])
-    bbo_spread = Expression(SPREAD_EXPRESSION, [bbo_bid, bbo_ask])
-    notional_bids = tuple(
-        PriceForNotional(
-            instrument=instrument,
-            target_notional=target,
-            metric="bid",
-            invalid_if_out_of_size=True,
-        )
-        for target in TARGET_NOTIONALS
-    )
-    notional_asks = tuple(
-        PriceForNotional(
-            instrument=instrument,
-            target_notional=target,
-            metric="ask",
-            invalid_if_out_of_size=True,
-        )
-        for target in TARGET_NOTIONALS
-    )
-    notional_spreads = tuple(
-        Expression(SPREAD_EXPRESSION, [bid, ask])
-        for bid, ask in zip(notional_bids, notional_asks, strict=True)
-    )
-    packet_counter = MarketDataCounter(instrument, "packets")
-    update_counter = MarketDataCounter(instrument, "updates")
-    return MarketStatsSignals(
-        trade_side=trade_side,
-        trade_quantity=trade_quantity,
-        trade_price=trade_price,
-        bbo_bid=bbo_bid,
-        bbo_ask=bbo_ask,
-        bbo_midpoint=bbo_midpoint,
-        bbo_spread=bbo_spread,
-        notional_bids=notional_bids,
-        notional_asks=notional_asks,
-        notional_spreads=notional_spreads,
-        packet_counter=packet_counter,
-        update_counter=update_counter,
-    )
-
-
-def market_stats_signal_sampling_spec(
-    *,
-    start_ns: int,
-    end_ns: int,
-    output_path: str | Path,
-    signals: MarketStatsSignals,
-    samplers: MarketStatsSamplers,
-) -> SignalSamplingSpec:
-    return SignalSamplingSpec(
-        signals=signals.all_signals,
-        output_signals=signals.output_signals,
-        samplers=samplers.all_samplers,
-        init_ts=start_ns,
-        start_ts=start_ns,
-        end_ts=end_ns,
-        output_path=output_path,
-        output_format="csv",
-    )
-
-
-def market_stats_columns(
-    *,
-    signals: MarketStatsSignals,
-    samplers: MarketStatsSamplers,
-) -> MarketStatsColumns:
-    return MarketStatsColumns(
-        trade_sampler=samplers.trade.id,
-        clock_sampler=samplers.clock.id,
-        bbo_midpoint=signals.bbo_midpoint.id,
-        bbo_spread=signals.bbo_spread.id,
-        notional_spreads={
-            target: signal.id
-            for target, signal in zip(
-                TARGET_NOTIONALS, signals.notional_spreads, strict=True
-            )
-        },
-        packet_counter=signals.packet_counter.id,
-        update_counter=signals.update_counter.id,
-    )
-
-
-def aggregate_sampling_csv(
-    path: str | Path,
-    *,
-    instrument: str,
-    day: date,
-    start_ns: int,
-    columns: MarketStatsColumns,
-) -> list[HourlyMarketStatsRow]:
-    buckets = [
-        {
-            "trade_count": 0,
-            "base_volume": 0.0,
-            "notional": 0.0,
-            "buy_notional": 0.0,
-            "sell_notional": 0.0,
-            "start_price": None,
-            "min_trade_price": None,
-            "max_trade_price": None,
-            "bbo_spread_sum": 0.0,
-            "bbo_spread_count": 0,
-            **{
-                f"{notional_spread_prefix(target)}_sum": 0.0
-                for target in TARGET_NOTIONALS
-            },
-            **{
-                f"{notional_spread_prefix(target)}_count": 0
-                for target in TARGET_NOTIONALS
-            },
-            "last_packet_counter": None,
-            "last_update_counter": None,
-        }
-        for _ in range(DAY_HOURS)
-    ]
-
-    with Path(path).open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            timestamp_raw = row.get("timestamp")
-            if not timestamp_raw:
-                continue
-            timestamp_ns = int(timestamp_raw)
-            bucket_index = (timestamp_ns - start_ns) // HOUR_NS
-            if bucket_index < 0 or bucket_index >= DAY_HOURS:
-                continue
-            bucket = buckets[int(bucket_index)]
-
-            if is_sampler_fired(row.get(columns.trade_sampler)):
-                add_trade(bucket, row)
-
-            if is_sampler_fired(row.get(columns.clock_sampler)):
-                add_start_price(bucket, row.get(columns.bbo_midpoint))
-                add_average_sample(bucket, "bbo_spread", row.get(columns.bbo_spread))
-                for target in TARGET_NOTIONALS:
-                    add_average_sample(
-                        bucket,
-                        notional_spread_prefix(target),
-                        row.get(columns.notional_spreads[target]),
-                    )
-
-            packet_counter = integer_or_none(row.get(columns.packet_counter))
-            update_counter = integer_or_none(row.get(columns.update_counter))
-            if packet_counter is not None:
-                bucket["last_packet_counter"] = packet_counter
-            if update_counter is not None:
-                bucket["last_update_counter"] = update_counter
-
-    rows: list[HourlyMarketStatsRow] = []
-    previous_packet_counter = 0
-    previous_update_counter = 0
-    for hour, bucket in enumerate(buckets):
-        last_packet_counter = (
-            int(bucket["last_packet_counter"])
-            if bucket["last_packet_counter"] is not None
-            else previous_packet_counter
-        )
-        last_update_counter = (
-            int(bucket["last_update_counter"])
-            if bucket["last_update_counter"] is not None
-            else previous_update_counter
-        )
-        avg_bbo = average_or_none(bucket["bbo_spread_sum"], bucket["bbo_spread_count"])
-        spread_bps_by_notional = {
-            target: bps_or_none(
-                average_or_none(
-                    bucket[f"{notional_spread_prefix(target)}_sum"],
-                    bucket[f"{notional_spread_prefix(target)}_count"],
-                )
-            )
-            for target in TARGET_NOTIONALS
-        }
-        rows.append(
-            HourlyMarketStatsRow(
-                instrument=instrument,
-                date=day,
-                hour=hour,
-                trade_count=int(bucket["trade_count"]),
-                base_volume=float(bucket["base_volume"]),
-                notional=float(bucket["notional"]),
-                buy_notional=float(bucket["buy_notional"]),
-                sell_notional=float(bucket["sell_notional"]),
-                avg_bbo_spread_bps=avg_bbo * 10_000 if avg_bbo is not None else None,
-                spread_bps_100=spread_bps_by_notional[100],
-                spread_bps_1000=spread_bps_by_notional[1_000],
-                spread_bps_10000=spread_bps_by_notional[10_000],
-                spread_bps_25000=spread_bps_by_notional[25_000],
-                spread_bps_50000=spread_bps_by_notional[50_000],
-                spread_bps_100000=spread_bps_by_notional[100_000],
-                start_price=optional_float(bucket["start_price"]),
-                min_trade_price=optional_float(bucket["min_trade_price"]),
-                max_trade_price=optional_float(bucket["max_trade_price"]),
-                packet_count=last_packet_counter - previous_packet_counter,
-                update_count=last_update_counter - previous_update_counter,
-            )
-        )
-        previous_packet_counter = last_packet_counter
-        previous_update_counter = last_update_counter
-    return rows
-
-
-def add_trade(bucket: dict[str, object], row: Mapping[str, str]) -> None:
-    side_raw = row.get(TRADE_SIDE_COLUMN)
-    quantity_raw = row.get(TRADE_QUANTITY_COLUMN)
-    price_raw = row.get(TRADE_PRICE_COLUMN)
-    if not quantity_raw:
-        return
-    quantity = float(quantity_raw)
-    if quantity == 0:
-        return
-    price = float(price_raw) if price_raw else 0.0
-    notional = quantity * price
-    bucket["trade_count"] = int(bucket["trade_count"]) + 1
-    bucket["base_volume"] = float(bucket["base_volume"]) + quantity
-    bucket["notional"] = float(bucket["notional"]) + notional
-    side = float(side_raw) if side_raw else 0.0
-    if side > 0:
-        bucket["buy_notional"] = float(bucket["buy_notional"]) + notional
-    elif side < 0:
-        bucket["sell_notional"] = float(bucket["sell_notional"]) + notional
-    if price_raw:
-        bucket["min_trade_price"] = min_optional(bucket["min_trade_price"], price)
-        bucket["max_trade_price"] = max_optional(bucket["max_trade_price"], price)
-
-
-def add_start_price(bucket: dict[str, object], raw: str | None) -> None:
-    if bucket["start_price"] is not None or not raw:
-        return
-    bucket["start_price"] = float(raw)
-
-
-def add_average_sample(bucket: dict[str, object], prefix: str, raw: str | None) -> None:
-    if not raw:
-        return
-    bucket[f"{prefix}_sum"] = float(bucket[f"{prefix}_sum"]) + float(raw)
-    bucket[f"{prefix}_count"] = int(bucket[f"{prefix}_count"]) + 1
-
-
-def notional_spread_prefix(target_notional: int) -> str:
-    return f"spread_{target_notional}"
-
-
-def bps_or_none(value: float | None) -> float | None:
-    return value * 10_000 if value is not None else None
-
-
-def average_or_none(total: object, count: object) -> float | None:
-    count_int = int(count)
-    if count_int == 0:
-        return None
-    return float(total) / count_int
-
-
-def min_optional(current: object, candidate: float) -> float:
-    return candidate if current is None else min(float(current), candidate)
-
-
-def max_optional(current: object, candidate: float) -> float:
-    return candidate if current is None else max(float(current), candidate)
-
-
-def optional_float(value: object) -> float | None:
-    return None if value is None else float(value)
-
-
-def integer_or_none(value: str | None) -> int | None:
-    if not value:
-        return None
-    return int(float(value))
-
-
-def is_sampler_fired(value: str | None) -> bool:
-    return value == "1"
 
 
 def render_csv(
@@ -707,6 +547,8 @@ def main(argv: list[str] | None = None) -> int:
             fetch=args.fetch,
             refresh_manifest=args.refresh_manifest,
             sample_interval_ms=args.sample_interval_ms,
+            warmup_seconds=args.warmup_seconds,
+            jobs=args.jobs,
             keep_going=args.keep_going,
         )
     except subprocess.CalledProcessError as error:
@@ -740,7 +582,7 @@ def arg_parser() -> argparse.ArgumentParser:
         prog="hourly-market-stats",
         description=(
             "Compute hourly market statistics by running one signal sampling job per "
-            "instrument over trades, spreads, and market-data counters."
+            "instrument-hour, each writing that hour's statistics as one row."
         ),
     )
     parser.add_argument(
@@ -759,7 +601,22 @@ def arg_parser() -> argparse.ArgumentParser:
         "--sample-interval-ms",
         type=int,
         default=DEFAULT_SAMPLE_INTERVAL_MS,
-        help="ClockSampler interval for spread samples; defaults to 60000",
+        help="TimeClock interval for spread and start-price samples; defaults to 60000",
+    )
+    parser.add_argument(
+        "--warmup-seconds",
+        type=int,
+        default=DEFAULT_WARMUP_SECONDS,
+        help=(
+            "replay this long before each hour so its first samples have a book; "
+            f"defaults to {DEFAULT_WARMUP_SECONDS}"
+        ),
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=DEFAULT_JOBS,
+        help=f"instrument-hours to replay at once; defaults to {DEFAULT_JOBS}",
     )
     parser.add_argument(
         "--market-data-root",
@@ -792,7 +649,7 @@ def arg_parser() -> argparse.ArgumentParser:
         "--keep-going",
         action="store_true",
         help=(
-            "skip an instrument whose replay fails, write the others, and exit 1; "
+            "skip an instrument-hour whose replay fails, write the others, and exit 1; "
             "without it the first failure aborts the whole day"
         ),
     )
@@ -905,6 +762,10 @@ def remote_hourly_market_stats_command(args: argparse.Namespace, day: date) -> l
         remote_args.append("--refresh-manifest")
     if args.keep_going:
         remote_args.append("--keep-going")
+    if args.warmup_seconds != DEFAULT_WARMUP_SECONDS:
+        remote_args.extend(["--warmup-seconds", str(args.warmup_seconds)])
+    if args.jobs != DEFAULT_JOBS:
+        remote_args.extend(["--jobs", str(args.jobs)])
 
     remote_command = " ".join(
         [

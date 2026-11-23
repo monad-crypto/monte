@@ -1,15 +1,17 @@
 # Market Stats
 
-- **The job writes one row per instrument per UTC hour,** by replaying a
-  day's segments through signal sampling. The Data Dashboard's `/stats` page
-  reads those rows.
+- **The job writes one row per instrument per UTC hour,** by replaying each
+  instrument-hour through signal sampling on its own, which computes the
+  hour's statistics as one row. The Data Dashboard's `/stats` page reads
+  those rows.
 - **The timer computes yesterday's UTC date.** Rerunning a date is safe:
   rows upsert by `(instrument, date, hour)`. Discovery does not backfill
   older dates; run them explicitly.
 - **Omit `market_stats_job.instruments` to cover every instrument cataloged
   for the date;** a list restricts the job.
-- **One failing instrument does not stop the rest.** It is skipped and logged
-  to the journal, and the service exits nonzero so the day shows incomplete.
+- **One failing instrument-hour does not stop the rest.** It is skipped and
+  logged to the journal, and the service exits nonzero so the day shows
+  incomplete.
 - **A depth spread needs enough displayed notional on both sides;** an hour
   with no valid sample is NULL. Hours computed before 2026-10-26 still count
   trades that never printed.
@@ -78,30 +80,32 @@ Trade filtering:
 
 ## How It Works
 
-For each instrument, `hourly_market_stats.py` builds a signal sampling spec
-with:
+For each instrument and UTC hour, `hourly_market_stats.py` runs one signal
+sampling job whose only row, from an `EndSampler` at the end of the hour,
+holds that hour's statistics. Each statistic is an `Aggregate` Signal:
 
-- trade impulse signals for side, quantity, and price.
-- book-field signals for best bid and best ask.
-- expression signals for BBO midpoint and spread.
-- `PriceForNotional` bid/ask pairs for target notionals `100`, `1000`,
-  `10000`, `25000`, `50000`, and `100000`.
-- `MarketDataCounter` signals for packet and update counts.
-- a `BookSampler`, `TradeSampler(intra_packet=True)`, and `ClockSampler`.
+| Column | `Aggregate` |
+| --- | --- |
+| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of each packet's `TradePacketAccumulatorImpulse` `count`, `quantity`, `notional`, `buy_notional`, `sell_notional` |
+| `min_trade_price`, `max_trade_price` | `min` of each packet's `min_price`, `max` of its `max_price` |
+| `avg_bbo_spread_bps`, `spread_bps_<notional>` | `mean` of the BBO spread, and of the `PriceForNotional` bid/ask spread at each target notional, sampled on a 60-second `TimeClock` |
+| `start_price` | `first` BBO midpoint on that clock |
+| `packet_count`, `update_count` | `delta` of `MarketDataCounter` `packets` and `updates` |
 
-Then:
-
-- Signal sampling writes a temporary sample table for the full day, which the
-  Python job aggregates into 24 hourly rows.
-- Trade sampling runs on every trade within a packet, because
-  `TradeAttrImpulse` holds only the latest trade. Sampling at packet end would
-  omit earlier trades, understating counts and volumes and possibly missing
-  price extrema. Historical rows generated with packet-end trade sampling
-  require regeneration.
+- Replay starts 15 minutes before the hour (`--warmup-seconds`), so the book
+  is built by the hour's first clock sample. Every `Aggregate` counts from the
+  hour's start, so warmup, and replay's book seeding before it, never count.
+- The hours run four at a time (`--jobs`). Each writes a one-line file, which
+  the job deletes once it is read.
 - Each depth spread needs enough displayed notional on both sides. Invalid
   samples are left out of the average; an hour with no valid samples is NULL.
+- Spreads are averaged in basis points. Signal sampling writes six decimals,
+  which for a spread as a fraction would round it to 0.01 bps before
+  averaging.
 - The default spread sampling interval is 60 seconds; change it with
   `--sample-interval-ms`.
+- With `--fetch`, the job fetches each date's files once, from the warmup
+  before midnight to the end of the day.
 
 ## Local Usage
 
@@ -248,14 +252,25 @@ once stored rows exist.
 - Signal sampling cannot find data: prefetch with `--fetch --refresh-manifest`
   or run on a host with local market data.
 - Service failed: look for `hourly-market-stats: skipped` lines in its
-  journal. Each names the instrument and quotes `signal_sampling`'s error,
-  which usually names the file it rejected.
+  journal. Each names the instrument and hour and quotes `signal_sampling`'s
+  error, which usually names the file it rejected.
 - Database upload failed: rerun `hourly_market_stats_db.py upsert` against the
   CSV left in the configured `output_root`.
 - Dashboard empty: confirm the table exists and has rows for the requested
   date and instrument.
 
 ## Known Data Gaps
+
+- Hours computed before the job replayed each hour on its own came from one
+  replay of the whole day, sampled into a table. Recomputing them changes
+  three things:
+  - `trade_count` counts trades too small to show in that table's six
+    decimals, such as 459 COINBASE.ETHUSD trades in 2026-11-21's hour 14,
+    which the old job read as zero quantity and dropped.
+  - Hour 0's spreads and start price gain the 00:00 sample: the old clock
+    started at midnight and first sampled at 00:01.
+  - Spreads shift by up to 0.01 bps: the old job rounded each sample to
+    that before averaging.
 
 - PERPL.MONAUSDP on 2026-06-20 begins at 00:01 UTC: its midnight book
   snapshot needs incremental history from before the archive starts, so the
