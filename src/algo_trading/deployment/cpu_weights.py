@@ -1,17 +1,21 @@
 """How the trading host shares its CPUs when they run short.
 
 Strategies and recorders share a host. When something else wants every core
-at once (recorders closing their 15-minute segments together, or a release
-build), a strategy waiting for a core sees its market data late. A cgroup's
-`CPUWeight` only matters then: a busier sibling gets more of a contended CPU,
-and an idle one costs nothing.
+at once (a release build, segment compaction, or compression when every
+segment closes together), whatever waits for a core delays the market data a
+strategy acts on. A cgroup's `CPUWeight` only matters then: a busier sibling
+gets more of a contended CPU, and an idle one costs nothing.
 
-- **Strategies and NATS: 1000.** Market data reaches a strategy through NATS,
-  and both use little CPU, so a high weight takes almost nothing from the
-  recorders.
-- **Recorders: 100, systemd's default.** They publish the live stream too, so
-  starving them would delay what strategies read.
-- **Background jobs and the viewer: 20.** Nothing waits on them in real time.
+Two tiers: the market-data path first, everything else after.
+
+- **Recorders, NATS, and strategies: 1000.** Data reaches a strategy from a
+  recorder through NATS, so each is as urgent as the next; a strategy ahead of
+  the recorder it reads would only wait for its data sooner. Recorders'
+  compression stays out of the way without a lower weight: their writer
+  threads run at nice 10 below their publishing, and with segment compaction
+  on they write at a fast level and leave the archive level to the compactor.
+- **Background jobs, the compactor, and the viewer: 20.** Nothing waits on
+  them in real time.
 - **`user.slice`: 20.** Weights compare siblings only. A build run from an SSH
   session is in `user.slice`, beside `system.slice`, so without this it gets
   half the host whatever the units under `system.slice` are weighted.
@@ -25,7 +29,7 @@ from pathlib import Path
 
 STRATEGY_CPU_WEIGHT = 1000
 NATS_CPU_WEIGHT = 1000
-RECORDER_CPU_WEIGHT = 100
+RECORDER_CPU_WEIGHT = 1000
 BACKGROUND_CPU_WEIGHT = 20
 USER_SLICE_CPU_WEIGHT = 20
 

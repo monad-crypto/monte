@@ -262,25 +262,29 @@ For flags and usage, see [LiveViewer](../core-workflow/live-viewer/README.md).
 
 Strategies share the host with the recorders. When something wants every core
 at once, such as every recorder closing its 15-minute segment together, or a
-release build, a strategy waiting for a core reads its market data late: tens
-of milliseconds at segment boundaries, and more during a build. `CPUWeight`
-decides who runs first then, and costs nothing while CPUs are free.
+release build, whatever waits for a core delays the market data a strategy
+acts on: tens of milliseconds at segment boundaries, and more during a build.
+`CPUWeight` decides who runs first then, and costs nothing while CPUs are
+free. There are two tiers: the market-data path, then everything else.
 
 | Who | `CPUWeight` | Set by |
 |---|---|---|
 | Strategies (`algo-mm-strategy-*`) | 1000 | drop-in `algo-mm-strategy-.service.d/cpu-weight.conf` |
 | `nats-server` | 1000 | drop-in `nats-server.service.d/cpu-weight.conf` |
-| Recorders | 100 (systemd's default) | the recorder units |
-| Viewer, spool ingestion, uploads, manifests, market stats | 20 | their units |
+| Recorders | 1000 | the recorder units |
+| Segment compactor, viewer, spool ingestion, uploads, manifests, market stats | 20 | their units |
 | `user.slice` (SSH sessions, so builds) | 20 | drop-in `user.slice.d/cpu-weight.conf` |
 
-- **Strategies and NATS are first** because every packet a strategy reads
-  passes through NATS, and together they use about a core, so their weight
-  takes almost nothing from the recorders.
-- **Recorders stay at the default:** they publish the live stream, so
-  starving them would delay it too. Inside each recorder, its compression
-  threads run at nice 10, below the thread that reads and publishes, so the
-  burst when every segment closes yields to the live stream first.
+- **Recorders, NATS, and strategies are equal** because data reaches a
+  strategy from a recorder through NATS: a strategy ahead of the recorder it
+  reads would only wait for its data sooner.
+- **Recorders' compression stays out of the way without a lower weight.**
+  Inside each recorder, its compression threads run at nice 10, below the
+  thread that reads and publishes. With
+  [segment compaction](#segment-compaction) on, recorders write at a fast
+  level and the archive level is the compactor's, at weight 20. Without it,
+  recorders compressing at a high level when every segment closes compete
+  with strategies on equal terms for those seconds.
 - **`user.slice` needs its own weight.** Weights compare siblings only, and an
   SSH session's processes are in `user.slice`, beside `system.slice`: without
   it a build gets half the host whatever the units are weighted.

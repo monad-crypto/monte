@@ -66,8 +66,9 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertNotIn("MARKET_DATA_CONFIG", unit)
             self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", unit)
             self.assertIn("Environment=RUN_SECONDS=60", unit)
-            # Recorders keep systemd's default weight; background jobs yield.
-            self.assertIn("\nCPUWeight=100\n", unit)
+            # Recorders are on the market-data path with strategies and NATS;
+            # background jobs yield.
+            self.assertIn("\nCPUWeight=1000\n", unit)
             for background in (
                 "algo-mm-spool-ingest.service",
                 "algo-mm-catalog-upload.service",
