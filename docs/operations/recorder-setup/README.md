@@ -154,9 +154,15 @@ default, 3; setting it with any other codec is a startup error.
   each finalized segment to the archive level, so the cost never lands on a
   recorder.
 - **It does not hold up the feed:** compression runs on each recorder's
-  writer threads (on-chain recorders: one window writer thread), never on the
-  thread that reads the venue and publishes, and zstd reads back at the same
-  speed whatever the level.
+  writer threads, never on the thread that reads the venue and publishes,
+  and zstd reads back at the same speed whatever the level.
+- **On-chain recorders write each closed window on a window writer thread.**
+  They used to compress it on the thread that follows the chain, which
+  silenced both live channels until it finished: at level 19, 16 s for a
+  quiet KURU2 window (27 MB raw) and about 40 s for a busy one (60 MB), past
+  the 30 s at which a strategy marks its feed stale and cancels its orders.
+  See the on-chain engine's
+  [Windows](../../reference/market-data-spec/onchain-engine.md#windows).
 - **Writer threads run at nice 10.** Every market's writer compresses at once
   when a segment closes, which wants more CPUs than the host has. A lower
   nice keeps each recorder's reading and publishing ahead of its own

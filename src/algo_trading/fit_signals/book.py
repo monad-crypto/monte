@@ -21,13 +21,17 @@ from algo_trading.signals import (
 BOOK_WALK_MAX_DEPTH_BPS = 25
 
 
+def name_number(value: int | float) -> int | float:
+    """`value` as it appears in a fit signal name: 100.0 and 100 name the same."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 def _depth_suffix(max_depth_bps: int | float | None) -> str:
     if max_depth_bps is None:
         return ""
-    # 100.0 and 100 name the same limit.
-    if isinstance(max_depth_bps, float) and max_depth_bps.is_integer():
-        max_depth_bps = int(max_depth_bps)
-    return f"_d{max_depth_bps}"
+    return f"_d{name_number(max_depth_bps)}"
 
 
 @dataclass(frozen=True)
@@ -154,4 +158,82 @@ class PriceForRestingQuantityFitSignal(FitSignal):
             metric=self.metric,
             levels=self.levels,
             max_size=self.max_size,
+        )
+
+
+class _TopOfBook:
+    """Best-level fields of one instrument, and the guard both signals share."""
+
+    def __init__(self, instrument: str) -> None:
+        self.bid = BookField(instrument, "bid", "price")
+        self.bid_quantity = BookField(instrument, "bid", "quantity")
+        self.ask_quantity = BookField(instrument, "ask", "quantity")
+        self.ask = BookField(instrument, "ask", "price")
+
+    def usable(self, signal: Expression) -> Cond:
+        """`signal`, invalid unless both sides rest and the book is uncrossed.
+
+        Prices follow `Midpoint`: positive, and a locked book (bid == ask)
+        stays valid. Quantities must be positive, so the weights never divide
+        by zero.
+        """
+        condition = Expression(
+            "(min(s0, s1, s2, s3) > 0) * (s3 >= s0)",
+            [self.bid, self.bid_quantity, self.ask_quantity, self.ask],
+        )
+        return Cond(condition, signal, Invalid())
+
+
+@dataclass(frozen=True)
+class TopOfBookImbalanceFitSignal(FitSignal):
+    """Fit signal for best-level quantity imbalance, in [-1, 1].
+
+    Emits `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)` at
+    the best level. Invalid, like `MicropriceFitSignal`, when either side is
+    empty or the book is crossed.
+    """
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = False
+
+    @property
+    def name(self) -> str:
+        return f"top_imbalance_{self.instrument}"
+
+    def get_signal(self) -> Cond:
+        book = _TopOfBook(self.instrument)
+        return book.usable(
+            Expression(
+                "(s0 - s1) / (s0 + s1)", [book.bid_quantity, book.ask_quantity]
+            )
+        )
+
+
+@dataclass(frozen=True)
+class MicropriceFitSignal(FitSignal):
+    """Fit signal for the best-level quantity-weighted midpoint.
+
+    Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
+    ask_quantity)`: the midpoint moved toward the side with less resting
+    quantity, which is the side more likely to be traded through. Invalid,
+    like `Midpoint`, when either side is empty or the book is crossed; a
+    locked book gives the shared price.
+    """
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"microprice_{self.instrument}"
+
+    def get_signal(self) -> Cond:
+        book = _TopOfBook(self.instrument)
+        return book.usable(
+            Expression(
+                "(s0 * s2 + s3 * s1) / (s1 + s2)",
+                [book.bid, book.bid_quantity, book.ask_quantity, book.ask],
+            )
         )

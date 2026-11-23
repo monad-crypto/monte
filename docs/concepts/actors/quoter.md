@@ -15,6 +15,9 @@
   and a single level.
 - **`num_levels > 1` rests a ladder** spaced by `level_spacing`. The band
   applies to the innermost order; while it holds, the ladder holds.
+- **`bid_valuation` and `ask_valuation` price one side off its own Signal**
+  instead of `valuation`, so a side can move ahead of fair value in a fast
+  move while the other stays put.
 
 Read [Actors](README.md) first for fair value, edge, skew, and limits.
 Related: [Aggressor](aggressor.md), [Global Position](global-position.md).
@@ -23,6 +26,7 @@ Related: [Aggressor](aggressor.md), [Global Position](global-position.md).
 
 - [Parameters](#parameters)
 - [Widening](#widening)
+- [Per-side valuations](#per-side-valuations)
 - [Submit vs maintenance edges](#submit-vs-maintenance-edges)
 - [Worked example](#worked-example)
 - [Price change modes](#price-change-modes)
@@ -42,6 +46,8 @@ On top of the [shared parameters](README.md#shared-parameters):
 | `post_only` | `False` | Mark limit orders post-only at venues that support it. |
 | `num_levels` | `1` | Orders rested per side. |
 | `level_spacing` | tick size | Price grid for every order and distance between levels. A multiple of the tick size; required when `num_levels > 1`. |
+| `bid_valuation` | none | Signal the bid is priced and maintained against instead of `valuation`. See [Per-side valuations](#per-side-valuations). |
+| `ask_valuation` | none | Signal the ask is priced and maintained against instead of `valuation`. |
 
 ```python
 from algo_trading.strategy import Quoter
@@ -72,6 +78,41 @@ entry side, but wider:
 - Requires `iterations_max >= iterations_widen > 0`. With the two equal, the
   Quoter skews and stops as the old `max_position = iterations_max × quantity`
   did.
+
+## Per-side valuations
+
+A Quoter prices both sides off one fair value, so in a fast move a new order
+on the side the price is moving toward goes out at the usual edge from a fair
+value that has not caught up. On a venue where an order cannot be canceled
+until it is accepted, it then sits there through the move. `bid_valuation`
+and `ask_valuation` let each side be priced against its own Signal, such as an
+ask valuation that adds a predicted up-move from a leading venue to fair
+value.
+
+- **A side valuation replaces `valuation` for that side only:** its submit
+  price, and the edge its resting order is maintained by. Edge, skew,
+  widening, rounding, and levels work as before, measured from it.
+- **`valuation` is still the Actor's fair value.** Post-trade records and
+  fill edge are measured against it, and it is the PnL mark fallback. While it
+  is invalid the Quoter cancels everything, whatever the side valuations say.
+- **A side valuation that is invalid cancels its side only;** the other side
+  keeps quoting.
+- **A change to a side valuation wakes the Quoter** just as a change to
+  `valuation` does, including a change to its validity alone.
+- **Nothing keeps a side valuation outside fair value.** A bid valuation above
+  `valuation` bids above fair value; build the Signal so it moves only the
+  way it should, for example by adding `max(0, predicted move)`.
+- Only a Quoter takes them; an Aggressor with either is refused.
+
+```python
+ask_valuation = Expression(...)  # fair value plus a predicted up-move
+
+quoter = Quoter(
+    valuation=fair_value,
+    ask_valuation=ask_valuation,
+    ...
+)
+```
 
 ## Submit vs maintenance edges
 

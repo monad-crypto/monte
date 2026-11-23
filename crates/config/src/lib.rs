@@ -621,6 +621,12 @@ pub struct ActorConfig {
     pub actor_type: Option<String>,
     #[serde(default)]
     pub valuation: Option<SignalId>,
+    /// A Quoter's bid is priced against this signal instead of `valuation`.
+    #[serde(default)]
+    pub bid_valuation: Option<SignalId>,
+    /// A Quoter's ask is priced against this signal instead of `valuation`.
+    #[serde(default)]
+    pub ask_valuation: Option<SignalId>,
     #[serde(default)]
     pub instrument: Option<InstrumentId>,
     #[serde(flatten)]

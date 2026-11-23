@@ -124,6 +124,18 @@ These build a nontrivial graph from lower-level Signals:
   by observed volume.
 - `CumulativeTradeVolumeFitSignal`: accumulated trade volume over the sampled
   window.
+- `TopOfBookImbalanceFitSignal`: best-level quantity imbalance,
+  `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)`, in
+  `[-1, 1]`. Invalid, like `MicropriceFitSignal`, when a side is empty or
+  the book is crossed. Zero-centered.
+- `MicropriceFitSignal`: the midpoint moved toward the best-level side with
+  less resting quantity, `(bid * ask_quantity + ask * bid_quantity) /
+  (bid_quantity + ask_quantity)`. Invalid when the book is empty on a side or
+  crossed, like `Midpoint`; a locked book gives the shared price.
+- `TradeFlowImbalanceFitSignal`: net aggressor flow as a fraction of recent
+  volume, in `[-1, 1]`: a bias-corrected `VolumeClockedEMA` of trade side
+  weighted by quantity, so the first trades count only for their own volume.
+  `half_life` is in traded quantity. Zero-centered.
 
 ## Common Recipes
 

@@ -243,6 +243,15 @@ def _normalize_global_position_params(
 
 @dataclass(frozen=True)
 class Quoter(Actor):
+    """Rests limit orders around `valuation`.
+
+    `bid_valuation` and `ask_valuation`, if set, replace `valuation` for
+    pricing and maintaining that side only, such as an ask valuation that
+    rises ahead of a fast move up. While one is invalid its side is canceled.
+    `valuation` stays the Actor's fair value: post-trade records and fill edge
+    are measured against it.
+    """
+
     iterations_widen: int | float
     prop_skew_entry_widen: int | float
     prop_maintain: int | float
@@ -253,6 +262,8 @@ class Quoter(Actor):
     level_spacing: int | float | None
     global_iterations_widen: int | float | None
     prop_skew_global_entry_widen: int | float | None
+    bid_valuation: Signal | str | None
+    ask_valuation: Signal | str | None
 
     def __init__(
         self,
@@ -278,6 +289,8 @@ class Quoter(Actor):
         prop_improve: int | float = 0,
         num_levels: int = 1,
         level_spacing: int | float | None = None,
+        bid_valuation: Signal | str | None = None,
+        ask_valuation: Signal | str | None = None,
     ) -> None:
         if isinstance(num_levels, bool) or not isinstance(num_levels, int) or num_levels < 1:
             raise ValueError("num_levels must be a positive integer")
@@ -332,9 +345,23 @@ class Quoter(Actor):
         object.__setattr__(self, "post_only", post_only)
         object.__setattr__(self, "num_levels", num_levels)
         object.__setattr__(self, "level_spacing", level_spacing)
+        object.__setattr__(self, "bid_valuation", bid_valuation)
+        object.__setattr__(self, "ask_valuation", ask_valuation)
+
+    def signal_closure(self) -> list[Signal]:
+        signals = super().signal_closure()
+        for side_valuation in (self.bid_valuation, self.ask_valuation):
+            if isinstance(side_valuation, Signal):
+                signals.extend(side_valuation.closure())
+        return signals
 
     def _params_for_hash(self) -> JsonObject:
         payload = {**super()._params_for_hash(), "iterations_widen": self.iterations_widen}
+        # Written only when set, keeping the Actor id of a config without them.
+        if self.bid_valuation is not None:
+            payload["bid_valuation"] = _json_value(self.bid_valuation)
+        if self.ask_valuation is not None:
+            payload["ask_valuation"] = _json_value(self.ask_valuation)
         # The widens default to 0 (no widening at iterations_widen), so they are
         # written only when set, like prop_improve.
         if self.prop_skew_entry_widen != 0:

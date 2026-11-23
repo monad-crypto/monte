@@ -1,13 +1,13 @@
 #[cfg(feature = "profiling")]
 use crate::profile::{StrategyEngineProfile, profile_start, record_profile_counter};
 use crate::{
-    Fill, MarketDataEngine, MarketDataPacket, RuntimeBuildOptions, StrategyBuildError,
+    ActorSlot, Fill, MarketDataEngine, MarketDataPacket, RuntimeBuildOptions, StrategyBuildError,
     StrategyMetrics, StrategyRuntime, submit_reject_policy::SubmitRejectPolicy,
 };
 use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
 use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::{flatten_signal_notifications, max_book_depth_bps_from_settings};
+use algo_mm_engine::max_book_depth_bps_from_settings;
 use algo_mm_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, actor_order_status,
 };
@@ -217,6 +217,11 @@ impl StrategyEngine {
     /// which for a strategy in a batch run is the one it shares with the
     /// others. Only this strategy's own feeds are considered.
     fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
+        // Checked every cycle: against its own engine, read each feed in
+        // place rather than looking it up by id.
+        if std::ptr::eq(market_data, &self.market_data) {
+            return market_data.all_feeds_valid();
+        }
         self.market_data
             .feeds
             .keys()
@@ -270,7 +275,7 @@ impl StrategyEngine {
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
         let mut strategy_cycle = self.collect_cycle(
             signal_notifications,
             timestamp,
@@ -282,7 +287,7 @@ impl StrategyEngine {
     }
 
     pub fn warm_up_market_data_packet(&mut self, packet: MarketDataPacket) -> StrategyEngineCycle {
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
         let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
         self.market_data.on_after_packet();
         StrategyEngineCycle {
@@ -373,8 +378,7 @@ impl StrategyEngine {
         } else {
             let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let signal_notifications =
-                flatten_signal_notifications(self.market_data.on_packet(packet));
+            let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
             let mut strategy_cycle = self.collect_cycle(
                 signal_notifications,
                 timestamp,
@@ -607,13 +611,19 @@ impl StrategyEngine {
             CycleBooks::Shared { market_data, .. } => *market_data,
             CycleBooks::Deferred => &self.market_data,
         };
-        let crossed = self
-            .market_data
-            .feeds
-            .keys()
-            .filter(|instrument| market_data.feed_is_crossed(instrument))
-            .cloned()
-            .collect::<BTreeSet<_>>();
+        let crossed = match std::ptr::eq(market_data, &self.market_data) {
+            true => market_data
+                .crossed_feed_instruments()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            false => self
+                .market_data
+                .feeds
+                .keys()
+                .filter(|instrument| market_data.feed_is_crossed(instrument))
+                .cloned()
+                .collect(),
+        };
         let newly_crossed = !crossed.is_subset(&self.crossed_feeds);
         self.crossed_feeds = crossed;
         if !newly_crossed {
@@ -1051,9 +1061,12 @@ impl StrategyEngine {
     /// The signals a cycle reads from its fair values: every PnL mark and
     /// every Actor's valuation. May repeat an id.
     pub fn fair_value_signal_ids(&self) -> impl Iterator<Item = &SignalId> {
-        self.pnl_mark_signals
-            .values()
-            .chain(self.strategy.actors().iter().map(|slot| &slot.valuation))
+        self.pnl_mark_signals.values().chain(
+            self.strategy
+                .actors()
+                .iter()
+                .flat_map(ActorSlot::valuations),
+        )
     }
 
     pub fn pnl_mark_values(&self) -> Option<BTreeMap<InstrumentId, f64>> {

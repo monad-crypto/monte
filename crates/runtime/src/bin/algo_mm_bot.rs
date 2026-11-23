@@ -10,8 +10,8 @@ use algo_mm_execution::{
     split_replaces,
 };
 use algo_mm_market_data::live_consume::{
-    EnvelopeMeta, NatsClient, NatsMessage, ParsedEnvelope, market_data_subject_for_instrument,
-    parse_market_data_envelope,
+    DEFAULT_CHANNEL, EnvelopeMeta, NatsClient, NatsMessage, ParsedEnvelope, live_channels,
+    market_data_subject_for_instrument, parse_market_data_envelope, subject_matches,
 };
 use algo_mm_market_data::live_publish::nats_addr_from_url;
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, ActionType};
@@ -1881,6 +1881,7 @@ fn shadow_subjects(
     configured_subjects: &[String],
 ) -> Result<Vec<String>, CliError> {
     if !configured_subjects.is_empty() {
+        check_configured_subjects(config, configured_subjects)?;
         return Ok(configured_subjects.to_vec());
     }
 
@@ -1895,7 +1896,7 @@ fn shadow_subjects(
         // Only an on-chain venue's recorder publishes proposed blocks.
         let channel = match SourceExchange::from_instrument(&instrument).is_onchain() {
             true => config.onchain_blocks.channel(),
-            false => "default",
+            false => DEFAULT_CHANNEL,
         };
         subjects.push(market_data_subject_for_instrument(&instrument, channel));
     }
@@ -1907,6 +1908,62 @@ fn shadow_subjects(
         ));
     }
     Ok(subjects)
+}
+
+/// Require `--subject` to give every strategy feed exactly one subscription,
+/// on one live stream channel. A feed reading two channels would apply each
+/// block twice and see the two channels' publisher sessions alternate, which
+/// re-seeds and holds it invalid; a feed reading none never becomes valid.
+/// NATS delivers a message once per subscription it matches, so two patterns
+/// matching one channel would also apply every message twice.
+fn check_configured_subjects(
+    config: &RuntimeConfig,
+    configured_subjects: &[String],
+) -> Result<(), CliError> {
+    for feed in &config.strategy.feeds {
+        let Some(instrument) = feed.params.get("instrument").and_then(Value::as_str) else {
+            continue;
+        };
+        let instrument = InstrumentId::from(instrument);
+        let mut subjects = Vec::new();
+        let mut patterns = Vec::new();
+        for channel in live_channels(&instrument) {
+            let subject = market_data_subject_for_instrument(&instrument, channel);
+            let matching = configured_subjects
+                .iter()
+                .filter(|pattern| subject_matches(pattern, &subject))
+                .map(String::as_str);
+            let before = patterns.len();
+            patterns.extend(matching);
+            if patterns.len() > before {
+                subjects.push(subject);
+            }
+        }
+        match (subjects.len(), patterns.len()) {
+            (1, 1) => {}
+            (0, _) => {
+                return Err(CliError::Shadow(format!(
+                    "--subject matches no live stream subject of feed {instrument}"
+                )));
+            }
+            (1, _) => {
+                return Err(CliError::Shadow(format!(
+                    "--subject subscribes feed {instrument} to {} more than once ({}); \
+                     NATS delivers each message once per subscription, so drop the overlap",
+                    subjects[0],
+                    patterns.join(", ")
+                )));
+            }
+            _ => {
+                return Err(CliError::Shadow(format!(
+                    "--subject matches feed {instrument} on more than one channel ({}); \
+                     a feed reads one, so name its channel",
+                    subjects.join(", ")
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -3440,6 +3497,76 @@ mod tests {
                 "md.kuru2.xaut0usdc.default".to_owned(),
                 "md.okx.xauusdtp.default".to_owned(),
             ]
+        );
+    }
+
+    #[test]
+    fn configured_subjects_must_give_each_feed_one_channel() {
+        let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        let subjects = |subjects: &[&str]| {
+            let subjects: Vec<_> = subjects.iter().map(|s| (*s).to_owned()).collect();
+            shadow_subjects(&config, &subjects).map_err(|error| error.to_string())
+        };
+
+        // Off-chain venues publish only `default`, so a wildcard is fine.
+        let allowed = ["md.kuru2.xaut0usdc.proposed", "md.binance.*.*", "md.okx.>"];
+        assert_eq!(subjects(&allowed).unwrap(), allowed);
+        assert!(subjects(&["md.*.*.default"]).is_ok());
+
+        for both in [
+            &["md.>"][..],
+            &["md.*.*.*"],
+            &[
+                "md.kuru2.xaut0usdc.default",
+                "md.kuru2.xaut0usdc.proposed",
+                "md.binance.*.*",
+                "md.okx.*.*",
+            ],
+        ] {
+            let error = subjects(both).unwrap_err();
+            assert!(
+                error.contains(
+                    "feed KURU2.XAUT0USDC on more than one channel \
+                     (md.kuru2.xaut0usdc.default, md.kuru2.xaut0usdc.proposed)"
+                ),
+                "{both:?}: {error}"
+            );
+        }
+
+        // Two patterns on one channel are two subscriptions, each delivered.
+        for (overlap, feed, subject) in [
+            (
+                &["md.kuru2.xaut0usdc.default", "md.*.*.default"][..],
+                "KURU2.XAUT0USDC",
+                "md.kuru2.xaut0usdc.default",
+            ),
+            (
+                &["md.*.*.default", "md.okx.>"],
+                "OKX.XAUUSDTP",
+                "md.okx.xauusdtp.default",
+            ),
+            (
+                &[
+                    "md.kuru2.*.proposed",
+                    "md.okx.*.*",
+                    "md.binance.*.*",
+                    "md.binance.*.*",
+                ],
+                "BINANCE.XAUTUSDTP",
+                "md.binance.xautusdtp.default",
+            ),
+        ] {
+            let error = subjects(overlap).unwrap_err();
+            assert!(
+                error.contains(&format!("feed {feed} to {subject} more than once")),
+                "{overlap:?}: {error}"
+            );
+        }
+
+        let error = subjects(&["md.kuru2.*.*.default", "md.binance.>"]).unwrap_err();
+        assert!(
+            error.contains("no live stream subject of feed KURU2.XAUT0USDC"),
+            "{error}"
         );
     }
 

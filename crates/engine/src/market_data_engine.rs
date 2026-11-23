@@ -548,6 +548,35 @@ impl MarketDataEngine {
         cycles
     }
 
+    /// [`Self::on_packet`] for a caller that reads only the signal
+    /// notifications, in the order `flatten_signal_notifications` would give
+    /// them. Each update's cycles are dropped before the next update applies,
+    /// so the feed copies they hold do not make that update copy a book side
+    /// they still share. The caller runs the packet tail as for `on_packet`.
+    pub fn on_packet_signal_notifications(
+        &mut self,
+        packet: MarketDataPacket,
+    ) -> Vec<SignalNotification> {
+        #[cfg(feature = "profiling")]
+        let start = self.profile.enabled().then(Instant::now);
+        let updates = packet.into_updates();
+        #[cfg(feature = "profiling")]
+        let update_count = updates.len();
+        let mut notifications = Vec::new();
+        let mut cycles = Vec::with_capacity(2);
+        for update in updates {
+            self.on_update_into(update, &mut cycles);
+            for cycle in cycles.drain(..) {
+                notifications.extend(cycle.into_signal_notifications());
+            }
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(start) = start {
+            self.profile.record_packet(update_count, start.elapsed());
+        }
+        notifications
+    }
+
     pub fn on_update(&mut self, update: MarketDataUpdate) -> Vec<MarketDataEngineCycle> {
         let mut cycles = Vec::with_capacity(2);
         self.on_update_into(update, &mut cycles);
@@ -1242,6 +1271,25 @@ impl MarketDataEngine {
                 .is_some_and(|feed| feed.is_valid() && !feed.is_crossed())
     }
 
+    /// Whether every feed this engine holds is valid: `feed_is_valid` for
+    /// each, read from the feeds in place rather than looked up by id.
+    pub fn all_feeds_valid(&self) -> bool {
+        self.feeds.iter().all(|(instrument, feed)| {
+            !self.stale_feeds.contains(instrument)
+                && !self.gapped_feeds.contains(instrument)
+                && feed.is_valid()
+                && !feed.is_crossed()
+        })
+    }
+
+    /// The instruments whose books are crossed, in id order.
+    pub fn crossed_feed_instruments(&self) -> impl Iterator<Item = &InstrumentId> {
+        self.feeds
+            .iter()
+            .filter(|(_, feed)| feed.is_crossed())
+            .map(|(instrument, _)| instrument)
+    }
+
     /// Whether `instrument`'s book has its best bid above its best ask.
     pub fn feed_is_crossed(&self, instrument: &InstrumentId) -> bool {
         self.feeds
@@ -1655,5 +1703,169 @@ mod now_ns_tests {
         assert_eq!(engine.now_ns(), 1_130_000_123);
         assert_eq!(now_signal(&engine), Some(1_130_000_123));
         assert_eq!(engine.cycle_timestamp(1_100_000_000), 1_130_000_123);
+    }
+}
+
+#[cfg(test)]
+mod feed_checks_in_place_tests {
+    use super::*;
+    use algo_mm_core::Side;
+    use algo_mm_feed::FeedBookLevel;
+    use serde_json::json;
+
+    const COINBASE: &str = "COINBASE.ETHUSD";
+    const OKX: &str = "OKX.ETHUSDT";
+
+    fn engine() -> MarketDataEngine {
+        let signals: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "A", "type": "Midpoint", "instrument": COINBASE},
+            {"id": "B", "type": "Midpoint", "instrument": OKX},
+        ]))
+        .expect("signals");
+        let feeds: Vec<FeedConfig> =
+            serde_json::from_value(json!([{"instrument": COINBASE}, {"instrument": OKX}]))
+                .expect("feeds");
+        MarketDataEngine::from_signal_configs_and_feeds(
+            &signals,
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine")
+    }
+
+    fn snapshot(instrument: &str, timestamp: u64, bid: f64, ask: f64) -> MarketDataUpdate {
+        MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            timestamp,
+            InstrumentId::from(instrument),
+            vec![FeedBookLevel::aggregate(bid, 1.0)],
+            vec![FeedBookLevel::aggregate(ask, 1.0)],
+        ))
+    }
+
+    fn assert_matches_lookups(engine: &MarketDataEngine) {
+        assert_eq!(
+            engine.all_feeds_valid(),
+            engine
+                .feeds
+                .keys()
+                .all(|instrument| engine.feed_is_valid(instrument))
+        );
+        assert_eq!(
+            engine.crossed_feed_instruments().collect::<Vec<_>>(),
+            engine
+                .feeds
+                .keys()
+                .filter(|instrument| engine.feed_is_crossed(instrument))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn checks_in_place_match_checks_by_id() {
+        let mut engine = engine();
+        assert_matches_lookups(&engine);
+        assert!(!engine.all_feeds_valid());
+
+        engine.on_update(snapshot(COINBASE, 1, 100.0, 101.0));
+        assert_matches_lookups(&engine);
+        engine.on_update(snapshot(OKX, 2, 100.0, 101.0));
+        assert_matches_lookups(&engine);
+        assert!(engine.all_feeds_valid());
+
+        engine.on_update(snapshot(OKX, 3, 102.0, 101.0));
+        assert_matches_lookups(&engine);
+        assert_eq!(
+            engine.crossed_feed_instruments().collect::<Vec<_>>(),
+            vec![&InstrumentId::from(OKX)]
+        );
+
+        engine.on_update(snapshot(OKX, 4, 100.0, 101.0));
+        engine.set_feed_stale(&InstrumentId::from(COINBASE), true);
+        assert_matches_lookups(&engine);
+        assert!(!engine.all_feeds_valid());
+    }
+}
+
+#[cfg(test)]
+mod packet_signal_notifications_tests {
+    use super::*;
+    use algo_mm_core::Side;
+    use serde_json::json;
+
+    const BYBIT: &str = "BYBIT.ETHUSDT";
+
+    fn engine() -> MarketDataEngine {
+        let signals: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "Bid", "type": "BookField", "instrument": BYBIT,
+             "side": "bid", "field": "price", "level": 0},
+            {"id": "AskQty", "type": "BookField", "instrument": BYBIT,
+             "side": "ask", "field": "quantity", "level": 0},
+            {"id": "Pfn", "type": "PriceForNotional", "instrument": BYBIT,
+             "target_notional": 50, "metric": "mean", "invalid_if_out_of_size": false},
+        ]))
+        .expect("signals");
+        let feeds: Vec<FeedConfig> =
+            serde_json::from_value(json!([{"instrument": BYBIT}])).expect("feeds");
+        MarketDataEngine::from_signal_configs_and_feeds(
+            &signals,
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine")
+    }
+
+    fn book(timestamp: u64) -> MarketDataPacket {
+        let changes = (0..5)
+            .flat_map(|i| {
+                [
+                    BookUpdate::new(timestamp, Side::Buy, 100.0 - i as f64, 0.0, 2.0),
+                    BookUpdate::new(timestamp, Side::Sell, 101.0 + i as f64, 0.0, 2.0),
+                ]
+            })
+            .collect::<Vec<_>>();
+        MarketDataPacket::new(vec![MarketDataUpdate::multi_level_book_update(
+            BYBIT,
+            MultiLevelBookUpdate::new(timestamp, changes),
+        )])
+    }
+
+    /// Several trades in one packet, each taking from the book a trade on a
+    /// venue whose trades lead it changes, then a level change.
+    fn trades(timestamp: u64) -> MarketDataPacket {
+        MarketDataPacket::new(vec![
+            MarketDataUpdate::trade_update(
+                BYBIT,
+                TradeUpdate::new(timestamp, Side::Buy, 101.0, 0.5),
+            ),
+            MarketDataUpdate::trade_update(
+                BYBIT,
+                TradeUpdate::new(timestamp, Side::Buy, 101.0, 2.0),
+            ),
+            MarketDataUpdate::trade_update(
+                BYBIT,
+                TradeUpdate::new(timestamp, Side::Sell, 99.0, 1.0),
+            ),
+            MarketDataUpdate::book_update(
+                BYBIT,
+                BookUpdate::new(timestamp, Side::Sell, 101.5, 0.0, 3.0),
+            ),
+        ])
+    }
+
+    #[test]
+    fn notifications_match_the_flattened_cycles() {
+        let mut by_cycles = engine();
+        let mut direct = engine();
+        for packet in [book(1_000), trades(2_000), book(3_000), trades(4_000)] {
+            let expected = flatten_signal_notifications(by_cycles.on_packet(packet.clone()));
+            let notifications = direct.on_packet_signal_notifications(packet);
+            assert!(!notifications.is_empty());
+            assert_eq!(notifications, expected);
+            for engine in [&mut by_cycles, &mut direct] {
+                engine.on_before_end_of_packet();
+                engine.on_after_packet();
+            }
+            assert_eq!(direct.feeds, by_cycles.feeds);
+        }
     }
 }

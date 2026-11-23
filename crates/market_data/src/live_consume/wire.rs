@@ -5,8 +5,9 @@
 //! tree is parsed twice. So the header goes into a typed struct, each
 //! `MarketDataUpdate` (what the on-chain recorders send) deserializes
 //! directly, and so does each flat book delta, trade, and book snapshot (what
-//! the exchange recorders send). Only other update kinds and spellings are
-//! buffered into a `Value` for the field-by-field parser in the parent module.
+//! the exchange recorders send), in one pass ([`OnePassUpdate`]). Only other
+//! update kinds and spellings are buffered into a `Value` for the
+//! field-by-field parser in the parent module.
 use super::normalized_token;
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
@@ -50,6 +51,24 @@ pub(super) struct WireEnvelope<U> {
 }
 
 impl<U> WireEnvelope<U> {
+    /// The same envelope with its updates as `V`.
+    pub fn map_updates<V>(self, map: impl FnOnce(U) -> V) -> WireEnvelope<V> {
+        WireEnvelope {
+            packet_type: self.packet_type,
+            exchange: self.exchange,
+            instrument: self.instrument,
+            channel: self.channel,
+            feed_id: self.feed_id,
+            publisher_sequence: self.publisher_sequence,
+            publisher_session_id: self.publisher_session_id,
+            event_ts_ns: self.event_ts_ns,
+            received_ts_ns: self.received_ts_ns,
+            normalized_ts_ns: self.normalized_ts_ns,
+            published_ts_ns: self.published_ts_ns,
+            updates: self.updates.map(map),
+        }
+    }
+
     pub fn is_heartbeat(&self) -> bool {
         self.packet_type
             .as_deref()
@@ -137,25 +156,14 @@ impl<'de> Visitor<'de> for WireUpdateVisitor {
         // before its body is read and goes straight to its own type. An
         // update in any other order still parses, through the legacy path.
         if first_key.as_str() == "type" && is_market_data_update(first_value) {
-            let mut update = None;
-            while let Some(key) = map.next_key::<UpdateKey>()? {
-                match key {
-                    UpdateKey::Update => update = Some(map.next_value::<MarketDataUpdate>()?),
-                    UpdateKey::Other => {
-                        map.next_value::<IgnoredAny>()?;
-                    }
-                }
-            }
-            return update
-                .map(|update| WireUpdate::Update(Box::new(update)))
-                .ok_or_else(|| de::Error::custom("MarketDataUpdate is missing its update"));
+            return market_data_update(map);
         }
         fields.insert(first_key, first_value);
         while let Some(key) = map.next_key::<RawKey<'de>>()? {
             let value: &'de RawValue = map.next_value()?;
             fields.insert(key, value);
         }
-        match fields.flat() {
+        match fields.typed().and_then(TypedFields::flat) {
             Some(flat) => Ok(WireUpdate::Flat(flat)),
             None => fields
                 .into_object()
@@ -165,11 +173,104 @@ impl<'de> Visitor<'de> for WireUpdateVisitor {
     }
 }
 
+/// The rest of a `MarketDataUpdate` entry, after its leading `type`.
+fn market_data_update<'de, A: MapAccess<'de>>(mut map: A) -> Result<WireUpdate, A::Error> {
+    let mut update = None;
+    while let Some(key) = map.next_key::<UpdateKey>()? {
+        match key {
+            UpdateKey::Update => update = Some(map.next_value::<MarketDataUpdate>()?),
+            UpdateKey::Other => {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+    }
+    update
+        .map(|update| WireUpdate::Update(Box::new(update)))
+        .ok_or_else(|| de::Error::custom("MarketDataUpdate is missing its update"))
+}
+
+/// One entry of an envelope's `updates` read in a single pass, for the
+/// updates nearly every envelope carries.
+///
+/// [`WireUpdate`] holds each field as raw text until it knows the update's
+/// shape, then parses it: every byte is read twice, which for a book snapshot
+/// of tens of thousands of levels is most of the parse. This reads each field
+/// of a flat shape straight into its type instead. Anything that is not a
+/// `MarketDataUpdate` or exactly a flat shape, including a field of the wrong
+/// type, is an error, and the caller parses the envelope again as
+/// [`WireUpdate`], so the result is always what that parse gives.
+pub(super) struct OnePassUpdate(pub WireUpdate);
+
+impl<'de> Deserialize<'de> for OnePassUpdate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(OnePassUpdateVisitor)
+    }
+}
+
+struct OnePassUpdateVisitor;
+
+impl<'de> Visitor<'de> for OnePassUpdateVisitor {
+    type Value = OnePassUpdate;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a flat market data update object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<OnePassUpdate, A::Error> {
+        let mut fields = TypedFields::default();
+        let Some(first_key) = map.next_key::<RawKey<'de>>()? else {
+            return Err(de::Error::custom("not a flat update"));
+        };
+        if first_key.as_str() == "type" {
+            let kind = map.next_value::<WireStr<'de>>()?.0;
+            if is_market_data_update_kind(&kind) {
+                return market_data_update(map).map(OnePassUpdate);
+            }
+            fields.kind = Some(kind);
+        } else {
+            fields.read(first_key, &mut map)?;
+        }
+        while let Some(key) = map.next_key::<RawKey<'de>>()? {
+            fields.read(key, &mut map)?;
+        }
+        fields
+            .flat()
+            .map(|flat| OnePassUpdate(WireUpdate::Flat(flat)))
+            .ok_or_else(|| de::Error::custom("not a flat update"))
+    }
+}
+
+/// A JSON string, borrowed unless it has escapes.
+struct WireStr<'de>(Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for WireStr<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StrVisitor;
+        impl<'de> Visitor<'de> for StrVisitor {
+            type Value = WireStr<'de>;
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a string")
+            }
+            fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<WireStr<'de>, E> {
+                Ok(WireStr(Cow::Borrowed(value)))
+            }
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<WireStr<'de>, E> {
+                Ok(WireStr(Cow::Owned(value.to_owned())))
+            }
+            fn visit_string<E: de::Error>(self, value: String) -> Result<WireStr<'de>, E> {
+                Ok(WireStr(Cow::Owned(value)))
+            }
+        }
+        deserializer.deserialize_str(StrVisitor)
+    }
+}
+
 fn is_market_data_update(value: &RawValue) -> bool {
-    raw_str(value).is_some_and(|kind| {
-        kind.eq_ignore_ascii_case("MarketDataUpdate")
-            || normalized_token(&kind) == "marketdataupdate"
-    })
+    raw_str(value).is_some_and(|kind| is_market_data_update_kind(&kind))
+}
+
+fn is_market_data_update_kind(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("MarketDataUpdate") || normalized_token(kind) == "marketdataupdate"
 }
 
 /// A JSON string's contents, borrowed unless it has escapes; `None` for any
@@ -192,8 +293,7 @@ fn raw_u64(value: &RawValue) -> Option<u64> {
     serde_json::from_str(value.get()).ok()
 }
 
-fn raw_side(value: &RawValue) -> Option<Side> {
-    let side = raw_str(value)?;
+fn side_token(side: &str) -> Option<Side> {
     if ["buy", "bid", "b"]
         .iter()
         .any(|token| side.eq_ignore_ascii_case(token))
@@ -209,8 +309,24 @@ fn raw_side(value: &RawValue) -> Option<Side> {
     }
 }
 
-fn raw_levels(value: &RawValue) -> Option<Vec<FlatLevel>> {
-    let levels: Vec<FlatLevel> = serde_json::from_str(value.get()).ok()?;
+/// A value of any type that deserializes from JSON, or `None`.
+fn raw_json<'de, T: Deserialize<'de>>(value: &'de RawValue) -> Option<T> {
+    serde_json::from_str(value.get()).ok()
+}
+
+/// Parses a present field with `parse`: `Some(None)` when absent, `None`
+/// when present but not what `parse` reads.
+fn raw_field<'de, T>(
+    value: Option<&'de RawValue>,
+    parse: impl FnOnce(&'de RawValue) -> Option<T>,
+) -> Option<Option<T>> {
+    match value {
+        Some(value) => parse(value).map(Some),
+        None => Some(None),
+    }
+}
+
+fn checked_levels(levels: Vec<FlatLevel>) -> Option<Vec<FlatLevel>> {
     // An `order_count` beyond `u32` is an error the field-by-field parser
     // reports.
     levels
@@ -279,59 +395,25 @@ impl<'de> RawFields<'de> {
         ]
     }
 
-    /// The update, if it is exactly one of the [`FlatUpdate`] shapes.
-    fn flat(&self) -> Option<FlatUpdate> {
+    /// Every known field parsed to the type its flat shape reads, or `None`
+    /// if any field is unknown or not of that type, which no flat shape takes.
+    fn typed(&self) -> Option<TypedFields<'de>> {
         if !self.other.is_empty() {
             return None;
         }
-        let kind = raw_str(self.kind?)?;
-        // Only the fields `allowed` names may be present.
-        let only = |allowed: &[&str]| {
-            self.known()
-                .iter()
-                .all(|(name, value)| value.is_none() || allowed.contains(name))
-        };
-        if kind.eq_ignore_ascii_case("BookDelta") {
-            if !only(&["type", "price", "side", "qty_after", "qty_before", "level"]) {
-                return None;
-            }
-            Some(FlatUpdate::BookDelta {
-                side: raw_side(self.side?)?,
-                price: raw_f64(self.price?)?,
-                qty_before: match self.qty_before {
-                    Some(value) => Some(raw_f64(value)?),
-                    None => None,
-                },
-                qty_after: raw_f64(self.qty_after?)?,
-                level: match self.level {
-                    Some(value) => Some(raw_u64(value)?),
-                    None => None,
-                },
-            })
-        } else if kind.eq_ignore_ascii_case("Trade") {
-            if !only(&["type", "price", "side", "quantity", "trade_id"]) {
-                return None;
-            }
-            Some(FlatUpdate::Trade {
-                side: raw_side(self.side?)?,
-                price: raw_f64(self.price?)?,
-                quantity: raw_f64(self.quantity?)?,
-            })
-        } else if kind.eq_ignore_ascii_case("BookSnapshot") {
-            if !only(&["type", "bids", "asks", "recorder"]) {
-                return None;
-            }
-            Some(FlatUpdate::BookSnapshot {
-                bids: raw_levels(self.bids?)?,
-                asks: raw_levels(self.asks?)?,
-                recorder: match self.recorder {
-                    Some(value) => serde_json::from_str::<bool>(value.get()).ok()?,
-                    None => false,
-                },
-            })
-        } else {
-            None
-        }
+        Some(TypedFields {
+            kind: raw_field(self.kind, raw_str)?,
+            price: raw_field(self.price, raw_f64)?,
+            side: raw_field(self.side, raw_str)?,
+            qty_after: raw_field(self.qty_after, raw_f64)?,
+            qty_before: raw_field(self.qty_before, raw_f64)?,
+            quantity: raw_field(self.quantity, raw_f64)?,
+            level: raw_field(self.level, raw_u64)?,
+            trade_id: self.trade_id.is_some(),
+            recorder: raw_field(self.recorder, raw_json)?,
+            bids: raw_field(self.bids, raw_json)?,
+            asks: raw_field(self.asks, raw_json)?,
+        })
     }
 
     /// The update as the `Value` object the field-by-field parser reads,
@@ -347,6 +429,104 @@ impl<'de> RawFields<'de> {
             object.insert(name, serde_json::from_str(value.get())?);
         }
         Ok(JsonValue::Object(object))
+    }
+}
+
+/// An update's known fields, each parsed to the type a flat shape reads it
+/// as. `trade_id` is only ever checked for, never read.
+#[derive(Default)]
+struct TypedFields<'de> {
+    kind: Option<Cow<'de, str>>,
+    price: Option<f64>,
+    side: Option<Cow<'de, str>>,
+    qty_after: Option<f64>,
+    qty_before: Option<f64>,
+    quantity: Option<f64>,
+    level: Option<u64>,
+    trade_id: bool,
+    recorder: Option<bool>,
+    bids: Option<Vec<FlatLevel>>,
+    asks: Option<Vec<FlatLevel>>,
+}
+
+impl<'de> TypedFields<'de> {
+    /// Reads `key`'s value straight into its type. An unknown key, or a
+    /// value not of the type a flat shape reads, is an error.
+    fn read<A: MapAccess<'de>>(&mut self, key: RawKey<'de>, map: &mut A) -> Result<(), A::Error> {
+        match key.as_str() {
+            "type" => self.kind = Some(map.next_value::<WireStr<'de>>()?.0),
+            "price" => self.price = Some(map.next_value()?),
+            "side" => self.side = Some(map.next_value::<WireStr<'de>>()?.0),
+            "qty_after" => self.qty_after = Some(map.next_value()?),
+            "qty_before" => self.qty_before = Some(map.next_value()?),
+            "quantity" => self.quantity = Some(map.next_value()?),
+            "level" => self.level = Some(map.next_value()?),
+            "trade_id" => {
+                map.next_value::<IgnoredAny>()?;
+                self.trade_id = true;
+            }
+            "recorder" => self.recorder = Some(map.next_value()?),
+            "bids" => self.bids = Some(map.next_value()?),
+            "asks" => self.asks = Some(map.next_value()?),
+            _ => return Err(de::Error::custom("not a flat update field")),
+        }
+        Ok(())
+    }
+
+    /// The update, if it is exactly one of the [`FlatUpdate`] shapes.
+    fn flat(self) -> Option<FlatUpdate> {
+        let kind = self.kind.as_deref()?;
+        let present = [
+            ("type", true),
+            ("price", self.price.is_some()),
+            ("side", self.side.is_some()),
+            ("qty_after", self.qty_after.is_some()),
+            ("qty_before", self.qty_before.is_some()),
+            ("quantity", self.quantity.is_some()),
+            ("level", self.level.is_some()),
+            ("trade_id", self.trade_id),
+            ("recorder", self.recorder.is_some()),
+            ("bids", self.bids.is_some()),
+            ("asks", self.asks.is_some()),
+        ];
+        // Only the fields `allowed` names may be present.
+        let only = |allowed: &[&str]| {
+            present
+                .iter()
+                .all(|(name, present)| !present || allowed.contains(name))
+        };
+        if kind.eq_ignore_ascii_case("BookDelta") {
+            if !only(&["type", "price", "side", "qty_after", "qty_before", "level"]) {
+                return None;
+            }
+            Some(FlatUpdate::BookDelta {
+                side: side_token(self.side.as_deref()?)?,
+                price: self.price?,
+                qty_before: self.qty_before,
+                qty_after: self.qty_after?,
+                level: self.level,
+            })
+        } else if kind.eq_ignore_ascii_case("Trade") {
+            if !only(&["type", "price", "side", "quantity", "trade_id"]) {
+                return None;
+            }
+            Some(FlatUpdate::Trade {
+                side: side_token(self.side.as_deref()?)?,
+                price: self.price?,
+                quantity: self.quantity?,
+            })
+        } else if kind.eq_ignore_ascii_case("BookSnapshot") {
+            if !only(&["type", "bids", "asks", "recorder"]) {
+                return None;
+            }
+            Some(FlatUpdate::BookSnapshot {
+                bids: checked_levels(self.bids?)?,
+                asks: checked_levels(self.asks?)?,
+                recorder: self.recorder.unwrap_or(false),
+            })
+        } else {
+            None
+        }
     }
 }
 

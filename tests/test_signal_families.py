@@ -7,11 +7,14 @@ from algo_trading.fit_signals import (
     CumulativeTradeVolumeFitSignal,
     EventWeightedEMATradePriceFitSignal,
     FitSignal,
+    MicropriceFitSignal,
     MidpointFitSignal,
     PriceForNotionalFitSignal,
     PriceForRestingQuantityFitSignal,
     PriceForSizeFitSignal,
     StaticRatioRelativePriceFitSignal,
+    TopOfBookImbalanceFitSignal,
+    TradeFlowImbalanceFitSignal,
     VolumeClockedEMATradePriceFitSignal,
 )
 from algo_trading.signal_families.book import (
@@ -28,12 +31,16 @@ from algo_trading.signal_families.trade_price import (
     get_event_weighted_ema_trade_price_signals,
     get_volume_clocked_ema_trade_price_signals,
 )
+from algo_trading.signal_families.trade_volume import get_trade_flow_imbalance_signals
 from algo_trading.signals import (
     Accumulator,
+    BookField,
+    Cond,
     Constant,
     EMA,
     Expression,
     Hold,
+    Invalid,
     Midpoint,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -371,6 +378,101 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assertTrue(fit_signal.zero_centered)
         self.assertEqual(fit_signal.get_signal(), expected)
         self.assertEqual(expected.required_instruments, {"BINANCE.MONUSDTP"})
+
+    @staticmethod
+    def top_of_book_guard(instrument: str, signal: Expression) -> Cond:
+        fields = [
+            BookField(instrument, "bid", "price"),
+            BookField(instrument, "bid", "quantity"),
+            BookField(instrument, "ask", "quantity"),
+            BookField(instrument, "ask", "price"),
+        ]
+        return Cond(
+            Expression("(min(s0, s1, s2, s3) > 0) * (s3 >= s0)", fields),
+            signal,
+            Invalid(),
+        )
+
+    def test_top_of_book_imbalance_fit_signal_is_zero_centered_quantity_ratio(
+        self,
+    ) -> None:
+        fit_signal = TopOfBookImbalanceFitSignal("OKX.MONUSDT")
+
+        self.assertEqual(fit_signal.name, "top_imbalance_OKX.MONUSDT")
+        self.assertEqual(fit_signal.parameters, {"instrument": "OKX.MONUSDT"})
+        self.assertFalse(fit_signal.price_centered)
+        self.assertEqual(
+            fit_signal.get_signal(),
+            self.top_of_book_guard(
+                "OKX.MONUSDT",
+                Expression(
+                    "(s0 - s1) / (s0 + s1)",
+                    [
+                        BookField("OKX.MONUSDT", "bid", "quantity"),
+                        BookField("OKX.MONUSDT", "ask", "quantity"),
+                    ],
+                ),
+            ),
+        )
+
+    def test_microprice_fit_signal_is_invalid_when_crossed(self) -> None:
+        fit_signal = MicropriceFitSignal("OKX.MONUSDT")
+        bid = BookField("OKX.MONUSDT", "bid", "price")
+        bid_quantity = BookField("OKX.MONUSDT", "bid", "quantity")
+        ask_quantity = BookField("OKX.MONUSDT", "ask", "quantity")
+        ask = BookField("OKX.MONUSDT", "ask", "price")
+
+        self.assertEqual(fit_signal.name, "microprice_OKX.MONUSDT")
+        self.assertTrue(fit_signal.price_centered)
+        self.assertEqual(
+            fit_signal.get_signal(),
+            self.top_of_book_guard(
+                "OKX.MONUSDT",
+                Expression(
+                    "(s0 * s2 + s3 * s1) / (s1 + s2)",
+                    [bid, bid_quantity, ask_quantity, ask],
+                ),
+            ),
+        )
+
+    def test_get_trade_flow_imbalance_signals_returns_volume_clocked_side_average(
+        self,
+    ) -> None:
+        fit_signals = get_trade_flow_imbalance_signals(
+            "BINANCE.MONUSDTP",
+            half_lives=[1000, 10000],
+        )
+
+        self.assert_fit_signal_names(
+            fit_signals,
+            [
+                "trade_flow_imbalance_hl1000_BINANCE.MONUSDTP",
+                "trade_flow_imbalance_hl10000_BINANCE.MONUSDTP",
+            ],
+        )
+        self.assertEqual(
+            fit_signals[0], TradeFlowImbalanceFitSignal("BINANCE.MONUSDTP", 1000)
+        )
+        self.assertFalse(fit_signals[0].price_centered)
+        self.assertEqual(
+            self.concrete_signals(fit_signals),
+            [
+                VolumeClockedEMA(
+                    input=TradeAttrImpulse("BINANCE.MONUSDTP", "side"),
+                    weight=TradeAttrImpulse("BINANCE.MONUSDTP", "quantity"),
+                    half_life=Constant(half_life),
+                    bias_corrected=True,
+                )
+                for half_life in (1000, 10000)
+            ],
+        )
+        # 1000.0 and 1000 name the same signal.
+        self.assertEqual(
+            get_trade_flow_imbalance_signals("BINANCE.MONUSDTP", [1000.0])[0].name,
+            fit_signals[0].name,
+        )
+        with self.assertRaisesRegex(ValueError, "half_lives"):
+            get_trade_flow_imbalance_signals("BINANCE.MONUSDTP", half_lives=[0])
 
     def test_get_relative_price_signals_auto_ratio_returns_adjusted_relative_price_signal(
         self,

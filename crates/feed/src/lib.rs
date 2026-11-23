@@ -87,7 +87,11 @@ impl FeedBookLevel {
     }
 
     pub fn aggregate(price: f64, quantity: f64) -> Self {
-        Self::new(price, vec![BookOrder::aggregate(quantity)])
+        Self {
+            price,
+            orders: BookOrders::from([BookOrder::aggregate(quantity)]),
+            order_count: None,
+        }
     }
 
     pub fn with_order_count(mut self, order_count: Option<u32>) -> Self {

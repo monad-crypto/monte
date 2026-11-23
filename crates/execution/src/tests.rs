@@ -1132,6 +1132,183 @@ fn fill_that_left_the_book_fills_the_order_despite_a_remainder() {
     assert!((order.filled_quantity - 0.003_999_999_9).abs() < 1e-15);
 }
 
+/// What is left of an order is a running f64 difference, so after a partial
+/// fill it can sit an ulp below the venue's figure for the last fill: a 1,000
+/// order filled 376.7138423393 leaves 623.2861576606999, and the venue fills
+/// 623.2861576607. That last fill fills the order rather than being refused,
+/// whether it arrives while the order rests, after an already-filled cancel
+/// reject, or after the cancel was acknowledged.
+#[test]
+fn last_fill_an_ulp_above_the_remainder_fills_the_order() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let (first, last) = (376.713_842_339_3, 623.286_157_660_7);
+    let partly_filled = || {
+        let mut manager = manager_with_live_bid_of(1000.0);
+        manager
+            .apply_order_event(bid_fill(140, &bid, "fill-1", first))
+            .unwrap();
+        assert!(manager.live_order(&bid).unwrap().remaining_quantity < last);
+        manager
+    };
+
+    let mut manager = partly_filled();
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-2", last))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+    assert_eq!(manager.live_order(&bid).unwrap().remaining_quantity, 0.0);
+
+    let mut manager = partly_filled();
+    manager.apply_intents([cancel_bid()], 145).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(148, &bid, RejectReason::OrderAlreadyFilled))
+        .unwrap();
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-2", last))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+
+    let mut manager = manager_with_live_bid_of(1000.0);
+    manager
+        .apply_order_event(bid_fill(140, &bid, "fill-1", first))
+        .unwrap();
+    manager.apply_intents([cancel_bid()], 145).unwrap();
+    manager
+        .apply_order_event(OrderEvent::CancelAccepted {
+            timestamp: 148,
+            internal_order_id: bid.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert!(
+        manager
+            .apply_order_event(bid_fill(150, &bid, "fill-2", last))
+            .unwrap()
+            .is_some()
+    );
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Canceled);
+    assert!((order.filled_quantity - 1000.0).abs() < 1e-9);
+
+    // A fill really larger than what is left is still refused.
+    let mut manager = partly_filled();
+    assert!(
+        manager
+            .apply_order_event(bid_fill(150, &bid, "fill-2", last + 1e-6))
+            .is_err()
+    );
+}
+
+/// An order waiting in `PendingFill` (its cancel was refused because it left
+/// the book) can end with its remainder expired rather than filled: the venue
+/// matched part of it as it was placed and would not rest the rest.
+#[test]
+fn an_order_waiting_for_its_fill_can_expire_after_a_partial_fill() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid();
+    manager.apply_intents([cancel_bid()], 120).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(130, &bid, RejectReason::OrderAlreadyFilled))
+        .unwrap();
+    manager
+        .apply_order_event(bid_fill(140, &bid, "fill-1", 4.0))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
+    assert!(
+        manager
+            .apply_order_event(OrderEvent::Expired {
+                timestamp: 150,
+                internal_order_id: bid.clone(),
+                transaction_hash: None,
+            })
+            .unwrap()
+            .is_some()
+    );
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Expired);
+    assert_eq!(order.filled_quantity, 4.0);
+    assert_eq!(order.remaining_quantity, 0.0);
+}
+
+/// An order waiting in `PendingFill` can also expire with no fill at all: on
+/// KURU2 a placement that matched nothing and would not rest is answered with
+/// its accept, then Expired, and a cancel can be refused between the two.
+#[test]
+fn an_order_waiting_for_its_fill_can_expire_without_a_fill() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid();
+    manager.apply_intents([cancel_bid()], 120).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(130, &bid, RejectReason::OrderAlreadyFilled))
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::Expired {
+            timestamp: 140,
+            internal_order_id: bid.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Expired);
+    assert_eq!(order.filled_quantity, 0.0);
+}
+
+/// A fill that arrives after its order expired still happened, so it counts,
+/// as after a cancel: a cancel refused as filled promised it, and the expiry
+/// of the remainder overtook it. The order stays expired.
+#[test]
+fn a_fill_after_its_order_expired_still_counts() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid();
+    manager.apply_intents([cancel_bid()], 120).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(130, &bid, RejectReason::OrderAlreadyFilled))
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::Expired {
+            timestamp: 140,
+            internal_order_id: bid.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-1", 4.0))
+        .unwrap();
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Expired);
+    assert_eq!(order.filled_quantity, 4.0);
+}
+
+/// A cancel refused as already filled that arrives after the order ended (its
+/// fills or its expiry came first) changes nothing.
+#[test]
+fn a_late_cancel_reject_leaves_an_ended_order_alone() {
+    for end in ["filled", "expired"] {
+        let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+        let mut manager = manager_with_live_bid();
+        manager.apply_intents([cancel_bid()], 120).unwrap();
+        let quantity = manager.live_order(&bid).unwrap().quantity;
+        let ended = match end {
+            "filled" => bid_fill(130, &bid, "fill-1", quantity),
+            _ => OrderEvent::Expired {
+                timestamp: 130,
+                internal_order_id: bid.clone(),
+                transaction_hash: None,
+            },
+        };
+        manager.apply_order_event(ended).unwrap();
+        let before = status(&manager, &bid);
+        assert!(
+            manager
+                .apply_order_event(cancel_rejected(140, &bid, RejectReason::OrderAlreadyFilled))
+                .unwrap()
+                .is_none(),
+            "{end}"
+        );
+        assert_eq!(status(&manager, &bid), before, "{end}");
+    }
+}
+
 /// A modify sent as a cancel and a separate submit, of a bid that had just
 /// filled, is answered with the parent's cancel refused as already filled and
 /// the new order resting. The parent must not rest again, or the next modify

@@ -91,6 +91,11 @@ pub struct ActorContext {
     pub global_position: Option<f64>,
     pub mode: StrategyMode,
     pub fair_value: SignalSnapshot,
+    /// The Quoter's `bid_valuation`, if it has one: the bid is priced and
+    /// maintained against it instead of `fair_value`.
+    pub bid_fair_value: Option<SignalSnapshot>,
+    /// The Quoter's `ask_valuation`, if it has one; see `bid_fair_value`.
+    pub ask_fair_value: Option<SignalSnapshot>,
     pub book: BookEvent,
     pub tick_size: f64,
     /// The venue's size rules, which a reducing order is sized by.
@@ -107,6 +112,22 @@ impl ActorContext {
             return None;
         }
         self.fair_value.value.as_f64()
+    }
+
+    /// The value one side is priced against: its own valuation where the
+    /// Actor has one, else `fair_value`. `None` while `fair_value` or that
+    /// side's valuation is invalid.
+    pub fn side_fair_value_number(&self, side: Side) -> Option<f64> {
+        let fair_value = self.fair_value_number()?;
+        let side_fair_value = match side {
+            Side::Buy => self.bid_fair_value.as_ref(),
+            Side::Sell => self.ask_fair_value.as_ref(),
+        };
+        match side_fair_value {
+            None => Some(fair_value),
+            Some(snapshot) if snapshot.is_valid => snapshot.value.as_f64(),
+            Some(_) => None,
+        }
     }
 }
 
@@ -889,6 +910,107 @@ mod tests {
             quoter
                 .on_signal_valid_update(&ctx(0.0, StrategyMode::Normal, true, vec![]))
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn quoter_prices_each_side_off_its_side_valuation() {
+        let quoter = sample_quoter();
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.ask_fair_value = Some(number_snapshot(101.0, true));
+
+        // The bid has no side valuation, so it stays 2 bps under fair value
+        // 100; the ask is 2 bps over its own 101, rounded up.
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            vec![
+                submit_limit(Side::Buy, 99.98),
+                submit_limit(Side::Sell, 101.03)
+            ]
+        );
+
+        context.bid_fair_value = Some(number_snapshot(99.0, true));
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            vec![
+                submit_limit(Side::Buy, 98.98),
+                submit_limit(Side::Sell, 101.03)
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_reprices_a_resting_order_when_its_side_valuation_moves_against_it() {
+        let quoter = sample_quoter();
+        let bid = resting_order(Side::Buy, 99.98, 1000.0);
+        let ask = resting_order(Side::Sell, 100.02, 1000.0);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![bid, ask]);
+        context.ask_fair_value = Some(number_snapshot(100.05, true));
+
+        // The ask still has 2 bps over fair value 100, but it is under its
+        // own valuation 100.05, so it moves out; the bid holds.
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            vec![
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                    side: Side::Sell,
+                },
+                submit_limit(Side::Sell, 100.08),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_cancels_only_the_side_whose_valuation_is_invalid() {
+        let quoter = sample_quoter();
+        let bid = resting_order(Side::Buy, 99.98, 1000.0);
+        let ask = resting_order(Side::Sell, 100.02, 1000.0);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![bid, ask.clone()]);
+        context.ask_fair_value = Some(number_snapshot(100.0, false));
+
+        assert_eq!(quoter.on_signal_update(&context), vec![cancel_order(&ask)]);
+
+        let mut flat = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        flat.ask_fair_value = Some(number_snapshot(100.0, false));
+        assert_eq!(
+            quoter.on_signal_update(&flat),
+            vec![submit_limit(Side::Buy, 99.98)]
+        );
+    }
+
+    #[test]
+    fn quoter_cancels_everything_when_fair_value_is_invalid_despite_side_valuations() {
+        let quoter = sample_quoter();
+        let mut context = ctx(0.0, StrategyMode::Normal, false, vec![]);
+        context.bid_fair_value = Some(number_snapshot(99.0, true));
+        context.ask_fair_value = Some(number_snapshot(101.0, true));
+
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+            }]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_price_each_side_off_its_side_valuation() {
+        let quoter = sample_quoter().with_levels(2, Some(0.05));
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.ask_fair_value = Some(number_snapshot(101.0, true));
+
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            // Prices are multiples of the 0.05 level spacing.
+            vec![
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+                submit_limit(Side::Buy, 1998.0 * 0.05),
+                submit_limit(Side::Sell, 2021.0 * 0.05),
+                submit_limit(Side::Sell, 2022.0 * 0.05),
+            ]
         );
     }
 
@@ -1830,6 +1952,13 @@ mod tests {
         assert!(aggressor.on_signal_valid_update(&context).is_empty());
     }
 
+    fn number_snapshot(value: f64, is_valid: bool) -> SignalSnapshot {
+        SignalSnapshot {
+            value: SignalValue::Number(value),
+            is_valid,
+        }
+    }
+
     fn sample_quoter() -> Quoter {
         Quoter::new(sample_actor_params("Quoter:q1"), 0.5)
     }
@@ -1960,6 +2089,8 @@ mod tests {
                 value: SignalValue::Number(100.0),
                 is_valid: fair_value_valid,
             },
+            bid_fair_value: None,
+            ask_fair_value: None,
             book: BookEvent::new(
                 "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],

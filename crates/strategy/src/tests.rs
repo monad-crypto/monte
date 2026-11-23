@@ -604,6 +604,117 @@ fn actor_end_of_packet_signal_changes_use_dedicated_callback() {
     );
 }
 
+/// A runtime with one `sample_quoter` whose ask is priced against
+/// `Midpoint:ask`, and the snapshots for fair value 100 and ask valuation
+/// `ask_value`.
+fn side_valuation_runtime(
+    ask_value: f64,
+    ask_valid: bool,
+    resting_orders: Vec<RestingOrder>,
+) -> (StrategyRuntime, BTreeMap<SignalId, SignalSnapshot>) {
+    let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
+    runtime.add_actor(
+        ActorSlot::new(
+            Box::new(sample_quoter()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        )
+        .with_side_valuations(None, Some(SignalId::from("Midpoint:ask")))
+        .with_resting_orders(resting_orders),
+    );
+    let fair_values = BTreeMap::from([
+        (SignalId::from("Midpoint:fair"), fair_value(100.0, true)),
+        (
+            SignalId::from("Midpoint:ask"),
+            fair_value(ask_value, ask_valid),
+        ),
+    ]);
+    (runtime, fair_values)
+}
+
+fn quoter_submit(side: Side, price: f64) -> OrderIntent {
+    OrderIntent::SubmitLimit {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+        side,
+        price,
+        quantity: 1000.0,
+        post_only: false,
+    }
+}
+
+#[test]
+fn a_side_valuation_change_alone_wakes_the_quoter_and_prices_its_side() {
+    let (runtime, fair_values) = side_valuation_runtime(101.0, true, vec![]);
+    let notifications = [SignalNotification {
+        id: SignalId::from("Midpoint:ask"),
+        update: SignalUpdate {
+            value_dirty: true,
+            validity_changed: false,
+        },
+    }];
+
+    assert!(runtime.actor_valuation_notifications_changed(&notifications));
+    assert_eq!(
+        runtime.collect_actor_intents_from_updates(&fair_values, &books(), &notifications, false),
+        vec![
+            quoter_submit(Side::Buy, 99.98),
+            quoter_submit(Side::Sell, 101.03),
+        ]
+    );
+}
+
+#[test]
+fn a_side_valuation_turning_invalid_cancels_only_its_side() {
+    let bid = RestingOrder {
+        internal_order_id: InternalOrderId::from("resting-buy"),
+        side: Side::Buy,
+        price: 99.98,
+        quantity: 1000.0,
+        status: ActorOrderStatus::Resting,
+        parent_internal_order_id: None,
+    };
+    let ask = RestingOrder {
+        internal_order_id: InternalOrderId::from("resting-sell"),
+        side: Side::Sell,
+        price: 101.03,
+        quantity: 1000.0,
+        status: ActorOrderStatus::Resting,
+        parent_internal_order_id: None,
+    };
+    let (runtime, fair_values) = side_valuation_runtime(101.0, false, vec![bid, ask]);
+    // Only validity changed, which for `valuation` would go to
+    // `on_signal_valid_update` alone.
+    let notifications = [SignalNotification {
+        id: SignalId::from("Midpoint:ask"),
+        update: SignalUpdate {
+            value_dirty: false,
+            validity_changed: true,
+        },
+    }];
+
+    assert_eq!(
+        runtime.collect_actor_intents_from_updates(&fair_values, &books(), &notifications, false),
+        vec![OrderIntent::CancelOrder {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            internal_order_id: InternalOrderId::from("resting-sell"),
+        }]
+    );
+}
+
+#[test]
+fn a_side_valuation_without_a_snapshot_cancels_its_side() {
+    let (runtime, mut fair_values) = side_valuation_runtime(101.0, true, vec![]);
+    fair_values.remove(&SignalId::from("Midpoint:ask"));
+
+    assert_eq!(
+        runtime.collect_actor_intents_from_snapshots(&fair_values, &books()),
+        vec![quoter_submit(Side::Buy, 99.98)]
+    );
+}
+
 #[test]
 fn runtime_routes_order_events_to_owner_actor() {
     let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
@@ -1651,6 +1762,69 @@ fn quoter_levels_config(levels: &str) -> StrategyConfig {
         &format!("\"prop_maintain\": 0.3, {levels}"),
     );
     starting_position_config(&[quoter])
+}
+
+#[test]
+fn a_quoter_side_valuation_builds_and_is_snapshotted() {
+    let quoter = quoter_config_json("Quoter:side", "KURU1.MONUSDC").replace(
+        "\"valuation\": \"Midpoint:fair\",",
+        "\"valuation\": \"Midpoint:fair\", \"ask_valuation\": \"Midpoint:ask\",",
+    );
+    let config = StrategyConfig::from_json(&format!(
+        r#"{{
+          "actors": [{quoter}],
+          "signals": [
+            {{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "KURU1.MONUSDC"}},
+            {{"id": "Midpoint:ask", "type": "Midpoint", "instrument": "OKX.MONUSDT"}}
+          ],
+          "feeds": [{{"instrument": "KURU1.MONUSDC"}}, {{"instrument": "OKX.MONUSDT"}}],
+          "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
+        }}"#
+    ))
+    .unwrap();
+
+    let engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+
+    let slot = &engine.strategy.actors()[0];
+    assert_eq!(slot.bid_valuation, None);
+    assert_eq!(slot.ask_valuation, Some(SignalId::from("Midpoint:ask")));
+    assert!(
+        engine
+            .fair_value_signal_ids()
+            .any(|signal_id| signal_id == &SignalId::from("Midpoint:ask"))
+    );
+}
+
+#[test]
+fn an_aggressor_is_refused_a_side_valuation() {
+    let aggressor = r#"{
+      "id": "Aggressor:side",
+      "type": "Aggressor",
+      "valuation": "Midpoint:fair",
+      "instrument": "KURU1.MONUSDC",
+      "quantity": 1000,
+      "iterations_max": 100,
+      "baseline_edge_bps": 1,
+      "prop_skew_entry": 0.3,
+      "prop_skew_exit": 0.15
+    }"#;
+    let mut config = starting_position_config(&[aggressor.to_owned()]);
+    // Config validation refuses it too; the runtime build checks on its own.
+    config.actors[0].ask_valuation = Some(SignalId::from("Midpoint:fair"));
+
+    let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("only a Quoter takes ask_valuation")
+    );
 }
 
 #[test]

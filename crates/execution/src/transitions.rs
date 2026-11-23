@@ -104,6 +104,16 @@ pub(crate) fn apply_cancel_rejected(
     }
 }
 
+/// How far a fill may exceed what is left of its order before it is refused.
+/// What is left is the order quantity less the f64 fills so far, so it can sit
+/// a few ulps below the venue's exact figure: 1000 less a 376.7138423393 fill
+/// leaves 623.2861576606999, and the venue then fills the last 623.2861576607.
+/// An absolute `f64::EPSILON` only covers that for quantities below about 1,
+/// so the slack scales with the order. A fill within it fills what is left.
+fn fill_slack(order_quantity: f64) -> f64 {
+    f64::EPSILON.max(order_quantity.abs() * 1e-12)
+}
+
 pub(crate) fn apply_fill(
     order: &mut LiveOrder,
     timestamp: Timestamp,
@@ -127,7 +137,7 @@ pub(crate) fn apply_fill(
         return Ok(false);
     }
 
-    if order.status == OrderStatus::Canceled {
+    if matches!(order.status, OrderStatus::Canceled | OrderStatus::Expired) {
         return apply_fill_after_cancel(order, timestamp, fill_id, side, quantity, fee_quote);
     }
 
@@ -147,7 +157,7 @@ pub(crate) fn apply_fill(
             message: "fill side does not match order side".to_owned(),
         });
     }
-    if quantity > order.remaining_quantity + f64::EPSILON {
+    if quantity > order.remaining_quantity + fill_slack(order.quantity) {
         return Err(OrderManagerError::InvalidOrder {
             field: "quantity",
             message: "fill quantity exceeds remaining order quantity".to_owned(),
@@ -203,6 +213,8 @@ pub(crate) fn apply_left_book(order: &mut LiveOrder, timestamp: Timestamp) -> bo
 /// filled part of the order, then the cancel removed the rest. On KURU2 the
 /// cancel's receipt arrives before the market data carrying a trade one block
 /// earlier. The fill still happened, so it counts; the order stays canceled.
+/// The same holds after an expiry: an order waiting in `PendingFill` can see
+/// its remainder expire before the fill its cancel reject promised arrives.
 /// It can be for at most the quantity the order had not filled.
 fn apply_fill_after_cancel(
     order: &mut LiveOrder,
@@ -219,7 +231,7 @@ fn apply_fill_after_cancel(
         });
     }
     let unfilled = order.quantity - order.filled_quantity;
-    if quantity > unfilled + f64::EPSILON {
+    if quantity > unfilled + fill_slack(order.quantity) {
         return Err(OrderManagerError::InvalidOrder {
             field: "quantity",
             message: "fill after cancel exceeds the order's unfilled quantity".to_owned(),
@@ -232,6 +244,9 @@ fn apply_fill_after_cancel(
     Ok(true)
 }
 
+/// The venue ended what was left of the order without a fill. That includes
+/// an order waiting in `PendingFill`: its cancel was refused because it left
+/// the book, and leaving partly filled, the rest expired rather than filled.
 pub(crate) fn apply_expired(
     order: &mut LiveOrder,
     timestamp: Timestamp,
@@ -240,7 +255,8 @@ pub(crate) fn apply_expired(
         OrderStatus::PendingSubmit
         | OrderStatus::Resting
         | OrderStatus::PendingCancel
-        | OrderStatus::PendingSubmitAndCancel => {
+        | OrderStatus::PendingSubmitAndCancel
+        | OrderStatus::PendingFill => {
             order.status = OrderStatus::Expired;
             order.remaining_quantity = 0.0;
             order.updated_timestamp = timestamp;

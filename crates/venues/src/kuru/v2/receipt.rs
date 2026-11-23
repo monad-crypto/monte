@@ -120,6 +120,7 @@ fn filled_event(
     leg: &PendingKuruTransaction,
     fill: &TradeRecord,
     fee_quote: f64,
+    left_book: bool,
 ) -> KuruOrderEvent {
     KuruOrderEvent::Filled {
         timestamp: receipt.timestamp,
@@ -134,6 +135,7 @@ fn filled_event(
         quantity: fill.fill_size as f64 / params.size_precision as f64,
         fee_quote,
         transaction_hash: Some(receipt.tx_hash.clone()),
+        left_book,
     }
 }
 
@@ -173,10 +175,23 @@ fn leg_events(
             tx_hash,
         )];
     };
-    let fills = result
-        .fills
-        .iter()
-        .map(|(fill, fee)| filled_event(params, receipt, leg, fill, *fee));
+    // A placement that matched in full ends with its last fill, so that fill
+    // takes the order off the book: the float order quantity can exceed the raw
+    // size that filled by dust no later fill will ever take. Other outcomes
+    // end the order with Expired or leave it resting.
+    let ends_on_last_fill =
+        matches!(kind, Kuru2Leg::Place { .. }) && result.outcome == Some(Outcome::Filled);
+    let last = result.fills.len().saturating_sub(1);
+    let fills = result.fills.iter().enumerate().map(|(i, (fill, fee))| {
+        filled_event(
+            params,
+            receipt,
+            leg,
+            fill,
+            *fee,
+            ends_on_last_fill && i == last,
+        )
+    });
     let accepted = |venue_order_id: String| KuruOrderEvent::Accepted {
         timestamp,
         internal_order_id: leg.internal_order_id.clone(),

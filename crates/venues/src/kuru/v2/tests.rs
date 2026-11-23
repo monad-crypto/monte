@@ -311,6 +311,102 @@ fn a_cancel_of_an_order_no_slot_holds_is_answered_without_a_send() {
     ));
 }
 
+/// An order that matched in full as it was placed never rested, so its
+/// venue order ID is the transaction hash. A cancel of it, sent before its
+/// fills arrive, is answered as already filled without a send, and the rest
+/// of the call still goes out.
+#[test]
+fn a_cancel_of_an_order_that_never_rested_is_answered_as_already_filled() {
+    let context = context(&[(0, 100)]);
+    let mut local = Vec::new();
+    let mut never_rested = cancel("t", 0);
+    never_rested.venue_order_id = VenueOrderId::from(
+        "0x2cfceedf3d7c2ad7c77f5e4105f26db416f224cf5daee1863a093d4fa5825ba4".to_owned(),
+    );
+    let request = packed_transaction(
+        &params(&context),
+        &context,
+        &[never_rested.clone(), cancel("c", 100)],
+        &[limit("b", Side::Buy, 0.0206, 1000.0)],
+        &mut local,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        &local[..],
+        [KuruOrderEvent::CancelRejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "t" && reason == ORDER_ALREADY_FILLED_REASON
+    ));
+    assert_eq!(
+        request.pending.action,
+        KuruOnchainAction::BatchUpdate {
+            cancels: 1,
+            submits: 1
+        }
+    );
+
+    // Alone, it needs no send at all.
+    let mut local = Vec::new();
+    let request = packed_transaction(
+        &params(&context),
+        &context,
+        &[never_rested],
+        &[],
+        &mut local,
+    )
+    .unwrap();
+    assert!(request.is_none());
+    assert_eq!(local.len(), 1);
+}
+
+/// Only a full transaction hash marks an order that never rested. Any other ID
+/// that is not a book order ID, such as a truncated hash, still fails the send
+/// rather than being answered as already filled.
+#[test]
+fn a_cancel_with_a_malformed_venue_order_id_still_fails_the_send() {
+    let context = context(&[(0, 100)]);
+    for id in [
+        "0x1f",
+        "0x2cfceedf3d7c2ad7c77f5e4105f26db416f224cf5daee1863a093d4fa5825bzz",
+    ] {
+        let mut bad = cancel("t", 0);
+        bad.venue_order_id = VenueOrderId::from(id.to_owned());
+        let mut local = Vec::new();
+        assert!(packed_transaction(&params(&context), &context, &[bad], &[], &mut local).is_err());
+        assert!(local.is_empty());
+    }
+}
+
+/// A call that does not fit fails whole, and a cancel of an order that never
+/// rested in it is not answered either: nothing is left half done.
+#[test]
+fn a_call_too_big_to_send_answers_none_of_its_cancels() {
+    let context = context(&[]);
+    let mut never_rested = cancel("t", 0);
+    never_rested.venue_order_id = VenueOrderId::from(
+        "0x2cfceedf3d7c2ad7c77f5e4105f26db416f224cf5daee1863a093d4fa5825ba4".to_owned(),
+    );
+    let names: Vec<String> = (0..=usize::from(slots::MAX_SLOTS))
+        .map(|i| format!("b{i}"))
+        .collect();
+    let submits: Vec<_> = names
+        .iter()
+        .map(|n| limit(n, Side::Buy, 0.0206, 10.0))
+        .collect();
+    let mut local = Vec::new();
+    assert!(
+        packed_transaction(
+            &params(&context),
+            &context,
+            &[never_rested],
+            &submits,
+            &mut local
+        )
+        .is_err()
+    );
+    assert!(local.is_empty());
+}
+
 /// A `BookUpdatesPacked` record, encoded as the contract does.
 struct Book {
     user: u64,
@@ -662,6 +758,7 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
             fill_id: second_id,
             quantity: second_qty,
             fee_quote: second_fee,
+            left_book: false,
             ..
         },
         KuruOrderEvent::Expired { .. },
@@ -682,6 +779,69 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
     // 12.36 + 8.28 USDC at 2 bps: ceil(4128 atoms) split by quote.
     assert!((first_fee + second_fee - 0.004128).abs() < 1e-12);
     assert!((first_fee - 0.004128 * 12.36 / 20.64).abs() < 1e-12);
+}
+
+/// A limit order that matched in full as it was placed never rests: its last
+/// fill takes it off the book, so a dust gap between the float order quantity
+/// and the raw size that filled cannot leave it waiting for a fill that never
+/// comes.
+#[test]
+fn a_limit_that_matched_in_full_ends_on_its_last_fill() {
+    let context = context(&[]);
+    let params = params(&context);
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("all", Side::Buy, 0.0207, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let logs = vec![trades_log(&[
+        Trade {
+            user: 30,
+            maker_is_buy: false,
+            match_end: false,
+            outcome: 0,
+            price: 2_060_000,
+            fill: 600 * MON,
+            order_id: 1,
+            op: 0,
+            updated: 0,
+            trade_id: 90,
+        },
+        Trade {
+            user: 31,
+            maker_is_buy: false,
+            match_end: true,
+            outcome: 1,
+            price: 2_070_000,
+            fill: 400 * MON,
+            order_id: 2,
+            op: 0,
+            updated: 0,
+            trade_id: 91,
+        },
+    ])];
+    let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
+    assert!(
+        matches!(
+            &events[..],
+            [
+                KuruOrderEvent::Accepted { .. },
+                KuruOrderEvent::Filled {
+                    left_book: false,
+                    ..
+                },
+                KuruOrderEvent::Filled {
+                    left_book: true,
+                    ..
+                },
+            ]
+        ),
+        "unexpected events {events:?}"
+    );
 }
 
 #[test]

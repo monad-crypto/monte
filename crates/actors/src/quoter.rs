@@ -119,79 +119,14 @@ impl Actor for Quoter {
             return self.cancel_all();
         }
 
-        let Some(fair_value) = ctx.fair_value_number() else {
+        if ctx.fair_value_number().is_none() {
             return self.cancel_all();
-        };
+        }
 
         let mut intents = Vec::new();
         let edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
-
-        if self.side_allowed(ctx, Side::Buy) {
-            let raw_price = fair_value * (1.0 - edges.buy_edge_bps / 10_000.0);
-            if self.num_levels > 1 {
-                self.sync_levels(ctx, Side::Buy, raw_price, edges.buy_edge_bps, &mut intents);
-            } else {
-                let price = round_down_to_tick(raw_price, self.price_grid(ctx));
-                let quantity = tradable(
-                    order_quantity(
-                        Side::Buy,
-                        self.params.quantity,
-                        ctx.mode,
-                        ctx.instrument_position,
-                        &ctx.order_rules,
-                    ),
-                    price,
-                    &ctx.order_rules,
-                );
-                self.sync_limit_side(
-                    ctx,
-                    Side::Buy,
-                    price,
-                    quantity,
-                    edges.buy_edge_bps,
-                    &mut intents,
-                );
-            }
-        } else {
-            self.cancel_side(ctx, Side::Buy, &mut intents);
-        }
-
-        if self.side_allowed(ctx, Side::Sell) {
-            let raw_price = fair_value * (1.0 + edges.sell_edge_bps / 10_000.0);
-            if self.num_levels > 1 {
-                self.sync_levels(
-                    ctx,
-                    Side::Sell,
-                    raw_price,
-                    edges.sell_edge_bps,
-                    &mut intents,
-                );
-            } else {
-                let price = round_up_to_tick(raw_price, self.price_grid(ctx));
-                let quantity = tradable(
-                    order_quantity(
-                        Side::Sell,
-                        self.params.quantity,
-                        ctx.mode,
-                        ctx.instrument_position,
-                        &ctx.order_rules,
-                    ),
-                    price,
-                    &ctx.order_rules,
-                );
-                self.sync_limit_side(
-                    ctx,
-                    Side::Sell,
-                    price,
-                    quantity,
-                    edges.sell_edge_bps,
-                    &mut intents,
-                );
-            }
-        } else {
-            self.cancel_side(ctx, Side::Sell, &mut intents);
-        }
-
+        self.quote_side(ctx, Side::Buy, edges.buy_edge_bps, &mut intents);
+        self.quote_side(ctx, Side::Sell, edges.sell_edge_bps, &mut intents);
         intents
     }
 
@@ -237,6 +172,49 @@ impl Actor for Quoter {
 }
 
 impl Quoter {
+    /// Quotes one side around its fair value: the side's own valuation
+    /// where the Quoter has one, else the Actor's. A side whose valuation is
+    /// invalid, or that may not trade, is canceled.
+    fn quote_side(
+        &self,
+        ctx: &ActorContext,
+        side: Side,
+        edge_bps: f64,
+        intents: &mut Vec<OrderIntent>,
+    ) {
+        let fair_value = match ctx.side_fair_value_number(side) {
+            Some(fair_value) if self.side_allowed(ctx, side) => fair_value,
+            _ => {
+                self.cancel_side(ctx, side, intents);
+                return;
+            }
+        };
+        let raw_price = match side {
+            Side::Buy => fair_value * (1.0 - edge_bps / 10_000.0),
+            Side::Sell => fair_value * (1.0 + edge_bps / 10_000.0),
+        };
+        if self.num_levels > 1 {
+            self.sync_levels(ctx, side, raw_price, edge_bps, intents);
+            return;
+        }
+        let price = match side {
+            Side::Buy => round_down_to_tick(raw_price, self.price_grid(ctx)),
+            Side::Sell => round_up_to_tick(raw_price, self.price_grid(ctx)),
+        };
+        let quantity = tradable(
+            order_quantity(
+                side,
+                self.params.quantity,
+                ctx.mode,
+                ctx.instrument_position,
+                &ctx.order_rules,
+            ),
+            price,
+            &ctx.order_rules,
+        );
+        self.sync_limit_side(ctx, side, price, quantity, edge_bps, intents);
+    }
+
     fn cancel_all(&self) -> Vec<OrderIntent> {
         vec![OrderIntent::CancelAllForActor {
             actor_id: self.params.id.clone(),
@@ -281,7 +259,7 @@ impl Quoter {
             return;
         }
 
-        let Some(fair_value) = ctx.fair_value_number() else {
+        let Some(fair_value) = ctx.side_fair_value_number(side) else {
             self.cancel_side(ctx, side, intents);
             return;
         };

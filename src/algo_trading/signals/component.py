@@ -602,22 +602,31 @@ class BollingerBand(Signal):
 
 @dataclass(frozen=True)
 class VolumeClockedEMA(Signal):
-    """Exponential moving average whose decay advances by observed volume."""
+    """Exponential moving average whose decay advances by observed volume.
+
+    By default the first input seeds the average. With `bias_corrected`, the
+    average starts from zero and is divided by the weight it has accumulated,
+    so the first input counts only for its own volume.
+    """
 
     def __init__(
         self,
         input: Signal | Mapping[str, Any],
         weight: Signal | Mapping[str, Any],
         half_life: Signal | Mapping[str, Any],
+        bias_corrected: bool = False,
     ) -> None:
-        super().__init__(
-            name="VolumeClockedEMA",
-            params={
-                "input": input,
-                "weight": weight,
-                "half_life": half_life,
-            },
-        )
+        if not isinstance(bias_corrected, bool):
+            raise ValueError("bias_corrected must be a bool")
+        params = {
+            "input": input,
+            "weight": weight,
+            "half_life": half_life,
+        }
+        # Omitted when False so existing signal ids are unchanged.
+        if bias_corrected:
+            params["bias_corrected"] = True
+        super().__init__(name="VolumeClockedEMA", params=params)
 
     @property
     def input(self) -> Signal:
@@ -631,12 +640,17 @@ class VolumeClockedEMA(Signal):
     def half_life(self) -> Signal:
         return self.params["half_life"]
 
+    @property
+    def bias_corrected(self) -> bool:
+        return bool(self.params.get("bias_corrected", False))
+
     def _readable_str(self) -> str:
+        suffix = ", bias_corrected=True" if self.bias_corrected else ""
         return (
             "VolumeClockedEMA("
             f"input={_readable_ref(self.input)}, "
             f"weight={_readable_ref(self.weight)}, "
-            f"half_life={_readable_ref(self.half_life)}"
+            f"half_life={_readable_ref(self.half_life)}{suffix}"
             ")"
         )
 

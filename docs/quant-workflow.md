@@ -8,9 +8,11 @@ sampling is the same signal a live actor reads.
 ## 1. Have A Signal Idea
 
 - Start from a hypothesis about market state: short-term momentum (an `EMA`
-  over trades), cross-venue fair value (external midpoints), depth imbalance
-  (`PriceForNotional` bid vs ask), or a spread/liquidity regime (fixed-notional
-  depth).
+  over trades), cross-venue fair value (external midpoints), book imbalance
+  (`TopOfBookImbalanceFitSignal`, `MicropriceFitSignal`, or
+  `PriceForNotional` bid vs ask), trade flow
+  (`TradeFlowImbalanceFitSignal`), or a spread/liquidity regime
+  (fixed-notional depth).
 - Keep it parameterized so it can be fitted, swept, and reused.
 
 ## 2. Write Signals

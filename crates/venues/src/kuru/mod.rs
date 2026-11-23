@@ -139,6 +139,9 @@ pub enum KuruOrderEvent {
         quantity: f64,
         fee_quote: f64,
         transaction_hash: Option<String>,
+        /// The fill ended the order on the venue: whatever the fill sizes leave
+        /// is dust no later fill will take (the receipt said it matched in full).
+        left_book: bool,
     },
     Expired {
         timestamp: Timestamp,
@@ -246,6 +249,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 quantity,
                 fee_quote,
                 transaction_hash,
+                left_book,
             } => Self::Filled {
                 timestamp,
                 internal_order_id,
@@ -260,7 +264,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 quantity,
                 fee_quote,
                 transaction_hash,
-                left_book: false,
+                left_book,
             },
             KuruOrderEvent::Expired {
                 timestamp,
@@ -2388,6 +2392,7 @@ mod tests {
             quantity: 3.0,
             fee_quote: 0.01,
             transaction_hash: None,
+            left_book: false,
         });
 
         assert_eq!(
