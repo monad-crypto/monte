@@ -110,6 +110,7 @@ impl RunConfig {
             codec: self.codec,
             spool: self.spool.as_deref(),
             follow,
+            write_in_background: follow,
         }
     }
 }

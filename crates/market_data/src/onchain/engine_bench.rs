@@ -200,6 +200,7 @@ async fn engine_row_throughput() {
         codec: Codec::Null,
         spool: None,
         follow: false,
+        write_in_background: false,
     };
     let source = BenchSource;
     let mut engine = Engine::open(
@@ -271,6 +272,7 @@ fn engine_live_latency() {
                 codec: Codec::Null,
                 spool: None,
                 follow: true,
+                write_in_background: false,
             };
             let source = BenchSource;
             let venue = BenchVenue {
@@ -391,6 +393,7 @@ async fn round_trips(expiry_every: Option<u64>) -> (usize, usize) {
         codec: Codec::Null,
         spool: None,
         follow: false,
+        write_in_background: false,
     };
     let source = CountingSource::default();
     let venue = BenchVenue {

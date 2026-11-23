@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use apache_avro::{Codec, Reader, Schema, Writer, types::Value as AvroValue};
 use chrono::{Datelike, TimeZone, Utc};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -261,6 +262,19 @@ mod tests {
 /// How far publishing got under `market_dir`: the end of the newest window
 /// file. The engine names every file `{start_ns}_{end_ns}.avro`, so this needs
 /// no index. `None` when nothing has been published.
+/// Whether the window starting at `window_start` is already on disk for the
+/// series `key` (dataset name, market dir), given each series' published
+/// frontier from before a restart.
+pub(crate) fn window_on_disk(
+    published_through: &BTreeMap<(&'static str, String), i64>,
+    window_start: i64,
+    key: &(&'static str, String),
+) -> bool {
+    published_through
+        .get(key)
+        .is_some_and(|end| window_start < *end)
+}
+
 pub(crate) fn published_through(market_dir: &Path) -> Result<Option<i64>> {
     let mut newest: Option<i64> = None;
     let mut dirs = vec![market_dir.to_path_buf()];

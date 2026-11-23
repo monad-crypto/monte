@@ -46,7 +46,11 @@ impl BackgroundAvroWriter {
         let (sender, receiver) = mpsc::sync_channel(BACKGROUND_WRITER_QUEUE_CAPACITY);
         let handle = thread::Builder::new()
             .name(thread_name.into())
-            .spawn(move || background_writer_loop(writer, receiver))
+            .spawn(move || {
+                // Compression waits; the thread feeding it publishes.
+                crate::thread_priority::lower_current_thread_priority(label);
+                background_writer_loop(writer, receiver)
+            })
             .with_context(|| format!("failed to spawn {label}"))?;
         Ok(Self {
             sender,

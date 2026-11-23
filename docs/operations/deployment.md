@@ -277,7 +277,9 @@ decides who runs first then, and costs nothing while CPUs are free.
   passes through NATS, and together they use about a core, so their weight
   takes almost nothing from the recorders.
 - **Recorders stay at the default:** they publish the live stream, so
-  starving them would delay it too.
+  starving them would delay it too. Inside each recorder, its compression
+  threads run at nice 10, below the thread that reads and publishes, so the
+  burst when every segment closes yields to the live stream first.
 - **`user.slice` needs its own weight.** Weights compare siblings only, and an
   SSH session's processes are in `user.slice`, beside `system.slice`: without
   it a build gets half the host whatever the units are weighted.

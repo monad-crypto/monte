@@ -21,7 +21,7 @@ pub(super) fn path(root: &Path) -> PathBuf {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Stored {
+pub(super) struct Stored {
     markets: Vec<Market>,
 }
 
@@ -106,13 +106,14 @@ pub(super) fn load_into(root: &Path, state: &mut PerplState) -> Result<()> {
 }
 
 /// Replace the file with what `state` remembers now.
+#[cfg(test)]
 pub(super) fn save(root: &Path, state: &PerplState) -> Result<()> {
-    let path = path(root);
-    let dir = path
-        .parent()
-        .context("expired orders path has no directory")?;
-    fs::create_dir_all(dir)?;
-    let file = Stored {
+    write(&path(root), &stored(state))
+}
+
+/// What [`save`] writes for `state`, to write later with [`write`].
+pub(super) fn stored(state: &PerplState) -> Stored {
+    Stored {
         markets: state
             .markets
             .iter()
@@ -138,10 +139,18 @@ pub(super) fn save(root: &Path, state: &PerplState) -> Result<()> {
                 }
             })
             .collect(),
-    };
+    }
+}
+
+/// Replace the file at `path` with `file`.
+pub(super) fn write(path: &Path, file: &Stored) -> Result<()> {
+    let dir = path
+        .parent()
+        .context("expired orders path has no directory")?;
+    fs::create_dir_all(dir)?;
     let tmp = path.with_extension("json.tmp");
     let mut handle = fs::File::create(&tmp)?;
-    handle.write_all(&serde_json::to_vec(&file)?)?;
+    handle.write_all(&serde_json::to_vec(file)?)?;
     handle.sync_all()?;
-    fs::rename(&tmp, &path).with_context(|| format!("failed to replace {}", path.display()))
+    fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display()))
 }

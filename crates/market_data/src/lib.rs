@@ -45,3 +45,4 @@ mod stale_orders;
 mod latency_bench;
 #[cfg(test)]
 mod test_env;
+mod thread_priority;

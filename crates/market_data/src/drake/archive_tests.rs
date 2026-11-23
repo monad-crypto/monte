@@ -262,6 +262,7 @@ async fn recording_and_compare(snapshot_depth: u64, baseline: &str, regenerate_k
         codec: Codec::Null,
         spool: None,
         follow: false,
+        write_in_background: false,
     };
     let last = fixture.first_block + fixture.last_offset;
     let mut engine = Engine::open(venue, &source, &settings, fixture.first_block)

@@ -110,6 +110,7 @@ async fn recording_then_replay_matches_chain() {
         codec: apache_avro::Codec::Null,
         spool: None,
         follow: false,
+        write_in_background: false,
     };
     let venue = super::super::venue::CrystalVenue::new(config.clone(), rpc.clone());
     let mut engine = crate::onchain::engine::Engine::open(venue, &source, &settings, start)

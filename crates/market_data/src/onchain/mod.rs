@@ -18,6 +18,7 @@ pub(crate) mod source;
 pub(crate) mod speculative;
 #[cfg(test)]
 pub(crate) mod test_chain;
+pub(crate) mod window_writer;
 
 use crate::evm_rpc::RpcLog;
 use algo_mm_engine::MarketDataUpdate;
@@ -25,6 +26,7 @@ use anyhow::Result;
 use apache_avro::{Schema, types::Value as AvroValue};
 use serde_json::Value as JsonValue;
 use std::path::Path;
+use window_writer::Persisted;
 
 /// The incremental row field holding when the recorder received the row's
 /// block. Every on-chain venue's incremental schema ends with it.
@@ -230,11 +232,14 @@ pub(crate) trait OnchainVenue {
         timestamp_ns: i64,
     ) -> Option<MarketDataUpdate>;
 
-    /// Persist whatever a venue cannot rebuild from its archive. Called after
-    /// each window is published. Most venues need nothing: their book comes
-    /// from the archive, and a row records everything a consumer reads.
-    fn persist(&self, _root: &Path, _state: &Self::State) -> Result<()> {
-        Ok(())
+    /// Whatever a venue cannot rebuild from its archive, taken as of a
+    /// window's end and written after that window's files. Taking it is on
+    /// the recording task, so it should only copy what it needs; the
+    /// returned write may run on the window writer's thread. Most venues
+    /// need nothing: their book comes from the archive, and a row records
+    /// everything a consumer reads.
+    fn persisted(&self, _root: &Path, _state: &Self::State) -> Option<Persisted> {
+        None
     }
 
     /// Compare the book with the chain after block `at` and repair drift.

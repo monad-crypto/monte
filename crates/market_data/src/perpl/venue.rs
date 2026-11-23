@@ -7,6 +7,7 @@
 //! holds. The book itself lives in [`book`].
 use super::*;
 use crate::onchain::engine::{ALLOW_EMPTY_BOOK_START, empty_book_start_allowed};
+use crate::onchain::window_writer::Persisted;
 use crate::onchain::{
     BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
     SeedBlock,
@@ -382,8 +383,10 @@ impl OnchainVenue for PerplVenue {
         Ok(seed)
     }
 
-    fn persist(&self, root: &Path, state: &PerplState) -> Result<()> {
-        expired::save(root, state)
+    fn persisted(&self, root: &Path, state: &PerplState) -> Option<Persisted> {
+        let path = expired::path(root);
+        let stored = expired::stored(state);
+        Some(Box::new(move || expired::write(&path, &stored)))
     }
 
     /// An order's expiry block needs a visit even with no logs there.

@@ -256,6 +256,7 @@ fn settings(root: &Path) -> EngineSettings<'_> {
         codec: Codec::Null,
         spool: None,
         follow: true,
+        write_in_background: false,
     }
 }
 

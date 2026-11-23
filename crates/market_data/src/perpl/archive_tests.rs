@@ -180,6 +180,7 @@ async fn recording_writes_the_expected_archive() {
         codec: Codec::Null,
         spool: None,
         follow: false,
+        write_in_background: false,
     };
     let source = RecordedChain {
         first_block: fixture.first_block,
@@ -235,6 +236,7 @@ async fn recorded_archive(root: &Path) -> PerplVenue {
         codec: Codec::Null,
         spool: None,
         follow: false,
+        write_in_background: false,
     };
     let source = RecordedChain {
         first_block: fixture.first_block,

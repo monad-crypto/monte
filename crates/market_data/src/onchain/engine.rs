@@ -8,9 +8,10 @@
 //! files leave no gap, and follow mode checkpoints the book. A restart resumes
 //! from that checkpoint and re-fetches the open window, so no row is written
 //! twice or lost.
-use super::files::{WindowFile, publish, published_through};
+use super::files::{published_through, window_on_disk};
 use super::live::LiveSink;
 use super::source::LogSource;
+use super::window_writer::{ClosedWindowFile, WindowWriter, write_window};
 use super::{
     BlockRef, HeldMarkets, MarketKey, OnchainVenue, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock,
 };
@@ -34,6 +35,10 @@ pub(crate) struct EngineSettings<'a> {
     /// Follow mode checkpoints and publishes live updates; bounded runs do
     /// neither.
     pub follow: bool,
+    /// Write each closed window on a background thread rather than on the
+    /// recording task, so compressing it does not hold up the live stream.
+    /// See [`super::window_writer`].
+    pub write_in_background: bool,
 }
 
 /// One market's buffered rows for the open window.
@@ -82,6 +87,8 @@ pub(crate) struct Engine<V: OnchainVenue> {
     /// The last receive time stamped, so the next is later. See
     /// [`Self::receive_now`].
     last_received_ns: i64,
+    /// Writes closed windows when `write_in_background` is set.
+    writer: Option<WindowWriter>,
 }
 
 impl MarketWindow {
@@ -187,6 +194,13 @@ impl<V: OnchainVenue> Engine<V> {
         };
         let resume = last_block.number + 1;
         let mut engine = Self::new(venue, state, last_block);
+        if settings.write_in_background {
+            engine.writer = Some(WindowWriter::spawn(
+                exchange,
+                settings.codec,
+                settings.spool.map(Path::to_path_buf),
+            )?);
+        }
         engine.published_through = published_through;
         engine.ahead = ahead;
         let first = source.block(resume).await?;
@@ -215,6 +229,7 @@ impl<V: OnchainVenue> Engine<V> {
             ahead: Vec::new(),
             live: false,
             last_received_ns: 0,
+            writer: None,
         }
     }
 
@@ -303,9 +318,16 @@ impl<V: OnchainVenue> Engine<V> {
 
     /// Whether the open window is already on disk for `dataset` of `market_dir`.
     fn already_published(&self, dataset: &'static str, market_dir: &str) -> bool {
-        self.published_through
-            .get(&(dataset, market_dir.to_owned()))
-            .is_some_and(|end| self.window.start_ns < *end)
+        let key = (dataset, market_dir.to_owned());
+        window_on_disk(&self.published_through, self.window.start_ns, &key)
+    }
+
+    /// Wait until every window handed to the background writer is on disk.
+    pub(crate) fn wait_for_writes(&mut self) -> Result<()> {
+        match &mut self.writer {
+            Some(writer) => writer.wait(),
+            None => Ok(()),
+        }
     }
 
     /// Refuse an archive whose newest files end partway through a window, as
@@ -408,6 +430,11 @@ impl<V: OnchainVenue> Engine<V> {
     ) -> Result<()> {
         let mut filters = self.venue.log_filters();
         while self.next_block <= end {
+            // A window the background writer failed to write stops recording
+            // here, as a failed inline write would have.
+            if let Some(writer) = &mut self.writer {
+                writer.check()?;
+            }
             // Between blocks is the only safe point to change the market list:
             // no block is half applied, so a new market's rows start at a block
             // boundary and the filters match what is about to be fetched.
@@ -487,7 +514,8 @@ impl<V: OnchainVenue> Engine<V> {
         let window_end = self.window.start_ns + settings.segment_ns;
         let next = source.block(self.last_block.number + 1).await;
         if matches!(next, Ok(next) if next.timestamp_ns >= window_end) {
-            return self.publish_window(settings, window_end);
+            self.publish_window(settings, window_end)?;
+            return self.wait_for_writes();
         }
         let datasets = self.venue.datasets();
         let unwritten = self.window.markets.keys().any(|dir| {
@@ -645,11 +673,16 @@ impl<V: OnchainVenue> Engine<V> {
         Ok(())
     }
 
+    /// Publish the open window's files, then what the venue persists for
+    /// it: on the window writer's thread in follow mode, inline otherwise.
+    /// The window is replaced or done with once published, so its rows are
+    /// moved out rather than copied.
     fn publish_window(&mut self, settings: &EngineSettings<'_>, end_ns: i64) -> Result<()> {
         let datasets = self.venue.datasets();
         let root = settings.root.join(datasets.root_dir);
-        let mut wrote = false;
-        for buffered in self.window.markets.values() {
+        let window_start = self.window.start_ns;
+        let mut closed = Vec::new();
+        for buffered in self.window.markets.values_mut() {
             let market = &buffered.key;
             let mut metadata = vec![
                 ("exchange", self.venue.exchange().to_string()),
@@ -661,30 +694,34 @@ impl<V: OnchainVenue> Engine<V> {
                 metadata.push((MARKET_DEFINITION_KEY, definition.clone()));
             }
             for (dataset, rows) in [
-                (datasets.incremental, &buffered.rows),
-                (datasets.snapshot, &buffered.snapshots),
+                (datasets.incremental, &mut buffered.rows),
+                (datasets.snapshot, &mut buffered.snapshots),
             ] {
-                if self.already_published(dataset.name, &market.dir) {
+                let key = (dataset.name, market.dir.clone());
+                if window_on_disk(&self.published_through, window_start, &key) {
                     // Replayed to rebuild the book after a restart; this
                     // series already has the window on disk.
                     continue;
                 }
-                let file = WindowFile {
+                closed.push(ClosedWindowFile {
                     market_dir: root.join(dataset.name).join(&market.dir),
                     start_ns: buffered.file_start_ns,
                     end_ns,
                     schema: dataset.schema,
-                    rows,
-                    metadata: &metadata,
-                };
-                publish(&file, settings.codec, settings.spool)?;
-                wrote = true;
+                    rows: std::mem::take(rows),
+                    metadata: metadata.clone(),
+                });
             }
         }
-        if wrote {
-            self.venue.persist(settings.root, &self.state)?;
+        if closed.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        // Taken now, as of this window's end, and written after its files.
+        let persisted = self.venue.persisted(settings.root, &self.state);
+        match &mut self.writer {
+            Some(writer) => writer.submit(closed, persisted),
+            None => write_window(&closed, persisted, settings.codec, settings.spool),
+        }
     }
 }
 

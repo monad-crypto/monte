@@ -69,6 +69,15 @@ did), so markets can be added or removed without a restart.
   bounded, records it whole from the snapshot before it.
 - **A window without events** still gets an empty incremental file.
 - **The window is also the backfill unit.**
+- **Follow mode writes closed windows on a background thread**, one per
+  recorder at nice 10, so compressing 15 minutes of rows does not hold up the
+  live stream at each boundary. Windows are written in the order they closed,
+  and what a venue persists for a window (`OnchainVenue::persisted`, Perpl's
+  expired orders) is taken as of the window's end and written after its
+  files. A failed write stops the recorder at its next block. A window still
+  queued when the process is killed is missing on disk, and the next run
+  records it again, as it does one a kill interrupted mid-write. Bounded runs
+  write inline.
 
 ## Snapshots
 

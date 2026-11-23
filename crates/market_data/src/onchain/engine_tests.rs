@@ -295,6 +295,7 @@ fn settings(root: &Path, follow: bool) -> EngineSettings<'_> {
         codec: Codec::Null,
         spool: None,
         follow,
+        write_in_background: false,
     }
 }
 
@@ -490,6 +491,52 @@ async fn follow_polls_and_restarts_publish_the_bounded_files_exactly_once() {
     assert!(crashed_mid_window && crashed_after_publish);
     let expected = files(&expected_root, "incremental");
     assert_eq!(files(&root, "incremental"), expected);
+    assert_eq!(files(&root, "snapshot"), files(&expected_root, "snapshot"));
+    let _ = fs::remove_dir_all(&expected_root);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Writing windows on the background thread, as production follow mode
+/// does, leaves exactly the files writing them inline does, through restarts.
+#[tokio::test]
+async fn follow_writing_in_the_background_publishes_the_bounded_files_exactly_once() {
+    let expected_root = temp_root("background_expected");
+    let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
+    bounded(&expected_root, 0..0, last).await;
+
+    let root = temp_root("background");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = EngineSettings {
+        write_in_background: true,
+        ..settings(&root, true)
+    };
+    let mut sink = RecordingSink::default();
+    let mut engine = Engine::open(venue(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    let mut restarted = false;
+    while engine.next_block() <= last + 7 {
+        let end = engine.next_block() + 6;
+        engine
+            .record_to(&source, &settings, &mut sink, end)
+            .await
+            .unwrap();
+        if !restarted && (3_251..3_258).contains(&end) {
+            restarted = true;
+            // A restart is a new process, which the archive lock keeps from
+            // overlapping the old one's writes.
+            engine.wait_for_writes().unwrap();
+            engine = Engine::open(venue(), &source, &settings, 1_000)
+                .await
+                .unwrap();
+        }
+    }
+    engine.wait_for_writes().unwrap();
+    assert!(restarted);
+    assert_eq!(
+        files(&root, "incremental"),
+        files(&expected_root, "incremental")
+    );
     assert_eq!(files(&root, "snapshot"), files(&expected_root, "snapshot"));
     let _ = fs::remove_dir_all(&expected_root);
     let _ = fs::remove_dir_all(&root);
