@@ -214,7 +214,9 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
     }
 
     fn send(&mut self, id: InternalOrderId, action: Action, call: CrystalCall) -> Result<()> {
-        let data = call.encode(&self.params.market_address, self.deposited_balances)?;
+        let data = call
+            .encode(&self.params.market_address, self.deposited_balances)
+            .map_err(|error| error.or_rejecting_as(RejectReason::InvalidOrder))?;
         // A send that fails (fetching the nonce, signing) leaves nothing on
         // chain; one that stops sending faults the transport, which
         // check_health reports.

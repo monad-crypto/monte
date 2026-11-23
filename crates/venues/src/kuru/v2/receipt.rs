@@ -278,31 +278,34 @@ pub(in crate::kuru) fn events_from_receipt(
         }
     }
     drop(slots);
+    // A failed intent rolls back whole, as a reverted transaction does: the
+    // cancels of a batch were rolled back with it, so their orders still rest
+    // and each needs a cancel of its own.
+    let batch = legs.len() > 1;
+    let rolled_back = |leg: &PendingKuruTransaction, failure: RejectReason| {
+        let reason = match (batch, leg.action) {
+            (true, KuruOnchainAction::Cancel) => RejectReason::BatchRolledBack,
+            _ => failure,
+        };
+        leg.rejected(receipt.timestamp, reason, receipt.tx_hash.clone())
+    };
     if let Some(reason) = results
         .as_ref()
         .and_then(|_| relayed_intent_failure(receipt))
     {
         return legs
             .iter()
-            .map(|leg| {
-                leg.rejected(
-                    receipt.timestamp,
-                    RejectReason::Reverted(reason.clone()),
-                    receipt.tx_hash.clone(),
-                )
-            })
+            .map(|leg| rolled_back(leg, RejectReason::Reverted(reason.clone())))
             .collect();
     }
     let Some(results) = results else {
-        let batch = legs.len() > 1;
         return legs
             .iter()
             .map(|leg| {
-                let reason = match (batch, leg.action) {
-                    (true, KuruOnchainAction::Cancel) => RejectReason::BatchRolledBack,
-                    _ => RejectReason::Reverted(revert::REVERTED_REASON.to_owned()),
-                };
-                leg.rejected(receipt.timestamp, reason, receipt.tx_hash.clone())
+                rolled_back(
+                    leg,
+                    RejectReason::Reverted(revert::REVERTED_REASON.to_owned()),
+                )
             })
             .collect();
     };

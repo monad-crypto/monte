@@ -909,8 +909,11 @@ fn relayed_failure_log(error: &[u8]) -> KuruTransactionLog {
     }
 }
 
+/// A failed intent rolls back whole, as a reverted transaction does: its
+/// submits are rejected with the intent's error, and its cancels are rolled
+/// back, so their orders still rest and cancel recovery cancels them alone.
 #[test]
-fn a_relayed_intent_that_failed_rejects_every_leg_with_its_error() {
+fn a_relayed_intent_that_failed_rejects_its_submits_and_rolls_back_its_cancels() {
     let context = context(&[(0, 100)]);
     let params = params(&context);
     let request = packed_transaction(
@@ -940,7 +943,7 @@ fn a_relayed_intent_that_failed_rejects_every_leg_with_its_error() {
     assert_eq!(
         reasons,
         [
-            ("cancel", "intent failed: InsufficientBalance()"),
+            ("cancel", CANCEL_BATCH_ROLLBACK_REASON),
             ("submit", "intent failed: InsufficientBalance()"),
             ("submit", "intent failed: InsufficientBalance()"),
         ]
