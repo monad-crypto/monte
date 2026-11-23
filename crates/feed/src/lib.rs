@@ -613,6 +613,14 @@ impl Feed {
     ) -> Vec<StaleOrderRemoval> {
         let listed = self.apply_level_batch(update);
         self.trim_to_depth();
+        // Every piece of evidence below is a level the book now holds, so a
+        // bid's is at or below the best bid and an ask's at or above the best
+        // ask. While those do not cross, no evidence crosses the other side or
+        // the batch's own, and nothing is removed: the usual case, decided
+        // without gathering any.
+        if !self.touch_may_cross() {
+            return Vec::new();
+        }
         let evidence = update
             .updates
             .iter()
@@ -637,6 +645,15 @@ impl Feed {
             .into_iter()
             .filter_map(|evidence| self.remove_stale_orders(update.timestamp, evidence))
             .collect()
+    }
+
+    /// Whether the best bid may be above the best ask: it is, or a price at
+    /// the touch is NaN and so compares as neither. A one-sided book cannot.
+    fn touch_may_cross(&self) -> bool {
+        match (self.buy_book.best(), self.sell_book.best()) {
+            (Some(bid), Some(ask)) => !(bid.price <= ask.price),
+            _ => false,
+        }
     }
 
     /// The evidence `update`'s price carries now, if the book still has a
