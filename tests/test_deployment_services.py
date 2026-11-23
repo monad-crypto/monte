@@ -1027,7 +1027,7 @@ class SegmentCompactionDeploymentTests(unittest.TestCase):
             "Environment=MARKET_DATA_COMPACTION_SPOOL=/data/algo-mm-compaction-spool",
             "Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool",
             "Environment=MARKET_DATA_ROOT=/data/market_data",
-            "Environment=ARCHIVE_ZSTD_LEVEL=19",
+            "Environment=ARCHIVE_ZSTD_LEVEL=9",
             "Environment=COMPACTION_WORKERS=2",
             "ExecStart=/srv/algo-mm/target/release/segment_compactor",
             "Restart=always",

@@ -244,3 +244,103 @@ fn compaction_cost() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+fn cpu_seconds() -> f64 {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
+    seconds(usage.ru_utime) + seconds(usage.ru_stime)
+}
+
+/// Drain a recorded window of segments under `WINDOW_DIR`, rewritten first
+/// to level 3 as recorders will write them, at `ARCHIVE_ZSTD_LEVEL` (default
+/// 19) with `COMPACTION_WORKERS` workers (default 2). Run with `WINDOW_DIR=<dir> cargo
+/// test -p algo-mm-market-data --release compaction_throughput -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn compaction_throughput() {
+    let source = PathBuf::from(std::env::var("WINDOW_DIR").expect("WINDOW_DIR names a directory"));
+    let workers = std::env::var("COMPACTION_WORKERS")
+        .map(|value| value.parse().unwrap())
+        .unwrap_or(2);
+    let level = std::env::var("ARCHIVE_ZSTD_LEVEL")
+        .map(|value| value.parse().unwrap())
+        .unwrap_or(19);
+    let root = temp_root("throughput");
+    let config = CompactorConfig {
+        input_spool: root.join("compaction-spool"),
+        output_spool: root.join("segment-spool"),
+        market_data_root: root.join("market_data"),
+        level,
+        workers,
+    };
+    let mut segments = Vec::new();
+    let mut dirs = vec![source.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "avro") {
+                segments.push(path);
+            }
+        }
+    }
+    let at_level_3 = std::thread::scope(|scope| {
+        let chunks: Vec<_> = segments.chunks(segments.len().div_ceil(4)).collect();
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                let config = &config;
+                let source = &source;
+                scope.spawn(move || {
+                    let mut bytes = 0;
+                    for path in chunk {
+                        let relative = path.strip_prefix(source).unwrap();
+                        let copy = config.market_data_root.join(relative);
+                        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                        fs::copy(path, &copy).unwrap();
+                        compact_segment(&copy, 3).unwrap();
+                        bytes += fs::metadata(&copy).unwrap().len();
+                    }
+                    bytes
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .sum::<u64>()
+    });
+    for (index, path) in segments.iter().enumerate() {
+        let relative = path.strip_prefix(&source).unwrap();
+        event(
+            &config.input_spool,
+            &format!("segment-1-2-9-{index:04}.json"),
+            relative.to_str().unwrap(),
+        );
+    }
+    let cpu_before = cpu_seconds();
+    let started = std::time::Instant::now();
+    assert_eq!(compact_queued(&config).unwrap(), segments.len());
+    let wall = started.elapsed().as_secs_f64();
+    let cpu = cpu_seconds() - cpu_before;
+    let at_level_19: u64 = segments
+        .iter()
+        .map(|path| {
+            let copy = config
+                .market_data_root
+                .join(path.strip_prefix(&source).unwrap());
+            fs::metadata(copy).unwrap().len()
+        })
+        .sum();
+    eprintln!(
+        "{} segments, {:.0} MB at zstd 3 -> {:.0} MB at zstd {level}: {wall:.0}s wall, \
+         {cpu:.0}s CPU, {workers} workers",
+        segments.len(),
+        at_level_3 as f64 / 1e6,
+        at_level_19 as f64 / 1e6,
+    );
+    let _ = fs::remove_dir_all(&root);
+}

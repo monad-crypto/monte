@@ -32,8 +32,11 @@ class SegmentCompaction:
     # What recorders write at: cheap enough that closing every segment at
     # once costs little.
     recording_zstd_level: int = 3
-    # What the archive keeps.
-    archive_zstd_level: int = 19
+    # What the archive keeps. 19 is about 12% smaller still, for about seven
+    # times the compactor's CPU: on the busiest window measured, 702 CPU
+    # seconds against 99, and 2.2 against 16 times the window's length in
+    # headroom with two workers.
+    archive_zstd_level: int = 9
     workers: int = 2
 
     @classmethod

@@ -344,7 +344,7 @@ stream for CPU. Compaction moves the archive level out of the recorders:
   The generator sets both on every recorder unit, so a recorder's `extra_env`
   may not set `AVRO_ZSTD_LEVEL` or `MARKET_DATA_SEGMENT_SPOOL`.
 - **`algo-mm-segment-compactor.service`** recompresses each segment to
-  `archive_zstd_level` (default 19), `workers` at a time (default 2), then
+  `archive_zstd_level` (default 9), `workers` at a time (default 2), then
   forwards its event, unchanged, to `segment_spool_root` for ingestion. It
   runs at `Nice=19`, `CPUWeight=20`, and idle I/O priority.
 - **Rows are untouched:** each Avro block is decompressed and compressed
@@ -353,9 +353,11 @@ stream for CPU. Compaction moves the archive level out of the recorders:
   without being rewritten.
 - **A segment that will not read** stays in the compaction spool and is
   retried every pass, with an error in the journal; the rest go on.
-- **Ingestion and upload wait for it:** at the production level a window's
-  segments take two to three minutes of the compactor's time, so they are
-  registered and uploaded that much later.
+- **Level 9 keeps up with room to spare; 19 is tighter.** On the busiest
+  15-minute window measured (118 segments, 402 MB at level 3), two workers
+  took 57 seconds and 99 CPU seconds to reach level 9 (370 MB), and 405
+  seconds and 702 CPU seconds to reach 19 (325 MB). Ingestion and upload
+  wait for it, so a window's segments are registered that much later.
 - **The install step starts the compactor before it restarts recorders**
   into its spool.
 - **Turning it off** points recorders back at the segment spool. Let the

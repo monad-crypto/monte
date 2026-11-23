@@ -2,7 +2,7 @@
 //!
 //! Recorders write at a fast zstd level and announce each finalized segment to
 //! the compaction spool. The compactor rewrites the segment at the archive
-//! level (19 in production), then forwards its event, unchanged, to the
+//! level (9 by default), then forwards its event, unchanged, to the
 //! segment spool that ingestion registers from. So the expensive compression
 //! runs in one low-priority process instead of in every recorder at once at
 //! each segment boundary, and what is registered, hashed, and uploaded is the
@@ -403,7 +403,7 @@ fn forward(spool: &Path, event_path: &Path, bytes: &[u8]) -> Result<()> {
 /// - `MARKET_DATA_COMPACTION_SPOOL`: where recorders announce segments.
 /// - `MARKET_DATA_SEGMENT_SPOOL`: where ingestion reads them.
 /// - `MARKET_DATA_ROOT`: the root of relative segment paths.
-/// - `ARCHIVE_ZSTD_LEVEL`: the level to compact to, default 19.
+/// - `ARCHIVE_ZSTD_LEVEL`: the level to compact to, default 9.
 /// - `COMPACTION_WORKERS`: segments compacted at once, default 2.
 ///
 /// Run it at low priority (the generated unit sets `Nice=19` and a low
@@ -420,7 +420,7 @@ pub fn run_from_env() -> Result<()> {
             .trim()
             .parse::<u8>()
             .with_context(|| format!("invalid ARCHIVE_ZSTD_LEVEL {value}"))?,
-        Err(_) => 19,
+        Err(_) => 9,
     };
     ensure!(
         (1..=22).contains(&level),
