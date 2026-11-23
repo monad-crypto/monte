@@ -155,3 +155,59 @@ class PriceForRestingQuantityFitSignal(FitSignal):
             levels=self.levels,
             max_size=self.max_size,
         )
+
+
+def _top_of_book(instrument: str) -> tuple[BookField, BookField, BookField, BookField]:
+    return (
+        BookField(instrument, "bid", "price"),
+        BookField(instrument, "bid", "quantity"),
+        BookField(instrument, "ask", "quantity"),
+        BookField(instrument, "ask", "price"),
+    )
+
+
+@dataclass(frozen=True)
+class TopOfBookImbalanceFitSignal(FitSignal):
+    """Fit signal for best-level quantity imbalance, in [-1, 1].
+
+    Emits `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)` at
+    the best level: +1 when only bids rest there, -1 when only asks do. Invalid
+    when either side is empty.
+    """
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = False
+
+    @property
+    def name(self) -> str:
+        return f"top_imbalance_{self.instrument}"
+
+    def get_signal(self) -> Expression:
+        _, bid_quantity, ask_quantity, _ = _top_of_book(self.instrument)
+        return Expression("(s0 - s1) / (s0 + s1)", [bid_quantity, ask_quantity])
+
+
+@dataclass(frozen=True)
+class MicropriceFitSignal(FitSignal):
+    """Fit signal for the best-level quantity-weighted midpoint.
+
+    Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
+    ask_quantity)`: the midpoint moved toward the side with less resting
+    quantity, which is the side more likely to be traded through. Invalid, like
+    `Midpoint`, when either side is empty or the book is crossed or locked.
+    """
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"microprice_{self.instrument}"
+
+    def get_signal(self) -> Cond:
+        fields = list(_top_of_book(self.instrument))
+        microprice = Expression("(s0 * s2 + s3 * s1) / (s1 + s2)", fields)
+        uncrossed = Expression("s1 > s0", [fields[0], fields[3]])
+        return Cond(uncrossed, microprice, Invalid())
