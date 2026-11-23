@@ -1,9 +1,9 @@
 //! Each venue's size rules, as the strategy sizes reducing orders by them,
 //! from the market parameters the venue reads at startup.
 //!
-//! Only venues whose rules are known exactly set them. Crystal, HelloTrade,
-//! and Hyperliquid set none yet, which leaves their sizes as the strategy
-//! computes them.
+//! Only venues whose rules are known exactly set them. Crystal and
+//! HelloTrade set none yet, which leaves their sizes as the strategy
+//! computes them; Hyperliquid sets only its minimum value.
 
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::kuru::KuruOrderBookParams;
@@ -28,6 +28,22 @@ pub fn perpl_order_rules(params: &PerplMarketParams) -> OrderSizeRules {
     OrderSizeRules {
         size_units: Some(10f64.powi(params.lot_decimals as i32)),
         min_notional: 0.0,
+        min_quantity: 0.0,
+    }
+}
+
+/// The least an order on a Hyperliquid perp may be worth, in USDC, the same
+/// for every perp.
+const HYPERLIQUID_MIN_NOTIONAL: f64 = 10.0;
+
+/// Hyperliquid: an order must be worth at least 10 USDC, which the venue
+/// refuses as a local check would, so a reducing order under it is not sent
+/// at all. Its size grid (`10^-szDecimals`) is read at venue startup and not
+/// modelled yet; the venue refuses an off-grid size before sending it.
+pub fn hyperliquid_order_rules() -> OrderSizeRules {
+    OrderSizeRules {
+        size_units: None,
+        min_notional: HYPERLIQUID_MIN_NOTIONAL,
         min_quantity: 0.0,
     }
 }
@@ -75,5 +91,18 @@ mod tests {
         assert_eq!(rules.size_units, Some(100_000.0));
         assert_eq!(rules.on_grid(0.00009000000000000021), 0.00009);
         assert_eq!(rules.min_notional, 0.0);
+    }
+
+    /// A 0.0001 BTC position near 60,000 is worth 6 USDC, under the minimum,
+    /// so the strategy sends no order to reduce it.
+    #[test]
+    fn hyperliquid_orders_must_be_worth_ten_usdc() {
+        let rules = hyperliquid_order_rules();
+        assert!(!rules.meets_minimum(0.0001, 60_000.0));
+        assert!(rules.meets_minimum(0.0002, 60_000.0));
+        assert_eq!(
+            rules.on_grid(0.00009000000000000021),
+            0.00009000000000000021
+        );
     }
 }

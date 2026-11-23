@@ -367,6 +367,62 @@ fn rejections_name_their_reason() {
                && margin.kind() == RejectKind::Unexpected
     ));
     assert!(!orders.has_open_orders());
+
+    // A price off the tick, or an order under the minimum value, fails the
+    // same way every time it is sent, from the reply or from an update.
+    for id in ["o3", "o4"] {
+        orders
+            .submit(&submit(id, Side::Buy, 60_000.0, 0.001), NOW)
+            .unwrap();
+    }
+    let post = posts(&mut orders).remove(0);
+    let rejected = events(
+        &mut orders,
+        reply(
+            &post,
+            json!([
+                {"error": "Price must be divisible by tick size. asset=0"},
+                {"error": "Order must have minimum value of $10. asset=0"}
+            ]),
+        ),
+    );
+    assert!(matches!(
+        rejected.as_slice(),
+        [OrderEvent::Rejected { reason: tick, .. }, OrderEvent::Rejected { reason: small, .. }]
+            if matches!(tick, RejectReason::InvalidPrice(_))
+               && tick == "Hyperliquid: Price must be divisible by tick size. asset=0"
+               && matches!(small, RejectReason::BelowMinimumValue(_))
+               && tick.kind() == RejectKind::LocalCheck
+               && small.kind() == RejectKind::LocalCheck
+    ));
+    for id in ["o5", "o6"] {
+        orders
+            .submit(&submit(id, Side::Buy, 60_000.0, 0.001), NOW)
+            .unwrap();
+    }
+    posts(&mut orders);
+    let tick = events(
+        &mut orders,
+        update(cloid(5), 81, "tickRejected", "0.001", "0.001"),
+    );
+    let small = events(
+        &mut orders,
+        update(cloid(6), 82, "minTradeNtlRejected", "0.001", "0.001"),
+    );
+    assert!(matches!(
+        (tick.as_slice(), small.as_slice()),
+        (
+            [OrderEvent::Rejected {
+                reason: RejectReason::InvalidPrice(_),
+                ..
+            }],
+            [OrderEvent::Rejected {
+                reason: RejectReason::BelowMinimumValue(_),
+                ..
+            }],
+        )
+    ));
+    assert!(!orders.has_open_orders());
 }
 
 /// Submit `id` as an IOC and flush it.

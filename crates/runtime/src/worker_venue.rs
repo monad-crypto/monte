@@ -1,8 +1,8 @@
 //! Live venues whose order entry runs on a worker thread (Crystal, Perpl,
-//! HelloTrade, Hyperliquid): the one type the live runner drives for all of them, and the
-//! size limits each sits behind.
+//! HelloTrade, Hyperliquid): the one type the live runner drives for all of
+//! them, and the size limits each sits behind.
 
-use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, perpl};
+use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, order_rules, perpl};
 use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_strategy::OrderSizeRules;
@@ -14,8 +14,7 @@ pub type WorkerLiveExecutionVenue = GuardedExecutionVenue<WorkerVenue>;
 
 /// Connect the config's venue and start it, with how long graceful shutdown
 /// should wait for its cancels and the size rules the strategy sizes
-/// reducing orders by (none yet for Crystal, HelloTrade, and
-/// Hyperliquid).
+/// reducing orders by (none yet for Crystal and HelloTrade).
 pub fn build_worker_live_venue(
     config: &RuntimeConfig,
 ) -> Result<(WorkerLiveExecutionVenue, Duration, OrderSizeRules), RuntimeBuildError> {
@@ -37,7 +36,7 @@ pub fn build_worker_live_venue(
         VenueConfig::Hyperliquid(venue) => Ok((
             hyperliquid::build_hyperliquid_live_venue(config)?,
             hyperliquid::hyperliquid_shutdown_grace(venue),
-            OrderSizeRules::default(),
+            order_rules::hyperliquid_order_rules(),
         )),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),

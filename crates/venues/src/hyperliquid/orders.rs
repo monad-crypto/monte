@@ -55,6 +55,11 @@ const ORDER_GONE: &str = "never placed, already canceled, or filled";
 const WOULD_CROSS: &str = "Post only order would have immediately matched";
 /// The start of the venue's reply to an IOC that found nothing to match.
 const IOC_MISSED: &str = "Order could not immediately match against any resting orders";
+/// The start of the venue's reply to a price off its tick (`tickRejected`).
+const OFF_TICK: &str = "Price must be divisible by tick size";
+/// The start of the venue's reply to an order worth less than its minimum
+/// value (`minTradeNtlRejected`).
+const BELOW_MINIMUM_VALUE: &str = "Order must have minimum value";
 
 pub(crate) type Cloid = u128;
 
@@ -498,11 +503,18 @@ impl HyperliquidOrders {
             )));
         }
         let order = self.remove(cloid);
+        let text = format!("Hyperliquid: {reason}");
         let reason = if reason.starts_with(WOULD_CROSS) || reason == "badAloPxRejected" {
             RejectReason::PostOnlyWouldCross("post-only order would have crossed".to_owned())
+        } else if reason.starts_with(OFF_TICK) || reason == "tickRejected" {
+            // The same order fails the same way every time, so these count
+            // as local checks and stop a strategy that keeps sending them.
+            RejectReason::InvalidPrice(text)
+        } else if reason.starts_with(BELOW_MINIMUM_VALUE) || reason == "minTradeNtlRejected" {
+            RejectReason::BelowMinimumValue(text)
         } else {
             // Insufficient margin, a rate limit, or any other refusal.
-            RejectReason::VenueError(format!("Hyperliquid: {reason}"))
+            RejectReason::VenueError(text)
         };
         events.push(OrderEvent::Rejected {
             timestamp,

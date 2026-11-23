@@ -116,6 +116,11 @@ Comparison with other venues: [Live Venues](README.md).
   orders cannot follow.
 - **An IOC that matches nothing expires.** Hyperliquid calls it a rejection,
   but it is not counted toward the submit-reject policy.
+- **A price off the tick or an order under the minimum value fails fast.**
+  Hyperliquid refuses an order worth less than 10 USDC, or priced off its
+  tick, the same way every time, so these count as local checks: three in a
+  row stop the strategy. The strategy sizes no reducing order under 10 USDC,
+  so a position too small to close does not trip it.
 - **Nothing paces requests locally.** Over Hyperliquid's limits comes back as
   a rejection. At most 64 posts wait for replies at once; more wait in the
   venue.
