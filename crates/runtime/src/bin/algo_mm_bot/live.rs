@@ -481,8 +481,7 @@ impl CancelRejectPolicy {
             OrderEvent::CancelRejected {
                 reason: RejectReason::BatchRolledBack,
                 ..
-            } => {
-            }
+            } => {}
             OrderEvent::CancelRejected {
                 internal_order_id,
                 reason: RejectReason::OrderAlreadyFilled,
@@ -770,9 +769,11 @@ impl<V: LiveVenue> LiveRuntime<V> {
             );
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        if let Some(packet) =
-            without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
-        {
+        if let Some(packet) = without_seeded_recorder_snapshots(
+            packet,
+            &self.runner.engine.market_data,
+            &mut self.feed_sequences.reseeding,
+        ) {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
                 fill_markouts: &mut self.fill_markouts,

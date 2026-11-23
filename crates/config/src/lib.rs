@@ -24,6 +24,35 @@ pub struct RuntimeConfig {
     pub strategy: StrategyConfig,
     #[serde(default)]
     pub post_trade: Option<PostTradeConfig>,
+    /// Which blocks the live stream of an on-chain venue's feeds follows.
+    /// Off-chain feeds are unaffected.
+    #[serde(default)]
+    pub onchain_blocks: OnchainBlocks,
+}
+
+/// Which blocks a live strategy's on-chain feeds follow, as
+/// `"onchain_blocks"` in `runtime.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnchainBlocks {
+    /// Finalized blocks, on the live stream's `default` channel: what replay
+    /// and simulation see.
+    #[default]
+    Finalized,
+    /// Proposed blocks, on the `proposed` channel: about 0.55 s sooner, but a
+    /// proposal that is abandoned (about once every 2.4 days on mainnet) has
+    /// already shown its trades, and its book is replaced by a re-seed.
+    Proposed,
+}
+
+impl OnchainBlocks {
+    /// The live stream channel an on-chain feed subscribes to.
+    pub fn channel(self) -> &'static str {
+        match self {
+            Self::Finalized => "default",
+            Self::Proposed => "proposed",
+        }
+    }
 }
 
 impl RuntimeConfig {

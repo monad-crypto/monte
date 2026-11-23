@@ -64,7 +64,7 @@ Production artifacts belong in the owning team's repo, not this one; see
 | Artifact | Contents | Notes |
 | --- | --- | --- |
 | `strategy.json` | Behavior only: feeds, signals, actors, PnL mark, drawdown defaults. | Shared by simulation, shadow live, and live. Its canonical JSON hash is the strategy identity across runs. |
-| `runtime.json` | Venue wiring, strategy id, tick size, runtime limits and order guardrails. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `algo_mm_bot --output-dir`, not here. |
+| `runtime.json` | Venue wiring, strategy id, tick size, runtime limits and order guardrails, and `onchain_blocks`: whether on-chain feeds follow `finalized` blocks (the default) or `proposed` ones. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `algo_mm_bot --output-dir`, not here. |
 | `secrets.env` | `STRATEGY_PRIVATE_KEY`, RPC URL, chain settings, fee overrides. | Host-local, never in a repo. |
 
 The bot takes each separately, so the same strategy payload runs in simulation
@@ -95,7 +95,9 @@ target/release/algo_mm_bot \
 ## Live Data Path
 
 The process subscribes to the live stream subject for every instrument in the
-strategy's feeds. The main thread decodes each envelope and passes packets
+strategy's feeds: the `default` channel, or for an on-chain venue the
+`proposed` one when `runtime.json` sets `"onchain_blocks": "proposed"` (see
+[Proposed Channel](../reference/market-data-spec/onchain-engine.md#proposed-channel)). The main thread decodes each envelope and passes packets
 through `VenueEventLoop::live`, the same packet ordering boundary historical
 replay uses.
 
@@ -118,7 +120,8 @@ Book seeding for order-by-order feeds:
   follows incremental updates.
 - Later once-a-minute book snapshots are dropped, not used to resync; a missed
   message holds the feed invalid instead (see
-  [Gapped](feed-validity.md#gapped)).
+  [Gapped](feed-validity.md#gapped)). The exception is the first book
+  snapshot after the feed's publisher session changes, which re-seeds it.
 - Venue snapshots are always applied (Binance, for one, sends every book update
   as a venue snapshot). The live message marks a recorder's book snapshot with
   `"recorder": true`.

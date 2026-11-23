@@ -11,8 +11,8 @@
   feed leaves resting orders alone.
 - **A feed seeds from a snapshot, or from 30 level updates** on venues that
   send a snapshot only on subscribe (Coinbase, OKX, Lighter) and Bybit. After
-  seeding, the live runtime ignores recorder book snapshots, so nothing
-  resyncs a seeded book.
+  seeding, the live runtime ignores recorder book snapshots, except the first
+  after a feed's publisher session changes, which re-seeds it.
 - **Only arriving data is checked.** A recorder that stops publishing looks
   like a quiet market, and a wrong book that does not cross stays valid.
 
@@ -140,9 +140,10 @@ Recovery:
   soon as one is under 30: a recorder working through a backlog crosses 30
   seconds on its way down, and quoting then would price against data still
   most of 30 seconds behind.
-- Why 2 seconds: an on-chain venue's block time is in whole seconds and its
-  recorder publishes finalized blocks (about 0.65 s after proposal), so its
-  data arrives up to about 2 seconds old even when caught up.
+- Why 2 seconds: an on-chain venue's block time is in whole seconds and the
+  `default` channel carries finalized blocks (about 0.57 s after proposal),
+  so its data arrives up to about 2 seconds old even when caught up. The
+  proposed channel arrives about 0.55 s sooner; the limit is the same.
 - Logs `live feed <instrument> fresh again: data arrived <age>s old (under
   2s)`, written as info to the strategy log.
 
@@ -251,9 +252,14 @@ What counts:
 - Venue-agnostic: every recorder numbers envelopes the same way, so one check
   covers every feed.
 - Not gaps: a sequence at or below the furthest seen (a repeat or reordering,
-  which loses nothing), and a changed `publisher_session_id` (a recorder that
-  restarted and began numbering again, which only restarts the tracking; see
-  [What does not make a feed invalid](#what-does-not-make-a-feed-invalid)).
+  which loses nothing), and a changed `publisher_session_id`: a recorder that
+  restarted and began numbering again, or the on-chain proposed channel's
+  [resync](../reference/market-data-spec/onchain-engine.md#proposed-channel).
+  That restarts the tracking, and the feed re-seeds from the new session's
+  first recorder book snapshot, applied even though the feed is seeded. A new
+  session numbers from zero, so one whose first envelope here is past zero
+  lost the ones before it, and is a gap like any other (logged as
+  `publisher_sequence began a new session at <seen>`).
 
 ## Where validity shows
 
@@ -281,8 +287,9 @@ a known gap.
   - A recorder that restarts drops whatever arrived while it was down without
     skipping a sequence (the new session numbers from zero). Venues that
     snapshot on subscribe repair themselves there, since the restart
-    resubscribes; an order-by-order venue does not, because the live runtime
-    ignores recorder book snapshots once a feed is seeded.
+    resubscribes; an order-by-order venue repairs at its new session's first
+    recorder book snapshot, which an on-chain recorder publishes for every
+    market as it starts. Until then the feed stays valid on the old book.
   - A drop between the venue and the recorder: no recorder checks the venue's
     own sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a

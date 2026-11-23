@@ -1129,9 +1129,11 @@ impl ShadowRuntime {
             );
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        if let Some(packet) =
-            without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
-        {
+        if let Some(packet) = without_seeded_recorder_snapshots(
+            packet,
+            &self.runner.engine.market_data,
+            &mut self.feed_sequences.reseeding,
+        ) {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
                 fill_markouts: &mut self.fill_markouts,
@@ -1543,11 +1545,16 @@ fn session_clause(session: Option<&str>) -> String {
 /// so one tracker covers every feed a strategy reads.
 ///
 /// A publisher session that changes is a recorder that restarted, which starts
-/// its numbering again from zero. That is not a gap, so it only restarts the
-/// tracking; the restart publishes a fresh snapshot of its own.
+/// its numbering again from zero, or the proposed channel replacing a book it
+/// got wrong. That is not a gap, so it restarts the tracking, and the feed
+/// re-seeds from the new session's first book snapshot (see
+/// [`without_seeded_recorder_snapshots`]).
 #[derive(Debug, Default)]
 struct FeedSequences {
     feeds: BTreeMap<InstrumentId, FeedSequence>,
+    /// Feeds whose publisher session changed, until the new session's first
+    /// recorder book snapshot re-seeds them.
+    reseeding: BTreeSet<InstrumentId>,
     /// Set when a hold is released, until the loop runs the strategy cycle
     /// that prices against the feed again.
     release_cycle_due: bool,
@@ -1592,6 +1599,7 @@ impl FeedSequences {
         let last_sequence = tracked.last_sequence;
         if restarted {
             tracked.session = session.map(str::to_owned);
+            self.reseeding.insert(instrument.clone());
         }
         // A repeat or a reordering leaves the furthest sequence standing; a
         // restart starts again from wherever the new session has got to.
@@ -1599,10 +1607,14 @@ impl FeedSequences {
             true => sequence,
             false => last_sequence.max(sequence),
         };
-        if restarted || sequence <= last_sequence {
-            return None;
-        }
-        let missing = sequence - last_sequence - 1;
+        // A new session numbers from zero, so one whose first envelope here is
+        // later lost the ones before it: for the proposed channel's resync,
+        // the very snapshot that re-seeds the feed.
+        let (missing, from) = match restarted {
+            true => (sequence, None),
+            false if sequence <= last_sequence => return None,
+            false => (sequence - last_sequence - 1, Some(last_sequence)),
+        };
         if missing == 0 {
             return None;
         }
@@ -1616,10 +1628,13 @@ impl FeedSequences {
         market_data.set_feed_gapped(instrument, true);
         Some(FeedHold {
             message: format!(
-                "feed {instrument} lost {missing} message{}: publisher_sequence went from \
-                 {last_sequence} to {sequence}{}; cancelling open orders and \
-                 holding for {}s",
+                "feed {instrument} lost {missing} message{}: publisher_sequence {} \
+                 {sequence}{}; cancelling open orders and holding for {}s",
                 if missing == 1 { "" } else { "s" },
+                match from {
+                    Some(last) => format!("went from {last} to"),
+                    None => "began a new session at".to_owned(),
+                },
                 session_clause(session),
                 FEED_GAP_HOLD_NS / 1_000_000_000
             ),
@@ -1822,22 +1837,43 @@ fn log_stale_order_removals(
 /// from missed messages belongs with detecting them, which the live loop does
 /// not do yet. Venue snapshots (Binance sends every book update as one) are
 /// always applied.
+///
+/// The exception is a feed in `reseeding`, whose publisher session changed:
+/// its book followed a stream that has ended, so the new session's first
+/// recorder book snapshot replaces it. A recorder that restarted lost what
+/// arrived while it was down, and the proposed channel starts a new session
+/// to replace a book an abandoned proposal changed.
 fn without_seeded_recorder_snapshots(
     packet: MarketDataPacket,
     market_data: &MarketDataEngine,
+    reseeding: &mut BTreeSet<InstrumentId>,
 ) -> Option<MarketDataPacket> {
-    let is_seeded_snapshot = |update: &algo_mm_engine::MarketDataUpdate| {
-        update.is_recorder_book_snapshot() && market_data.feed_is_valid(update.instrument())
-    };
-    if !packet.updates().iter().any(is_seeded_snapshot) {
+    // Every envelope's updates pass through here, so nothing allocates unless
+    // the packet holds a recorder book snapshot.
+    if !packet
+        .updates()
+        .iter()
+        .any(|update| update.is_recorder_book_snapshot())
+    {
         return Some(packet);
     }
-    let updates = packet
-        .into_updates()
-        .into_iter()
-        .filter(|update| !is_seeded_snapshot(update))
-        .collect::<Vec<_>>();
-    (!updates.is_empty()).then(|| MarketDataPacket::new(updates))
+    let mut reseeded = Vec::new();
+    let mut kept = Vec::with_capacity(packet.updates().len());
+    for update in packet.into_updates() {
+        if update.is_recorder_book_snapshot() {
+            let instrument = update.instrument();
+            if reseeding.contains(instrument) {
+                reseeded.push(instrument.clone());
+            } else if market_data.feed_is_valid(instrument) {
+                continue;
+            }
+        }
+        kept.push(update);
+    }
+    for instrument in reseeded {
+        reseeding.remove(&instrument);
+    }
+    (!kept.is_empty()).then(|| MarketDataPacket::new(kept))
 }
 
 fn shadow_subjects(
@@ -1855,10 +1891,13 @@ fn shadow_subjects(
                 "strategy feed is missing string instrument".to_owned(),
             ));
         };
-        subjects.push(market_data_subject_for_instrument(
-            &InstrumentId::from(instrument),
-            "default",
-        ));
+        let instrument = InstrumentId::from(instrument);
+        // Only an on-chain venue's recorder publishes proposed blocks.
+        let channel = match SourceExchange::from_instrument(&instrument).is_onchain() {
+            true => config.onchain_blocks.channel(),
+            false => "default",
+        };
+        subjects.push(market_data_subject_for_instrument(&instrument, channel));
     }
     subjects.sort();
     subjects.dedup();
@@ -2456,6 +2495,29 @@ mod tests {
         );
     }
 
+    /// A new session numbers from zero, so one first seen past zero lost its
+    /// opening envelopes, which for the proposed channel's resync is the
+    /// snapshot that re-seeds the feed.
+    #[test]
+    fn a_new_session_first_seen_past_zero_is_a_gap() {
+        let mut market_data = gap_test_engine();
+        let mut sequences = FeedSequences::default();
+        let now = 1_000_000_000_000;
+        let first = envelope_meta("OKX.TEST", Some(900), "okx-7-1");
+        assert_eq!(sequences.observe(&mut market_data, &first, now), None);
+
+        let late = envelope_meta("OKX.TEST", Some(2), "okx-8-2");
+        let hold = sequences
+            .observe(&mut market_data, &late, now)
+            .expect("the session's first two envelopes were lost");
+        assert_eq!(
+            hold.message,
+            "feed OKX.TEST lost 2 messages: publisher_sequence began a new session at 2 on \
+             publisher_session_id okx-8-2; cancelling open orders and holding for 10s"
+        );
+        assert!(market_data.feed_is_gapped(&InstrumentId::from("OKX.TEST")));
+    }
+
     /// A recorder that restarted numbers from zero again, and a repeated or
     /// reordered envelope is not a loss: neither holds the feed.
     #[test]
@@ -2476,11 +2538,17 @@ mod tests {
             observe(&mut sequences, &mut market_data, 900, "okx-7-1"),
             None
         );
-        // A new session starting far below the old sequence is a restart.
+        assert!(
+            sequences.reseeding.is_empty(),
+            "a first session is no restart"
+        );
+        // A new session starting far below the old sequence is a restart,
+        // whose next book snapshot re-seeds the feed.
         assert_eq!(
             observe(&mut sequences, &mut market_data, 0, "okx-8-2"),
             None
         );
+        assert!(sequences.reseeding.contains(&okx));
         assert_eq!(
             observe(&mut sequences, &mut market_data, 1, "okx-8-2"),
             None
@@ -3375,6 +3443,24 @@ mod tests {
         );
     }
 
+    /// `onchain_blocks` moves only on-chain feeds to the proposed channel; no
+    /// other recorder publishes one.
+    #[test]
+    fn proposed_onchain_blocks_subscribe_on_chain_feeds_to_the_proposed_channel() {
+        let mut config: Value = serde_json::from_str(runtime_config_json()).unwrap();
+        config["onchain_blocks"] = serde_json::json!("proposed");
+        let config = RuntimeConfig::from_json(&config.to_string()).unwrap();
+
+        assert_eq!(
+            shadow_subjects(&config, &[]).unwrap(),
+            vec![
+                "md.binance.xautusdtp.default".to_owned(),
+                "md.kuru2.xaut0usdc.proposed".to_owned(),
+                "md.okx.xauusdtp.default".to_owned(),
+            ]
+        );
+    }
+
     #[test]
     fn status_line_includes_post_trade_metrics() {
         let mut stats = ShadowLiveStats {
@@ -3585,10 +3671,11 @@ mod tests {
             )
         };
 
+        let mut reseeding = BTreeSet::new();
         // The first snapshot seeds the feed, so it passes through.
         let seed = MarketDataPacket::single(snapshot(10, 100.0));
         assert_eq!(
-            without_seeded_recorder_snapshots(seed.clone(), &market_data),
+            without_seeded_recorder_snapshots(seed.clone(), &market_data, &mut reseeding),
             Some(seed.clone())
         );
         market_data.on_packet(seed);
@@ -3601,7 +3688,7 @@ mod tests {
         assert!(market_data.feed_is_valid(&InstrumentId::from("BINANCE.TEST")));
         let binance = MarketDataPacket::single(venue_snapshot(16, 51.0));
         assert_eq!(
-            without_seeded_recorder_snapshots(binance.clone(), &market_data),
+            without_seeded_recorder_snapshots(binance.clone(), &market_data, &mut reseeding),
             Some(binance)
         );
 
@@ -3610,14 +3697,34 @@ mod tests {
         assert_eq!(
             without_seeded_recorder_snapshots(
                 MarketDataPacket::new(vec![snapshot(20, 200.0), level(20)]),
-                &market_data
+                &market_data,
+                &mut reseeding,
             ),
             Some(MarketDataPacket::single(level(20)))
         );
         assert_eq!(
             without_seeded_recorder_snapshots(
                 MarketDataPacket::single(snapshot(30, 300.0)),
-                &market_data
+                &market_data,
+                &mut reseeding,
+            ),
+            None
+        );
+
+        // After its publisher session changes, the feed's next book snapshot
+        // re-seeds it, once; those after are dropped again.
+        reseeding.insert(InstrumentId::from("KURU2.TEST"));
+        let reseed = MarketDataPacket::new(vec![level(40), snapshot(40, 400.0)]);
+        assert_eq!(
+            without_seeded_recorder_snapshots(reseed.clone(), &market_data, &mut reseeding),
+            Some(reseed)
+        );
+        assert!(reseeding.is_empty());
+        assert_eq!(
+            without_seeded_recorder_snapshots(
+                MarketDataPacket::single(snapshot(50, 500.0)),
+                &market_data,
+                &mut reseeding,
             ),
             None
         );

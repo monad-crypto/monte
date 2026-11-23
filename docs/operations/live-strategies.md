@@ -37,6 +37,7 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
   - [Check Before Trading](#check-before-trading)
   - [Orders Resting At Startup](#orders-resting-at-startup)
   - [Position At Startup](#position-at-startup)
+- [Proposed Blocks](#proposed-blocks)
 - [Venues](#venues)
 - [Busy Polling And CPU Pinning](#busy-polling-and-cpu-pinning)
 - [Output Files](#output-files)
@@ -284,6 +285,26 @@ counts it as the starting position.
 - The strategy config no longer sets a starting position: `starting_position`
   and `starting_positions` still load at `0`, with a warning to delete them.
 - Code: `crates/runtime/src/venue_position.rs`.
+
+## Proposed Blocks
+
+On-chain feeds (KURU2, Crystal, Perpl, Drake) follow finalized blocks unless
+`runtime.json` says otherwise:
+
+```json
+"onchain_blocks": "proposed"
+```
+
+- **Their feeds then subscribe to the proposed channel**, about 0.55 s
+  sooner. Off-chain feeds are unaffected. The default is `"finalized"`.
+- **The cost is an abandoned proposal**, about once every 2.4 days on
+  mainnet: the strategy has already seen its trades, and its book until the
+  recorder's resync re-seeds the feed (see
+  [Proposed Channel](../reference/market-data-spec/onchain-engine.md#proposed-channel)).
+- **Simulation still replays finalized blocks** at their finalized receive
+  times, so a strategy on proposed blocks sees data sooner live than it did
+  in simulation.
+- **It takes a restart** to change, like the rest of `runtime.json`.
 
 ## Venues
 

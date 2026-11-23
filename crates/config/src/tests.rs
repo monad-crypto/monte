@@ -312,6 +312,24 @@ fn rejects_the_retired_kuru1_venue() {
     }
 }
 
+/// Live on-chain feeds follow finalized blocks unless a runtime opts in to
+/// proposed ones; a misspelling must not quietly fall back.
+#[test]
+fn onchain_blocks_default_to_finalized_and_accept_proposed() {
+    let config = RuntimeConfig::from_json(&valid_runtime_json()).unwrap();
+    assert_eq!(config.onchain_blocks, OnchainBlocks::Finalized);
+    assert_eq!(config.onchain_blocks.channel(), "default");
+
+    let mut json: Value = serde_json::from_str(&valid_runtime_json()).unwrap();
+    json["onchain_blocks"] = Value::from("proposed");
+    let config = RuntimeConfig::from_json(&json.to_string()).unwrap();
+    assert_eq!(config.onchain_blocks, OnchainBlocks::Proposed);
+    assert_eq!(config.onchain_blocks.channel(), "proposed");
+
+    json["onchain_blocks"] = Value::from("propsed");
+    assert!(RuntimeConfig::from_json(&json.to_string()).is_err());
+}
+
 #[test]
 fn parses_valid_runtime_json() {
     let config = RuntimeConfig::from_json(&valid_runtime_json()).unwrap();
