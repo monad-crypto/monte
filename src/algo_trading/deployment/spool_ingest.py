@@ -5,6 +5,8 @@ from pathlib import Path
 import shlex
 from typing import TYPE_CHECKING
 
+from .cpu_weights import BACKGROUND_CPU_WEIGHT, cpu_weight_line
+
 if TYPE_CHECKING:
     from .services import DeploymentConfig
 
@@ -53,6 +55,7 @@ def generate_spool_ingest(config: DeploymentConfig, output_dir: Path) -> list[Pa
         f"EnvironmentFile={config.env_file}",
         "ExecStart=/opt/algo-mm/bin/algo-mm-spool-ingest.sh",
         "TimeoutStartSec=15min",
+        cpu_weight_line(BACKGROUND_CPU_WEIGHT),
         "",
     ]), encoding="utf-8")
     timer.write_text("\n".join([

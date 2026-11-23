@@ -330,6 +330,10 @@ Off by default. Both modes take two flags that trade a core for latency:
   core, for example with `isolcpus=N` on the kernel command line, or with
   `systemctl set-property system.slice AllowedCPUs=...` (and the same for
   `user.slice` and `init.scope`) to exclude it without a reboot.
+- Every strategy unit already runs at a high CPU weight, which puts it ahead
+  of recorders and builds when the host runs short of CPU but does not keep
+  them off its core; see
+  [CPU weights](deployment.md#cpu-weights).
 - Compare with the status line's timings
   ([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)):
   the `delivery_*` fields show the wake-up, the `envelope_*` fields the

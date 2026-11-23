@@ -12,6 +12,10 @@
   parsing what it read. With a thread per core, it can hold a burst for
   milliseconds. Two threads cut p90 delivery about 3x and p99 2-5x in tests
   on production's hardware.
+- **It runs at `CPUWeight=1000`**, with the strategies, so a busy host
+  serves the live stream before recorders' compression or a build; see
+  [CPU weights](deployment.md#cpu-weights). Unlike `GOMAXPROCS`, a weight
+  applies on reload.
 - **The monitoring endpoint is read-only and local.** It names every
   connection and shows its pending bytes and subscriptions, so a slow
   consumer can be found without root.

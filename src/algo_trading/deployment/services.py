@@ -26,6 +26,12 @@ from .market_stats_job import (
     with_market_stats_job_mode,
     write_market_stats_job,
 )
+from .cpu_weights import (
+    BACKGROUND_CPU_WEIGHT,
+    RECORDER_CPU_WEIGHT,
+    cpu_weight_line,
+    write_cpu_weight_dropins,
+)
 from .spool_ingest import generate_spool_ingest
 from algo_trading._config import optional_str as _optional_str
 
@@ -218,6 +224,8 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
         )
     )
 
+    written.extend(write_cpu_weight_dropins(systemd_dir))
+
     if config.viewer_service.enabled:
         viewer_path = systemd_dir / config.viewer_service.unit_name
         viewer_path.write_text(viewer_unit(config), encoding="utf-8")
@@ -337,6 +345,7 @@ def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
             "KillSignal=SIGINT",
             "TimeoutStopSec=60",
             "LimitNOFILE=1048576",
+            cpu_weight_line(RECORDER_CPU_WEIGHT),
             "",
             "[Install]",
             "WantedBy=multi-user.target",
@@ -387,6 +396,7 @@ def viewer_unit(config: DeploymentConfig) -> str:
             # restarted on its own rather than pushing the host into a global
             # OOM that could kill a recorder.
             f"MemoryMax={VIEWER_MEMORY_MAX}",
+            cpu_weight_line(BACKGROUND_CPU_WEIGHT),
             "",
             "[Install]",
             "WantedBy=multi-user.target",
@@ -455,6 +465,7 @@ def catalog_upload_unit(config: DeploymentConfig) -> str:
             f"EnvironmentFile={config.env_file}",
             f"ExecStart=/opt/algo-mm/bin/algo-mm-catalog-upload.sh",
             "TimeoutStartSec=6h",
+            cpu_weight_line(BACKGROUND_CPU_WEIGHT),
             "",
         ]
     )
@@ -515,6 +526,7 @@ def manifest_export_unit(config: DeploymentConfig) -> str:
             f"EnvironmentFile={config.env_file}",
             "ExecStart=/opt/algo-mm/bin/algo-mm-manifest-export.sh",
             "TimeoutStartSec=6h",
+            cpu_weight_line(BACKGROUND_CPU_WEIGHT),
             "",
         ]
     )

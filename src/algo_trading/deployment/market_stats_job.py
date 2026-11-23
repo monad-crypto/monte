@@ -7,6 +7,8 @@ from pathlib import Path
 import shlex
 from typing import TYPE_CHECKING, Any
 
+from .cpu_weights import BACKGROUND_CPU_WEIGHT, cpu_weight_line
+
 if TYPE_CHECKING:
     from .services import DeploymentConfig
 
@@ -317,6 +319,7 @@ def hourly_market_stats_unit(config: DeploymentConfig) -> str:
             f"EnvironmentFile={config.env_file}",
             "ExecStart=/opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
             "TimeoutStartSec=6h",
+            cpu_weight_line(BACKGROUND_CPU_WEIGHT),
             "",
         ]
     )

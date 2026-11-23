@@ -9,6 +9,7 @@ import shlex
 import subprocess
 from typing import Any, Callable
 
+from algo_trading.deployment.cpu_weights import DROPIN_FILE_NAME, DROPINS
 from algo_trading.deployment.market_stats_job import (
     MARKET_STATS_TIMER,
     install_market_stats_job_commands,
@@ -635,6 +636,13 @@ def _install_services_command(
         ),
         f"{become}install -m 0644 {bundle_dir}/systemd/*.service /etc/systemd/system/",
         f"{become}install -m 0644 {bundle_dir}/systemd/*.timer /etc/systemd/system/",
+        # CPU weights for strategies, NATS, and SSH sessions, units this
+        # bundle does not write. A reload applies them to running units.
+        *(
+            f"{become}install -D -m 0644 {bundle_dir}/systemd/{directory}/{DROPIN_FILE_NAME} "
+            f"/etc/systemd/system/{directory}/{DROPIN_FILE_NAME}"
+            for directory, _, _ in DROPINS
+        ),
         f"{become}systemctl daemon-reload",
         retire_legacy_viewer,
         f"{become}systemctl enable --now algo-mm-spool-ingest.timer",

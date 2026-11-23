@@ -158,6 +158,21 @@ class DeploymentHostsTests(unittest.TestCase):
             "install -m 0755 /tmp/algo-mm-production-services/bin/algo-mm-manifest-export.sh /opt/algo-mm/bin/algo-mm-manifest-export.sh",
             install,
         )
+        # The CPU weight drop-ins go in before the reload that applies them.
+        for dropin in (
+            "algo-mm-strategy-.service.d",
+            "nats-server.service.d",
+            "user.slice.d",
+        ):
+            command = (
+                f"install -D -m 0644 /tmp/algo-mm-production-services/systemd/{dropin}/cpu-weight.conf "
+                f"/etc/systemd/system/{dropin}/cpu-weight.conf"
+            )
+            self.assertIn(command, install)
+            self.assertLess(
+                install.index(command),
+                install.index("systemctl daemon-reload", install.index(command)),
+            )
         self.assertIn("systemctl enable --now algo-mm-spool-ingest.timer", install)
         self.assertIn("install -m 0755 /tmp/algo-mm-production-services/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh", install)
         self.assertIn("systemctl enable --now algo-mm-catalog-upload.timer", install)
