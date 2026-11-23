@@ -50,11 +50,11 @@ For each selected instrument and each hour of the requested UTC date:
 
 | Column | Meaning |
 | --- | --- |
-| `trade_count` | Number of trade samples in the hour. |
+| `trade_count` | Number of trades in the hour. |
 | `base_volume` | Sum of trade quantities. |
 | `notional` | Sum of `trade_quantity * trade_price`. |
 | `buy_notional`, `sell_notional` | Notional from buy-side and sell-side aggressor trades. |
-| `avg_bbo_spread_bps` | Average best-bid/best-ask spread in basis points, sampled by `ClockSampler`. |
+| `avg_bbo_spread_bps` | Average best-bid/best-ask spread in basis points, sampled on a `TimeClock`. |
 | `spread_bps_100`, `spread_bps_1000`, `spread_bps_10000`, `spread_bps_25000`, `spread_bps_50000`, `spread_bps_100000` | Average fixed-notional depth spread in basis points for those quote-notional sizes. |
 | `start_price` | First sampled BBO midpoint in the hour. |
 | `min_trade_price`, `max_trade_price` | Trade price range in the hour. |
@@ -69,11 +69,14 @@ instrument,date,hour,trade_count,base_volume,notional,buy_notional,sell_notional
 
 Trade filtering:
 
-- Zero-quantity trade observations are ignored in trade statistics.
-- Trades with no price or size never reach the sampler: the normalizer drops
-  them on every level venue (`level_events::is_print`). So Binance's USD-M
-  `X: NA` trades and Lighter's zero-price deleveraging records count towards
-  no statistic. Price ranges otherwise keep the venue-reported prices.
+- Every trade the normalizer emits counts, including one of zero quantity:
+  it adds to `trade_count` and the price range, but not to volume or
+  notional. Hours computed before the job replayed each hour on its own
+  skipped zero-quantity trades.
+- Trades with no price or size never reach signal sampling: the normalizer
+  drops them on every level venue (`level_events::is_print`). So Binance's
+  USD-M `X: NA` trades and Lighter's zero-price deleveraging records count
+  towards no statistic. Price ranges otherwise keep the venue-reported prices.
 - Hours computed before 2026-10-26 include those records, so a zero
   `min_trade_price` on Lighter, or a trade count above what the venue
   printed, dates from before the filter.
