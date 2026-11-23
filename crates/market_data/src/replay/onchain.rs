@@ -149,9 +149,16 @@ pub(crate) fn load_packets<V: OnchainReplay>(
     segments.retain(&files);
     let mut rows = Vec::new();
     let mut published = HashSet::new();
-    for path in &files {
+    for (index, path) in files.iter().enumerate() {
         let file_rows = venue.read_rows(segments, path)?;
-        let file_logs: HashSet<V::Log> = file_rows.iter().map(V::row_log).collect();
+        // Only a later file is checked against this file's logs, so the last
+        // file's are not collected. A window usually reads one segment, and
+        // otherwise every one-minute window would hash every log of its
+        // fifteen-minute segment.
+        let file_logs: HashSet<V::Log> = match index + 1 < files.len() {
+            true => file_rows.iter().map(V::row_log).collect(),
+            false => HashSet::new(),
+        };
         rows.extend(
             file_rows
                 .iter()
