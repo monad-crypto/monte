@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, anyhow};
 use apache_avro::types::Value;
-use std::{sync::mpsc, thread};
+use std::{
+    sync::{Arc, OnceLock, mpsc},
+    thread,
+};
 
 const BACKGROUND_WRITER_QUEUE_CAPACITY: usize = 65_536;
 
@@ -14,10 +17,17 @@ pub(crate) trait BackgroundAvroWriterBackend: Send + 'static {
 
 /// A handle to a writer thread. The backend type only matters at spawn, so
 /// the handle itself is not generic over it.
+///
+/// The thread that owns the handle reads the venue and publishes the live
+/// stream, so nothing it calls while recording waits on the writer: appends
+/// and rotation are queued, and the writer runs them in order. A failure is
+/// kept in `failure`, and the next append or rotation returns it. Only
+/// `close` and drop, at the end of a run, wait for the writer.
 pub(crate) struct BackgroundAvroWriter {
     sender: mpsc::SyncSender<WriterCommand>,
     handle: Option<thread::JoinHandle<()>>,
     label: &'static str,
+    failure: Arc<OnceLock<String>>,
 }
 
 enum WriterCommand {
@@ -30,7 +40,6 @@ enum WriterCommand {
     },
     CloseExpired {
         now_ns: i64,
-        reply: mpsc::Sender<WriterReply<()>>,
     },
     Shutdown {
         reply: mpsc::Sender<WriterReply<()>>,
@@ -44,22 +53,34 @@ impl BackgroundAvroWriter {
         writer: W,
     ) -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(BACKGROUND_WRITER_QUEUE_CAPACITY);
+        let failure = Arc::new(OnceLock::new());
+        let reported = Arc::clone(&failure);
         let handle = thread::Builder::new()
             .name(thread_name.into())
             .spawn(move || {
                 // Compression waits; the thread feeding it publishes.
                 crate::thread_priority::lower_current_thread_priority(label);
-                background_writer_loop(writer, receiver)
+                background_writer_loop(writer, receiver, &reported)
             })
             .with_context(|| format!("failed to spawn {label}"))?;
         Ok(Self {
             sender,
             handle: Some(handle),
             label,
+            failure,
         })
     }
 
+    /// The writer's failure, if it has had one.
+    fn check(&self) -> Result<()> {
+        match self.failure.get() {
+            Some(error) => Err(anyhow!("{} failed: {error}", self.label)),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        self.check()?;
         self.sender
             .send(WriterCommand::Append {
                 timestamp_ns,
@@ -72,8 +93,13 @@ impl BackgroundAvroWriter {
         self.request(|reply| WriterCommand::Close { reply })
     }
 
+    /// Queue rotation of any segment that has ended by `now_ns`. It does
+    /// not wait: finalizing compresses the segment's last block.
     pub(crate) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
-        self.request(|reply| WriterCommand::CloseExpired { now_ns, reply })
+        self.check()?;
+        self.sender
+            .send(WriterCommand::CloseExpired { now_ns })
+            .with_context(|| format!("failed to queue rotation for {}", self.label))
     }
 
     fn request<T>(
@@ -106,6 +132,7 @@ impl Drop for BackgroundAvroWriter {
 fn background_writer_loop<W: BackgroundAvroWriterBackend>(
     mut writer: W,
     receiver: mpsc::Receiver<WriterCommand>,
+    failure: &OnceLock<String>,
 ) {
     let mut error: Option<String> = None;
     for command in receiver {
@@ -120,14 +147,14 @@ fn background_writer_loop<W: BackgroundAvroWriterBackend>(
                     error = Some(format!("{err:#}"));
                 }
             }
+            WriterCommand::CloseExpired { now_ns } => {
+                let _ = run_writer_command(&mut writer, &mut error, |writer| {
+                    writer.close_expired(now_ns)
+                });
+            }
             WriterCommand::Close { reply } => {
                 let _ = reply.send(run_writer_command(&mut writer, &mut error, |writer| {
                     writer.close()
-                }));
-            }
-            WriterCommand::CloseExpired { now_ns, reply } => {
-                let _ = reply.send(run_writer_command(&mut writer, &mut error, |writer| {
-                    writer.close_expired(now_ns)
                 }));
             }
             WriterCommand::Shutdown { reply } => {
@@ -135,6 +162,11 @@ fn background_writer_loop<W: BackgroundAvroWriterBackend>(
                 let _ = reply.send(result);
                 break;
             }
+        }
+        // The recording thread no longer waits on a reply to learn of a
+        // failure; it reads this at its next append or rotation.
+        if let Some(error) = &error {
+            let _ = failure.set(error.clone());
         }
     }
     if error.is_none() {
@@ -157,5 +189,99 @@ fn run_writer_command<W: BackgroundAvroWriterBackend, T>(
             *error = Some(message.clone());
             Err(message)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// A backend that takes `rotate_for` to rotate and fails rotation from
+    /// `fail_from_rotation` on, recording what it was asked to do.
+    struct Backend {
+        log: Arc<Mutex<Vec<String>>>,
+        rotate_for: Duration,
+        fail_from_rotation: usize,
+        rotations: usize,
+    }
+
+    impl BackgroundAvroWriterBackend for Backend {
+        fn append(&mut self, timestamp_ns: i64, _value: Value) -> Result<()> {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("append {timestamp_ns}"));
+            Ok(())
+        }
+        fn close(&mut self) -> Result<()> {
+            self.log.lock().unwrap().push("close".to_string());
+            Ok(())
+        }
+        fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+            thread::sleep(self.rotate_for);
+            self.rotations += 1;
+            if self.rotations >= self.fail_from_rotation {
+                return Err(anyhow!("disk full"));
+            }
+            self.log.lock().unwrap().push(format!("rotate {now_ns}"));
+            Ok(())
+        }
+    }
+
+    fn spawn(
+        rotate_for: Duration,
+        fail_from_rotation: usize,
+    ) -> (BackgroundAvroWriter, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let backend = Backend {
+            log: Arc::clone(&log),
+            rotate_for,
+            fail_from_rotation,
+            rotations: 0,
+        };
+        (
+            BackgroundAvroWriter::spawn("test-writer", "test-writer", backend).unwrap(),
+            log,
+        )
+    }
+
+    /// Rotation is queued, not waited for, and runs in order with appends.
+    #[test]
+    fn rotation_does_not_wait_for_the_writer() {
+        let (mut writer, log) = spawn(Duration::from_millis(300), usize::MAX);
+        writer.append(1, Value::Null).unwrap();
+        let started = Instant::now();
+        writer.close_expired(2).unwrap();
+        writer.close_expired(3).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "rotation waited for the writer"
+        );
+        writer.append(4, Value::Null).unwrap();
+        writer.close().unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["append 1", "rotate 2", "rotate 3", "append 4", "close"]
+        );
+    }
+
+    /// A rotation that fails is reported at the next append or rotation.
+    #[test]
+    fn a_failed_rotation_is_reported_on_the_next_call() {
+        let (mut writer, _log) = spawn(Duration::ZERO, 1);
+        writer.close_expired(1).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let error = loop {
+            match writer.append(2, Value::Null) {
+                Err(error) => break error,
+                Ok(()) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                Ok(()) => panic!("the failed rotation was never reported"),
+            }
+        };
+        assert!(format!("{error:#}").contains("disk full"), "{error:#}");
+        assert!(writer.close_expired(3).is_err());
+        assert!(writer.close().is_err());
     }
 }

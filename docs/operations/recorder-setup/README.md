@@ -75,7 +75,10 @@ Each rotating writer:
 - **Exits when the venue closes its websocket**, so the service manager
   restarts it. Binance, Bybit, and OKX run one unit per category.
 - **Queues rows on bounded writer threads** before publishing to the live
-  stream. Rotation, shutdown, and clean exits wait for queued rows.
+  stream. Rotation is queued too, so the thread that reads and publishes
+  never waits for a segment to be compressed; a failed write or rotation
+  stops the recorder at its next row or rotation tick. Shutdown and clean
+  exits wait for queued rows.
 - **Names files by window.** Active files are `STARTNS.avro`; finalized ones
   `STARTNS_STOPNS.avro`, where `STOPNS` is the window end or, for a run's last
   file, when the recorder stopped.
