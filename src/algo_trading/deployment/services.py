@@ -32,6 +32,8 @@ from .cpu_weights import (
     cpu_weight_line,
     write_cpu_weight_dropins,
 )
+from . import segment_compaction
+from .segment_compaction import SegmentCompaction
 from .spool_ingest import generate_spool_ingest
 from algo_trading._config import optional_str as _optional_str
 
@@ -114,6 +116,7 @@ class DeploymentConfig:
     recorders: tuple[RecorderService, ...] = ()
     market_stats_job: MarketStatsJob = MarketStatsJob()
     viewer_service: ViewerService = ViewerService()
+    segment_compaction: SegmentCompaction = SegmentCompaction()
 
     @classmethod
     def from_file(cls, path: str | Path) -> "DeploymentConfig":
@@ -164,6 +167,7 @@ class DeploymentConfig:
                 for item in data.get("recorders", [])
             ),
             market_stats_job=market_stats_job_from_dict(data.get("market_stats_job")),
+            segment_compaction=SegmentCompaction.from_dict(data.get("segment_compaction")),
             viewer_service=_viewer_service_from_dict(data.get("viewer_service")),
         )
 
@@ -225,6 +229,7 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
     )
 
     written.extend(write_cpu_weight_dropins(systemd_dir))
+    written.extend(segment_compaction.write_compactor_unit(config, systemd_dir))
 
     if config.viewer_service.enabled:
         viewer_path = systemd_dir / config.viewer_service.unit_name
@@ -257,6 +262,7 @@ def validate_deployment(
     if config.rclone_config_path is not None and not Path(config.rclone_config_path).is_absolute():
         errors.append("rclone_config_path must be absolute when set")
     errors.extend(market_stats_job_errors(config))
+    errors.extend(segment_compaction.errors(config))
 
     if config.viewer_service.enabled:
         viewer = config.viewer_service
@@ -327,7 +333,7 @@ def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
         f"WorkingDirectory={config.repo_path}",
         f"EnvironmentFile={config.env_file}",
         f"Environment=MARKET_DATA_ROOT={config.market_data_root}",
-        f"Environment=MARKET_DATA_SEGMENT_SPOOL={config.segment_spool_root}",
+        *segment_compaction.recorder_env(config),
         f"Environment=MARKET_DATA_DIAGNOSTIC_SPOOL={config.diagnostic_spool_root}",
         f"Environment=AVRO_CODEC={config.avro_codec}",
     ]
