@@ -129,9 +129,11 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn("--table-name analytics.hourly_market_stats", stats_script)
             self.assertIn("--psql-bin /usr/bin/psql", stats_script)
             self.assertIn("--keep-going", stats_script)
-            # Explicit instruments and fetch need no local discovery catalog.
-            self.assertNotIn("export-manifests", stats_script)
+            # A fetching job lists the day's uploaded segments from the index
+            # into its scratch catalog, explicit instruments or not.
+            self.assertNotIn("--status closed_local", stats_script)
             self.assertIn('--catalog-root "$CATALOG_ROOT"', stats_script)
+            self.assertIn('CATALOG_ROOT="$SCRATCH_ROOT/catalog"', stats_script)
 
             stats_service = (
                 root / "systemd" / "algo-mm-hourly-market-stats.service"
@@ -628,6 +630,167 @@ class DeploymentServicesTests(unittest.TestCase):
                     "scripts/market_data/hourly_market_stats_db.py",
                 ],
             )
+
+    def _fetching_stats_job(self, root: Path) -> Path:
+        """Generate a fetching stats job whose python is a stub that logs each
+        script it runs, and fakes the fetch into the market-data root."""
+        log = root / "calls.log"
+        stub = root / "stub_python"
+        stub.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    f'echo "$1" >> {log}',
+                    'if [[ "$1" == *await_uploads.py ]]; then exit "${STUB_AWAIT_EXIT:-0}"; fi',
+                    'if [[ "$1" == *hourly_market_stats.py ]]; then',
+                    '  while [ $# -gt 0 ]; do',
+                    '    case "$1" in',
+                    f'      --market-data-root) mkdir -p "$2" && touch "$2/segment.avro" && echo "$2" > {root}/scratch;;',
+                    '      --output) echo "instrument,date" > "$2";;',
+                    "    esac",
+                    "    shift",
+                    "  done",
+                    "fi",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": str(root),
+                "python_bin": str(stub),
+                "rclone_remote": "hetzner:team-bucket",
+                "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                "market_stats_job": {
+                    "enabled": True,
+                    "fetch": True,
+                    "output_root": str(root / "out"),
+                    "database_upload": True,
+                },
+            }
+        )
+        generate_deployment(config, root / "bundle")
+        return root / "bundle" / "bin" / "algo-mm-hourly-market-stats.sh"
+
+    def _run_stats_job(self, script: Path, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(script)],
+            env={"PATH": "/usr/bin:/bin", "ALGO_MM_STATS_DATE": "2026-10-15", **env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_fetching_stats_job_waits_for_uploads_and_deletes_its_fetch(self) -> None:
+        urls = {
+            "MARKET_DATA_SEGMENTS_DATABASE_URL": "postgresql://segments",
+            "MARKET_STATS_DATABASE_URL": "postgresql://stats",
+        }
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = self._fetching_stats_job(root)
+            result = self._run_stats_job(script, **urls)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                (root / "calls.log").read_text(encoding="utf-8").split(),
+                [
+                    "scripts/market_data/await_uploads.py",
+                    "scripts/market_data/metadata_db.py",
+                    "scripts/market_data/hourly_market_stats.py",
+                    "scripts/market_data/hourly_market_stats_db.py",
+                ],
+            )
+            scratch = Path((root / "scratch").read_text(encoding="utf-8").strip())
+            self.assertTrue(str(scratch).startswith(str(root / "out")))
+            self.assertFalse(scratch.exists())
+            self.assertEqual(
+                sorted(path.name for path in (root / "out").iterdir()),
+                ["hourly-market-stats-2026-10-15.csv"],
+            )
+
+            # Uploads that never finish fail the day before anything is fetched.
+            (root / "calls.log").unlink()
+            result = self._run_stats_job(script, STUB_AWAIT_EXIT="1", **urls)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(
+                (root / "calls.log").read_text(encoding="utf-8").split(),
+                ["scripts/market_data/await_uploads.py"],
+            )
+            self.assertFalse(any(p.name.startswith(".fetch-") for p in (root / "out").iterdir()))
+
+            # So does an env file missing a URL.
+            (root / "calls.log").unlink()
+            result = self._run_stats_job(script, MARKET_STATS_DATABASE_URL="postgresql://stats")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("MARKET_DATA_SEGMENTS_DATABASE_URL", result.stderr)
+            self.assertFalse((root / "calls.log").exists())
+
+    def test_generate_writes_the_stats_job_as_the_host_runs_it(self) -> None:
+        def generate(job: dict, mode: str) -> Path:
+            config_path = root / "services.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "rclone_remote": "hetzner:team-bucket",
+                        "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                        "market_stats_job": job,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out = root / f"bundle-{mode}"
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(
+                    [
+                        "generate",
+                        "--config",
+                        str(config_path),
+                        "--output-dir",
+                        str(out),
+                        "--market-stats-job",
+                        mode,
+                    ]
+                )
+            return out
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = {"enabled": True, "database_upload": True}
+
+            configured = generate(job, "config")
+            script = (configured / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+                encoding="utf-8"
+            )
+            self.assertNotIn("--fetch", script)
+            self.assertFalse((configured / "etc" / "algo-mm-market-stats.env.example").exists())
+
+            off = generate(job, "off")
+            self.assertFalse((off / "bin" / "algo-mm-hourly-market-stats.sh").exists())
+            self.assertFalse((off / "systemd" / "algo-mm-hourly-market-stats.timer").exists())
+
+            fetching = generate(job, "fetch")
+            script = (fetching / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("--fetch", script)
+            self.assertIn("scripts/market_data/await_uploads.py", script)
+            self.assertEqual(
+                (fetching / "etc" / "algo-mm-market-stats.env.example").read_text(
+                    encoding="utf-8"
+                ),
+                "# Environment for the hourly market stats job alone.\n"
+                "RCLONE_CONFIG=/etc/algo-mm/rclone.conf\n"
+                "# The segment index, to wait for the day's uploads and list them.\n"
+                "MARKET_DATA_SEGMENTS_DATABASE_URL=\n"
+                "# Where the day's rows are loaded.\n"
+                "MARKET_STATS_DATABASE_URL=\n",
+            )
+
+            with self.assertRaisesRegex(ValueError, "nothing to fetch for"):
+                generate({"enabled": False}, "fetch")
 
     def test_config_rejects_a_market_config_on_a_recorder(self) -> None:
         # No recorder reads a market config; a stale host file must say so.

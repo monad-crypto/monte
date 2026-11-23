@@ -70,7 +70,7 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 | NATS server on `127.0.0.1:4222` | The live stream: strategy processes and LiveViewer | Yes, Ubuntu's `nats-server` package |
 | Strategy process (`algo_mm_bot`) | Trading | No; see [Running Live Strategies](live-strategies.md) |
 | `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage copies and historical fetch | Always enabled; they fail without a real `rclone_remote` |
-| `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled` |
+| `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled`, and the host config's `market_stats_job` is unset or true; see [Market Stats](market-stats.md#deployment) |
 | `algo-mm-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
 
 - The minimum to record is the env file, the recorders, and spool ingestion.
@@ -116,6 +116,12 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 ```
 
 Rebuild it like a prod host, with `build-release.sh --pull` as `algo`.
+
+- A research host can also run the hourly market stats job, fetching each day
+  from object storage, with `"market_stats_job": true` in its host config.
+  The helper then also installs the services config and that job's script,
+  unit, timer, and env file, and nothing else. See
+  [Market Stats](market-stats.md#deployment).
 
 ## Generate Services
 

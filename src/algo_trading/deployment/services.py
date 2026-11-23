@@ -19,9 +19,11 @@ from .market_stats_job import (
     DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV,
     DEFAULT_MARKET_DATA_SEGMENTS_TABLE,
     DEFAULT_MARKET_STATS_DATABASE_URL_ENV,
+    MARKET_STATS_JOB_MODES,
     MarketStatsJob,
     market_stats_job_errors,
     market_stats_job_from_dict,
+    with_market_stats_job_mode,
     write_market_stats_job,
 )
 from .spool_ingest import generate_spool_ingest
@@ -211,7 +213,9 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
     written.append(manifest_timer)
 
     written.extend(
-        write_market_stats_job(config, bin_dir=bin_dir, systemd_dir=systemd_dir)
+        write_market_stats_job(
+            config, bin_dir=bin_dir, systemd_dir=systemd_dir, env_dir=env_dir
+        )
     )
 
     if config.viewer_service.enabled:
@@ -634,7 +638,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = _arg_parser()
     args = parser.parse_args(argv)
     if args.command == "generate":
-        config = DeploymentConfig.from_file(args.config)
+        config = with_market_stats_job_mode(
+            DeploymentConfig.from_file(args.config), args.market_stats_job
+        )
         written = generate_deployment(config, args.output_dir)
         print(json.dumps({"written": [str(path) for path in written]}, indent=2))
         return 0
@@ -756,6 +762,15 @@ def _arg_parser() -> argparse.ArgumentParser:
     )
     generate.add_argument("--config", required=True, help="deployment config JSON")
     generate.add_argument("--output-dir", required=True, help="directory to write bundle")
+    generate.add_argument(
+        "--market-stats-job",
+        choices=MARKET_STATS_JOB_MODES,
+        default="config",
+        help=(
+            "write the hourly market stats job as configured, fetching its day "
+            "from object storage (for a host that records nothing), or not at all"
+        ),
+    )
 
     validate = subparsers.add_parser(
         "validate",

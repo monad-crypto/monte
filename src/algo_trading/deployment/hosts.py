@@ -9,6 +9,11 @@ import shlex
 import subprocess
 from typing import Any, Callable
 
+from algo_trading.deployment.market_stats_job import (
+    MARKET_STATS_TIMER,
+    install_market_stats_job_commands,
+    retire_market_stats_job_command,
+)
 from algo_trading.deployment.services import DeploymentConfig
 from algo_trading._subprocess import run_checked as _run_checked
 from algo_trading._config import optional_str as _optional_str
@@ -73,6 +78,10 @@ class HostDeployConfig:
     # False sets up a research host: the checkout, toolchain, rclone config,
     # and release build, but no NATS server, services config, or systemd units.
     install_services: bool = True
+    # Whether this host runs the hourly market stats job, when the services
+    # config enables it. Unset, a host runs it where it installs services. A
+    # research host that runs it fetches each day from object storage.
+    market_stats_job: bool | None = None
     package_names: tuple[str, ...] = DEFAULT_PACKAGES
 
     @classmethod
@@ -126,11 +135,22 @@ class HostDeployConfig:
             build_release=bool(data.get("build_release", True)),
             enable_recorders=bool(data.get("enable_recorders", True)),
             install_services=bool(data.get("install_services", True)),
+            market_stats_job=(
+                None
+                if data.get("market_stats_job") is None
+                else bool(data["market_stats_job"])
+            ),
             package_names=tuple(
                 str(package)
                 for package in data.get("package_names", list(DEFAULT_PACKAGES))
             ),
         )
+
+    @property
+    def runs_market_stats_job(self) -> bool:
+        if self.market_stats_job is None:
+            return self.install_services
+        return self.market_stats_job
 
     @property
     def ssh_target(self) -> str:
@@ -179,6 +199,15 @@ def build_host_deploy_plan(
     if local_services_config is None:
         raise ValueError("services_config_path or local_services_config_path is required")
 
+    stats_only = (
+        not host_config.install_services and host_config.runs_market_stats_job
+    )
+    if stats_only and not services_config.market_stats_job.enabled:
+        raise ValueError(
+            "market_stats_job is set on the host, but the services config "
+            "does not enable market_stats_job"
+        )
+
     actions: list[HostDeployAction] = []
     if host_config.bootstrap:
         actions.append(
@@ -198,7 +227,7 @@ def build_host_deploy_plan(
             )
         )
 
-    if host_config.install_services:
+    if host_config.install_services or stats_only:
         actions.append(
             _upload_action(
                 host_config,
@@ -263,6 +292,14 @@ def build_host_deploy_plan(
                 host_config,
                 "generate and install systemd services",
                 _install_services_command(host_config, services_config, repo_path),
+            )
+        )
+    elif stats_only:
+        actions.append(
+            _ssh_action(
+                host_config,
+                "install hourly market stats job",
+                _install_market_stats_job_command(host_config, services_config, repo_path),
             )
         )
 
@@ -561,8 +598,17 @@ def _install_services_command(
         else "true"
     )
     instruments_dir = shlex.quote(services_config.recorded_instruments_dir)
+    runs_stats = (
+        host_config.runs_market_stats_job and services_config.market_stats_job.enabled
+    )
+    stats_mode = "config" if host_config.runs_market_stats_job else "off"
     commands = [
-        f"PYTHONPATH=src python3 scripts/deployment/services.py generate --config {config_path} --output-dir {bundle_dir}",
+        # Clear an earlier bundle, so a unit it held is not installed again.
+        f"rm -rf {bundle_dir}",
+        (
+            f"PYTHONPATH=src python3 scripts/deployment/services.py generate --config {config_path} "
+            f"--output-dir {bundle_dir} --market-stats-job {stats_mode}"
+        ),
         f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
         f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh",
         f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/algo-mm-catalog-upload.sh",
@@ -571,7 +617,7 @@ def _install_services_command(
             [
                 f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh"
             ]
-            if services_config.market_stats_job.enabled
+            if runs_stats
             else []
         ),
         (
@@ -594,14 +640,31 @@ def _install_services_command(
         f"{become}systemctl enable --now algo-mm-spool-ingest.timer",
         f"{become}systemctl enable --now algo-mm-catalog-upload.timer",
         f"{become}systemctl enable --now algo-mm-manifest-export.timer",
-        *(
-            [f"{become}systemctl enable --now algo-mm-hourly-market-stats.timer"]
-            if services_config.market_stats_job.enabled
-            else []
+        (
+            f"{become}systemctl enable --now {MARKET_STATS_TIMER}"
+            if runs_stats
+            else retire_market_stats_job_command(become)
         ),
         enable_recording,
     ]
     return _join_remote_commands_in_dir(repo_path_q, commands)
+
+
+def _install_market_stats_job_command(
+    host_config: HostDeployConfig,
+    services_config: DeploymentConfig,
+    repo_path: str,
+) -> str:
+    return _join_remote_commands_in_dir(
+        shlex.quote(repo_path),
+        install_market_stats_job_commands(
+            become=host_config.become_prefix(),
+            bundle_dir=shlex.quote(host_config.bundle_dir),
+            config_path=shlex.quote(host_config.remote_services_config_path),
+            env_file=shlex.quote(services_config.env_file),
+            group=shlex.quote(services_config.group),
+        ),
+    )
 
 
 def _bootstrap_dirs(

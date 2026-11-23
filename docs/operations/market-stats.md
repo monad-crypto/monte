@@ -221,6 +221,33 @@ Instrument selection:
 - Discovery does not backfill historical rows. Run the stats command for the
   needed UTC dates and load its output.
 
+Which host runs it:
+
+- **Run the job on the research host, not on the host that trades.** A day's
+  replays take most of a host's CPUs for an hour and up to 17 GB of memory,
+  which slows the strategies' loops on a shared host.
+- **A host runs the job where it installs services, unless its host config
+  sets `market_stats_job`.** Set `"market_stats_job": false` in
+  `deploy/production-host.json` and `"market_stats_job": true` in
+  `deploy/research-host.json`, then run the
+  [host helper](deployment.md#research-host) for each. On the recording
+  host, the helper stops and removes the installed timer, unit, and script.
+- **On a host with `install_services: false`, the job fetches each day from
+  object storage** (`fetch`), whatever the services config says. It needs
+  `rclone_remote` and the rclone config.
+- **A fetching job waits for the day's uploads.** It checks the segment index
+  every 5 minutes, for up to 2 hours, until none of the date's segments is
+  `closed_local` or `upload_pending`, and fails if some still are. Uploads
+  usually finish a few minutes after midnight UTC.
+- **It lists the day from the segment index, then fetches into a scratch
+  directory under `output_root`** that it deletes when it exits, so days of
+  about 10 GB never pile up on the host.
+- **Its env file holds only what the job needs.** The helper installs
+  `/etc/algo-mm/algo-mm.env` from `algo-mm-market-stats.env.example`, if
+  missing. Fill in `MARKET_DATA_SEGMENTS_DATABASE_URL` and the
+  `database_url_env` the stats table is loaded through. The job stops before
+  fetching anything while either is empty.
+
 Runs and failures:
 
 - `algo-mm-hourly-market-stats.timer` runs yesterday's UTC date by default.
@@ -254,6 +281,9 @@ once stored rows exist.
   catalog manifests exist under `--catalog-root`.
 - Signal sampling cannot find data: prefetch with `--fetch --refresh-manifest`
   or run on a host with local market data.
+- A fetching job gave up waiting for uploads: the journal names how many of
+  the date's segments were never uploaded. Check
+  `algo-mm-catalog-upload.service` on the recording host, then rerun the date.
 - Service failed: look for `hourly-market-stats: skipped` lines in its
   journal. Each names the instrument and hour and quotes `signal_sampling`'s
   error, which usually names the file it rejected.

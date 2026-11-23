@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import shlex
 from typing import TYPE_CHECKING, Any
@@ -17,6 +17,17 @@ DEFAULT_MARKET_STATS_TABLE = "hourly_market_stats"
 DEFAULT_MARKET_STATS_CATALOG_ROOT = "/data/algo-mm-stats-catalog"
 DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV = "MARKET_DATA_SEGMENTS_DATABASE_URL"
 DEFAULT_MARKET_DATA_SEGMENTS_TABLE = "market_data_segments"
+# How long a fetching job waits for the day's uploads before failing.
+UPLOAD_WAIT_ATTEMPTS = 24
+UPLOAD_WAIT_SECONDS = 300
+MARKET_STATS_ENV_EXAMPLE = "algo-mm-market-stats.env.example"
+MARKET_STATS_TIMER = "algo-mm-hourly-market-stats.timer"
+MARKET_STATS_SERVICE = "algo-mm-hourly-market-stats.service"
+MARKET_STATS_SCRIPT = "/opt/algo-mm/bin/algo-mm-hourly-market-stats.sh"
+# How `services.py generate` writes the job: as the services config says,
+# fetching from object storage whatever it says, or not at all. The host
+# deploy helper picks one per host.
+MARKET_STATS_JOB_MODES = ("config", "fetch", "off")
 
 
 @dataclass(frozen=True)
@@ -26,6 +37,9 @@ class MarketStatsJob:
     on_calendar: str = DEFAULT_MARKET_STATS_ON_CALENDAR
     instruments: tuple[str, ...] = ()
     sample_interval_ms: int = 60_000
+    # Fetch the day from object storage into a scratch directory the run
+    # deletes, rather than replay this host's own recordings: for a host that
+    # records nothing, such as a research host.
     fetch: bool = False
     refresh_manifest: bool = False
     output_format: str = "csv"
@@ -58,13 +72,32 @@ def market_stats_job_errors(config: DeploymentConfig) -> list[str]:
     return errors
 
 
+def with_market_stats_job_mode(config: DeploymentConfig, mode: str) -> DeploymentConfig:
+    """`config` with its stats job as `mode` (see `MARKET_STATS_JOB_MODES`)."""
+    if mode not in MARKET_STATS_JOB_MODES:
+        raise ValueError(f"market stats job mode must be one of {MARKET_STATS_JOB_MODES}")
+    if mode == "config":
+        return config
+    job = config.market_stats_job
+    if mode == "off":
+        return replace(config, market_stats_job=replace(job, enabled=False))
+    if not job.enabled:
+        raise ValueError("market_stats_job.enabled is false; nothing to fetch for")
+    return replace(config, market_stats_job=replace(job, fetch=True))
+
+
 def write_market_stats_job(
-    config: DeploymentConfig, *, bin_dir: Path, systemd_dir: Path
+    config: DeploymentConfig, *, bin_dir: Path, systemd_dir: Path, env_dir: Path
 ) -> list[Path]:
-    """Write the job's script, unit, and timer, when it is enabled."""
+    """Write the job's script, unit, and timer, when it is enabled, and for a
+    fetching job the env file a host without recorders starts from."""
     written: list[Path] = []
     if not config.market_stats_job.enabled:
         return written
+    if config.market_stats_job.fetch:
+        env_path = env_dir / MARKET_STATS_ENV_EXAMPLE
+        env_path.write_text(market_stats_env_example(config), encoding="utf-8")
+        written.append(env_path)
     stats_script = bin_dir / "algo-mm-hourly-market-stats.sh"
     stats_script.write_text(hourly_market_stats_script(config), encoding="utf-8")
     stats_script.chmod(0o755)
@@ -110,7 +143,9 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
     # a stats-only catalog that also lists the local segments.
     discovery_lines: list[str] = []
     discovery_root = '"$CATALOG_ROOT"'
-    if not job.fetch and not job.instruments:
+    if job.fetch:
+        discovery_lines = _fetch_discovery_lines(config)
+    elif not job.instruments:
         segments_env = DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV
         discovery_root = '"$DISCOVERY_ROOT"'
         discovery_lines = [
@@ -159,19 +194,26 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
             f"  --table-name {shlex.quote(job.database_table)} \\",
             f"  --psql-bin {shlex.quote(job.psql_bin)}",
         ]
+    roots = (
+        _fetch_root_lines(config)
+        if job.fetch
+        else [
+            f"MARKET_DATA_ROOT={shlex.quote(config.market_data_root)}",
+            f"CATALOG_ROOT={shlex.quote(config.catalog_root)}",
+            f"STATS_CATALOG_ROOT={shlex.quote(job.catalog_root)}",
+        ]
+    )
     return "\n".join(
         [
             "#!/usr/bin/env bash",
             "set -euo pipefail",
             f"cd {shlex.quote(config.repo_path)}",
             f"export PYTHONPATH={shlex.quote(config.repo_path + '/src')}",
-            f"MARKET_DATA_ROOT={shlex.quote(config.market_data_root)}",
-            f"CATALOG_ROOT={shlex.quote(config.catalog_root)}",
-            f"STATS_CATALOG_ROOT={shlex.quote(job.catalog_root)}",
             f"OUTPUT_ROOT={shlex.quote(job.output_root)}",
             *remote_setup,
             'DATE="${ALGO_MM_STATS_DATE:-$(date -u -d yesterday +%F)}"',
             'mkdir -p "$OUTPUT_ROOT"',
+            *roots,
             'OUTPUT_PATH="$OUTPUT_ROOT/hourly-market-stats-$DATE.'
             + job.output_format
             + '"',
@@ -186,6 +228,78 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
             "",
         ]
     )
+
+
+def _fetch_root_lines(config: DeploymentConfig) -> list[str]:
+    """Check the environment, then make the run's scratch roots.
+
+    A day is about 10 GB across all instruments, so the run fetches into a
+    directory it deletes on exit, however it exits, rather than into the
+    host's market-data root, where days would pile up.
+    """
+    job = config.market_stats_job
+    segments_env = DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV
+    required = [segments_env]
+    if job.database_upload:
+        required.append(job.database_url_env)
+    return [
+        # Fail before fetching anything when the env file lacks a URL.
+        *(f': "${{{env}:?set {env}}}"' for env in required),
+        'SCRATCH_ROOT="$(mktemp -d "$OUTPUT_ROOT/.fetch-$DATE.XXXXXX")"',
+        "trap 'rm -rf \"$SCRATCH_ROOT\"' EXIT",
+        'MARKET_DATA_ROOT="$SCRATCH_ROOT/market_data"',
+        'CATALOG_ROOT="$SCRATCH_ROOT/catalog"',
+    ]
+
+
+def _fetch_discovery_lines(config: DeploymentConfig) -> list[str]:
+    """Wait for the day's uploads, then list them from the segment index.
+
+    Only uploaded segments can be fetched, so a backlog on the recording host
+    would silently drop instruments, or hours of them: the job waits until the
+    index shows none of the day's segments left to upload, and fails if that
+    takes too long. The day's manifests then come straight from the index,
+    not from the bucket's nightly export, which may predate the last upload.
+    """
+    job = config.market_stats_job
+    python = shlex.quote(config.python_bin)
+    table = shlex.quote(DEFAULT_MARKET_DATA_SEGMENTS_TABLE)
+    psql = shlex.quote(job.psql_bin)
+    return [
+        f"{python} scripts/market_data/await_uploads.py \\",
+        '  --date "$DATE" \\',
+        f"  --table-name {table} \\",
+        f"  --psql-bin {psql} \\",
+        f"  --attempts {UPLOAD_WAIT_ATTEMPTS} \\",
+        f'  --interval-seconds "${{ALGO_MM_STATS_UPLOAD_WAIT_SECONDS:-{UPLOAD_WAIT_SECONDS}}}"',
+        f"{python} scripts/market_data/metadata_db.py export-manifests \\",
+        '  --market-data-root "$MARKET_DATA_ROOT" \\',
+        '  --catalog-root "$CATALOG_ROOT" \\',
+        '  --date "$DATE" \\',
+        f"  --data-prefix {shlex.quote(config.data_prefix)} \\",
+        f"  --table-name {table} \\",
+        f"  --psql-bin {psql}",
+        "",
+    ]
+
+
+def market_stats_env_example(config: DeploymentConfig) -> str:
+    """The env file for a host that runs only this job: rclone, and the two
+    database URLs, left for the operator to fill in."""
+    job = config.market_stats_job
+    lines = ["# Environment for the hourly market stats job alone."]
+    if config.rclone_config_path:
+        lines.append(f"RCLONE_CONFIG={config.rclone_config_path}")
+    lines += [
+        "# The segment index, to wait for the day's uploads and list them.",
+        f"{DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV}=",
+    ]
+    if job.database_upload:
+        lines += [
+            "# Where the day's rows are loaded.",
+            f"{job.database_url_env}=",
+        ]
+    return "\n".join(lines) + "\n"
 
 
 def hourly_market_stats_unit(config: DeploymentConfig) -> str:
@@ -267,3 +381,45 @@ def _valid_identifier(value: str) -> bool:
     if not (value[0].isalpha() or value[0] == "_"):
         return False
     return all(character.isalnum() or character == "_" for character in value)
+
+
+def install_market_stats_job_commands(
+    *, become: str, bundle_dir: str, config_path: str, env_file: str, group: str
+) -> list[str]:
+    """Install only the stats job, fetching each day from object storage, on a
+    host that installs no other service. Arguments are shell-quoted already.
+
+    The env file is installed from its example only if missing; the operator
+    fills in the database URLs.
+    """
+    return [
+        f"rm -rf {bundle_dir}",
+        (
+            f"PYTHONPATH=src python3 scripts/deployment/services.py generate --config {config_path} "
+            f"--output-dir {bundle_dir} --market-stats-job fetch"
+        ),
+        f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
+        f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-hourly-market-stats.sh {MARKET_STATS_SCRIPT}",
+        (
+            f"test -f {env_file} || "
+            f"{become}install -m 0640 -o root -g {group} "
+            f"{bundle_dir}/etc/{MARKET_STATS_ENV_EXAMPLE} {env_file}"
+        ),
+        f"{become}install -m 0644 {bundle_dir}/systemd/{MARKET_STATS_SERVICE} /etc/systemd/system/",
+        f"{become}install -m 0644 {bundle_dir}/systemd/{MARKET_STATS_TIMER} /etc/systemd/system/",
+        f"{become}systemctl daemon-reload",
+        f"{become}systemctl enable --now {MARKET_STATS_TIMER}",
+    ]
+
+
+def retire_market_stats_job_command(become: str) -> str:
+    """Stop and remove the stats job where an earlier deploy installed it, as
+    on a recording host once another host runs the job."""
+    timer = f"/etc/systemd/system/{MARKET_STATS_TIMER}"
+    service = f"/etc/systemd/system/{MARKET_STATS_SERVICE}"
+    return (
+        f"if [ -e {timer} ]; then "
+        f"{become}systemctl disable --now {MARKET_STATS_TIMER} && "
+        f"{become}rm -f {timer} {service} {MARKET_STATS_SCRIPT} && "
+        f"{become}systemctl daemon-reload; fi"
+    )

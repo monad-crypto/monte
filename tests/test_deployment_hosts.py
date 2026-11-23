@@ -313,6 +313,110 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertNotIn("production-services", commands)
         self.assertIn("/srv/algo-mm", plan.actions[0].argv[-1])
 
+    def _stats_services(self, *, enabled: bool = True) -> DeploymentConfig:
+        return DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "rclone_remote": "hetzner:team-bucket",
+                "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                "market_stats_job": {"enabled": enabled, "database_upload": True},
+                "recorders": [
+                    {
+                        "name": "coinbase",
+                        "binary": "coinbase_recorder",
+                        "instruments": [{"product_id": "MON-USD"}],
+                    }
+                ],
+            }
+        )
+
+    def test_research_host_can_run_only_the_stats_job_fetching_its_day(self) -> None:
+        host = HostDeployConfig.from_dict(
+            {
+                "host": "research.example.com",
+                "repo_url": "git@example.com:team/algo-mm.git",
+                "install_services": False,
+                "market_stats_job": True,
+            }
+        )
+
+        plan = build_host_deploy_plan(
+            host_config=host,
+            services_config=self._stats_services(),
+            services_config_path="services.json",
+        )
+
+        self.assertEqual(
+            [action.description for action in plan.actions],
+            [
+                "bootstrap host packages and directories",
+                "checkout algo-mm repository",
+                "upload production services config",
+                "install production services config",
+                "build release binaries",
+                "install hourly market stats job",
+            ],
+        )
+        install = plan.actions[-1].argv[-1]
+        self.assertIn("--market-stats-job fetch", install)
+        self.assertIn(
+            "test -f /etc/algo-mm/algo-mm.env || install -m 0640 -o root -g algo "
+            "/tmp/algo-mm-production-services/etc/algo-mm-market-stats.env.example "
+            "/etc/algo-mm/algo-mm.env",
+            install,
+        )
+        self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", install)
+        commands = "\n".join(" ".join(action.argv) for action in plan.actions)
+        # Still no live stream, recorders, or upload from this host.
+        self.assertNotIn("nats", commands)
+        self.assertNotIn("recorder", commands)
+        self.assertNotIn("catalog-upload", commands)
+        self.assertNotIn("spool-ingest", commands)
+
+    def test_research_host_stats_job_needs_it_enabled_in_services(self) -> None:
+        host = HostDeployConfig.from_dict(
+            {"host": "research.example.com", "install_services": False, "market_stats_job": True}
+        )
+        with self.assertRaisesRegex(ValueError, "does not enable market_stats_job"):
+            build_host_deploy_plan(
+                host_config=host,
+                services_config=self._stats_services(enabled=False),
+                services_config_path="services.json",
+            )
+
+    def test_recording_host_turned_off_retires_its_stats_job(self) -> None:
+        def install(host_overrides: dict) -> str:
+            host = HostDeployConfig.from_dict({"host": "prod.example.com", **host_overrides})
+            plan = build_host_deploy_plan(
+                host_config=host,
+                services_config=self._stats_services(),
+                services_config_path="services.json",
+            )
+            return plan.actions[-1].argv[-1]
+
+        default = install({})
+        self.assertIn("--market-stats-job config", default)
+        self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", default)
+
+        off = install({"market_stats_job": False})
+        self.assertIn("--market-stats-job off", off)
+        self.assertNotIn("bin/algo-mm-hourly-market-stats.sh /opt", off)
+        self.assertNotIn("enable --now algo-mm-hourly-market-stats.timer", off)
+        self.assertIn(
+            "if [ -e /etc/systemd/system/algo-mm-hourly-market-stats.timer ]; then "
+            "systemctl disable --now algo-mm-hourly-market-stats.timer && rm -f "
+            "/etc/systemd/system/algo-mm-hourly-market-stats.timer "
+            "/etc/systemd/system/algo-mm-hourly-market-stats.service "
+            "/opt/algo-mm/bin/algo-mm-hourly-market-stats.sh && "
+            "systemctl daemon-reload; fi",
+            off,
+        )
+        # A bundle left from an earlier generate cannot reinstall the unit.
+        self.assertLess(
+            off.index("rm -rf /tmp/algo-mm-production-services"),
+            off.index("services.py generate"),
+        )
+
     def test_research_host_example_installs_no_services(self) -> None:
         host = HostDeployConfig.from_file(REPO_ROOT / "deploy/research-host.json.example")
         services = DeploymentConfig.from_file(
