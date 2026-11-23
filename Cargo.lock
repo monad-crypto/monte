@@ -51,6 +51,7 @@ version = "0.1.0"
 dependencies = [
  "algo-mm-actors",
  "algo-mm-core",
+ "libc",
  "serde",
 ]
 

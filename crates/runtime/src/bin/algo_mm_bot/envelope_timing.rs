@@ -187,6 +187,8 @@ pub(super) enum BusyCause {
     BadEnvelope,
     /// The read timed out with no message, to run whatever had come due.
     Timeout,
+    /// The wait ended for a venue thread's news, with no message.
+    Venue,
 }
 
 /// One stretch of the live loop between NATS reads: from a read returning,
@@ -233,6 +235,7 @@ impl BusyStretch {
             BusyCause::Heartbeat => "heartbeat",
             BusyCause::BadEnvelope => "bad_envelope",
             BusyCause::Timeout => "timeout",
+            BusyCause::Venue => "venue",
         };
         if clock {
             timings.record(elapsed, &format!("{cause}+clock"));

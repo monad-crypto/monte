@@ -17,9 +17,9 @@ pub(super) fn spawn(
     params: KuruOrderBookParams,
     command_rx: mpsc::Receiver<KuruAsyncSendCommand>,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
-    event_tx: mpsc::Sender<TimedKuruOrderEvent>,
-    action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
-    fatal_tx: mpsc::Sender<KuruClientError>,
+    event_tx: WakingSender<TimedKuruOrderEvent>,
+    action_timing_tx: WakingSender<TimedActionLifecycle>,
+    fatal_tx: WakingSender<KuruClientError>,
 ) -> JoinHandle<()> {
     let sender = SyncSender::new("Kuru", client.rpc.url(), client.live_nonces())
         .expect("failed to build Kuru sync send HTTP client");
@@ -76,9 +76,9 @@ struct KuruSendOutcomes {
     gas_spent: GasSpent,
     params: KuruOrderBookParams,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
-    event_tx: mpsc::Sender<TimedKuruOrderEvent>,
-    action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
-    fatal_tx: mpsc::Sender<KuruClientError>,
+    event_tx: WakingSender<TimedKuruOrderEvent>,
+    action_timing_tx: WakingSender<TimedActionLifecycle>,
+    fatal_tx: WakingSender<KuruClientError>,
 }
 
 impl KuruSendOutcomes {
@@ -214,15 +214,15 @@ mod tests {
 
     fn test_outcomes(
         submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
-        fatal_tx: mpsc::Sender<KuruClientError>,
+        fatal_tx: WakingSender<KuruClientError>,
     ) -> KuruSendOutcomes {
         KuruSendOutcomes {
             rpc: JsonRpc::new("http://127.0.0.1:1", None).unwrap(),
             gas_spent: GasSpent::default(),
             params: test_params(&[]),
             submitted_tx,
-            event_tx: mpsc::channel().0,
-            action_timing_tx: mpsc::channel().0,
+            event_tx: live_wake::channel().0,
+            action_timing_tx: live_wake::channel().0,
             fatal_tx,
         }
     }
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn poll_reports_a_fatal_when_the_receipt_worker_is_gone() {
         let (submitted_tx, submitted_rx) = mpsc::channel();
-        let (fatal_tx, fatal_rx) = mpsc::channel();
+        let (fatal_tx, fatal_rx) = live_wake::channel();
         let outcomes = test_outcomes(submitted_tx, fatal_tx);
         // A live transaction must not go untracked without anyone noticing.
         drop(submitted_rx);

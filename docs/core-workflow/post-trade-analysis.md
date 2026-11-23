@@ -126,7 +126,7 @@ epoch, and live and shadow-live runs fill them; simulation leaves them empty.
 | 7 | The send to the venue starts | `rpc_submit_start_ts` | Venue sender |
 | 8 | The send returns | `rpc_submit_done_ts` | Venue sender |
 | 9 | Receipt polling starts | `receipt_poll_start_ts` | Venue receipt poller |
-| 10 | The venue's answer is observed | `receipt_observed_ts` in `responses.csv` | Venue client |
+| 10 | The venue's answer is observed | `receipt_observed_ts` in `responses.csv` | Venue client or worker |
 | 11 | Block holding the answer (whole seconds) | `chain_block_ts` in `responses.csv` | Chain |
 | 12 | Strategy applies the answer | `response_apply_ts` in `responses.csv` | Strategy |
 
@@ -151,11 +151,17 @@ Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
 | --- | --- | --- |
 | KURU2 through Relay | Relay call start and its answer, which carries the transaction hash | Every order is polled: all three |
 | KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8; a send that returns no receipt falls back to polling, which sets all three |
-| Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | None; responses have only #12 |
-| HelloTrade | None | None |
+| Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | #10 only: when the venue worker had the answer (the send's return, or the log poll that found a fill) |
+| HelloTrade | None | #10 only: when the venue worker had the answer (an API reply or execution report) |
 
 Where a venue sets none of #7 to #11, the trip to the venue and back shows
 only as #6 to #12.
+
+**#10 to #12** is the wait for the strategy to take the answer. Venue threads
+wake the live loop as they queue an answer (see
+[Live Data Path](../architecture/prod-strategy-architecture.md#live-data-path)), so it is the time
+to hand it over plus any strategy work already running, not a wait for the
+next market data message.
 
 **Differences across hosts:** each time is the wall clock of the host that
 took it. A difference between a recorder's time (#2, #3) and the strategy's

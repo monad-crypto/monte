@@ -11,6 +11,7 @@ use algo_mm_core::{
     ActionLifecycleTimestamps, InstrumentId, InternalOrderId, OrderType,
     ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp, VenueOrderId,
 };
+use algo_mm_execution::live_wake::{self, WakingSender};
 use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
     OrderRequest, RejectReason, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
@@ -786,9 +787,11 @@ impl KuruAsyncExecutionClient {
         let gas_spent = transaction_client.gas_spent.clone();
         let (command_tx, command_rx) = mpsc::sync_channel(KURU_ASYNC_COMMAND_QUEUE_CAPACITY);
         let (submitted_tx, submitted_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
-        let (action_timing_tx, action_timing_rx) = mpsc::channel();
-        let (fatal_tx, fatal_rx) = mpsc::channel();
+        // Everything the receipt poller and send workers report wakes the
+        // live loop; see `live_wake`.
+        let (event_tx, event_rx) = live_wake::channel();
+        let (action_timing_tx, action_timing_rx) = live_wake::channel();
+        let (fatal_tx, fatal_rx) = live_wake::channel();
         let receipt_params = params.clone();
 
         let mut transaction_client = transaction_client;
@@ -1007,9 +1010,9 @@ fn run_kuru_receipt_worker(
     client: KuruRpcReceiptClient,
     params: KuruOrderBookParams,
     submitted_rx: mpsc::Receiver<SubmittedKuruTransaction>,
-    event_tx: mpsc::Sender<TimedKuruOrderEvent>,
-    action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
-    fatal_tx: mpsc::Sender<KuruClientError>,
+    event_tx: WakingSender<TimedKuruOrderEvent>,
+    action_timing_tx: WakingSender<TimedActionLifecycle>,
+    fatal_tx: WakingSender<KuruClientError>,
 ) {
     let mut pending_by_hash = BTreeMap::new();
     let mut pending_hashes = VecDeque::new();
@@ -1136,7 +1139,7 @@ fn retry_or_expire(
     error: Option<KuruClientError>,
     pending_by_hash: &mut BTreeMap<String, PendingSubmittedKuruTransaction>,
     pending_hashes: &mut VecDeque<String>,
-    fatal_tx: &mpsc::Sender<KuruClientError>,
+    fatal_tx: &WakingSender<KuruClientError>,
 ) {
     let expired = pending_by_hash
         .get(&tx_hash)
@@ -1162,8 +1165,8 @@ fn retry_or_expire(
 /// Takes each send the receipt poller is handed.
 struct SubmittedTracker<'a> {
     params: &'a KuruOrderBookParams,
-    event_tx: &'a mpsc::Sender<TimedKuruOrderEvent>,
-    action_timing_tx: &'a mpsc::Sender<TimedActionLifecycle>,
+    event_tx: &'a WakingSender<TimedKuruOrderEvent>,
+    action_timing_tx: &'a WakingSender<TimedActionLifecycle>,
 }
 
 impl SubmittedTracker<'_> {
@@ -1995,7 +1998,7 @@ mod tests {
 
     #[test]
     fn unconfirmed_receipts_requeue_until_the_deadline_then_report_a_fatal() {
-        let (fatal_tx, fatal_rx) = mpsc::channel();
+        let (fatal_tx, fatal_rx) = live_wake::channel();
         let mut pending_by_hash = BTreeMap::new();
         let mut pending_hashes = VecDeque::new();
         pending_by_hash.insert(

@@ -143,17 +143,72 @@ impl NatsClient {
     /// a warm cache and sees a message as soon as it lands. Costs a whole core
     /// while it waits. Returns `None` once `deadline` passes with no message.
     pub fn next_message_busy_poll(&mut self, deadline: Instant) -> Result<Option<NatsMessage>> {
+        self.next_message_busy_poll_until(deadline, || false)
+    }
+
+    /// As [`Self::next_message_busy_poll`], but also returning `None` as soon
+    /// as `stop` holds, such as when another thread has work for the caller.
+    pub fn next_message_busy_poll_until(
+        &mut self,
+        deadline: Instant,
+        mut stop: impl FnMut() -> bool,
+    ) -> Result<Option<NatsMessage>> {
         loop {
             if self.has_pending_data()?
                 && let Some(message) = self.next_message_timeout(BUSY_POLL_READ_TIMEOUT)?
             {
                 return Ok(Some(message));
             }
-            if Instant::now() >= deadline {
+            if stop() || Instant::now() >= deadline {
                 return Ok(None);
             }
             std::hint::spin_loop();
         }
+    }
+
+    /// Sleep until bytes wait on the connection, `other` is readable, or
+    /// `timeout` passes, without reading anything. A caller with work from
+    /// another thread waits on that work's fd here rather than inside a read,
+    /// so the work need not wait for the next message. When both are ready it
+    /// answers [`Readiness::Other`], so that work goes first. A signal ends
+    /// the wait as a timeout.
+    #[cfg(target_os = "linux")]
+    pub fn wait_readable_or(
+        &mut self,
+        other: std::os::fd::RawFd,
+        timeout: Duration,
+    ) -> Result<Readiness> {
+        let mut fds = [
+            libc::pollfd {
+                fd: self.reader.get_ref().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: other,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        if !self.reader.buffer().is_empty() {
+            // Buffered bytes are ready now; only ask whether `other` is too.
+            fds[0].fd = -1;
+            let ready = poll_fds(&mut fds, Duration::ZERO)?;
+            return Ok(if ready && fds[1].revents != 0 {
+                Readiness::Other
+            } else {
+                Readiness::Connection
+            });
+        }
+        if !poll_fds(&mut fds, timeout)? {
+            return Ok(Readiness::Timeout);
+        }
+        Ok(if fds[1].revents != 0 {
+            Readiness::Other
+        } else {
+            // Readable, closed, or failed: the read that follows says which.
+            Readiness::Connection
+        })
     }
 
     /// Whether bytes have arrived that are not read yet, buffered or on the
@@ -301,6 +356,45 @@ impl NatsClient {
 /// socket, without blocking. A closed connection counts: the next read
 /// reports it. One `recv(MSG_PEEK | MSG_DONTWAIT)`, leaving the socket
 /// blocking, since a busy-polling loop calls this millions of times a second.
+/// What ended a [`NatsClient::wait_readable_or`] wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readiness {
+    /// The connection has bytes to read, or has closed or failed.
+    Connection,
+    /// The other fd is readable.
+    Other,
+    /// Neither, within the timeout, or a signal ended the wait.
+    Timeout,
+}
+
+/// `ppoll` `fds` for up to `timeout`, at nanosecond resolution. Returns whether
+/// any is ready; an interrupted wait is not.
+#[cfg(target_os = "linux")]
+fn poll_fds(fds: &mut [libc::pollfd], timeout: Duration) -> Result<bool> {
+    let timeout = libc::timespec {
+        tv_sec: timeout.as_secs().min(i64::MAX as u64) as libc::time_t,
+        tv_nsec: timeout.subsec_nanos() as libc::c_long,
+    };
+    // SAFETY: `fds` is a live slice of pollfd for the call, and `timeout` a
+    // live timespec; no signal mask is passed.
+    let ready = unsafe {
+        libc::ppoll(
+            fds.as_mut_ptr(),
+            fds.len() as libc::nfds_t,
+            &raw const timeout,
+            std::ptr::null(),
+        )
+    };
+    if ready >= 0 {
+        return Ok(ready > 0);
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::Interrupted {
+        return Ok(false);
+    }
+    Err(error).context("failed to wait on the NATS socket")
+}
+
 fn has_pending(reader: &BufReader<TcpStream>) -> std::io::Result<bool> {
     if !reader.buffer().is_empty() {
         return Ok(true);
@@ -1273,6 +1367,124 @@ mod busy_poll_tests {
 
     fn poll(client: &mut NatsClient) -> Result<Option<NatsMessage>> {
         client.next_message_busy_poll(Instant::now() + Duration::from_secs(5))
+    }
+
+    /// An eventfd standing in for another thread's work.
+    #[cfg(target_os = "linux")]
+    struct EventFd(std::os::fd::RawFd);
+
+    #[cfg(target_os = "linux")]
+    impl EventFd {
+        fn new() -> Self {
+            // SAFETY: no pointers; the fd is closed on drop.
+            Self(unsafe { libc::eventfd(0, libc::EFD_NONBLOCK) })
+        }
+        fn signal(&self) {
+            let one: u64 = 1;
+            // SAFETY: writes a live u64 to the eventfd this value owns.
+            unsafe { libc::write(self.0, (&raw const one).cast(), 8) };
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for EventFd {
+        fn drop(&mut self) {
+            // SAFETY: closes the fd this value owns, once.
+            unsafe { libc::close(self.0) };
+        }
+    }
+
+    /// Another thread's work ends the wait at once, before any message, and
+    /// goes first when a message is waiting too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn waiting_ends_for_other_work_without_a_message() {
+        let (mut client, mut server) = connected();
+        let other = EventFd::new();
+        let start = Instant::now();
+        assert_eq!(
+            client
+                .wait_readable_or(other.0, Duration::from_millis(20))
+                .unwrap(),
+            Readiness::Timeout
+        );
+        assert!(start.elapsed() >= Duration::from_millis(20));
+
+        let signal = EventFd(other.0);
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            signal.signal();
+            std::mem::forget(signal);
+        });
+        let start = Instant::now();
+        assert_eq!(
+            client
+                .wait_readable_or(other.0, Duration::from_secs(5))
+                .unwrap(),
+            Readiness::Other
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+        waker.join().unwrap();
+
+        server.write_all(b"MSG md.a 1 5\r\nhello\r\n").unwrap();
+        // Both ready: the other work first.
+        assert_eq!(
+            client
+                .wait_readable_or(other.0, Duration::from_secs(5))
+                .unwrap(),
+            Readiness::Other
+        );
+    }
+
+    /// A message arriving ends the wait, and one already buffered is ready
+    /// without touching the socket.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn waiting_ends_for_a_message() {
+        let (mut client, mut server) = connected();
+        let other = EventFd::new();
+        server
+            .write_all(b"MSG md.a 1 5\r\nhello\r\nMSG md.b 1 5\r\nworld\r\n")
+            .unwrap();
+        assert_eq!(
+            client
+                .wait_readable_or(other.0, Duration::from_secs(5))
+                .unwrap(),
+            Readiness::Connection
+        );
+        let first = client
+            .next_message_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.subject, "md.a");
+        // The second message is already in the client's buffer.
+        assert_eq!(
+            client
+                .wait_readable_or(other.0, Duration::from_secs(5))
+                .unwrap(),
+            Readiness::Connection
+        );
+        let second = client
+            .next_message_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.subject, "md.b");
+    }
+
+    /// Spinning stops as soon as other work turns up.
+    #[test]
+    fn busy_polling_stops_for_other_work() {
+        let (mut client, _server) = connected();
+        let start = Instant::now();
+        let mut checks = 0;
+        let message = client
+            .next_message_busy_poll_until(start + Duration::from_secs(5), || {
+                checks += 1;
+                checks > 3
+            })
+            .unwrap();
+        assert_eq!(message, None);
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

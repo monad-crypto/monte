@@ -5,13 +5,17 @@
 //! strategy's side: it only enqueues requests and drains events, so the
 //! strategy never waits on the network. The worker reports order events as
 //! they arrive, when each request went out, and, at most once, a fatal error
-//! that latches the venue unhealthy.
+//! that latches the venue unhealthy. Every report wakes the live loop
+//! (`live_wake`), so it is taken without waiting for market data, and each
+//! event carries when the worker had it as its `receipt_observed_ts`.
 
 use crate::evm::gas_spent::GasSpent;
-use algo_mm_core::{ActionLifecycleTimestamps, InternalOrderId, Timestamp};
+use algo_mm_core::{
+    ActionLifecycleTimestamps, InternalOrderId, ResponseLifecycleTimestamps, Timestamp,
+};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
-    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
+    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, live_wake,
 };
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
@@ -96,21 +100,35 @@ impl CommandQueue for tokio::sync::mpsc::Sender<WorkerCommand> {
 
 /// What a worker reports back to the strategy thread.
 pub(crate) struct WorkerOutput {
-    events: Sender<OrderEvent>,
+    events: Sender<TimedOrderEvent>,
     timings: Sender<TimedActionLifecycle>,
     fatal: Sender<ExecutionError>,
     stopped: bool,
 }
 
 impl WorkerOutput {
+    /// Report `event`, stamped with now as the moment the venue's answer was
+    /// seen: a sync send's return, a log poll's find, an API reply.
     pub(crate) fn emit(&self, event: OrderEvent) {
-        let _ = self.events.send(event);
+        self.send_event(event, now_timestamp_ns());
+        live_wake::wake();
     }
 
+    /// Report `events`, all seen now, with one wake.
     pub(crate) fn emit_all(&self, events: impl IntoIterator<Item = OrderEvent>) {
+        let observed = now_timestamp_ns();
         for event in events {
-            self.emit(event);
+            self.send_event(event, observed);
         }
+        live_wake::wake();
+    }
+
+    fn send_event(&self, event: OrderEvent, observed: Timestamp) {
+        let timing = ResponseLifecycleTimestamps {
+            receipt_observed_ts: Some(observed),
+            ..ResponseLifecycleTimestamps::default()
+        };
+        let _ = self.events.send(TimedOrderEvent { event, timing });
     }
 
     /// Report when the request for `internal_order_id` went out. A venue that
@@ -124,6 +142,8 @@ impl WorkerOutput {
         let _ = self
             .timings
             .send(TimedActionLifecycle::new(internal_order_id, timing));
+        // A deferred action record is written when its timing is taken.
+        live_wake::wake();
     }
 
     /// Report `fatal` and stop acting on requests. Only the first is reported.
@@ -131,6 +151,7 @@ impl WorkerOutput {
         if !self.stopped {
             self.stopped = true;
             let _ = self.fatal.send(fatal);
+            live_wake::wake();
         }
     }
 
@@ -145,7 +166,7 @@ pub struct WorkerVenue {
     name: &'static str,
     /// `None` only while dropping, so the worker sees the queue close.
     commands: Option<Box<dyn CommandQueue>>,
-    events: Receiver<OrderEvent>,
+    events: Receiver<TimedOrderEvent>,
     timings: Receiver<TimedActionLifecycle>,
     /// Whether the strategy holds each action record until its request is
     /// timed. Only a worker that times every request may set it.
@@ -245,6 +266,10 @@ impl ExecutionVenue for WorkerVenue {
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {
+        self.events.try_iter().map(|timed| timed.event).collect()
+    }
+
+    fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
         self.events.try_iter().collect()
     }
 
@@ -334,5 +359,36 @@ mod tests {
         assert_eq!(timings.len(), 1);
         assert_eq!(timings[0].internal_order_id.as_str(), "a");
         assert_eq!(timings[0].timing.rpc_submit_start_ts, Some(7));
+    }
+
+    /// Each event carries when the worker had it, through the timed poll the
+    /// strategy uses.
+    #[test]
+    fn events_carry_when_the_worker_saw_them() {
+        let (commands, command_rx) = mpsc::sync_channel::<WorkerCommand>(COMMAND_CAPACITY);
+        let mut venue = WorkerVenue::spawn("Test", "test-venue", commands, move |output| {
+            while let Ok(command) = command_rx.recv() {
+                output.emit(OrderEvent::Rejected {
+                    timestamp: 1,
+                    internal_order_id: command.internal_order_id().clone(),
+                    reason: RejectReason::NotSent("test".to_owned()),
+                    transaction_hash: None,
+                });
+            }
+        })
+        .unwrap();
+        let before = now_timestamp_ns();
+        venue.submit(submit("a")).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let events = loop {
+            let events = venue.poll_with_timing();
+            if !events.is_empty() {
+                break events;
+            }
+            assert!(std::time::Instant::now() < deadline, "no event");
+            thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let observed = events[0].timing.receipt_observed_ts.expect("observed");
+        assert!(observed >= before && observed <= now_timestamp_ns());
     }
 }

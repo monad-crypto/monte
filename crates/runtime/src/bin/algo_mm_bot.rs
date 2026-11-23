@@ -4,6 +4,7 @@ use algo_mm_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataPacket,
     SourceExchange, VenueEventLoop,
 };
+use algo_mm_execution::live_wake::{self, LiveWake};
 use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderManager,
     OrderRequest, RejectReason, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
@@ -616,7 +617,7 @@ fn run_shadow_live_loop(
         }
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
         stats.busy.finish(&mut stats.busy_timings);
-        let Some(message) = next_live_message(client, timeout, settings.busy_poll)
+        let LiveRead::Message(message) = next_live_message(client, timeout, settings.busy_poll)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         else {
             stats.busy.begin(
@@ -749,18 +750,59 @@ fn live_poll_timeout(next_wakeup_ns: Option<u64>, now_ns: u64) -> Duration {
     })
 }
 
-/// The next market data message, or `None` once `timeout` passes without one:
-/// spinning on the socket with `busy_poll`, else sleeping in the kernel.
+#[cfg(target_os = "linux")]
+use algo_mm_market_data::live_consume::Readiness;
+
+/// How long a read waits for a message to start once the socket is readable.
+/// The bytes are usually a whole message; when they are a protocol line such
+/// as `PING`, the loop goes back to waiting on the venue too rather than
+/// sleeping in a read the venue cannot end.
+#[cfg(target_os = "linux")]
+const MESSAGE_START_WAIT: Duration = Duration::from_millis(1);
+
+/// What a live loop's wait for market data ended with.
+#[derive(Debug)]
+enum LiveRead {
+    Message(NatsMessage),
+    /// A venue thread queued something for the loop (see `live_wake`).
+    VenueWoke,
+    /// `timeout` passed with neither.
+    Idle,
+}
+
+/// Wait up to `timeout` for the next market data message, or for a venue
+/// thread to have something for the loop once the loop has installed
+/// `live_wake`: spinning on the socket with `busy_poll`, else sleeping in the
+/// kernel on the socket and the wake together.
 fn next_live_message(
     client: &mut NatsClient,
     timeout: Duration,
     busy_poll: bool,
-) -> anyhow::Result<Option<NatsMessage>> {
-    if busy_poll {
-        client.next_message_busy_poll(Instant::now() + timeout)
+) -> anyhow::Result<LiveRead> {
+    let wake = live_wake::installed();
+    let message = if busy_poll {
+        let deadline = Instant::now() + timeout;
+        match wake {
+            Some(wake) => client.next_message_busy_poll_until(deadline, || wake.is_pending())?,
+            None => client.next_message_busy_poll(deadline)?,
+        }
     } else {
-        client.next_message_timeout(timeout)
-    }
+        match wake {
+            #[cfg(target_os = "linux")]
+            Some(wake) => match client.wait_readable_or(wake.fd(), timeout)? {
+                Readiness::Connection => client.next_message_timeout(MESSAGE_START_WAIT)?,
+                Readiness::Other | Readiness::Timeout => None,
+            },
+            // Elsewhere the wake has no fd to sleep on, so venue events wait
+            // for the next message or the timeout, as they always did.
+            _ => client.next_message_timeout(timeout)?,
+        }
+    };
+    Ok(match message {
+        Some(message) => LiveRead::Message(message),
+        None if wake.is_some_and(LiveWake::is_pending) => LiveRead::VenueWoke,
+        None => LiveRead::Idle,
+    })
 }
 
 /// Pin the calling thread, the live loop's, to `cpu`. Threads started

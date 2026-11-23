@@ -286,7 +286,7 @@ pub(in crate::kuru) fn spawn(
     relays: Vec<Kuru2Relay>,
     command_rx: mpsc::Receiver<KuruAsyncSendCommand>,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
-    fatal_tx: mpsc::Sender<KuruClientError>,
+    fatal_tx: WakingSender<KuruClientError>,
 ) -> JoinHandle<()> {
     let queue = Arc::new(Mutex::new(command_rx));
     let mut workers: Vec<JoinHandle<()>> = relays
@@ -316,7 +316,7 @@ fn run_worker(
     mut relay: Kuru2Relay,
     queue: &Mutex<mpsc::Receiver<KuruAsyncSendCommand>>,
     submitted_tx: &mpsc::Sender<SubmittedKuruTransaction>,
-    fatal_tx: &mpsc::Sender<KuruClientError>,
+    fatal_tx: &WakingSender<KuruClientError>,
 ) {
     loop {
         // Held only while idle: a worker waiting on its receipt lets the

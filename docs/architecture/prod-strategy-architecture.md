@@ -109,10 +109,18 @@ After each packet the runner:
 4. Polls venue events without blocking on RPC work.
 5. Publishes strategy status if the status interval has elapsed.
 
-Before blocking on the next message, the main loop also drains pending control
-commands and venue events, so it takes them within 100 ms even while the feed
-is quiet. Operator commands, acks, and fills are thus serialized with strategy
-state changes rather than mutating state from another thread.
+Before waiting for the next message, the main loop also drains pending control
+commands and venue events. Operator commands, acks, and fills are thus
+serialized with strategy state changes rather than mutating state from another
+thread.
+
+- **Venue events wake the loop.** Every venue thread that queues an ack, fill,
+  timing, or failure for the loop wakes it (`algo_mm_execution::live_wake`,
+  an eventfd the loop waits on beside the NATS socket, or a flag it checks
+  while busy polling). So an answer is applied as soon as the venue has it,
+  not when the next market data message arrives.
+- **Controls still wait for the next pass**, at most 100 ms while the feed is
+  quiet.
 
 Book seeding for order-by-order feeds:
 
@@ -130,7 +138,7 @@ Book seeding for order-by-order feeds:
 
 | Worker | Responsibility | Cadence |
 | --- | --- | --- |
-| Main thread | Market data, signals, actors, controls, and venue events. | Each bus message; wakes after 100 ms of silence to take controls and venue events and check feed holds and shutdown. |
+| Main thread | Market data, signals, actors, controls, and venue events. | Each bus message, and each venue event as it is queued; wakes after 100 ms of silence to take controls and check feed holds and shutdown. |
 | Post-trade writer | Write JSONL and CSV records. | Each queued record. |
 | Status publisher | Serialize and publish telemetry; append the strategy log file. | Each queued message: a status at most every 250 ms unless forced, and a log batch per runtime step. While disconnected, each message tries one reconnect; on failure the message is dropped and the thread pauses 500 ms. |
 | Control listener | Forward operator commands to the main thread. | Each command. On a dropped connection, retries every 1 s until reconnected. |
@@ -482,8 +490,9 @@ process without graceful shutdown.
   clock events, all of which keep the next message waiting. Reported as
   `busy_timed`, `busy_p50_us`, `busy_p90_us`, `busy_p99_us`, `busy_max_us`,
   `busy_max_cause`, `busy_over_1ms`, and `busy_over_10ms`. The cause is the
-  envelope's instrument, `heartbeat`, `bad_envelope`, or `timeout`, with
-  `+clock` when a clock event ran in the stretch.
+  envelope's instrument, `heartbeat`, `bad_envelope`, `timeout`, or `venue`
+  (the wait ended for a venue event), with `+clock` when a clock event ran in
+  the stretch.
 - Delivery, from the recorder's publish (the envelope's `published_ts_ns`)
   to the loop's read, is reported the same way: `delivery_timed`,
   `delivery_p50_us`, `delivery_p90_us`, `delivery_p99_us`, and

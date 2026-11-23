@@ -66,6 +66,14 @@ pub(super) fn run_live<V: LiveVenue>(
     );
     let mut client = NatsClient::connect(&settings.nats_addr, "algo-mm-live-bot", &subjects)
         .map_err(|error| CliError::Live(format!("{error:#}")))?;
+    // Venue threads wake the loop when they queue an ack, fill, or failure, so
+    // it need not wait for the next market data message to take it.
+    if let Err(error) = live_wake::install() {
+        eprintln!(
+            "live venue events wait for the next market data message: cannot create the \
+             loop's wake ({error})"
+        );
+    }
     let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
     runtime.strategy_log.attach(&comms);
@@ -114,8 +122,16 @@ pub(super) fn run_live<V: LiveVenue>(
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
         stats.busy.finish(&mut stats.busy_timings);
         let message = match next_live_message(&mut client, timeout, settings.busy_poll) {
-            Ok(Some(message)) => message,
-            Ok(None) => {
+            Ok(LiveRead::Message(message)) => message,
+            Ok(LiveRead::VenueWoke) => {
+                stats.busy.begin(
+                    Instant::now(),
+                    envelope_timing::BusyCause::Venue,
+                    &mut stats.busy_timings,
+                );
+                continue;
+            }
+            Ok(LiveRead::Idle) => {
                 stats.busy.begin(
                     Instant::now(),
                     envelope_timing::BusyCause::Timeout,
@@ -404,6 +420,11 @@ fn drain_venue<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
     stats: &mut ShadowLiveStats,
 ) -> Result<bool, CliError> {
+    // Before draining, never after: what a venue thread queues from here on
+    // is either drained below or leaves the wake set for the next wait.
+    if let Some(wake) = live_wake::installed() {
+        wake.take();
+    }
     let mut took_events = false;
     loop {
         let cycles = runtime

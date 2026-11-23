@@ -372,3 +372,47 @@ fn a_failed_shutdown_sweep_keeps_the_cancels_summary() {
     .unwrap_err();
     assert_eq!(error.to_string(), "cancel failed; shutdown sweep: rpc down");
 }
+
+/// A NATS client on a socket that never delivers a message.
+fn silent_nats_client() -> (NatsClient, std::net::TcpStream) {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"INFO {}\r\n").unwrap();
+        stream
+    });
+    let client = NatsClient::connect(&addr, "test", &[]).unwrap();
+    (client, server.join().unwrap())
+}
+
+/// A venue thread's wake ends the wait for market data at once, sleeping or
+/// spinning, instead of leaving its ack for the next message or the timeout.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_venue_wake_ends_the_wait_for_market_data() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    live_wake::install().unwrap();
+    let (mut client, _server) = silent_nats_client();
+    for busy_poll in [false, true] {
+        // Other tests in this binary drain the venue, which takes the wake, so
+        // keep waking until this wait has returned.
+        let done = Arc::new(AtomicBool::new(false));
+        let waker = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(10));
+                    live_wake::wake();
+                }
+            })
+        };
+        let start = Instant::now();
+        let read = next_live_message(&mut client, Duration::from_secs(10), busy_poll).unwrap();
+        done.store(true, Ordering::Release);
+        waker.join().unwrap();
+        assert!(matches!(read, LiveRead::VenueWoke), "{busy_poll}: {read:?}");
+        assert!(start.elapsed() < Duration::from_secs(2), "{busy_poll}");
+    }
+}
