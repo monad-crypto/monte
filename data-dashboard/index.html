@@ -3,6 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    try {
+      if (localStorage.getItem("data-dashboard-theme") === "dark") document.documentElement.dataset.theme = "dark";
+    } catch (_) { /* Storage can be unavailable in private browsing. */ }
+  </script>
   <title>Market Data Availability</title>
   <style>
 
@@ -58,7 +63,7 @@
 
     .top-tab:hover {
       color: var(--ink);
-      background: #fafbfc;
+      background: var(--hover-weak);
     }
 
     .top-tab[aria-current="page"] {
@@ -123,24 +128,24 @@
     .range-date-control { display: inline-flex; align-items: center; gap: 5px; }
     .range-date-control button { width: 22px; height: 22px; padding: 0; font-size: 15px; }
     .calendar-navigation { display: flex; align-items: center; gap: 8px; }
-    .calendar-navigation > button { flex: 0 0 20px; width: 20px; height: 68px; padding: 5px 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: #000; }
+    .calendar-navigation > button { flex: 0 0 20px; width: 20px; height: 68px; padding: 5px 4px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--ink); }
     .calendar-navigation > button::before { content: ""; display: block; width: 100%; height: 100%; background: currentColor; clip-path: polygon(100% 0, 0 50%, 100% 100%); }
     .calendar-navigation > #calendarLater::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
-    .calendar-navigation > button:hover { background: var(--hover); border-color: #000; }
-    .calendar-navigation > button:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+    .calendar-navigation > button:hover { background: var(--hover); border-color: var(--ink); }
+    .calendar-navigation > button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
     .date-squares { display: grid; flex: 1; min-width: 0; grid-template-columns: repeat(auto-fit, 32px); justify-content: center; gap: 4px; padding: 3px; }
     .date-squares .date-square {
       flex: 0 0 32px; width: 32px; height: 32px; padding: 2px 0;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       border: 1px solid var(--line-strong); border-radius: 3px;
-      background: var(--white); color: var(--ink); font: 11px var(--font-data); letter-spacing: 0;
+      background: var(--panel); color: var(--ink); font: 11px var(--font-data); letter-spacing: 0;
     }
     .square-month { font-size: 8px; line-height: 10px; text-transform: uppercase; }
-    .date-squares .date-square.selected { background: #2563eb; border-color: #2563eb; color: white; }
-    .date-squares .date-square.preview { background: #dbeafe; border-color: #60a5fa; color: #1e40af; }
-    .date-squares .date-square.endpoint { box-shadow: inset 0 0 0 1px #1d4ed8; }
+    .date-squares .date-square.selected { background: var(--date-selected); border-color: var(--date-selected); color: white; }
+    .date-squares .date-square.preview { background: var(--date-preview-bg); border-color: var(--date-preview-border); color: var(--date-preview-ink); }
+    .date-squares .date-square.endpoint { box-shadow: inset 0 0 0 1px var(--date-endpoint); }
     .date-squares .date-square.monday { border-width: 2px; }
-    .date-squares .date-square:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    .date-squares .date-square:focus-visible { outline: 2px solid var(--date-selected); outline-offset: 2px; }
     .toolbar > .date-field { flex: 0 1 220px; width: 100%; max-width: 220px; min-width: 0; }
     .toolbar-spacer { flex: 1 1 0; }
 
@@ -160,7 +165,7 @@
       border-radius: 6px;
       padding: 0 10px;
       color: var(--ink);
-      background: #fff;
+      background: var(--panel);
       font: inherit;
       font-variant-numeric: tabular-nums;
     }
@@ -170,7 +175,7 @@
       border: 1px solid var(--line-strong);
       border-radius: 6px;
       padding: 0 12px;
-      background: #fff;
+      background: var(--panel);
       color: var(--ink);
       font: inherit;
       font-weight: 650;
@@ -254,10 +259,10 @@
       flex: 0 0 30px;
       width: 30px;
       height: 30px;
-      border: 1px solid var(--grey-300);
+      border: 1px solid var(--line-soft);
       border-radius: 3px;
       overflow: hidden;
-      background: var(--white);
+      background: var(--panel);
       color: var(--ink);
       font: 10px var(--font-data);
     }
@@ -267,7 +272,7 @@
       position: absolute;
       inset: auto 0 0;
       height: var(--fill);
-      background: #c4b8ff;
+      background: var(--coverage-fill);
     }
     .coverage-day span { position: relative; }
     .coverage-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -282,11 +287,11 @@
     #expandExchanges { align-self: center; }
     .filters { align-self: center; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .filter { position: relative; }
-    .filter-trigger { display: flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 6px; background: white; }
+    .filter-trigger { display: flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); }
     .filter-trigger button { border: 0; background: transparent; }
     .filter-trigger.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
     .filter-trigger.active button { color: inherit; }
-    .filter-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; width: 310px; max-width: calc(100vw - 32px); padding: 10px; background: white; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #17202a24; }
+    .filter-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; width: 310px; max-width: calc(100vw - 32px); padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px var(--popover-shadow); }
     .filter-actions { display: flex; justify-content: space-between; gap: 6px; margin: 8px 0; }
     .filter-actions button, .filter-option button { height: 28px; padding: 0 7px; font-size: 12px; }
     .filter-options { max-height: min(320px, 45vh); overflow: auto; }
@@ -332,8 +337,8 @@
       display: none;
       margin-bottom: 16px;
       padding: 11px 14px;
-      border: 1px solid #e1b95a;
-      background: #fff8e5;
+      border: 1px solid var(--warn-border);
+      background: var(--warn-panel);
       color: var(--warn);
       border-radius: 8px;
     }
@@ -429,7 +434,7 @@
 
     th {
       color: var(--muted);
-      background: #fafbfc;
+      background: var(--hover-weak);
       font-size: 12px;
       font-weight: 720;
       text-transform: uppercase;
@@ -485,13 +490,14 @@
       }
     }
   </style>
-  <link rel="stylesheet" href="/theme.css?v=mds-2026-2">
+  <link rel="stylesheet" href="/theme.css?v=mds-2026-3">
 </head>
 <body>
   <nav class="top-tabs" aria-label="Dashboard views">
     <div class="top-tabs-inner">
       <a class="top-tab" href="/" aria-current="page">Availability</a>
       <a class="top-tab" href="/stats">Stats</a>
+      <button type="button" class="theme-toggle" id="themeToggle" title="Switch to dark mode" aria-label="Switch to dark mode" aria-pressed="false"><svg class="theme-moon" aria-hidden="true" width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg><svg class="theme-sun" aria-hidden="true" width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg></button>
     </div>
   </nav>
   <main>
@@ -1150,5 +1156,6 @@
     }
     loadCoverage();
   </script>
+  <script src="/theme-toggle.js?v=1"></script>
 </body>
 </html>

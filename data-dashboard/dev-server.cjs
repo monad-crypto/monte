@@ -18,6 +18,7 @@ const pages = {
   "/stats-table.js": "stats-table.js",
   "/stats-charts.js": "stats-charts.js",
   "/theme.css": "theme.css",
+  "/theme-toggle.js": "theme-toggle.js",
 };
 for (const file of fs.readdirSync(path.join(__dirname, "fonts"))) {
   if (/\.(woff2|ttf)$/.test(file)) pages[`/fonts/${file}`] = `fonts/${file}`;

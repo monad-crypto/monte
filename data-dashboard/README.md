@@ -9,6 +9,9 @@ Both dashboard APIs always use Postgres/Neon through one required variable:
 reads `hourly_market_stats`. There is no object-storage or alternate-URL fallback.
 The connection URL stays on the server and is never sent to the browser.
 
+Both pages have a light/dark toggle (the moon in the top right). The choice
+is saved in the browser's `localStorage` and shared by both pages.
+
 The hourly stats table is keyed by `(instrument, date, hour)` and includes trade
 counts, base/notional volume, aggressor-side buy/sell notional,
 `avg_bbo_spread_bps`, fixed-notional depth-spread bps, start/min/max trade
