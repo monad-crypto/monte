@@ -23,7 +23,7 @@ const ladders = new Set(initialMarkets());
 let ladderDrag = null;
 const MIN_LEVELS = 1;
 const MAX_LEVELS = 200;
-const DEFAULT_LEVELS = 15;
+const DEFAULT_LEVELS = 8;
 const STRATEGY_STALE_MS = 3000;
 const STRATEGY_OFFLINE_MS = 10000;
 let latestStatus = { connection: "starting", message: "starting" };
@@ -35,10 +35,10 @@ let renderedInstrumentKey = "";
 let emptyLaddersRendered = false;
 let strategyPanelRenderDeferred = false;
 let strategyPanelInteractionUntil = 0;
-let logStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_LOG) || "";
+let logStrategyId = initialStrategyId(URL_PARAM_LOG);
 let logLines = [];
 let logRequestToken = 0;
-let chartStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_CHART) || "";
+let chartStrategyId = initialStrategyId(URL_PARAM_CHART);
 /// The open chart's run: the server's sampled history, then statuses
 /// sampled here at the same interval. `null` while it loads.
 let chartHistory = null;
@@ -102,7 +102,18 @@ window.setInterval(() => {
 }, 1000);
 
 els.strategiesPanel.open = new URLSearchParams(window.location.search).get(URL_PARAM_STRATEGIES) !== "collapsed";
+function updateStrategiesTooltip() {
+  els.strategiesPanel.querySelector("summary").title = els.strategiesPanel.open
+    ? "Collapse strategies" : "Expand strategies";
+}
+updateStrategiesTooltip();
+const marketsPanel = document.getElementById("markets-panel");
+marketsPanel.addEventListener("toggle", () => {
+  marketsPanel.querySelector("summary").title = marketsPanel.open
+    ? "Collapse ladders" : "Expand ladders";
+});
 els.strategiesPanel.addEventListener("toggle", () => {
+  updateStrategiesTooltip();
   syncUrlParams();
   if (els.strategiesPanel.open) renderStrategyPanel();
 });
@@ -172,6 +183,7 @@ els.logFollow.addEventListener("change", () => {
 });
 
 function updatePanelVisibility() {
+  document.getElementById("strategy-panels").hidden = !logStrategyId && !chartStrategyId;
   els.logViewer.hidden = !logStrategyId;
   els.chartViewer.hidden = !chartStrategyId;
 }
@@ -555,7 +567,7 @@ function markStrategyPanelInteraction() {
 
 const MARKOUT_HORIZONS_SECONDS = [0, 1, 2, 4, 8, 16];
 
-const STRATEGY_GRID_COLUMNS = 19 + MARKOUT_HORIZONS_SECONDS.length;
+const STRATEGY_GRID_COLUMNS = 18 + MARKOUT_HORIZONS_SECONDS.length;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -696,41 +708,40 @@ function renderStrategyRow(strategy) {
         <span class="strategy-title" title="${id}">${escapeHtml(strategyDisplayName(strategy.strategy_id))}</span>
       </div>
     </td>
+    <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
     <td class="col-state">
       <div class="strategy-identity">
-        <span class="mode-badge${strategy.mode === "Stopped" ? " stopped" : ""}">${escapeHtml(strategy.mode)}</span>
+        <span class="mode-badge${strategy.mode === "Stopped" ? " stopped" : ""}">${escapeHtml(strategy.mode === "ReducePosition" ? "Reduce" : strategy.mode)}</span>
         ${feedsBadge}
       </div>
     </td>
-    <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
+    <td class="col-controls">
+      <div class="strategy-row-controls">
+        <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${viewerReadOnly ? ' disabled title="Run mode cannot be changed in read-only mode"' : busy}>
+          ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode === "ReducePosition" ? "Reduce" : mode}</option>`).join("")}
+        </select>
+        <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-label="Details" title="Details" aria-expanded="${detailsOpen}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7" r="1" fill="currentColor" stroke="none"/></svg></button>
+        <button type="button" class="${laddersVisible ? "active" : ""}" aria-label="Ladder" aria-pressed="${laddersVisible}" data-strategy-id="${id}" data-strategy-action="ladder" title="Ladder"${instruments.length > 0 ? "" : " disabled"}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path fill="var(--ask)" d="M13 2h9v2h-9zM13 6h7v2h-7zM13 10h5v2h-5z"/><path fill="var(--bid)" d="M6 13h5v2H6zM4 17h7v2H4zM2 21h9v2H2z"/></svg></button>
+        <button type="button" class="${strategy.strategy_id === chartStrategyId ? "active" : ""}" aria-label="Chart" aria-pressed="${strategy.strategy_id === chartStrategyId}" data-strategy-id="${id}" data-strategy-action="chart" title="Chart"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M6 16l5-6 4 3 6-8"/></svg></button>
+      </div>
+    </td>
+    <td class="col-log">
+      <button type="button" class="${logSelected ? "active" : ""}" aria-label="Log" aria-pressed="${logSelected}" title="Log" data-strategy-id="${id}" data-strategy-action="log"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg></button>
+    </td>
     <td class="col-instruments">${instruments.map(instrument => `<div>${escapeHtml(instrument)}</div>`).join("")}</td>
     <td class="num${pnlClass}">${escapeHtml(finiteOrNull(strategy.pnl)?.toFixed(2) ?? "")}</td>
     <td class="num">${renderStrategyPositions(strategy, instruments)}</td>
     <td class="num">${fairValue}</td>
     <td class="num">${renderFairValueMidpointEma(strategy)}</td>
     <td class="num">${(strategy.active_orders || []).length}</td>
-    <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
-    <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
+    <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}/${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.fills ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.rejects))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_rejects))}</td>
-    <td class="num">${escapeHtml(formatMaybeNumber(strategy.fill_volume_quote ?? 0))}</td>
+    <td class="num">${escapeHtml(formatRounded(strategy.fill_volume_quote ?? 0))}</td>
+    <td class="num col-errors${strategyErrorCounts.get(strategy.strategy_id) > 0 ? " has-errors" : ""}">${strategyErrorCounts.get(strategy.strategy_id) || 0}</td>
     <td class="num">${escapeHtml(formatRounded(strategy.gas_spent_mon))}</td>
     ${MARKOUT_HORIZONS_SECONDS.map(seconds => renderMarkoutCell(strategy, seconds)).join("")}
-    <td class="num col-errors${strategyErrorCounts.get(strategy.strategy_id) > 0 ? " has-errors" : ""}">${strategyErrorCounts.get(strategy.strategy_id) || 0}</td>
-    <td class="col-controls">
-      <div class="strategy-row-controls">
-        <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${viewerReadOnly ? ' disabled title="Run mode cannot be changed in read-only mode"' : busy}>
-          ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
-        </select>
-        <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-expanded="${detailsOpen}">Risk</button>
-        <button type="button" class="${strategy.strategy_id === chartStrategyId ? "active" : ""}" aria-pressed="${strategy.strategy_id === chartStrategyId}" data-strategy-id="${id}" data-strategy-action="chart" title="PnL and markouts for this run">Chart</button>
-        <button type="button" class="${laddersVisible ? "active" : ""}" aria-pressed="${laddersVisible}" data-strategy-id="${id}" data-strategy-action="ladder"${instruments.length > 0 ? ` title="${laddersVisible ? "Close" : "Show"} ladders for ${escapeHtml(instruments.join(", "))}"` : " disabled"}>Ladder</button>
-      </div>
-    </td>
-    <td class="col-log">
-      <button type="button" class="${logSelected ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="log">Log</button>
-    </td>
   </tr>`;
   return detailsOpen ? row + renderStrategyDetailRow(strategy, draft, telemetry, busy) : row;
 }
@@ -751,6 +762,11 @@ function renderMarkoutCell(strategy, seconds) {
 /// Every strategy ID starts with `Strategy:`, so the grid leaves it off.
 function strategyDisplayName(strategyId) {
   return String(strategyId).replace(/^Strategy:/, "");
+}
+
+function initialStrategyId(param) {
+  const value = new URLSearchParams(window.location.search).get(param) || "";
+  return value ? `Strategy:${strategyDisplayName(value)}` : "";
 }
 
 // Instruments trade in different units, so each position is shown on its own
@@ -856,7 +872,7 @@ function syncStrategyLadderButtons() {
     const visible = strategyLaddersVisible(instruments);
     button.classList.toggle("active", visible);
     button.setAttribute("aria-pressed", String(visible));
-    if (instruments.length > 0) button.title = `${visible ? "Close" : "Show"} ladders for ${instruments.join(", ")}`;
+    button.title = "Ladder";
   }
 }
 
@@ -1692,12 +1708,12 @@ function syncUrlParams() {
   if (els.strategiesPanel.open) url.searchParams.delete(URL_PARAM_STRATEGIES);
   else url.searchParams.set(URL_PARAM_STRATEGIES, "collapsed");
   if (logStrategyId) {
-    url.searchParams.set(URL_PARAM_LOG, logStrategyId);
+    url.searchParams.set(URL_PARAM_LOG, strategyDisplayName(logStrategyId));
   } else {
     url.searchParams.delete(URL_PARAM_LOG);
   }
   if (chartStrategyId) {
-    url.searchParams.set(URL_PARAM_CHART, chartStrategyId);
+    url.searchParams.set(URL_PARAM_CHART, strategyDisplayName(chartStrategyId));
   } else {
     url.searchParams.delete(URL_PARAM_CHART);
   }

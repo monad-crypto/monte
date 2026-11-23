@@ -119,11 +119,21 @@ header {
   top: 0;
   z-index: 4;
 }
-.strategies-panel > summary {
+:is(.strategies-panel, .markets-panel) > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
-  padding: 8px 0;
+  padding: 10px 12px;
+  background: var(--nav-bg);
+  border: 1px solid var(--line);
+  list-style: none;
   font-weight: 500;
 }
+:is(.strategies-panel, .markets-panel) > summary::-webkit-details-marker { display: none; }
+:is(.strategies-panel, .markets-panel) > summary:hover { background: var(--hover); }
+.strategies-chevron { flex: none; }
+:is(.strategies-panel, .markets-panel)[open] > summary .strategies-chevron { transform: rotate(90deg); }
 .strategies-panel { margin-bottom: 12px; }
 .strategy-count {
   color: var(--muted);
@@ -241,14 +251,14 @@ select {
 main {
   padding: 16px;
 }
-/* Markets and, when a strategy log is open, the log beside them. */
+/* Markets beside the chart and log panels. */
 .lower-box {
   align-items: start;
   display: flex;
   gap: 16px;
 }
 .lower-box > .markets-panel { flex: 2 1 0; min-width: 0; }
-.lower-box > .log-viewer { flex: 1 1 0; min-width: 0; }
+.lower-box > .strategy-panels { flex: 1 1 0; min-width: 0; }
 .markets-panel {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -256,9 +266,8 @@ main {
   box-shadow: none;
   padding: 12px;
 }
-/* Beside the markets the log keeps to the viewport, so it stays in view while
-   the ladders scroll. */
-.lower-box > .log-viewer {
+/* Keep the chart and log together beside the ladders. */
+.lower-box > .strategy-panels {
   position: sticky;
   top: 12px;
 }
@@ -301,9 +310,7 @@ main {
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 500;
-  /* Uppercase Small badge: 14 characters, tracking, badge and cell insets. */
-  letter-spacing: 1.5px;
-  min-width: calc(14ch + 21px + 32px);
+  min-width: 76px;
 }
 .strategy-grid .num {
   font-family: var(--font-mono);
@@ -366,9 +373,9 @@ th[aria-sort="descending"] .sort-button::after { content: "▼"; font-size: 9px;
   box-shadow: inset 0 0 0 1px var(--badge-border);
   background: var(--badge-bg);
   color: var(--badge-color);
-  font: 500 9px/11px var(--font-mono);
-  letter-spacing: 1.5px;
-  text-transform: uppercase;
+  font: 500 11px/14px var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
   white-space: nowrap;
 }
 .telemetry-badge { padding-inline: 6px; }
@@ -890,9 +897,9 @@ button:not(.sort-button):not(.instrument-option):not([data-toggle]):not([data-cl
   box-shadow: var(--button-secondary-shadow);
   padding-inline: 12px;
   height: 32px;
-  font: 400 12px/16px var(--font-mono);
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  font: 500 12px/16px var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
   transition: transform 150ms cubic-bezier(.16,1,.3,1);
 }
 button:not(.sort-button):not(.instrument-option):not([data-toggle]):not([data-clear]):not(#instrument-toggle)::before {
@@ -930,11 +937,14 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 .strategy-grid tr.selected-log > td { background: var(--hover); }
 .strategy-grid tr.selected-log > td:first-child { box-shadow: inset 2px 0 var(--accent); }
 .strategy-grid .num, .strategy-grid td.col-instruments, .strategy-title {
-  font-size: 12px;
-  line-height: 16px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
-  letter-spacing: .005em;
+  letter-spacing: 0;
 }
+.strategy-grid th { font-size: 12px; line-height: 16px; }
+.strategy-grid th.num { font-size: 12px; line-height: 16px; }
 .actor-table th, .book-table th { font: 400 11px/14px var(--font-sans); }
 .actor-table td, .book-table td { font: 500 12px/16px var(--font-mono); letter-spacing: .005em; }
 .metric-value, .instrument { font: 500 12px/16px var(--font-mono); }
@@ -962,8 +972,8 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
   h1 { flex-wrap: wrap; }
   .status { width: 100%; font-size: 12px; }
   .theme-toggle { margin-left: auto; }
-  .lower-box > .markets-panel, .lower-box > .log-viewer { flex: none; }
-  .lower-box > .log-viewer { position: static; }
+  .lower-box > .markets-panel, .lower-box > .strategy-panels { flex: none; }
+  .lower-box > .strategy-panels { position: static; }
   .log-line { grid-template-columns: 12ch minmax(0, 1fr); gap: 8px; }
   .log-tx { grid-column: 2; }
 }
@@ -987,7 +997,7 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 :root[data-theme="light"] .theme-sun { display: block; }
 :root[data-theme="light"] .theme-moon { display: none; }
 
-/* Strategy PnL and markout charts, between the strategy table and markets. */
+/* Strategy PnL and markout charts above the log. */
 .chart-viewer {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -1053,3 +1063,6 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 .chart-tooltip-time { color: var(--muted); margin-bottom: 2px; }
 .chart-tooltip-row { display: flex; gap: 12px; justify-content: space-between; }
 .chart-empty { color: var(--muted); font: 400 12px/16px var(--font-sans); padding: 20px 0; text-align: center; }
+
+.markets-panel > summary { margin: -12px; }
+.markets-panel[open] > summary { margin-bottom: 12px; }

@@ -9,26 +9,28 @@
 </header>
 <main>
   <details class="strategies-panel" id="strategies-panel" open>
-    <summary>Strategies <span class="strategy-count" id="strategy-count"></span></summary>
+    <summary title="Collapse strategies"><svg class="strategies-chevron" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>Strategies <span class="strategy-count" id="strategy-count"></span></summary>
     <div class="strategy-grid-scroll" id="strategy-grid-scroll">
       <table class="strategy-grid" aria-label="Strategy status">
         <thead id="strategy-grid-head">
           <tr>
             <th scope="col" class="col-strategy"><button type="button" class="sort-button" data-strategy-sort="strategy">Strategy</button></th>
-            <th scope="col" class="col-state"><button type="button" class="sort-button" data-strategy-sort="state">State</button></th>
             <th scope="col"><button type="button" class="sort-button" data-strategy-sort="telemetry">Telemetry</button></th>
+            <th scope="col" class="col-state"><button type="button" class="sort-button" data-strategy-sort="state">State</button></th>
+            <th scope="col" class="col-controls">Controls</th>
+            <th scope="col" class="col-log">Log</th>
             <th scope="col" class="col-instruments"><button type="button" class="sort-button" data-strategy-sort="instruments">Instruments</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="pnl">PnL</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="positions">Positions</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="fair_value">Fair Value</button></th>
             <th scope="col" class="num" title="10s half-life EMA of (fair value − midpoint) / midpoint × 10,000. Positive = above midpoint.">Δ Mid bps</th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="open_orders">Orders</button></th>
-            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="submits">Submits</button></th>
-            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="cancels">Cancels</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="submits" title="Submits / Cancels; sort by submits">Sub/Cxl</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="fills">Fills</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="rejects" title="Orders the venue rejected; refused cancels are not counted">Rej</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="cancel_rejects" title="Cancels the venue refused, mostly orders that filled first">CxlRej</button></th>
-            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="volume" title="Quote amount filled">Volume</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="volume" title="Quote amount filled">Volume $</button></th>
+            <th scope="col" class="num col-errors"><button type="button" class="sort-button" data-strategy-sort="errors" title="Errors received by this page since the log was last opened">Errors</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="gas" title="MON this run's transactions have paid for gas">Gas MON</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="markout_0s" title="Fills marked to the PnL mark in effect when each was applied, in quote: how far on the wrong side of the mark they already were">MO fill</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="markout_1s" title="Fills at least 1s old, marked to the PnL mark 1s after each, in quote">MO 1s</button></th>
@@ -36,9 +38,6 @@
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="markout_4s" title="Fills at least 4s old, marked to the PnL mark 4s after each, in quote">MO 4s</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="markout_8s" title="Fills at least 8s old, marked to the PnL mark 8s after each, in quote">MO 8s</button></th>
             <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="markout_16s" title="Fills at least 16s old, marked to the PnL mark 16s after each, in quote">MO 16s</button></th>
-            <th scope="col" class="num col-errors"><button type="button" class="sort-button" data-strategy-sort="errors" title="Errors received by this page since the log was last opened">Errors</button></th>
-            <th scope="col" class="col-controls">Controls</th>
-            <th scope="col" class="col-log">Log</th>
           </tr>
         </thead>
         <tbody id="strategy-panel"></tbody>
@@ -48,15 +47,9 @@
   <div id="strategy-divider" class="strategy-divider" role="separator" tabindex="0"
        aria-label="Resize strategy table" aria-orientation="horizontal"
        aria-controls="strategy-grid-scroll" title="Drag to resize; double-click to reset"></div>
-  <section class="chart-viewer" id="chart-viewer" aria-labelledby="chart-title" hidden>
-    <div class="log-header">
-      <span class="log-title" id="chart-title">Chart</span>
-      <button type="button" id="chart-close" aria-label="Close chart">Close</button>
-    </div>
-    <div class="chart-body" id="chart-body"></div>
-  </section>
   <div class="lower-box">
-    <section class="markets-panel" id="markets-panel" aria-label="Markets">
+    <details class="markets-panel" id="markets-panel" open>
+      <summary title="Collapse ladders"><svg class="strategies-chevron" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>Ladders</summary>
       <div class="market-toolbar">
   <div class="market-filter instrument-picker" id="instrument-picker">
     <div class="filter-trigger">
@@ -78,14 +71,23 @@
         </div>
       </div>
       <div class="ladders" id="ladders"></div>
-    </section>
-    <section class="log-viewer" id="log-viewer" aria-labelledby="log-title" hidden>
-      <div class="log-header">
-        <span class="log-title" id="log-title">Log</span>
-        <label class="log-option"><input type="checkbox" id="log-errors-only"> Errors only</label>
-        <label class="log-option"><input type="checkbox" id="log-follow" checked> Follow</label>
-      </div>
-      <div class="log-body" id="log-body"></div>
-    </section>
+    </details>
+    <div class="strategy-panels" id="strategy-panels" hidden>
+      <section class="chart-viewer" id="chart-viewer" aria-labelledby="chart-title" hidden>
+        <div class="log-header">
+          <span class="log-title" id="chart-title">Chart</span>
+          <button type="button" id="chart-close" aria-label="Close chart">Close</button>
+        </div>
+        <div class="chart-body" id="chart-body"></div>
+      </section>
+      <section class="log-viewer" id="log-viewer" aria-labelledby="log-title" hidden>
+        <div class="log-header">
+          <span class="log-title" id="log-title">Log</span>
+          <label class="log-option"><input type="checkbox" id="log-errors-only"> Errors only</label>
+          <label class="log-option"><input type="checkbox" id="log-follow" checked> Follow</label>
+        </div>
+        <div class="log-body" id="log-body"></div>
+      </section>
+    </div>
   </div>
 </main>
