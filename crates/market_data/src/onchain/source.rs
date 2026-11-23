@@ -1,5 +1,6 @@
 //! Where the engine reads logs and block headers from.
 use super::BlockRef;
+use super::proposed_logs::ProposedBlock;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64, to_hex_quantity};
 use anyhow::{Context, Result, bail};
 use futures_util::{StreamExt, TryStreamExt};
@@ -32,6 +33,19 @@ pub(crate) trait LogSource {
     /// head from `monadNewHeads`, so following the chain does not fetch it
     /// again before the logs.
     fn remember_block(&self, _block: BlockRef) {}
+
+    /// A proposed block's logs matching any of `filters`, in chain order.
+    /// `None` when they could not be had in time, or this source cannot read
+    /// proposed blocks: the proposed channel then takes the block from the
+    /// finalized path. See [`super::proposed_logs`] for why this is not
+    /// [`Self::logs`].
+    async fn proposed_logs(
+        &self,
+        _filters: &[JsonValue],
+        _block: &ProposedBlock,
+    ) -> Result<Option<Vec<RpcLog>>> {
+        Ok(None)
+    }
 }
 
 /// Whether an RPC error means the node has not caught up to the requested block
@@ -219,6 +233,14 @@ impl LogSource for RpcLogSource {
         while blocks.len() > BLOCK_CACHE_LIMIT {
             blocks.pop_first();
         }
+    }
+
+    async fn proposed_logs(
+        &self,
+        filters: &[JsonValue],
+        block: &ProposedBlock,
+    ) -> Result<Option<Vec<RpcLog>>> {
+        super::proposed_logs::fetch(&self.rpc, filters, block).await
     }
 }
 

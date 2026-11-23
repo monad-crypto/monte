@@ -17,7 +17,7 @@ use std::path::Path;
 
 /// One market's book as the checkpoint stores it. The normalizer is derived
 /// from `orders`, so it is rebuilt on resume rather than persisted twice.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct KuruMarketState {
     pub(super) address_hex: String,
     pub(super) orders: HashMap<u64, ActiveOrder>,
@@ -26,7 +26,7 @@ pub(super) struct KuruMarketState {
 }
 
 /// Every configured market's book, in config order.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct KuruState {
     pub(super) markets: Vec<KuruMarketState>,
 }

@@ -20,6 +20,15 @@ impl EventNormalizer {
         }
     }
 
+    /// A transaction never spans blocks, so each block starts clean. Without
+    /// this, applying the same block twice, as the proposed channel and then
+    /// the finalized path do, would carry the first pass's last order context
+    /// into the second when both begin with the same transaction.
+    pub(super) fn start_block(&mut self) {
+        self.current_transaction = None;
+        self.order_context = None;
+    }
+
     /// Context belongs to one transaction; a new one starts clean.
     pub(super) fn enter_transaction(&mut self, transaction_hash: Hash32) {
         if self.current_transaction != Some(transaction_hash) {

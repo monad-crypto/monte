@@ -4,14 +4,18 @@
 //! finalized blocks, fetching and ordering logs, one immutable file per market
 //! per UTC window (`SEGMENT_SECONDS`), a book snapshot every minute, the
 //! checkpoint that makes restarts exactly-once, the segment spool, and the live
-//! NATS feed. A venue plugs in through [`OnchainVenue`]: which logs to fetch,
+//! stream. A venue plugs in through [`OnchainVenue`]: which logs to fetch,
 //! how a block's logs change its book, and how to snapshot or seed that book.
+//! [`speculative`] publishes a second live stream channel from proposed
+//! blocks, with the same venue, to a book of its own.
 pub(crate) mod engine;
 pub(crate) mod files;
 pub(crate) mod live;
+pub(crate) mod proposed_logs;
 pub(crate) mod resolve;
 pub(crate) mod run;
 pub(crate) mod source;
+pub(crate) mod speculative;
 #[cfg(test)]
 pub(crate) mod test_chain;
 
@@ -168,8 +172,9 @@ impl HeldMarkets {
 
 /// The venue-specific half of the pipeline.
 pub(crate) trait OnchainVenue {
-    /// Every market's book at a block boundary.
-    type State;
+    /// Every market's book at a block boundary. Cloned when the proposed
+    /// channel starts over from the finalized book (see [`speculative`]).
+    type State: Clone;
 
     /// Exchange name for the live feed, for example `CRYSTAL`.
     fn exchange(&self) -> &'static str;

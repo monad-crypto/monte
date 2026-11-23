@@ -70,7 +70,7 @@ pub(crate) struct KuruRestingOrder {
     pub(crate) size: f64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct KuruBookState {
     orders: BTreeMap<i64, KuruRestingOrder>,
 }

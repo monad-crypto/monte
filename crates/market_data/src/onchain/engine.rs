@@ -368,6 +368,27 @@ impl<V: OnchainVenue> Engine<V> {
         self.next_block
     }
 
+    /// The last block applied to the book.
+    pub(crate) fn last_block(&self) -> &BlockRef {
+        &self.last_block
+    }
+
+    /// The book as of [`Self::last_block`], which the proposed channel
+    /// starts from.
+    pub(crate) fn state(&self) -> &V::State {
+        &self.state
+    }
+
+    pub(crate) fn venue(&self) -> &V {
+        &self.venue
+    }
+
+    /// The proposed channel applies proposed blocks with the same venue,
+    /// between the blocks this engine applies, to a book of its own.
+    pub(crate) fn venue_mut(&mut self) -> &mut V {
+        &mut self.venue
+    }
+
     /// Start publishing to the live feed, beginning with a snapshot of every
     /// market. Called once follow mode has caught up, so a restart's re-fetch
     /// of the open window is never republished.
@@ -592,7 +613,8 @@ impl<V: OnchainVenue> Engine<V> {
                     let market = &self.venue.markets()[index];
                     let (exchange, kind) = (self.venue.exchange(), self.venue.market_type());
                     let received_ns = received_ns.expect("a live block is received");
-                    sink.publish(
+                    sink.publish_block(
+                        block.number,
                         exchange,
                         kind,
                         market,

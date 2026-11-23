@@ -5,7 +5,7 @@
 //! order that no longer rests and carries neither of its own.
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct PerplMarketState {
     pub(super) market_id: u64,
     pub(super) orders: HashMap<OrderKey, ActiveOrder>,
@@ -15,7 +15,7 @@ pub(super) struct PerplMarketState {
 }
 
 /// Every configured market's book, in config order.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct PerplState {
     pub(super) markets: Vec<PerplMarketState>,
 }

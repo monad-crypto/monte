@@ -281,7 +281,11 @@ fn engine_live_latency() {
             let mut engine = Engine::open(venue, &source, &settings, 1_000)
                 .await
                 .unwrap();
-            let sink = sink.insert(NatsLiveSink::from_env("bench-market-data-writer", "bench"));
+            let sink = sink.insert(NatsLiveSink::from_env(
+                "bench-market-data-writer",
+                "bench",
+                "default",
+            ));
             engine.start_live(sink);
             engine
                 .record_to(&source, &settings, sink, 1_000 + LIVE_BLOCKS - 1)

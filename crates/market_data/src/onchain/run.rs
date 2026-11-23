@@ -2,13 +2,15 @@
 use super::engine::{Engine, EngineSettings};
 use super::files::codec_from_env;
 use super::live::{LiveSink, NatsLiveSink};
+use super::proposed_logs::ProposedBlock;
 use super::source::{LogSource, RpcLogSource};
+use super::speculative::{PROPOSED_CHANNEL, Speculator, Tee};
 use super::{BlockRef, OnchainVenue};
-use crate::evm_rpc::EvmRpcClient;
-use crate::monad_blocks::{MonadBlockTracker, MonadHead};
+use crate::evm_rpc::{EvmRpcClient, RpcLog};
+use crate::monad_blocks::{BlockEvent, MonadBlockTracker, MonadHead};
 use anyhow::{Context, Result, bail, ensure};
 use apache_avro::Codec;
-use std::{env, path::PathBuf};
+use std::{env, future::Future, path::PathBuf, pin::Pin};
 
 const SECOND_NS: i64 = 1_000_000_000;
 const SNAPSHOT_SECONDS: i64 = 60;
@@ -174,7 +176,13 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
         }
         None => {
             let label = venue.exchange();
-            let mut sink = NatsLiveSink::from_env(publisher, &label.to_ascii_lowercase());
+            let session = label.to_ascii_lowercase();
+            let mut sink = NatsLiveSink::from_env(publisher, &session, "default");
+            let proposed = NatsLiveSink::from_env(
+                &format!("{publisher}-proposed"),
+                &format!("{session}-proposed"),
+                PROPOSED_CHANNEL,
+            );
             let start = match config.start {
                 Some(start) => start,
                 None => {
@@ -191,14 +199,22 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
                 start,
                 &mut tracker,
                 &mut sink,
+                proposed,
             )
             .await
         }
     }
 }
 
-/// Record each block once it is finalized. Live publishing starts after the
-/// first catch-up, so a restart's re-fetch of the open window stays silent.
+/// Record each block once it is finalized, publishing it on the `default`
+/// channel, and publish each proposed block on the proposed channel as soon as
+/// its receipts are in (see [`super::speculative`]). Live publishing starts
+/// after the first catch-up, so a restart's re-fetch of the open window stays
+/// silent.
+///
+/// A proposal's receipts are fetched while the loop goes on waiting for heads,
+/// so a slow fetch never holds up a finalized block. Recording a finalized
+/// block holds up a fetch that finishes meanwhile, by about one round trip.
 async fn follow<V: OnchainVenue>(
     venue: V,
     source: &impl LogSource,
@@ -206,6 +222,7 @@ async fn follow<V: OnchainVenue>(
     start: u64,
     tracker: &mut MonadBlockTracker,
     sink: &mut impl LiveSink,
+    proposed: impl LiveSink,
 ) -> Result<()> {
     let label = venue.exchange();
     let mut engine = Engine::open(venue, source, settings, start).await?;
@@ -213,20 +230,97 @@ async fn follow<V: OnchainVenue>(
         "{label} recording starting at block {}",
         engine.next_block()
     );
-    let mut live = false;
+    let finalized = tracker
+        .finalized_after(engine.next_block().saturating_sub(1))
+        .await?;
+    remember_finalized_head(tracker, source);
+    engine.record_to(source, settings, sink, finalized).await?;
+    engine.start_live(sink);
+    let mut speculator = Speculator::new(proposed, settings.snapshot_ns);
+    speculator.start(&engine);
+    let mut fetch: Option<(u64, ProposedBlock, Pin<Box<ProposedLogs<'_>>>)> = None;
     loop {
-        let finalized = tracker
-            .finalized_after(engine.next_block().saturating_sub(1))
-            .await?;
-        if let Some(head) = tracker.finalized().and_then(announced_block) {
-            source.remember_block(head);
+        // A fetch the book has moved past, or one from before a resync, would
+        // only be dropped when it lands; let the right one start now.
+        if let Some((generation, block, _)) = &fetch
+            && (*generation != speculator.generation() || block.number <= speculator.base())
+        {
+            fetch = None;
         }
-        engine.record_to(source, settings, sink, finalized).await?;
-        if !live {
-            engine.start_live(sink);
-            live = true;
+        if fetch.is_none()
+            && let Some(block) = speculator.next_fetch()
+        {
+            let filters = engine.venue().log_filters();
+            let generation = speculator.generation();
+            let request = block.clone();
+            let logs = Box::pin(async move { source.proposed_logs(&filters, &request).await });
+            fetch = Some((generation, block, logs));
+        }
+        tokio::select! {
+            event = tracker.next_event() => {
+                let mut events = vec![event?];
+                events.extend(tracker.ready_events()?);
+                for event in events {
+                    if let BlockEvent::Proposed(head) = event
+                        && let Some(block) = proposed_block(&head)
+                    {
+                        speculator.on_proposed(block);
+                    }
+                }
+                remember_finalized_head(tracker, source);
+                let Some(finalized) = tracker.finalized().map(|head| head.number) else {
+                    continue;
+                };
+                if finalized < engine.next_block() {
+                    continue;
+                }
+                let mut tee = Tee::new(sink, speculator.base());
+                engine.record_to(source, settings, &mut tee, finalized).await?;
+                let forwarded = tee.into_forwarded();
+                speculator.on_finalized(&engine, source, forwarded).await?;
+            }
+            logs = async { fetch.as_mut().expect("guarded").2.as_mut().await }, if fetch.is_some() => {
+                let (generation, block, _) = fetch.take().expect("guarded");
+                match logs {
+                    Ok(Some(logs)) => speculator.apply_proposed(&mut engine, generation, block, logs),
+                    Ok(None) => speculator.give_up(&block),
+                    Err(error) => {
+                        eprintln!(
+                            "{label}: proposed block {} receipts failed: {error:#}",
+                            block.number
+                        );
+                        speculator.give_up(&block);
+                    }
+                }
+            }
         }
     }
+}
+
+/// A proposed block's logs on their way: see [`LogSource::proposed_logs`].
+type ProposedLogs<'a> = dyn Future<Output = Result<Option<Vec<RpcLog>>>> + 'a;
+
+/// Cache the finalized head's header, which its announcement carries, so
+/// recording it does not fetch it again.
+fn remember_finalized_head(tracker: &MonadBlockTracker, source: &impl LogSource) {
+    if let Some(head) = tracker.finalized().and_then(announced_block) {
+        source.remember_block(head);
+    }
+}
+
+/// A proposal as the proposed channel needs it. `None` for one without a
+/// timestamp, which a `monadNewHeads` proposal always has.
+fn proposed_block(head: &MonadHead) -> Option<ProposedBlock> {
+    Some(ProposedBlock {
+        number: head.number,
+        hash: head.hash.clone(),
+        parent_hash: head.parent_hash.clone(),
+        timestamp_ns: i64::try_from(head.timestamp_s)
+            .ok()?
+            .checked_mul(SECOND_NS)
+            .filter(|ns| *ns > 0)?,
+        logs_bloom: head.logs_bloom.clone(),
+    })
 }
 
 /// The header a `monadNewHeads` announcement carries, so recording the block
@@ -289,6 +383,7 @@ mod tests {
             parent_hash: String::new(),
             timestamp_s,
             state: crate::monad_blocks::CommitState::Finalized,
+            logs_bloom: None,
         }
     }
 

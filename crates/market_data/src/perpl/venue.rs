@@ -399,6 +399,7 @@ impl OnchainVenue for PerplVenue {
         held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
+        self.normalizer.start_block();
         for log in logs {
             let Some(event) = decoded_event(log, block.timestamp_ns)? else {
                 continue;

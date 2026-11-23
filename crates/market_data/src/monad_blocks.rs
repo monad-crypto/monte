@@ -34,6 +34,9 @@ pub struct MonadHead {
     pub parent_hash: String,
     pub timestamp_s: u64,
     pub state: CommitState,
+    /// The header's `logsBloom`, which checks a proposed block's receipts are
+    /// complete. `None` for a head learned over RPC.
+    pub logs_bloom: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +59,8 @@ struct HeadFields {
     parent_hash: String,
     timestamp: String,
     commit_state: CommitState,
+    #[serde(default)]
+    logs_bloom: Option<String>,
 }
 
 /// Parse a websocket text frame; `None` for anything but a head notification
@@ -77,6 +82,7 @@ pub fn parse_monad_head(text: &str, subscription: &str) -> Result<Option<MonadHe
         parent_hash: fields.parent_hash,
         timestamp_s: parse_hex_u64(&fields.timestamp)?,
         state: fields.commit_state,
+        logs_bloom: fields.logs_bloom,
     }))
 }
 
@@ -141,6 +147,7 @@ impl BlockLifecycle {
             parent_hash: String::new(),
             timestamp_s: 0,
             state: CommitState::Finalized,
+            logs_bloom: None,
         };
         self.observe(head)
             .into_iter()
@@ -240,6 +247,15 @@ impl MonadBlockTracker {
                 }
             }
         }
+    }
+
+    /// Every event available without waiting, in order.
+    pub fn ready_events(&mut self) -> Result<Vec<BlockEvent>> {
+        let mut events = Vec::new();
+        while let Some(event) = self.take_ready_event()? {
+            events.push(event);
+        }
+        Ok(events)
     }
 
     /// The next event without waiting: a queued one, else one from a

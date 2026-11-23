@@ -123,6 +123,10 @@ A live consumer must see exactly the updates replay does.
 - A consumer that cannot parse an envelope drops it, leaving a sequence gap
   that holds its feed invalid. Deploy consumers that read a changed update
   type before the recorders that write it.
+- The on-chain proposed channel is the one exception: after an abandoned
+  proposal it has published updates replay never builds, until its resync
+  re-seeds the book (see
+  [Proposed Channel](../reference/market-data-spec/onchain-engine.md#proposed-channel)).
 
 Why: hand-written encoders and decoders lose whatever one side skips, with no
 error. Before this rule, Crystal fills reached no live book, KURU2 and Crystal

@@ -1,6 +1,7 @@
 //! The per-market book the engine recovers and snapshots.
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct DrakeMarketState {
     pub(super) market_id: u64,
     pub(super) orders: HashMap<u64, ActiveOrder>,
@@ -22,7 +23,7 @@ impl DrakeMarketState {
 }
 
 /// Every configured market's book, in config order.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DrakeState {
     pub(super) markets: Vec<DrakeMarketState>,
 }

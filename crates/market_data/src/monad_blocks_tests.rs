@@ -11,6 +11,7 @@ fn head(number: u64, block_id: &str, state: CommitState) -> MonadHead {
         parent_hash: String::new(),
         timestamp_s: number,
         state,
+        logs_bloom: None,
     }
 }
 
@@ -31,6 +32,18 @@ fn parses_recorded_notifications_for_its_subscription_only() {
     assert_eq!(head.timestamp_s, 0x6acd1bab);
     assert!(head.block_id.starts_with("0xd8c0ef2e"));
     assert!(head.parent_hash.starts_with("0x44ded25e"));
+    assert_eq!(head.logs_bloom, None, "the recording was trimmed of it");
+
+    // The proposed channel checks a proposal's receipts against it.
+    let bloom = format!("0x{}", "0f".repeat(256));
+    let with_bloom = RECORDED.replace(
+        r#""gasUsed""#,
+        &format!(r#""logsBloom": "{bloom}", "gasUsed""#),
+    );
+    let head = parse_monad_head(&with_bloom, "0xe5e7e3cfdd0a90e6f8333decbcfe925a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(head.logs_bloom, Some(bloom));
 
     assert_eq!(parse_monad_head(RECORDED, "0xother").unwrap(), None);
     let response = r#"{"jsonrpc":"2.0","result":"0xe5e7e3cfdd0a90e6f8333decbcfe925a","id":1}"#;

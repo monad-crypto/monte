@@ -67,8 +67,8 @@ commit messages. Use these terms; do not introduce synonyms.
   On-disk directory names differ by venue (`incremental`, `order_events`,
   `events`; `snapshot`, `orderbook_snapshots`) and are not renamed.
   - Replaces: dataset, `DatasetSpec`, `dataset_kind`, `source_stream`, channel.
-    `channel` in the catalog and NATS subjects is always `default` and carries
-    no meaning.
+    `channel` in the catalog is always `default` and carries no meaning; on
+    the live stream see **Proposed channel**.
 - **Book snapshot**: a full book image, written by a recorder to its snapshot
   stream. **Venue snapshot**: a full book image the venue sends. Always qualify
   "snapshot"; never use it for test outputs.
@@ -83,6 +83,13 @@ commit messages. Use these terms; do not introduce synonyms.
   `algo-mm-catalog-upload`; it uploads segments, not the catalog.
 - **Live stream**: normalized market data a recorder publishes on NATS.
   - Replaces: live feed, live publication, feed publisher.
+- **Proposed channel**: the live stream an on-chain recorder publishes from
+  proposed blocks, on NATS subjects ending `.proposed`, beside the finalized
+  `default` channel. A strategy opts in with `onchain_blocks` in
+  `runtime.json`. Every other channel is `default`.
+- **Resync**: the proposed channel replacing its book with the finalized one,
+  on a new publisher session, after an abandoned proposal. Consumers re-seed
+  from it.
 - **Envelope**: one message a recorder publishes on the live stream: its
   metadata (`LiveEnvelopeMeta`: exchange, instrument, channel, publisher
   sequence and session, timestamps) and the updates it carries. A consumer that

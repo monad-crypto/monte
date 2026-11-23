@@ -18,6 +18,7 @@ market-list poll.
 - [Resume](#resume)
 - [Finalized Block Tracking](#finalized-block-tracking)
 - [Reorg Handling](#reorg-handling)
+- [Proposed Channel](#proposed-channel)
 - [OCF Metadata](#ocf-metadata)
 - [Spool And Live Stream](#spool-and-live-stream)
 
@@ -133,11 +134,67 @@ used by every recorder on the engine.
 
 ## Reorg Handling
 
-- **Only finalized blocks are recorded**, so archived and published events
-  cannot be reorganized away. `CONFIRMATIONS` is ignored.
+- **Only finalized blocks are recorded**, so archived events, and those
+  published on the `default` channel, cannot be reorganized away.
+  `CONFIRMATIONS` is ignored. The [proposed channel](#proposed-channel) is
+  the exception, and handles its own.
 - **There is no automatic reorg detection or rewind.** After a reorganization,
   inspect the affected files and rebuild that history from a verified boundary
   in an isolated data root.
+
+## Proposed Channel
+
+Follow mode also publishes a second live stream channel from proposed blocks,
+`md.<exchange>.<symbol>.proposed`
+([src/onchain/speculative.rs](../../../crates/market_data/src/onchain/speculative.rs)).
+A strategy chooses it with `"onchain_blocks": "proposed"` in `runtime.json`;
+the archive and the `default` channel are unchanged by it.
+
+- **It is about 0.55 s sooner.** A finalized head arrives 566 ms (p50) after
+  its proposal; a proposal's receipts are in hand 21 ms (p50) after it.
+- **Logs come from `eth_getBlockReceipts` by block hash, filtered locally**
+  against the venue's `log_filters()`, retried every 25 ms on `null` or until
+  the receipts' blooms reproduce the header's `logsBloom`, for up to 300 ms.
+  Never `eth_getLogs`: for a proposal a load-balanced node has not executed
+  yet, it returns `[]` with no error, indistinguishable from a block with none
+  of the venue's logs (6-17% of proposed blocks when probed).
+- **It keeps its own book**: the engine's as of the last finalized block,
+  with the proposals since applied on top, each built on the one before.
+  Applying a proposal publishes its updates at once; its finalization then
+  publishes nothing more, but what the channel published for it must equal
+  what the engine published for the finalized block. The bloom check cannot
+  see a missing receipt whose logs repeat another's addresses and topics;
+  this comparison does, and a difference resyncs.
+- **A block it never applied** (its proposal missed, or its receipts late)
+  goes out on the channel when it finalizes, with the updates the engine
+  published for it. The channel then takes the engine's book.
+- **A resync** replaces the channel's book when a block other than the one it
+  applied finalizes (an abandoned proposal, about once every 2.4 days on
+  mainnet), when a proposal's updates differ from its finalized block's, when
+  applying a proposal fails, or when the market list changes.
+  It takes the engine's book, starts a new publisher session, and publishes a
+  book snapshot of every market; a consumer re-seeds a feed from the first
+  book snapshot of a new session (see
+  [Feed Validity](../../architecture/feed-validity.md#gapped)). Each resync
+  is logged with its reason and count.
+- **A resync gets trades wrong around it; the book it gets right.**
+  - Consumers have already seen the abandoned block's trades, and no update
+    retracts one. Until the snapshot lands they also saw its book.
+  - The finalized blocks a resync replaces are not published: the snapshot
+    carries their book changes, but their trades never reach the channel.
+  - A resync for a market-list change or a failed apply, with a proposal
+    already applied past the finalized block, publishes that block again
+    when it finalizes, so its trades appear twice.
+  - Between resyncs the channel carries exactly the updates replay builds,
+    about 0.55 s sooner, and the per-block comparison holds it to that.
+- **It snapshots every market each minute** of block time, from its own book,
+  so a consumer that subscribes partway through can seed.
+- **Without `monadNewHeads`** (a polling tracker) there are no proposals, and
+  the channel carries the finalized updates.
+- **A Crystal `verify` repair** of the engine's book reaches the channel's
+  book when it next takes the engine's. No consumer is re-seeded for the
+  repair itself, as on the `default` channel, unless a later block's updates
+  then differ between the two books, which resyncs.
 
 ## OCF Metadata
 
@@ -157,7 +214,8 @@ Every on-chain venue writes the same OCF metadata keys:
 - **Spool:** every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live stream:** follow mode publishes on `md.<exchange>.<symbol>.default`
   once caught up: first a full book snapshot of every market, then per-block
-  updates and a book snapshot every minute. Subject tokens are lowercased, as
+  updates and a book snapshot every minute. It publishes on `.proposed` too;
+  see [Proposed Channel](#proposed-channel). Subject tokens are lowercased, as
   for every recorder; the envelope payload keeps them uppercased.
 - **Bounded runs never publish**, and a restart's re-fetch of the open window
   is not republished.

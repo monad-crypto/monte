@@ -38,6 +38,7 @@ pub(crate) struct Kuru2Venue {
 }
 
 /// Every configured market's book, in config order.
+#[derive(Clone)]
 pub(crate) struct Kuru2State {
     pub(crate) books: Vec<Kuru2Book>,
 }

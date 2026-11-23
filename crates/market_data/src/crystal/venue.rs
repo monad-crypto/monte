@@ -37,6 +37,7 @@ pub(crate) struct CrystalVenue {
 }
 
 /// Every configured market's book, in config order.
+#[derive(Clone)]
 pub(crate) struct CrystalState {
     books: Vec<CrystalBookState>,
 }
