@@ -114,7 +114,11 @@ class HistoricalResearchClient:
         execute: bool = True,
         refresh_manifest: bool = False,
         runner: Runner | None = None,
+        segment_window_start: str | int | None = None,
+        segment_window_end: str | int | None = None,
     ) -> list[FetchPlan]:
+        """Fetch the day partitions `start` to `end` touch. With a segment
+        window, fetch only the segments that overlap it, not whole days."""
         return prefetch_market_data(
             instruments=instruments,
             start=start,
@@ -127,6 +131,8 @@ class HistoricalResearchClient:
             refresh_manifest=refresh_manifest,
             rclone_bin=self.config.rclone_bin,
             runner=runner,
+            segment_window_start=segment_window_start,
+            segment_window_end=segment_window_end,
         )
 
     def sample_signals(

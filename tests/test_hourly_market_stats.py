@@ -221,8 +221,19 @@ class HourlyMarketStatsTests(unittest.TestCase):
 
             prefetch.assert_called_once()
             self.assertEqual(prefetch.call_args.args[0], ["KURU1.MONUSDC", "BYBIT.BTCUSDT"])
-            self.assertEqual(prefetch.call_args.kwargs["start"], DAY_START_NS - WARMUP_NS)
+            seed_window_ns = 900 * 1_000_000_000
+            self.assertEqual(
+                prefetch.call_args.kwargs["start"], DAY_START_NS - WARMUP_NS - seed_window_ns
+            )
             self.assertEqual(prefetch.call_args.kwargs["end"], DAY_START_NS + 24 * HOUR_NS)
+            # Only the segments the replays read, not the whole previous day.
+            self.assertEqual(
+                prefetch.call_args.kwargs["segment_window_start"],
+                DAY_START_NS - WARMUP_NS - seed_window_ns,
+            )
+            self.assertEqual(
+                prefetch.call_args.kwargs["segment_window_end"], DAY_START_NS + 24 * HOUR_NS
+            )
 
     def test_main_writes_computed_rows_and_exits_nonzero_on_a_skip(self) -> None:
         with TemporaryDirectory() as tmp:

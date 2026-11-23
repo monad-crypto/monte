@@ -45,6 +45,8 @@ DEFAULT_SAMPLE_INTERVAL_MS = 60_000
 # Replay starts this long before each hour, so its first clock sample has a
 # book; a fresh replay has none until data arrives.
 DEFAULT_WARMUP_SECONDS = 900
+# One segment window, fetched before the first replay so it can seed its book.
+SEED_WINDOW_NS = 900 * 1_000_000_000
 DEFAULT_JOBS = 4
 TARGET_NOTIONALS = (100, 1_000, 10_000, 25_000, 50_000, 100_000)
 SPREAD_BPS_EXPRESSION = "(s1-s0)/((s1+s0)/2)*10000"
@@ -314,14 +316,21 @@ def compute_daily_hourly_market_stats(
         )
     )
     if fetch:
-        # One fetch covers every hour's replay, warmup included.
+        # One fetch covers every hour's replay, warmup included. The warmup
+        # reaches into the previous day, so fetch only the segments that
+        # overlap the replays, not that whole day: about as much again. One
+        # more window before the first replay holds the book image that seeds
+        # it, which an on-chain recorder writes just after a minute boundary.
+        fetch_start_ns = start_ns - warmup_ns - SEED_WINDOW_NS
         client.prefetch(
             list(selected_instruments),
-            start=start_ns - warmup_ns,
+            start=fetch_start_ns,
             end=end_ns,
             execute=True,
             refresh_manifest=refresh_manifest,
             runner=fetch_runner,
+            segment_window_start=fetch_start_ns,
+            segment_window_end=end_ns,
         )
 
     tasks = [(instrument, hour) for instrument in selected_instruments for hour in range(DAY_HOURS)]
