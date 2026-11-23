@@ -234,8 +234,16 @@ impl SellBook {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct FeedSubscriptions {
+/// The signals a feed notifies, shared between copies of the feed.
+///
+/// The engine copies a feed for every update it applies, and the lists change
+/// only while a strategy is being built, so a copy shares them rather than
+/// allocating its own.
+#[derive(Clone, Default, PartialEq)]
+pub struct FeedSubscriptions(Arc<SubscriberLists>);
+
+#[derive(Clone, Default, PartialEq)]
+struct SubscriberLists {
     book_update_subscribers: Vec<SignalId>,
     trade_update_subscribers: Vec<SignalId>,
 }
@@ -247,33 +255,37 @@ impl FeedSubscriptions {
 
     pub fn subscribe_book_updates(&mut self, signal_id: impl Into<SignalId>) {
         let signal_id = signal_id.into();
-        if !self.book_update_subscribers.contains(&signal_id) {
-            self.book_update_subscribers.push(signal_id);
+        if !self.0.book_update_subscribers.contains(&signal_id) {
+            Arc::make_mut(&mut self.0)
+                .book_update_subscribers
+                .push(signal_id);
         }
     }
 
     pub fn subscribe_trade_updates(&mut self, signal_id: impl Into<SignalId>) {
         let signal_id = signal_id.into();
-        if !self.trade_update_subscribers.contains(&signal_id) {
-            self.trade_update_subscribers.push(signal_id);
+        if !self.0.trade_update_subscribers.contains(&signal_id) {
+            Arc::make_mut(&mut self.0)
+                .trade_update_subscribers
+                .push(signal_id);
         }
     }
 
     pub fn book_update_subscribers(&self) -> &[SignalId] {
-        &self.book_update_subscribers
+        &self.0.book_update_subscribers
     }
 
     pub fn trade_update_subscribers(&self) -> &[SignalId] {
-        &self.trade_update_subscribers
+        &self.0.trade_update_subscribers
     }
 }
 
-impl Default for FeedSubscriptions {
-    fn default() -> Self {
-        Self {
-            book_update_subscribers: Vec::new(),
-            trade_update_subscribers: Vec::new(),
-        }
+impl fmt::Debug for FeedSubscriptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeedSubscriptions")
+            .field("book_update_subscribers", &self.0.book_update_subscribers)
+            .field("trade_update_subscribers", &self.0.trade_update_subscribers)
+            .finish()
     }
 }
 
