@@ -27,6 +27,13 @@ The generated Strategy JSON fully specifies the Strategy. Top-level keys:
 | `pnl_mark_signal` | Optional Signal ID, or instrument-to-Signal-ID map. Without it, the runtime uses the first Actor valuation for each instrument. |
 | `pnl_monitor_params` | [PnL monitor](README.md#pnl-monitor) parameters. |
 
+A Strategy config, each Actor, and `pnl_monitor_params` take only their own
+keys. Any other key, or a value of the wrong type, fails when the config
+loads, naming the key and where it is: `max_short_postion` fails with
+"unknown field `max_short_postion`" rather than running with no short limit.
+An Actor takes only its `type`'s keys, so `post_only` on an Aggressor fails
+too.
+
 In Python, `Strategy` takes Actors, `pnl_monitor_params`, and optionally
 `pnl_mark_signal`, position settings, and `feed_settings`. It takes no
 `signals` parameter: it derives `signals` and `feeds` from the Actors and the

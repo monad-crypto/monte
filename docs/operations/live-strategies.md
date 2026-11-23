@@ -196,6 +196,10 @@ the same on every venue:
    algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
    ```
 
+   This also rejects any strategy key the config does not take, naming it:
+   a misspelt limit such as `max_short_postion` fails here instead of
+   trading with no short limit.
+
 2. Against the venue: loads secrets, opens the run's
    [output files](#output-files), takes the wallet lock, and runs the
    venue's startup checks (see [Live Venues](live-venues/README.md)), without sending an order or

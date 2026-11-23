@@ -61,7 +61,7 @@ and a simulation sets `starting_positions` in its spec. The removed
 `starting_position` and `starting_positions` fields still load at `0`, with a
 warning to delete them; any other value is rejected.
 
-`pnl_monitor_params` currently recognizes:
+`pnl_monitor_params` takes only these fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -69,8 +69,13 @@ warning to delete them; any other value is rejected.
 | `drawdown_shutdown` | Drawdown level where Strategy behavior should stop trading. |
 | `pnl_mark_resume_delay_seconds` | Seconds that PnL mark must remain valid before a paused Strategy resumes. Defaults to `10`. Formerly `pnl_valuation_resume_delay_seconds`, still accepted. |
 
-Actor and Signal type-specific fields are validated by their registries. See
-[Actors](../concepts/actors/README.md) and
+Each Actor `type` has its own config type in
+`crates/config/src/actor_config.rs` (`QuoterConfig`, `AggressorConfig`). The
+strategy config, each Actor, and `pnl_monitor_params` reject any key they do
+not take, and any value of the wrong type, when the config loads; the error
+names the key and the section, such as
+``actors[0] (Quoter:q1): unknown field `postOnly` ``. See
+[Actors](../concepts/actors/README.md); Signal fields are in
 [Signal Types](signal-types.md).
 
 ## Runtime Config
@@ -253,6 +258,7 @@ across instruments, which can trade in different units.
 - Batch simulation uses `strategy_cases`; the runner rejects a mix of
   top-level `strategy_path`/`output` and batch cases.
 - Signal references must point to Signals present in the `signals` array.
+- Strategy, Actor, and `pnl_monitor_params` keys must be ones they take.
 - PnL mark Signal IDs must exist and be valid for the Strategy's
   instruments.
 
