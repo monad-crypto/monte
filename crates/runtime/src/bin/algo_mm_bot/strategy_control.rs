@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[path = "strategy_control/log.rs"]
 mod log;
@@ -18,7 +18,6 @@ mod markouts;
 #[path = "strategy_control/snapshot.rs"]
 mod snapshot;
 pub(crate) use log::{StrategyLog, StrategyLogEntry, order_event_entry};
-pub(crate) use log_file::NO_LOG_DIR;
 pub(crate) use markouts::{FillMarkouts, MARKOUT_TIMER_INTERVAL_NS, MARKOUT_TIMER_TOKEN};
 pub(crate) use snapshot::StrategyActionDiagnostics;
 pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
@@ -82,16 +81,16 @@ impl StrategyComms {
         nats_addr: impl Into<String>,
         strategy_id: impl Into<String>,
         prod_strategy_id: u64,
+        session_id: String,
         status_subject: Option<String>,
         control_subject: Option<String>,
-        log_dir: Option<PathBuf>,
+        log_path: PathBuf,
     ) -> Self {
         let nats_addr = nats_addr.into();
         let strategy_id = strategy_id.into();
         let status_subject = status_subject.unwrap_or_else(|| default_status_subject(&strategy_id));
         let control_subject =
             control_subject.unwrap_or_else(|| default_control_subject(&strategy_id));
-        let session_id = new_strategy_session_id(&strategy_id);
         let context = StrategyStatusContext {
             strategy_id,
             prod_strategy_id,
@@ -108,7 +107,6 @@ impl StrategyComms {
         {
             let addr = nats_addr.clone();
             let subject = context.status_subject.clone();
-            let session_id = context.session_id.clone();
             thread::Builder::new()
                 .name("strategy-status-publisher".to_owned())
                 .spawn(move || {
@@ -116,7 +114,7 @@ impl StrategyComms {
                         addr,
                         subject,
                         log_subject,
-                        log_file::open_or_report(log_dir.as_deref(), &session_id),
+                        log_file::open_or_report(&log_path),
                         telemetry_rx,
                     )
                 })
@@ -241,7 +239,6 @@ pub(crate) fn rejected_response(message: impl Into<String>) -> StrategyControlRe
         status: None,
     }
 }
-
 
 /// Owns both telemetry sinks: the NATS publish the viewer reads live, and the
 /// session's log file. Neither can stall the trading loop, which only ever
@@ -453,18 +450,34 @@ fn normalized_token(value: &str) -> String {
         .collect()
 }
 
-fn new_strategy_session_id(strategy_id: &str) -> String {
+/// A strategy's name: its ID without the `Strategy:` prefix, as the live
+/// viewer shows it, made safe for a path (`Strategy:kuru2_monusdc` is
+/// `kuru2_monusdc`). It names the run's default output directory and starts
+/// its session ID.
+pub(crate) fn strategy_name(strategy_id: &str) -> String {
+    subject_token(strategy_id.strip_prefix("Strategy:").unwrap_or(strategy_id))
+}
+
+/// A run's session ID: `<strategy name>-<UTC start>-<pid>`, such as
+/// `kuru2_monusdc-20261123T153012Z-4242`. It prefixes every file the run
+/// writes, so it is readable, sorts by start time, and the process ID keeps two
+/// runs started in the same second apart.
+pub(crate) fn new_strategy_session_id(strategy_id: &str) -> String {
+    session_id_at(strategy_id, chrono::Utc::now(), std::process::id())
+}
+
+fn session_id_at(strategy_id: &str, started_at: chrono::DateTime<chrono::Utc>, pid: u32) -> String {
     format!(
-        "{}-{}-{}",
-        subject_token(strategy_id),
-        std::process::id(),
-        now_unix_nanos()
+        "{}-{}-{pid}",
+        strategy_name(strategy_id),
+        started_at.format("%Y%m%dT%H%M%SZ"),
     )
 }
 
+#[cfg(test)]
 fn now_unix_nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos()
 }
@@ -495,6 +508,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn session_id_reads_as_strategy_start_time_and_process() {
+        let started_at = chrono::DateTime::from_timestamp(1_795_361_412, 999_000_000).unwrap();
+        assert_eq!(
+            session_id_at("Strategy:kuru2_monusdc", started_at, 4242),
+            "kuru2_monusdc-20261122T153012Z-4242"
+        );
+    }
+
     /// The file is the durable copy, so it has to survive the case the NATS
     /// publish does not: an unreachable server.
     #[test]
@@ -505,7 +527,7 @@ mod tests {
             now_unix_nanos()
         ));
         let (tx, rx) = mpsc::sync_channel(8);
-        let log_file = log_file::StrategyLogFile::open(&dir, "s1").unwrap();
+        let log_file = log_file::StrategyLogFile::open(&dir.join("s1.jsonl")).unwrap();
         let worker = thread::spawn(move || {
             telemetry_loop(
                 // Port 1 refuses, so every publish fails and the loop only ever

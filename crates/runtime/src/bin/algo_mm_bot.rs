@@ -16,9 +16,10 @@ use algo_mm_market_data::live_consume::{
 use algo_mm_market_data::live_publish::nats_addr_from_url;
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, ActionType};
 use algo_mm_runtime::{
-    RuntimeBuildError, RuntimePostTradeSink, build_guarded_kuru_runner_with_prod_strategy_id,
-    build_kuru_market, build_strategy_engine_with_prod_strategy_id, kuru2_account_id,
-    open_post_trade_sink, process_kuru_market_data_order_fills,
+    DEFAULT_OUTPUT_ROOT, RunOutput, RuntimeBuildError, RuntimePostTradeSink,
+    build_guarded_kuru_runner_with_prod_strategy_id, build_kuru_market,
+    build_strategy_engine_with_prod_strategy_id, kuru2_account_id, open_post_trade_sink,
+    process_kuru_market_data_order_fills,
 };
 use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
@@ -128,8 +129,9 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
             "valid runtime config: {}",
             args.config_path.to_string_lossy()
         )),
+        // A dry run only assembles the strategy, so it writes no files.
         CliMode::DryRun => {
-            let sink = open_post_trade_sink(&config)?;
+            let sink = algo_mm_post_trade::InMemoryPostTradeSink::new();
             match &config.venue {
                 // KURU2's market, account, and slots are read from chain, which
                 // a dry run does not need.
@@ -157,9 +159,13 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 args.config_path.to_string_lossy()
             ))
         }
-        CliMode::ShadowLive(settings) => {
-            run_shadow_live(&config, &args.config_path, args.prod_strategy_id, settings)
-        }
+        CliMode::ShadowLive(settings) => run_shadow_live(
+            &config,
+            &args.config_path,
+            args.prod_strategy_id,
+            settings,
+            run_output(&config, args.output_dir.as_deref())?,
+        ),
         // The config names the venue, so it alone picks order entry and fill
         // handling; the command line only says "trade".
         CliMode::Live(settings) => match &config.venue {
@@ -168,6 +174,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 &args.config_path,
                 args.prod_strategy_id,
                 settings,
+                run_output(&config, args.output_dir.as_deref())?,
                 |sink| kuru2_live_runtime(&config, sink, args.prod_strategy_id),
             ),
             VenueConfig::Crystal(_) | VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => {
@@ -176,6 +183,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                     &args.config_path,
                     args.prod_strategy_id,
                     settings,
+                    run_output(&config, args.output_dir.as_deref())?,
                     |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
                 )
             }
@@ -226,6 +234,9 @@ struct CliArgs {
     config_path: PathBuf,
     strategy_path: PathBuf,
     secrets_env_path: Option<PathBuf>,
+    /// `--output-dir`: where a live or shadow run writes its files. Unset means
+    /// `/data/post_trade/<strategy name>`.
+    output_dir: Option<PathBuf>,
     mode: CliMode,
     prod_strategy_id: u64,
 }
@@ -235,6 +246,7 @@ impl CliArgs {
         let mut config_path = None;
         let mut strategy_path = None;
         let mut secrets_env_path = None;
+        let mut output_dir = None;
         let mut mode = None;
         let mut prod_strategy_id = 0;
         let mut nats_label = env::var("NATS_URL")
@@ -245,7 +257,6 @@ impl CliArgs {
         let mut status_every_messages = 1_000;
         let mut strategy_status_subject = None;
         let mut strategy_control_subject = None;
-        let mut strategy_log_dir = None;
         let mut initial_strategy_mode = Some(StrategyMode::Stopped);
         let mut busy_poll = false;
         let mut pin_cpu = None;
@@ -325,11 +336,15 @@ impl CliArgs {
                     strategy_control_subject =
                         Some(next_cli_value(&mut args, "--strategy-control-subject")?);
                 }
+                "--output-dir" => {
+                    output_dir = Some(PathBuf::from(next_cli_value(&mut args, "--output-dir")?));
+                }
                 "--strategy-log-dir" => {
-                    strategy_log_dir = Some(PathBuf::from(next_cli_value(
-                        &mut args,
-                        "--strategy-log-dir",
-                    )?));
+                    return Err(CliError::Usage(
+                        "--strategy-log-dir was removed; the strategy log goes to --output-dir \
+                         with the run's other files"
+                            .to_owned(),
+                    ));
                 }
                 "--start-running" => {
                     return Err(CliError::Usage(
@@ -382,7 +397,6 @@ impl CliArgs {
                 status_every_messages,
                 strategy_status_subject,
                 strategy_control_subject,
-                strategy_log_dir,
                 initial_strategy_mode,
                 busy_poll,
                 pin_cpu,
@@ -401,6 +415,7 @@ impl CliArgs {
                 CliError::Usage(format!("missing --strategy <PATH>\n{}", usage()))
             })?,
             secrets_env_path,
+            output_dir,
             mode: mode.ok_or_else(|| {
                 CliError::Usage(format!(
                     "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --live\n{}",
@@ -429,9 +444,6 @@ struct ShadowLiveSettings {
     status_every_messages: u64,
     strategy_status_subject: Option<String>,
     strategy_control_subject: Option<String>,
-    /// `--strategy-log-dir` as given: unset means the default beside the
-    /// post-trade output, `none` means no file.
-    strategy_log_dir: Option<PathBuf>,
     initial_strategy_mode: Option<StrategyMode>,
     /// `--busy-poll`: wait for market data by spinning on the socket instead
     /// of sleeping in the kernel. Costs a whole core.
@@ -468,7 +480,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none] [--busy-poll] [--pin-cpu CPU])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
 }
 
 #[derive(Debug)]
@@ -533,8 +545,9 @@ fn run_shadow_live(
     config_path: &PathBuf,
     prod_strategy_id: u64,
     settings: ShadowLiveSettings,
+    output: RunOutput,
 ) -> Result<String, CliError> {
-    let sink = open_post_trade_sink(config)?;
+    let sink = open_post_trade_sink(config, &output)?;
     let subjects = shadow_subjects(config, &settings.subjects)?;
     let mut runtime = ShadowRuntime::from_config(config, sink, prod_strategy_id)?;
     runtime.apply_initial_mode(settings.initial_strategy_mode);
@@ -557,7 +570,7 @@ fn run_shadow_live(
     let mut client = NatsClient::connect(&settings.nats_addr, "algo-mm-shadow-bot", &subjects)
         .map_err(|error| CliError::Shadow(format!("{error:#}")))?;
     let mut stats = ShadowLiveStats::default();
-    let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
+    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
     runtime.strategy_log.attach(&comms);
     runtime
         .strategy_log
@@ -824,36 +837,40 @@ fn strategy_id_for_config(config: &RuntimeConfig) -> Result<String, CliError> {
         .ok_or_else(|| CliError::Usage("runtime config is missing strategy_id".to_owned()))
 }
 
+/// This run's output: its directory, `--output-dir` or by default
+/// `/data/post_trade/<strategy name>`, and its session ID, which names the run
+/// in the status payload and prefixes each of its files.
+fn run_output(config: &RuntimeConfig, output_dir: Option<&Path>) -> Result<RunOutput, CliError> {
+    let strategy_id = strategy_id_for_config(config)?;
+    let dir = output_dir.map(Path::to_path_buf).unwrap_or_else(|| {
+        Path::new(DEFAULT_OUTPUT_ROOT).join(strategy_control::strategy_name(&strategy_id))
+    });
+    let output = RunOutput::new(dir, strategy_control::new_strategy_session_id(&strategy_id));
+    println!(
+        "output dir {} session {}",
+        output.dir.display(),
+        output.session_id
+    );
+    Ok(output)
+}
+
 fn start_strategy_comms(
     config: &RuntimeConfig,
     prod_strategy_id: u64,
     settings: &ShadowLiveSettings,
+    output: &RunOutput,
 ) -> Result<strategy_control::StrategyComms, CliError> {
     let mut comms = strategy_control::StrategyComms::start(
         settings.nats_addr.clone(),
         strategy_id_for_config(config)?,
         prod_strategy_id,
+        output.session_id.clone(),
         settings.strategy_status_subject.clone(),
         settings.strategy_control_subject.clone(),
-        strategy_log_dir(config, settings),
+        output.strategy_log(),
     );
     comms.context.wallet_monitor = algo_mm_runtime::wallet_telemetry::WalletMonitor::start(config);
     Ok(comms)
-}
-
-/// Where this run's strategy log file goes. `--strategy-log-dir` wins; `none`
-/// turns the file off; otherwise it sits beside the post-trade output, the
-/// directory the runtime config already names for this strategy's per-run files.
-fn strategy_log_dir(config: &RuntimeConfig, settings: &ShadowLiveSettings) -> Option<PathBuf> {
-    match settings.strategy_log_dir.as_deref() {
-        Some(dir) if dir == Path::new(strategy_control::NO_LOG_DIR) => None,
-        Some(dir) => Some(dir.to_path_buf()),
-        None => Some(
-            Path::new(config.post_trade.as_ref()?.jsonl_path.as_ref()?)
-                .parent()?
-                .join("strategy_log"),
-        ),
-    }
 }
 
 fn next_status_snapshot(
@@ -2035,6 +2052,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: None,
+                output_dir: None,
                 mode: CliMode::ValidateOnly,
                 prod_strategy_id: 0,
             }
@@ -2058,6 +2076,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: None,
+                output_dir: None,
                 mode: CliMode::DryRun,
                 prod_strategy_id: 42,
             }
@@ -2090,6 +2109,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: None,
+                output_dir: None,
                 mode: CliMode::ShadowLive(ShadowLiveSettings {
                     nats_label: "nats://localhost:4223".to_owned(),
                     nats_addr: "localhost:4223".to_owned(),
@@ -2098,7 +2118,6 @@ mod tests {
                     status_every_messages: 5,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
-                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
                     busy_poll: true,
                     pin_cpu: Some(7),
@@ -2127,6 +2146,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: None,
+                output_dir: None,
                 mode: CliMode::Live(ShadowLiveSettings {
                     nats_label: "nats://localhost:4223".to_owned(),
                     nats_addr: "localhost:4223".to_owned(),
@@ -2135,7 +2155,6 @@ mod tests {
                     status_every_messages: 1_000,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
-                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
                     busy_poll: false,
                     pin_cpu: None,
@@ -2178,7 +2197,6 @@ mod tests {
                 status_every_messages: 1_000,
                 strategy_status_subject: None,
                 strategy_control_subject: None,
-                strategy_log_dir: None,
                 initial_strategy_mode: Some(initial),
                 busy_poll: false,
                 pin_cpu: None,
@@ -2198,6 +2216,7 @@ mod tests {
                     config_path: PathBuf::from("bot.json"),
                     strategy_path: PathBuf::from("strategy.json"),
                     secrets_env_path: None,
+                    output_dir: None,
                     mode: if flag == "--live" {
                         CliMode::Live(settings)
                     } else {
@@ -2227,6 +2246,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: Some(PathBuf::from("/data/runtime/example/secrets.env")),
+                output_dir: None,
                 mode: CliMode::Live(ShadowLiveSettings {
                     nats_label: "nats://127.0.0.1:4222".to_owned(),
                     nats_addr: "127.0.0.1:4222".to_owned(),
@@ -2235,7 +2255,6 @@ mod tests {
                     status_every_messages: 1_000,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
-                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
                     busy_poll: false,
                     pin_cpu: None,
@@ -2285,45 +2304,58 @@ mod tests {
     }
 
     #[test]
-    fn strategy_log_dir_defaults_beside_the_post_trade_output() {
+    fn run_output_defaults_to_the_strategy_name_under_the_output_root() {
         let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
-        let mut settings = ShadowLiveSettings::default();
 
+        let output = run_output(&config, None).unwrap();
+        assert_eq!(output.dir, PathBuf::from("/data/post_trade/test"));
+        assert!(
+            output.session_id.starts_with("test-"),
+            "{}",
+            output.session_id
+        );
         assert_eq!(
-            strategy_log_dir(&config, &settings),
-            Some(PathBuf::from("target/strategy_log"))
+            output.strategy_log(),
+            output
+                .dir
+                .join(format!("{}-strategy_log.jsonl", output.session_id))
         );
 
-        settings.strategy_log_dir = Some(PathBuf::from("/data/logs/kuru"));
-        assert_eq!(
-            strategy_log_dir(&config, &settings),
-            Some(PathBuf::from("/data/logs/kuru"))
-        );
-
-        settings.strategy_log_dir = Some(PathBuf::from(strategy_control::NO_LOG_DIR));
-        assert_eq!(strategy_log_dir(&config, &settings), None);
+        let output = run_output(&config, Some(Path::new("/tmp/kuru"))).unwrap();
+        assert_eq!(output.dir, PathBuf::from("/tmp/kuru"));
     }
 
     #[test]
-    fn parses_strategy_log_dir_after_mode_flag() {
-        let args = CliArgs::parse([
+    fn parses_output_dir_and_rejects_the_removed_strategy_log_dir() {
+        let base = [
             "--config".to_owned(),
             "bot.json".to_owned(),
             "--strategy".to_owned(),
             "strategy.json".to_owned(),
             "--live".to_owned(),
-            "--strategy-log-dir".to_owned(),
-            "/data/logs/kuru".to_owned(),
-        ])
+        ];
+        let args = CliArgs::parse(base.iter().cloned().chain([
+            "--output-dir".to_owned(),
+            "/data/post_trade/kuru".to_owned(),
+        ]))
         .unwrap();
-
-        let CliMode::Live(settings) = args.mode else {
-            panic!("expected live mode");
-        };
         assert_eq!(
-            settings.strategy_log_dir,
-            Some(PathBuf::from("/data/logs/kuru"))
+            args.output_dir,
+            Some(PathBuf::from("/data/post_trade/kuru"))
         );
+
+        let error = CliArgs::parse(
+            base.iter()
+                .cloned()
+                .chain(["--strategy-log-dir".to_owned(), "/data/logs".to_owned()]),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("--output-dir"), "{error}");
+    }
+
+    /// A run's files in a fresh test directory.
+    pub(crate) fn test_output() -> RunOutput {
+        RunOutput::new(test_dir("run-output"), "test")
     }
 
     /// An envelope meta as the live stream carries it, for the sequence the
@@ -2501,7 +2533,7 @@ mod tests {
     #[test]
     fn mode_changes_are_logged_once_each() {
         let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
 
         runtime.apply_initial_mode(Some(StrategyMode::Stopped));
@@ -2535,7 +2567,7 @@ mod tests {
     fn an_envelope_without_a_packet_still_accounts_for_its_sequence() {
         use algo_mm_engine::MarketDataUpdate;
         let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         let okx = InstrumentId::from("OKX.XAUUSDTP");
         let envelope = |sequence: u64, packet: Option<MarketDataPacket>| ParsedEnvelope {
@@ -2616,7 +2648,7 @@ mod tests {
             .strategy
             .pnl_monitor_params
             .pnl_mark_resume_delay_seconds = Some(5.0);
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
         let start_ns = now_timestamp_ns();
@@ -2682,7 +2714,7 @@ mod tests {
             .strategy
             .pnl_monitor_params
             .pnl_mark_resume_delay_seconds = Some(0.0);
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
         let start_ns = now_timestamp_ns();
@@ -2865,7 +2897,7 @@ mod tests {
             .strategy
             .pnl_monitor_params
             .pnl_mark_resume_delay_seconds = Some(0.0);
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
         let lifecycle = ActionLifecycleTimestamps::default();
@@ -2968,7 +3000,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         let snapshot = || {
             MarketDataPacket::single(MarketDataUpdate::book_snapshot(
@@ -3056,7 +3088,7 @@ mod tests {
             .strategy
             .pnl_monitor_params
             .pnl_mark_resume_delay_seconds = Some(0.0);
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
         let recorded_ns = now_timestamp_ns();
@@ -3119,7 +3151,7 @@ mod tests {
     fn a_trade_through_a_resting_bid_removes_it_and_the_runtime_logs_it() {
         use algo_mm_engine::MarketDataUpdate;
         let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         let lifecycle = ActionLifecycleTimestamps::default();
         let kuru = InstrumentId::from("KURU2.XAUT0USDC");
@@ -3233,7 +3265,7 @@ mod tests {
             .strategy
             .pnl_monitor_params
             .pnl_mark_resume_delay_seconds = Some(0.0);
-        let sink = open_post_trade_sink(&config).unwrap();
+        let sink = open_post_trade_sink(&config, &test_output()).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
         let lifecycle = ActionLifecycleTimestamps::default();
@@ -4120,7 +4152,7 @@ mod tests {
         let dir = test_dir("crystal-dry-run");
         assert_validates_and_dry_runs_offline(
             &dir,
-            &crystal_runtime_config_json(&dir),
+            &crystal_runtime_config_json(),
             &crystal_strategy_json(),
         );
     }
@@ -4140,10 +4172,8 @@ mod tests {
                 "leverage": 5,
                 "max_order_quantity": 10000,
                 "max_order_quote_notional": 200
-              }},
-              "post_trade": {{"jsonl_path": "{}"}}
-            }}"#,
-            dir.join("post-trade.jsonl").to_string_lossy()
+              }}
+            }}"#
         );
         let strategy = crystal_strategy_json().replace("CRYSTAL.MONUSDC", "PERPL.MONAUSDP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
@@ -4164,10 +4194,8 @@ mod tests {
                 "leverage": 5,
                 "max_order_quantity": 0.01,
                 "max_order_quote_notional": 1000
-              }},
-              "post_trade": {{"jsonl_path": "{}"}}
-            }}"#,
-            dir.join("post-trade.jsonl").to_string_lossy()
+              }}
+            }}"#
         );
         let strategy = strategy_json().replace("KURU2.XAUT0USDC", "HELLOTRADE.BTCUSDCP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
@@ -4197,7 +4225,7 @@ mod tests {
         }
     }
 
-    fn crystal_runtime_config_json(dir: &std::path::Path) -> String {
+    fn crystal_runtime_config_json() -> String {
         format!(
             r#"{{
               "strategy_id": "Strategy:crystal",
@@ -4209,10 +4237,8 @@ mod tests {
                 "deposited_balances": true,
                 "max_order_quantity": 500,
                 "max_order_quote_notional": 20
-              }},
-              "post_trade": {{"jsonl_path": "{}"}}
-            }}"#,
-            dir.join("post-trade.jsonl").to_string_lossy()
+              }}
+            }}"#
         )
     }
 
@@ -4356,9 +4382,6 @@ mod tests {
               "drawdown_reduce": 500,
               "drawdown_shutdown": 1000
             }
-          },
-          "post_trade": {
-            "jsonl_path": "target/test-post-trade.jsonl"
           }
         }
         "#
@@ -4375,10 +4398,7 @@ mod tests {
             "market_address": "0xmarket",
             "order_entry": "direct"
           },
-          "strategy_path": "strategy.json",
-          "post_trade": {
-            "jsonl_path": "target/test-post-trade.jsonl"
-          }
+          "strategy_path": "strategy.json"
         }
         "#
     }
@@ -4393,9 +4413,6 @@ mod tests {
             "tick_size": 0.000001,
             "market_address": "0xmarket",
             "order_entry": "direct"
-          },
-          "post_trade": {
-            "jsonl_path": "target/test-post-trade.jsonl"
           }
         }
         "#

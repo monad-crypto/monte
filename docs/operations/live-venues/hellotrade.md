@@ -42,8 +42,7 @@ Comparison with other venues: [Live Venues](README.md).
     "leverage": 5,
     "max_order_quantity": 0.01,
     "max_order_quote_notional": 1000
-  },
-  "post_trade": {"jsonl_path": "/data/post_trade/hellotrade_btc/events.jsonl"}
+  }
 }
 ```
 

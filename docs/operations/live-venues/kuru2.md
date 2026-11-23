@@ -48,8 +48,7 @@ works inside: [KURU2 Order Entry Through Kuru Relay](../../architecture/kuru-rel
     "target_base_quantity": 10000,
     "max_order_quantity": 2000,
     "max_order_quote_notional": 50
-  },
-  "post_trade": {"jsonl_path": "/data/post_trade/kuru2_monusdc/events.jsonl"}
+  }
 }
 ```
 

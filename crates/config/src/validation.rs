@@ -1144,21 +1144,18 @@ pub(crate) fn validate_post_trade(
     let Some(post_trade) = post_trade else {
         return;
     };
-    validate_required_string_option(
-        post_trade.jsonl_path.as_deref(),
-        "post_trade.jsonl_path",
-        errors,
-    );
-    validate_optional_string_option(
-        post_trade.actions_csv_path.as_deref(),
-        "post_trade.actions_csv_path",
-        errors,
-    );
-    validate_optional_string_option(
-        post_trade.responses_csv_path.as_deref(),
-        "post_trade.responses_csv_path",
-        errors,
-    );
+    // Output paths moved to `algo_mm_bot --output-dir`. A config that still
+    // names one is rejected rather than ignored, so nobody reads it as where
+    // the files are.
+    for key in ["jsonl_path", "actions_csv_path", "responses_csv_path"] {
+        if post_trade.params.contains_key(key) {
+            errors.push(ValidationError::new(
+                format!("post_trade.{key}"),
+                "was removed; algo_mm_bot writes every run's files to --output-dir, \
+                 by default /data/post_trade/<strategy name>",
+            ));
+        }
+    }
     if matches!(post_trade.async_queue_capacity, Some(0)) {
         errors.push(ValidationError::new(
             "post_trade.async_queue_capacity",
@@ -1625,16 +1622,6 @@ fn validate_required_string_option(
         Some(value) if !value.trim().is_empty() => {}
         Some(_) => errors.push(ValidationError::new(path, "must be non-empty")),
         None => errors.push(ValidationError::new(path, "missing string field")),
-    }
-}
-
-fn validate_optional_string_option(
-    value: Option<&str>,
-    path: &str,
-    errors: &mut Vec<ValidationError>,
-) {
-    if matches!(value, Some(value) if value.trim().is_empty()) {
-        errors.push(ValidationError::new(path, "must be non-empty"));
     }
 }
 

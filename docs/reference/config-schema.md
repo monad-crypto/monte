@@ -85,7 +85,7 @@ must not contain `strategy` or `strategy_path`.
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
 | `venue` | yes | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`. `Kuru` still parses, but the venue is retired. |
-| `post_trade` | no | Post-trade output config, such as `jsonl_path`. |
+| `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
 
 `venue` fields by `type`:
 

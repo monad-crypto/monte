@@ -41,8 +41,7 @@ Comparison with other venues: [Live Venues](README.md).
     "leverage": 5,
     "max_order_quantity": 10000,
     "max_order_quote_notional": 200
-  },
-  "post_trade": {"jsonl_path": "/data/post_trade/perpl_mon/events.jsonl"}
+  }
 }
 ```
 

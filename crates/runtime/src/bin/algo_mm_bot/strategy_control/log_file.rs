@@ -9,9 +9,6 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-/// Opting out of the file entirely, as a `--strategy-log-dir` value.
-pub(crate) const NO_LOG_DIR: &str = "none";
-
 /// One line of the file: a log entry plus the sequence of the batch it came in,
 /// so a batch dropped by a full telemetry queue is visible as a gap here too.
 #[derive(Serialize)]
@@ -27,16 +24,17 @@ pub(crate) struct StrategyLogFile {
 }
 
 impl StrategyLogFile {
-    /// `<dir>/<session_id>.jsonl`. The session id already carries the strategy,
-    /// pid, and start time, and is the same id the viewer shows when it notes a
-    /// restart, so a file is easy to line up with a run.
-    pub(crate) fn open(dir: &Path, session_id: &str) -> std::io::Result<Self> {
-        std::fs::create_dir_all(dir)?;
-        let path = dir.join(format!("{session_id}.jsonl"));
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+    /// The run's `<session_id>-strategy_log.jsonl` (`RunOutput::strategy_log`).
+    /// The session id is the same id the viewer shows when it notes a restart,
+    /// so a file is easy to line up with a run.
+    pub(crate) fn open(path: &Path) -> std::io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             writer: BufWriter::new(file),
-            path,
+            path: path.to_path_buf(),
         })
     }
 
@@ -65,17 +63,16 @@ impl StrategyLogFile {
 
 /// Open the file for this session, reporting rather than failing: a log that
 /// cannot be written is not a reason to refuse to trade.
-pub(crate) fn open_or_report(dir: Option<&Path>, session_id: &str) -> Option<StrategyLogFile> {
-    let dir = dir?;
-    match StrategyLogFile::open(dir, session_id) {
+pub(crate) fn open_or_report(path: &Path) -> Option<StrategyLogFile> {
+    match StrategyLogFile::open(path) {
         Ok(file) => {
             println!("strategy log file {}", file.path().display());
             Some(file)
         }
         Err(error) => {
             eprintln!(
-                "failed to open strategy log file in {}: {error}; continuing without it",
-                dir.display()
+                "failed to open strategy log file {}: {error}; continuing without it",
+                path.display()
             );
             None
         }
@@ -125,7 +122,8 @@ mod tests {
     #[test]
     fn writes_one_line_per_entry_tagged_with_its_batch() {
         let dir = temp_dir("lines");
-        let mut file = StrategyLogFile::open(&dir, "Strategy_test-7-99").unwrap();
+        let path = dir.join("test-20261123T153012Z-7-strategy_log.jsonl");
+        let mut file = StrategyLogFile::open(&path).unwrap();
         file.write_batch(&batch(
             4,
             vec![
@@ -135,7 +133,6 @@ mod tests {
         ))
         .unwrap();
 
-        let path = dir.join("Strategy_test-7-99.jsonl");
         let lines: Vec<Value> = std::fs::read_to_string(&path)
             .unwrap()
             .lines()
@@ -153,19 +150,20 @@ mod tests {
     #[test]
     fn appends_later_batches_and_reopens_the_same_session_file() {
         let dir = temp_dir("append");
-        let mut file = StrategyLogFile::open(&dir, "s1").unwrap();
+        let path = dir.join("s1-strategy_log.jsonl");
+        let mut file = StrategyLogFile::open(&path).unwrap();
         file.write_batch(&batch(1, vec![entry(StrategyLogKind::Ack, 1.0)]))
             .unwrap();
         file.write_batch(&batch(2, vec![entry(StrategyLogKind::Fill, 2.0)]))
             .unwrap();
         drop(file);
 
-        let mut reopened = StrategyLogFile::open(&dir, "s1").unwrap();
+        let mut reopened = StrategyLogFile::open(&path).unwrap();
         reopened
             .write_batch(&batch(3, vec![entry(StrategyLogKind::CancelAck, 3.0)]))
             .unwrap();
 
-        let body = std::fs::read_to_string(dir.join("s1.jsonl")).unwrap();
+        let body = std::fs::read_to_string(&path).unwrap();
         let sequences: Vec<u64> = body
             .lines()
             .map(|line| {

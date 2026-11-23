@@ -39,6 +39,7 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
   - [Position At Startup](#position-at-startup)
 - [Venues](#venues)
 - [Busy Polling And CPU Pinning](#busy-polling-and-cpu-pinning)
+- [Output Files](#output-files)
 - [Strategy Log File](#strategy-log-file)
 
 ## Modes
@@ -108,8 +109,9 @@ md.okx.xauusdtp.default
 
 ### Records
 
-Action records go to `post_trade.jsonl_path`. Fill records stay empty, since
-shadow mode creates no fills.
+Action records go to the run's
+[output files](#output-files). Fill records stay empty, since shadow mode
+creates no fills.
 
 ## Live Mode
 
@@ -312,23 +314,36 @@ Off by default. Both modes take two flags that trade a core for latency:
   the `delivery_*` fields show the wake-up, the `envelope_*` fields the
   turnaround.
 
+## Output Files
+
+Shadow and live runs write all their files to one directory, one set per run:
+
+```text
+<output dir>/<session_id>-post_trade.jsonl    action and fill records
+<output dir>/<session_id>-actions.csv         actions, as CSV
+<output dir>/<session_id>-responses.csv       acks, rejects, and fills, as CSV
+<output dir>/<session_id>-strategy_log.jsonl  the strategy log, below
+```
+
+- The output dir is `--output-dir DIR`, by default
+  `/data/post_trade/<strategy name>`. The strategy name is the runtime
+  config's `strategy_id` without `Strategy:`, as the viewer's grid shows it:
+  `Strategy:kuru2_monusdc` writes to `/data/post_trade/kuru2_monusdc/`.
+- The session id is the one in the status payload, which the viewer shows when
+  it notes a restart, so the files line up with a run. It reads
+  `<strategy name>-<UTC start>-<pid>`, such as
+  `kuru2_monusdc-20261123T153012Z-4242`, so a run's files sit together and
+  sort by start time. A restart never writes into the last run's files.
+- The bot prints the output dir and session id at startup. A dry run writes
+  nothing.
+
 ## Strategy Log File
 
-Both modes write every venue ack, fill, reject, and runtime error to a file:
-the same batches published on `strategy.<id>.log` for the viewer. The viewer
-holds only what it saw live, so this file is the durable copy.
+Both modes write every venue ack, fill, reject, and runtime error to the run's
+`<session_id>-strategy_log.jsonl`: the same batches published on
+`strategy.<id>.log` for the viewer. The viewer holds only what it saw live, so
+this file is the durable copy.
 
-- Path, one file per run:
-
-  ```text
-  <dir of post_trade.jsonl_path>/strategy_log/<session_id>.jsonl
-  ```
-
-- The session id is the one in the status payload, which the viewer shows when
-  it notes a restart, so a file lines up with a run. The bot prints the path at
-  startup.
-- `--strategy-log-dir DIR` puts the files elsewhere; `--strategy-log-dir none`
-  writes none.
 - Each line is one entry, tagged with the sequence of its batch:
 
   ```json

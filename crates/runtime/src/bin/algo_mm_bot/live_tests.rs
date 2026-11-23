@@ -77,7 +77,7 @@ fn quoting_runtime(venue: &ThreadedVenue) -> LiveRuntime<ThreadedVenue> {
     let engine =
         build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
             .unwrap();
-    let sink = open_post_trade_sink(&config).unwrap();
+    let sink = open_post_trade_sink(&config, &crate::tests::test_output()).unwrap();
     let runner = StrategyRunner::new(engine, venue.clone(), sink);
     let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
     runtime.apply_initial_mode(Some(StrategyMode::Normal));

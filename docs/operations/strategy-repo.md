@@ -17,7 +17,8 @@ Two rules are not optional:
   code belongs in `algo-trading`; a strategy's configs, research, and record
   of what ran belong in the team repo.
 - **Give each strategy an id.** Use it as `--prod-strategy-id`, in the
-  strategy's directory name, and in its post-trade paths.
+  strategy's directory name, and in its `strategy_id`, which names its output
+  directory.
 - **Behavior may change under an id; what it trades may not.** Valuation,
   actor parameters, sizes, and limits can change over time. A different
   instrument or venue, or a separate self-contained unit of risk (even on the
@@ -86,9 +87,9 @@ renames, or materially changes a strategy.
 - `strategy.json` and `runtime.json`, byte-for-byte identical to the host
   copies (see
   [Artifacts](../architecture/prod-strategy-architecture.md#artifacts)).
-- Put the prod strategy id into `runtime.json` too: in `strategy_id`
-  (`Strategy:perpl_solausdp_00001`) and the post-trade paths
-  (`/data/post_trade/00001_perpl_solausdp/outputs/`), so records from
+- Put the prod strategy id into `runtime.json` too, in `strategy_id`
+  (`Strategy:perpl_solausdp_00001`). The bot writes the strategy's files to
+  `/data/post_trade/perpl_solausdp_00001/`, named after it, so records from
   different strategies never mix.
 - A strategy built by a script can keep the script beside the JSON. Commit the
   generated JSON too, since that is what was deployed.

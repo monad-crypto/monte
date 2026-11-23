@@ -331,12 +331,6 @@ pub enum HelloTradeNetworkConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct PostTradeConfig {
     #[serde(default)]
-    pub jsonl_path: Option<String>,
-    #[serde(default)]
-    pub actions_csv_path: Option<String>,
-    #[serde(default)]
-    pub responses_csv_path: Option<String>,
-    #[serde(default)]
     pub async_queue_capacity: Option<usize>,
     #[serde(flatten)]
     pub params: Map<String, Value>,

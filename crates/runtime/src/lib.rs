@@ -9,7 +9,6 @@ use algo_mm_execution::{
 };
 use algo_mm_post_trade::{
     AsyncPostTradeSink, JsonlPostTradeWriter, PostTradeLogWriter, PostTradeSink,
-    derived_csv_paths_from_jsonl,
 };
 use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
@@ -506,36 +505,63 @@ where
     Ok(StrategyRunner::new(engine, venue, sink))
 }
 
+/// Where a strategy process writes its files when `--output-dir` is not
+/// given: `<root>/<strategy name>`.
+pub const DEFAULT_OUTPUT_ROOT: &str = "/data/post_trade";
+
+/// One run's output files. They share a directory and are each named
+/// `<session_id>-<kind>`, so a run's files sit together and a restart never
+/// writes into the last run's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunOutput {
+    pub dir: PathBuf,
+    pub session_id: String,
+}
+
+impl RunOutput {
+    pub fn new(dir: impl Into<PathBuf>, session_id: impl Into<String>) -> Self {
+        Self {
+            dir: dir.into(),
+            session_id: session_id.into(),
+        }
+    }
+
+    fn file(&self, kind: &str) -> PathBuf {
+        self.dir.join(format!("{}-{kind}", self.session_id))
+    }
+
+    pub fn post_trade_jsonl(&self) -> PathBuf {
+        self.file("post_trade.jsonl")
+    }
+
+    pub fn actions_csv(&self) -> PathBuf {
+        self.file("actions.csv")
+    }
+
+    pub fn responses_csv(&self) -> PathBuf {
+        self.file("responses.csv")
+    }
+
+    pub fn strategy_log(&self) -> PathBuf {
+        self.file("strategy_log.jsonl")
+    }
+}
+
+/// Opens a run's post-trade output: its JSONL log and its actions and
+/// responses CSVs.
 pub fn open_post_trade_sink(
     config: &RuntimeConfig,
+    output: &RunOutput,
 ) -> Result<RuntimePostTradeSink, RuntimeBuildError> {
-    let post_trade = config
+    let queue_capacity = config
         .post_trade
         .as_ref()
-        .ok_or(RuntimeBuildError::MissingField("post_trade"))?;
-    let jsonl_path = post_trade
-        .jsonl_path
-        .as_ref()
-        .ok_or(RuntimeBuildError::MissingField("post_trade.jsonl_path"))?;
-    let jsonl_path = PathBuf::from(jsonl_path);
-    let (default_actions_path, default_responses_path) = derived_csv_paths_from_jsonl(&jsonl_path);
-    let actions_path = post_trade
-        .actions_csv_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or(default_actions_path);
-    let responses_path = post_trade
-        .responses_csv_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or(default_responses_path);
-    let queue_capacity = post_trade
-        .async_queue_capacity
+        .and_then(|post_trade| post_trade.async_queue_capacity)
         .unwrap_or(DEFAULT_POST_TRADE_QUEUE_CAPACITY);
     open_async_post_trade_log_sink_with_capacity(
-        &jsonl_path,
-        &actions_path,
-        &responses_path,
+        &output.post_trade_jsonl(),
+        &output.actions_csv(),
+        &output.responses_csv(),
         queue_capacity,
     )
 }
@@ -751,27 +777,34 @@ mod tests {
     }
 
     #[test]
-    fn opens_configured_post_trade_sink_and_creates_parent_dirs() {
-        let mut config = valid_config();
-        let root = std::env::current_dir()
+    fn opens_a_runs_post_trade_files_in_its_output_dir() {
+        let config = valid_config();
+        let dir = std::env::current_dir()
             .unwrap()
             .join("target")
             .join("test-output")
             .join(format!("post-trade-sink-{}", std::process::id()));
-        let path = root.with_extension("jsonl");
-        let actions_path = root.join("actions.csv");
-        let responses_path = root.join("responses.csv");
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&actions_path);
-        let _ = std::fs::remove_file(&responses_path);
-        config.post_trade.as_mut().unwrap().jsonl_path = Some(path.to_string_lossy().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
 
-        let sink = open_post_trade_sink(&config).unwrap();
-        drop(sink);
+        drop(open_post_trade_sink(&config, &RunOutput::new(&dir, "run_a")).unwrap());
+        drop(open_post_trade_sink(&config, &RunOutput::new(&dir, "run_b")).unwrap());
 
-        assert!(path.exists());
-        assert!(actions_path.exists());
-        assert!(responses_path.exists());
+        let mut names = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "run_a-actions.csv",
+                "run_a-post_trade.jsonl",
+                "run_a-responses.csv",
+                "run_b-actions.csv",
+                "run_b-post_trade.jsonl",
+                "run_b-responses.csv",
+            ]
+        );
     }
 
     #[test]
@@ -1114,9 +1147,6 @@ mod tests {
                   "drawdown_shutdown": 1500
                 },
                 "max_short_position": 500000
-              },
-              "post_trade": {
-                "jsonl_path": "logs/post_trade.jsonl"
               }
             }
             "#,

@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, BufWriter, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 const ACTIONS_CSV_HEADER: &[&str] = &[
@@ -446,14 +446,6 @@ pub fn write_post_trade_csv_logs(
     }
     responses_csv.flush()?;
     csv_context.flush_counts(response_fills)
-}
-
-pub fn derived_csv_paths_from_jsonl(jsonl_path: &Path) -> (PathBuf, PathBuf) {
-    let directory = jsonl_path.with_extension("");
-    (
-        directory.join("actions.csv"),
-        directory.join("responses.csv"),
-    )
 }
 
 #[derive(Default)]

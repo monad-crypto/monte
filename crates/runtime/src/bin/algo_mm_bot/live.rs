@@ -38,10 +38,11 @@ pub(super) fn run_live<V: LiveVenue>(
     config_path: &PathBuf,
     prod_strategy_id: u64,
     settings: ShadowLiveSettings,
+    output: RunOutput,
     build: impl FnOnce(RuntimePostTradeSink) -> Result<LiveRuntime<V>, CliError>,
 ) -> Result<String, CliError> {
     install_shutdown_signal_handlers();
-    let sink = open_post_trade_sink(config)?;
+    let sink = open_post_trade_sink(config, &output)?;
     let subjects = shadow_subjects(config, &settings.subjects)?;
     let mut runtime = build(sink)?;
     runtime.apply_initial_mode(settings.initial_strategy_mode);
@@ -66,7 +67,7 @@ pub(super) fn run_live<V: LiveVenue>(
     let mut client = NatsClient::connect(&settings.nats_addr, "algo-mm-live-bot", &subjects)
         .map_err(|error| CliError::Live(format!("{error:#}")))?;
     let mut stats = ShadowLiveStats::default();
-    let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
+    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
     runtime.strategy_log.attach(&comms);
     runtime
         .strategy_log

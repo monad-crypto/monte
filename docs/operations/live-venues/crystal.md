@@ -41,8 +41,7 @@ Comparison with other venues: [Live Venues](README.md).
     "target_base_quantity": 2000,
     "max_order_quantity": 500,
     "max_order_quote_notional": 20
-  },
-  "post_trade": {"jsonl_path": "/data/post_trade/crystal_monusdc/events.jsonl"}
+  }
 }
 ```
 

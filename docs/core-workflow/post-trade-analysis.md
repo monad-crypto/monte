@@ -34,7 +34,7 @@ states: [Order Management](../concepts/order-management.md).
 | Run | Records |
 | --- | --- |
 | Strategy simulation | `actions.csv` and `responses.csv` at the paths in the simulation output; fills are `fill` rows in `responses.csv`. See [Build A Strategy](build-a-strategy.md#outputs). |
-| Live | A JSONL log at `post_trade.jsonl_path`, plus `actions.csv` and `responses.csv`, by default in a directory named after the JSONL path without its extension. |
+| Live | Per run, `<session_id>-post_trade.jsonl`, `<session_id>-actions.csv`, and `<session_id>-responses.csv` in the output dir, `/data/post_trade/<strategy name>` unless `--output-dir` says otherwise. See [Output Files](../operations/live-strategies.md#output-files). |
 
 ## Action Data
 

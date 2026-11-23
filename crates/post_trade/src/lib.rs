@@ -2,12 +2,11 @@ mod async_sink;
 mod csv;
 mod csv_writer;
 
-pub use csv_writer::{CsvFile, CsvRow};
 pub use async_sink::{AsyncPostTradeMetrics, AsyncPostTradeSink};
 pub use csv::{
-    CsvPostTradeWriter, PostTradeLogWriter, PostTradeResponseRecord, derived_csv_paths_from_jsonl,
-    write_post_trade_csv_logs,
+    CsvPostTradeWriter, PostTradeLogWriter, PostTradeResponseRecord, write_post_trade_csv_logs,
 };
+pub use csv_writer::{CsvFile, CsvRow};
 
 use algo_mm_actors::StrategyMode;
 use algo_mm_core::{

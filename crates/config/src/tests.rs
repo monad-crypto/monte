@@ -330,10 +330,22 @@ fn parses_valid_runtime_json() {
         venue.params.get("order_entry"),
         Some(&Value::from("direct"))
     );
-    assert_eq!(
-        config.post_trade.unwrap().jsonl_path.as_deref(),
-        Some("logs/post_trade.jsonl")
-    );
+    assert_eq!(config.post_trade.unwrap().async_queue_capacity, Some(4096));
+}
+
+#[test]
+fn rejects_post_trade_output_paths() {
+    for key in ["jsonl_path", "actions_csv_path", "responses_csv_path"] {
+        let json = valid_runtime_json().replace(
+            "\"async_queue_capacity\": 4096",
+            &format!("\"async_queue_capacity\": 4096, \"{key}\": \"logs/out\""),
+        );
+        let error = RuntimeConfig::from_json(&json).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("post_trade.{key}")) && error.contains("--output-dir"),
+            "{key}: {error}"
+        );
+    }
 }
 
 #[test]
@@ -1793,7 +1805,7 @@ fn valid_runtime_json_with_strategy(strategy: &str) -> String {
   }},
   "strategy": {strategy},
   "post_trade": {{
-    "jsonl_path": "logs/post_trade.jsonl"
+    "async_queue_capacity": 4096
   }}
 }}"#
     )
