@@ -334,19 +334,44 @@ fn a_new_session_starts_strategy_history_over() {
     assert!(history.points[0].markouts.is_empty());
 }
 
+/// A run longer than the capacity is kept whole at a coarser grain: one point
+/// past it drops every other point, from the first, and doubles the interval.
 #[test]
-fn strategy_history_keeps_the_newest_points() {
+fn a_long_run_coarsens_strategy_history_rather_than_losing_its_start() {
     let shared = SharedState::new(test_config());
     let step = HISTORY_SAMPLE_INTERVAL_NS;
-    for index in 0..HISTORY_CAPACITY as u64 + 10 {
+    let count = HISTORY_CAPACITY as u64 + 1;
+    for index in 0..count {
         shared.apply_strategy(status_at("run-1", (index + 1) * step, index as f64, &[]));
     }
     let history = shared.strategy_history("Strategy:test");
-    assert_eq!(history.points.len(), HISTORY_CAPACITY);
+    assert_eq!(history.points.len(), HISTORY_CAPACITY / 2 + 1);
+    assert_eq!(history.sample_interval_ms, 2 * step / 1_000_000);
+    assert_eq!(history.points[0].pnl, Some(0.0), "the run's start is kept");
+    assert_eq!(history.points[1].pnl, Some(2.0), "every other point is kept");
     assert_eq!(
-        history.points[0].pnl,
-        Some(10.0),
-        "the oldest ten were dropped"
+        history.points.last().unwrap().pnl,
+        Some((count - 1) as f64),
+        "so is the newest"
+    );
+
+    // The next point comes one doubled interval after the newest.
+    shared.apply_strategy(status_at("run-1", (count + 1) * step, -1.0, &[]));
+    assert_eq!(
+        shared.strategy_history("Strategy:test").points.len(),
+        HISTORY_CAPACITY / 2 + 1,
+        "too soon at the coarser interval"
+    );
+    shared.apply_strategy(status_at("run-1", (count + 2) * step, -2.0, &[]));
+    let history = shared.strategy_history("Strategy:test");
+    assert_eq!(history.points.len(), HISTORY_CAPACITY / 2 + 2);
+    assert_eq!(history.points.last().unwrap().pnl, Some(-2.0));
+
+    // A new run starts back at the finest interval.
+    shared.apply_strategy(status_at("run-2", (count + 3) * step, 0.0, &[]));
+    assert_eq!(
+        shared.strategy_history("Strategy:test").sample_interval_ms,
+        step / 1_000_000
     );
 }
 

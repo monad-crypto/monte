@@ -3,16 +3,23 @@
 //! only its latest status: the viewer samples those statuses as they arrive.
 //! A run that started before this viewer did has history only from when the
 //! viewer first saw it.
+//!
+//! A run of any length fits in `HISTORY_CAPACITY` points: once it would pass
+//! that, every other point is dropped and the interval doubles, so a long run
+//! is charted whole at a coarser grain rather than losing its start.
 
 use crate::state::ViewerStrategy;
 use serde::Serialize;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
-/// One point per this much of the bot's status time.
+/// One point per this much of the bot's status time, while a run is short
+/// enough; it doubles each time the run outgrows `HISTORY_CAPACITY`.
 pub(crate) const HISTORY_SAMPLE_INTERVAL_NS: u64 = 5_000_000_000;
 
-/// A day of points per strategy; older ones are dropped first.
-pub(crate) const HISTORY_CAPACITY: usize = 24 * 60 * 60 / 5;
+/// The most points kept per strategy: enough to chart, and a small enough
+/// response (about 120 bytes a point) to fetch on every open. Even, so the
+/// halving that one more point triggers keeps both the first and the newest.
+pub(crate) const HISTORY_CAPACITY: usize = 5_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct StrategyHistoryPoint {
@@ -30,9 +37,10 @@ pub(crate) struct StrategyHistory {
     pub(crate) strategy_id: String,
     /// The run these points belong to; empty when there are none.
     pub(crate) session_id: String,
+    /// The run's current interval, which grows as the run does.
     pub(crate) sample_interval_ms: u64,
-    /// The most points kept, so the page appending live statuses keeps no
-    /// more than a reload would get.
+    /// The most points kept, so the page appending live statuses coarsens
+    /// at the same point the server does.
     pub(crate) capacity: usize,
     pub(crate) horizons_seconds: Vec<u64>,
     pub(crate) points: Vec<StrategyHistoryPoint>,
@@ -46,7 +54,8 @@ pub(crate) struct StrategyHistories {
 struct RunHistory {
     session_id: String,
     horizons_seconds: Vec<u64>,
-    points: VecDeque<StrategyHistoryPoint>,
+    sample_interval_ns: u64,
+    points: Vec<StrategyHistoryPoint>,
 }
 
 impl StrategyHistories {
@@ -60,8 +69,8 @@ impl StrategyHistories {
         if run.session_id != strategy.session_id {
             *run = RunHistory::new(strategy);
         }
-        if run.points.back().is_some_and(|last| {
-            strategy.timestamp_ns < last.timestamp_ns.saturating_add(HISTORY_SAMPLE_INTERVAL_NS)
+        if run.points.last().is_some_and(|last| {
+            strategy.timestamp_ns < last.timestamp_ns.saturating_add(run.sample_interval_ns)
         }) {
             return;
         }
@@ -81,9 +90,9 @@ impl StrategyHistories {
                 })
                 .collect(),
         };
-        run.points.push_back(point);
+        run.points.push(point);
         if run.points.len() > HISTORY_CAPACITY {
-            run.points.pop_front();
+            run.coarsen();
         }
     }
 
@@ -96,8 +105,9 @@ impl StrategyHistories {
         };
         if let Some(run) = self.by_strategy.get(strategy_id) {
             history.session_id = run.session_id.clone();
+            history.sample_interval_ms = run.sample_interval_ns / 1_000_000;
             history.horizons_seconds = run.horizons_seconds.clone();
-            history.points = run.points.iter().cloned().collect();
+            history.points = run.points.clone();
         }
         history
     }
@@ -114,7 +124,21 @@ impl RunHistory {
                 .iter()
                 .map(|markout| markout.horizon_seconds)
                 .collect(),
-            points: VecDeque::new(),
+            sample_interval_ns: HISTORY_SAMPLE_INTERVAL_NS,
+            points: Vec::new(),
         }
+    }
+
+    /// Keep every other point, from the first, and double the interval. The
+    /// points are cumulative totals, so the kept ones stay exact; what goes
+    /// is detail between them, such as a PnL dip shorter than the new
+    /// interval.
+    fn coarsen(&mut self) {
+        let mut index = 0;
+        self.points.retain(|_| {
+            index += 1;
+            index % 2 == 1
+        });
+        self.sample_interval_ns = self.sample_interval_ns.saturating_mul(2);
     }
 }

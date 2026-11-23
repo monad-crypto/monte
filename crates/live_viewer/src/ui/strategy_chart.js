@@ -130,8 +130,8 @@ function linePath(values, scales) {
 /// One line chart. `series` is `[{ key, className, values }]`, drawn in
 /// order; every series shares the x domain so the two charts line up.
 function renderLineChartSvg({ width, xDomain, chart, series, ariaLabel }) {
-  // A loop, not `Math.min(...values)`: a day of six markout lines is over
-  // 100k values, past what an engine takes as call arguments.
+  // A loop, not `Math.min(...values)`: every value as a call argument
+  // throws once there are more than an engine allows (~125k in V8).
   let low = 0;
   let high = 0;
   for (const line of series) {

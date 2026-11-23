@@ -15,7 +15,7 @@ function charts() {
 /// The page's chart sampling, with the history already loaded.
 function page(history) {
   const context = vm.createContext({
-    chartHistory: history, chartLatest: null, scheduled: 0,
+    chartHistory: history, chartLatest: null, scheduled: 0, loads: 0,
     scheduleChartRender() { this.scheduled += 1; },
     finiteOrNull: value => (value == null || !Number.isFinite(Number(value)) ? null : Number(value)),
   });
@@ -26,6 +26,7 @@ function page(history) {
     vm.runInContext(viewerSource.slice(viewerSource.indexOf(start), viewerSource.indexOf(end)), context);
   }
   vm.runInContext("scheduleChartRender = function () { scheduled += 1; };", context);
+  vm.runInContext("loadChartHistory = function () { loads += 1; };", context);
   return context;
 }
 
@@ -49,14 +50,13 @@ test("live statuses sample one point per interval and keep the newest as latest"
   assert.equal(context.chartHistory.points.length, 2, "the newest status is not a sampled point");
 });
 
-test("a new session starts the chart over with its own horizons", () => {
-  const context = page({ session_id: "run-1", sample_interval_ms: 5000, horizons_seconds: [1], points: [
+test("a new session reloads the chart from the server", () => {
+  const context = page({ session_id: "run-1", sample_interval_ms: 20000, horizons_seconds: [1], points: [
     { timestamp_ns: 1, pnl: 5, markouts: [1] },
   ] });
   context.appendChartStatus(status("run-2", 200, -1, [[0, 0.1], [1, 0.2], [2, 0.3]]));
-  assert.equal(context.chartHistory.session_id, "run-2");
-  assert.deepEqual(Array.from(context.chartHistory.horizons_seconds), [0, 1, 2]);
-  assert.deepEqual(Array.from(context.chartPoints(), point => point.pnl), [-1]);
+  assert.equal(context.chartHistory, null, "the old run is not charted under the new one");
+  assert.equal(context.loads, 1, "the server's history, at its finest interval, replaces it");
 });
 
 test("nearest point picks the closer neighbour", () => {
@@ -104,15 +104,20 @@ test("tick labels never repeat at small steps", () => {
   assert.equal(formatChartTick(-1e-12, 0.005), "0.000");
 });
 
-test("live points stop at the server's capacity, dropping the oldest", () => {
-  const context = page({ session_id: "run-1", sample_interval_ms: 5000, capacity: 3, horizons_seconds: [0, 1], points: [] });
+test("past the capacity, live points coarsen the way the server does", () => {
+  const context = page({ session_id: "run-1", sample_interval_ms: 5000, capacity: 4, horizons_seconds: [0, 1], points: [] });
   for (const [index, seconds] of [100, 105, 110, 115, 120].entries()) {
     context.appendChartStatus(status("run-1", seconds, index));
   }
-  assert.deepEqual(Array.from(context.chartHistory.points, point => point.pnl), [2, 3, 4]);
+  assert.deepEqual(Array.from(context.chartHistory.points, point => point.pnl), [0, 2, 4], "every other, from the first");
+  assert.equal(context.chartHistory.sample_interval_ms, 10000);
+  context.appendChartStatus(status("run-1", 125, 5));
+  assert.equal(context.chartHistory.points.length, 3, "too soon at the doubled interval");
+  context.appendChartStatus(status("run-1", 130, 6));
+  assert.deepEqual(Array.from(context.chartHistory.points, point => point.pnl), [0, 2, 4, 6]);
 });
 
-test("a chart of more than a day of six markout lines renders", () => {
+test("a chart with more values than a call takes as arguments renders", () => {
   const { renderLineChartSvg, chartValues } = charts();
   // Past the ~125k arguments V8 takes in a call, so a `Math.min(...values)`
   // would throw here.

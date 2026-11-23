@@ -181,8 +181,12 @@ cumulative markout at each horizon, over the run it is on. Press it again, or
 **Close**, to close it; the open chart is kept in the `chart` URL parameter.
 
 - The history is the viewer server's: it keeps one point per 5 seconds of
-  each strategy's status, up to a day, and starts over when the strategy
-  restarts (a new session). The page adds the statuses it receives live.
+  each strategy's status and starts over when the strategy restarts (a new
+  session). The page adds the statuses it receives live.
+- A run of any length is charted whole in at most 5,000 points: past that,
+  every other point is dropped and the interval doubles (5s, 10s, 20s, …),
+  so a day-long run is at 20s. Detail between the kept points, such as a PnL
+  dip shorter than the interval, is not shown.
 - It starts when the viewer server first sees the run, so a viewer restart
   loses the earlier part of a run that is still going. The bot keeps no
   history of its own.

@@ -949,9 +949,10 @@ async function loadChartHistory() {
     chartHistory = body;
     chartLatest = null;
     // A status that arrived while the request was out is newer than its
-    // last point.
+    // last point. One from another run is left to the next status, so a
+    // mismatch cannot loop back into another load.
     const strategy = strategies.get(strategyId);
-    if (strategy) appendChartStatus(strategy);
+    if (strategy?.session_id === body.session_id) appendChartStatus(strategy);
     renderChartPanel();
   } catch (error) {
     if (token !== chartRequestToken) return;
@@ -971,28 +972,28 @@ function chartPointFromStatus(strategy, horizons) {
 }
 
 /// Sample a live status into the open chart the way the server does: one
-/// point per interval, and a new session starts the chart over.
+/// point per interval, coarsening past the capacity. A new session starts
+/// the chart over from the server, which has already started that run's
+/// history at its finest interval.
 function appendChartStatus(strategy) {
   if (!chartHistory) return;
   if (strategy.session_id !== chartHistory.session_id) {
-    chartHistory = {
-      ...chartHistory,
-      session_id: strategy.session_id,
-      horizons_seconds: (strategy.markouts || []).map(entry => entry.horizon_seconds),
-      points: [],
-    };
+    chartHistory = null;
     chartLatest = null;
+    scheduleChartRender();
+    loadChartHistory();
+    return;
   }
   const point = chartPointFromStatus(strategy, chartHistory.horizons_seconds);
   const last = chartHistory.points[chartHistory.points.length - 1];
   const intervalNs = Number(chartHistory.sample_interval_ms || 5000) * 1e6;
   if (!last || point.timestamp_ns >= Number(last.timestamp_ns) + intervalNs) {
     chartHistory.points.push(point);
-    // Keep what the server keeps, or a tab left open charts more than a
-    // reload would and grows without end.
-    const capacity = Number(chartHistory.capacity);
-    if (chartHistory.points.length > capacity) {
-      chartHistory.points.splice(0, chartHistory.points.length - capacity);
+    // Coarsen as the server does, so a tab left open holds no more than a
+    // reload would: every other point from the first, at twice the interval.
+    if (chartHistory.points.length > Number(chartHistory.capacity)) {
+      chartHistory.points = chartHistory.points.filter((_, index) => index % 2 === 0);
+      chartHistory.sample_interval_ms = Number(chartHistory.sample_interval_ms || 5000) * 2;
     }
     chartLatest = null;
   } else if (point.timestamp_ns > Number(last.timestamp_ns)) {
