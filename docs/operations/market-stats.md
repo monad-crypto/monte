@@ -237,8 +237,9 @@ Which host runs it:
   `rclone_remote` and the rclone config.
 - **A fetching job waits for the day's uploads.** It checks the segment index
   every 5 minutes, for up to 2 hours, until none of the date's segments is
-  `closed_local` or `upload_pending`, and fails if some still are. Uploads
-  usually finish a few minutes after midnight UTC.
+  `closed_local`, `upload_pending`, or `uploading`, and fails if some still
+  are. A failed copy stays `uploading`, so a failing upload holds the job
+  too. Uploads usually finish a few minutes after midnight UTC.
 - **It lists the day from the segment index, then fetches into a scratch
   directory under `output_root`** that it deletes when it exits, so days of
   about 10 GB never pile up on the host.

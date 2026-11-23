@@ -16,7 +16,6 @@ from typing import Callable
 from algo_trading.market_data.metadata_db import (
     DEFAULT_DATABASE_URL_ENV,
     DEFAULT_TABLE_NAME,
-    LOCAL_UPDATE_STATUSES,
 )
 from algo_trading.market_data.psql import (
     PsqlRunner,
@@ -26,6 +25,9 @@ from algo_trading.market_data.psql import (
     run_psql_checked,
     sql_literal,
 )
+# Every status catalog upload still has to copy, including `uploading`: a
+# batch is marked that before its copies start, and a failed copy keeps it.
+from algo_trading.market_data.sync import DEFAULT_UPLOAD_STATUSES
 
 DEFAULT_ATTEMPTS = 24
 DEFAULT_INTERVAL_SECONDS = 300
@@ -41,7 +43,7 @@ def count_not_uploaded(
 ) -> int:
     """How many of `day`'s segments are closed but not yet uploaded."""
     runner = runner or run_psql_checked
-    statuses = ", ".join(sql_literal(status) for status in LOCAL_UPDATE_STATUSES)
+    statuses = ", ".join(sql_literal(status) for status in DEFAULT_UPLOAD_STATUSES)
     query = (
         f"SELECT count(*) FROM {quote_table_name(table_name)} "
         f"WHERE date = {sql_literal(day.isoformat())} AND status IN ({statuses})"

@@ -34,7 +34,7 @@ class AwaitUploadsTests(unittest.TestCase):
         query = argv[-1]
         self.assertIn('FROM "market_data_segments"', query)
         self.assertIn("date = '2026-11-22'", query)
-        self.assertIn("status IN ('closed_local', 'upload_pending')", query)
+        self.assertIn("status IN ('closed_local', 'upload_pending', 'uploading')", query)
         self.assertNotIn("secret", " ".join(argv))
         self.assertEqual(env["PGPASSWORD"], "secret")
         self.assertEqual(env["PGHOST"], "db.example.com")
