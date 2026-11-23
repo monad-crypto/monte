@@ -36,12 +36,12 @@ pub struct ConsecutiveRejectLimits {
 }
 
 impl ConsecutiveRejectLimits {
-    /// Set from every strategy's rejects through November 2026, by how often
-    /// each limit would have stopped it: a local check never repeated three
-    /// times except in a stuck loop; post-only crosses peaked at 40 in a row;
-    /// a Crystal strategy's undecoded reverts reached 15 in normal trading,
-    /// while insufficient-balance reverts ran to the thousands; HelloTrade
-    /// reconnects reached 7.
+    /// A local check fails the same way every time, so three in a row is
+    /// already a stuck loop. Expected and unexpected rejects come in runs
+    /// during normal trading (crossing post-only quotes, undecoded reverts),
+    /// so their limits sit well above those runs while still stopping a side
+    /// that never succeeds. A dropped connection resolves within a few
+    /// attempts.
     pub fn live() -> Self {
         Self {
             local_check: 3,

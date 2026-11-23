@@ -250,11 +250,12 @@ attempts a minute, cannot keep it under the limit.
 | Unexpected: the venue refused for another reason | `Reverted`, `VenueError` | 25 in a row |
 | Unknown outcome: not known to have reached the venue | `NotSent` | 10 in a row |
 
-The limits come from every production strategy's rejects through November
-2026 (`ConsecutiveRejectLimits::live`): a local check repeated three times
-only in a stuck loop; post-only crosses peaked at 40 in a row; undecoded
-Crystal reverts reached 15 in normal trading, while insufficient-balance
-reverts ran into the thousands; HelloTrade reconnects reached 7.
+The limits (`ConsecutiveRejectLimits::live`) follow from what each kind
+means. A local check fails the same way every time, so three in a row is
+already a stuck loop. Expected and unexpected rejects come in runs during
+normal trading, such as crossing post-only quotes or undecoded reverts, so
+their limits sit well above those runs while still stopping a side that
+never succeeds. A dropped connection resolves within a few attempts.
 
 After a reverted Kuru cancel-and-submit batch, the order whose cancel rolled
 back is cancelled on its own, and new limit orders on that side wait until it
