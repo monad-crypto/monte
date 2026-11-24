@@ -4,10 +4,11 @@
 //!
 //! The venue's signer takes nonces from [`SyncSender::next_nonce`] in order and
 //! signs; [`SyncSender::send`] then gives each transaction its own thread for the
-//! blocking call, so sends never queue behind each other. Concurrency is capped
-//! at `MAX_IN_FLIGHT_SENDS`. A send that may be live but got no receipt is resent
-//! once and reported [`SendOutcome::Unconfirmed`], for the venue to poll by its
-//! locally computed hash.
+//! blocking call, so sends never queue behind each other. The threads are
+//! reused ([`super::send_threads`]), so a send does not wait for one to spawn.
+//! Concurrency is capped at `MAX_IN_FLIGHT_SENDS`. A send that may be live but
+//! got no receipt is resent once and reported [`SendOutcome::Unconfirmed`], for
+//! the venue to poll by its locally computed hash.
 //!
 //! A refused send leaves its nonce unused while later sends are already live at
 //! higher nonces, so the sender reuses that one nonce rather than refetching:
@@ -19,6 +20,7 @@ use super::EvmError;
 use super::hex::hex_data;
 use super::nonce::{NonceSequence, is_nonce_error};
 use super::rpc::{JsonRpc, RpcCallError};
+use super::send_threads::SendThreads;
 use crate::worker::now_timestamp_ns;
 use algo_mm_core::ActionLifecycleTimestamps;
 use serde::Deserialize;
@@ -52,6 +54,10 @@ const MAX_IN_FLIGHT_SENDS: usize = 256;
 /// A send thread does one HTTP POST and a JSON decode, so it needs far less
 /// than the 2 MiB default.
 const SEND_THREAD_STACK: usize = 256 * 1024;
+/// How long a send thread waits for another send before exiting. Far longer
+/// than the gap between a live strategy's actions, so a running venue keeps
+/// its threads.
+const SEND_THREAD_IDLE: Duration = Duration::from_secs(60);
 
 /// A signed transaction and the hash it has on chain.
 #[derive(Clone, Debug)]
@@ -101,6 +107,8 @@ pub(crate) struct SyncSender {
     /// Sends that have been signed but have not finished. A refetch waits for
     /// these so it cannot reissue a live nonce.
     in_flight: Arc<AtomicUsize>,
+    /// Where each send's blocking call runs.
+    threads: Arc<SendThreads>,
 }
 
 /// Decrements the in-flight count when a send thread ends, including on panic.
@@ -124,6 +132,11 @@ impl SyncSender {
             nonce_stale: Arc::new(AtomicBool::new(false)),
             nonces: Arc::new(Mutex::new(nonces)),
             in_flight: Arc::new(AtomicUsize::new(0)),
+            threads: Arc::new(SendThreads::new(
+                format!("{}-tx-sync", venue.to_ascii_lowercase()),
+                SEND_THREAD_STACK,
+                SEND_THREAD_IDLE,
+            )),
         })
     }
 
@@ -162,8 +175,8 @@ impl SyncSender {
         self.nonces.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Send on its own thread, then call `done` there with the outcome and the
-    /// call's start and end times. `label` names the send in logs.
+    /// Send on a thread of its own, then call `done` there with the outcome and
+    /// the call's start and end times. `label` names the send in logs.
     ///
     /// Refuses once `MAX_IN_FLIGHT_SENDS` are outstanding: at that point sends
     /// are not completing, which the venue's receipt deadline already treats as
@@ -189,11 +202,8 @@ impl SyncSender {
         self.in_flight.fetch_add(1, Ordering::SeqCst);
         let nonce = signed.nonce;
         let sender = self.clone();
-        thread::Builder::new()
-            .name(format!("{}-tx-sync", venue.to_ascii_lowercase()))
-            .stack_size(SEND_THREAD_STACK)
-            .spawn(move || sender.run(signed, label, done))
-            .map(|_| ())
+        self.threads
+            .run(move || sender.run(signed, label, done))
             .map_err(|error| {
                 // The count is raised before the spawn, so a leak here would make
                 // every later nonce refetch wait out QUIESCE_TIMEOUT.

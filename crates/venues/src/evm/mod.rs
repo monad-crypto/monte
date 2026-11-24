@@ -12,6 +12,9 @@ pub mod live;
 pub mod market_definition;
 pub(crate) mod nonce;
 pub(crate) mod rpc;
+#[cfg(test)]
+mod send_latency_bench;
+pub(crate) mod send_threads;
 pub(crate) mod signer;
 pub(crate) mod sync_send;
 pub mod transport;
