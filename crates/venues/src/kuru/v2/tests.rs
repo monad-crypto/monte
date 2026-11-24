@@ -781,6 +781,61 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
     assert!((first_fee - 0.004128 * 12.36 / 20.64).abs() < 1e-12);
 }
 
+/// An IOC that matched in full has nothing left to expire: its last fill takes
+/// it off the book. An Expired after it would reach the order manager as an
+/// invalid transition on a filled order, which stops the strategy.
+#[test]
+fn an_ioc_that_matched_in_full_ends_on_its_last_fill_without_expiring() {
+    let context = context(&[]);
+    let params = params(&context);
+    let request =
+        ioc_transaction(&params, &context, ioc("take", Side::Buy, 0.0207, 1000.0)).unwrap();
+    let logs = vec![trades_log(&[
+        Trade {
+            user: 30,
+            maker_is_buy: false,
+            match_end: false,
+            outcome: 0,
+            price: 2_060_000,
+            fill: 600 * MON,
+            order_id: 1,
+            op: 0,
+            updated: 0,
+            trade_id: 90,
+        },
+        Trade {
+            user: 31,
+            maker_is_buy: false,
+            match_end: true,
+            outcome: 1,
+            price: 2_070_000,
+            fill: 400 * MON,
+            order_id: 2,
+            op: 0,
+            updated: 0,
+            trade_id: 91,
+        },
+    ])];
+    let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
+    assert!(
+        matches!(
+            &events[..],
+            [
+                KuruOrderEvent::Accepted { .. },
+                KuruOrderEvent::Filled {
+                    left_book: false,
+                    ..
+                },
+                KuruOrderEvent::Filled {
+                    left_book: true,
+                    ..
+                },
+            ]
+        ),
+        "unexpected events {events:?}"
+    );
+}
+
 /// A limit order that matched in full as it was placed never rests: its last
 /// fill takes it off the book, so a dust gap between the float order quantity
 /// and the raw size that filled cannot leave it waiting for a fill that never

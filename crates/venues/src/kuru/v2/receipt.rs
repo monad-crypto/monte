@@ -175,12 +175,14 @@ fn leg_events(
             tx_hash,
         )];
     };
-    // A placement that matched in full ends with its last fill, so that fill
-    // takes the order off the book: the float order quantity can exceed the raw
-    // size that filled by dust no later fill will ever take. Other outcomes
-    // end the order with Expired or leave it resting.
-    let ends_on_last_fill =
-        matches!(kind, Kuru2Leg::Place { .. }) && result.outcome == Some(Outcome::Filled);
+    // A placement or IOC that matched in full ends with its last fill, so that
+    // fill takes the order off the book: the float order quantity can exceed
+    // the raw size that filled by dust no later fill will ever take. Nothing is
+    // left to expire, and an Expired after the order filled is an invalid
+    // transition. Other outcomes end the order with Expired or leave it
+    // resting.
+    let ends_on_last_fill = matches!(kind, Kuru2Leg::Place { .. } | Kuru2Leg::Ioc)
+        && result.outcome == Some(Outcome::Filled);
     let last = result.fills.len().saturating_sub(1);
     let fills = result.fills.iter().enumerate().map(|(i, (fill, fee))| {
         filled_event(
@@ -237,6 +239,12 @@ fn leg_events(
                 tx_hash,
             )],
         },
+        // Without a fill to end it, the order still needs its Expired.
+        Kuru2Leg::Ioc if ends_on_last_fill && !result.fills.is_empty() => {
+            std::iter::once(accepted(tx_hash.clone()))
+                .chain(fills)
+                .collect()
+        }
         Kuru2Leg::Ioc => std::iter::once(accepted(tx_hash.clone()))
             .chain(fills)
             .chain(std::iter::once(expired))
