@@ -1469,7 +1469,7 @@ pub(crate) mod test_support {
         instrument: &str,
         bid: f64,
         ask: f64,
-    ) -> FeedBookUpdate {
+    ) -> FeedBookUpdate<'static> {
         book_from_levels(runtime, instrument, vec![(bid, 1.0)], vec![(ask, 1.0)])
     }
 
@@ -1478,7 +1478,7 @@ pub(crate) mod test_support {
         instrument: &str,
         bids: Vec<(f64, f64)>,
         asks: Vec<(f64, f64)>,
-    ) -> FeedBookUpdate {
+    ) -> FeedBookUpdate<'static> {
         let mut feed = Feed::from_levels(
             instrument,
             bids.into_iter()
