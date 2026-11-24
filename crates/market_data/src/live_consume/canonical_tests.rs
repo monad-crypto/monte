@@ -1,6 +1,9 @@
 //! The hand-read envelope parse gives exactly what serde's parse gives, and
 //! takes what the exchange recorders publish.
-use super::{canonical, parse_venue_envelope, parse_venue_envelope_in_two_passes, venue_envelope};
+use super::{
+    canonical, parse_venue_envelope, parse_venue_envelope_in_two_passes, unix_time_ms,
+    venue_envelope,
+};
 use crate::live_publish::{
     LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate, LiveSide, encode_envelope,
 };
@@ -8,23 +11,28 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 /// Whether the hand-read parse takes `payload`, after checking that what it
 /// gives is what serde's parse gives.
+///
+/// An envelope with no timestamp is stamped with the wall clock's millisecond,
+/// so a mismatch while the clock ticked over is retried rather than failed.
 fn hand_read_matches_serde(payload: &[u8]) -> bool {
     let text = String::from_utf8_lossy(payload);
-    let serde = parse_venue_envelope_in_two_passes(payload);
-    assert_eq!(
-        format!("{:?}", parse_venue_envelope(payload)),
-        format!("{serde:?}"),
-        "{text}"
-    );
-    let Some(hand_read) = canonical::parse_envelope(payload) else {
-        return false;
-    };
-    assert_eq!(
-        format!("{:?}", venue_envelope(hand_read)),
-        format!("{serde:?}"),
-        "{text}"
-    );
-    true
+    loop {
+        let start_ms = unix_time_ms();
+        let serde = format!("{:?}", parse_venue_envelope_in_two_passes(payload));
+        let one_pass = format!("{:?}", parse_venue_envelope(payload));
+        let hand_read = canonical::parse_envelope(payload)
+            .map(|hand_read| format!("{:?}", venue_envelope(hand_read)));
+        let matches = one_pass == serde && hand_read.as_ref().is_none_or(|h| *h == serde);
+        if !matches && unix_time_ms() != start_ms {
+            continue;
+        }
+        assert_eq!(one_pass, serde, "{text}");
+        let Some(hand_read) = hand_read else {
+            return false;
+        };
+        assert_eq!(hand_read, serde, "{text}");
+        return true;
+    }
 }
 
 fn envelope(updates: &str) -> Vec<u8> {
