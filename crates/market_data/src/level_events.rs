@@ -155,14 +155,14 @@ impl<T: TradeExtra> LevelPayload<T> {
     /// The live stream carries the venue's levels as sent, without a before
     /// quantity or level index, and replay builds the same updates
     /// (`LevelEvent::into_updates`).
-    pub(crate) fn live_updates(self, trade_side: ArchivedTradeSide) -> Vec<LiveMarketDataUpdate> {
+    pub(crate) fn live_updates(&self, trade_side: ArchivedTradeSide) -> Vec<LiveMarketDataUpdate> {
         match self {
             Self::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
                 bids: live_levels(bids),
                 asks: live_levels(asks),
             }],
             Self::L2Update { changes } => changes
-                .into_iter()
+                .iter()
                 .map(|change| LiveMarketDataUpdate::BookDelta {
                     side: change.side.into(),
                     price: change.price,
@@ -175,7 +175,7 @@ impl<T: TradeExtra> LevelPayload<T> {
             // envelope goes out with no updates rather than leaving a hole.
             Self::Trade {
                 price, size, extra, ..
-            } if !is_print(price, size) || !extra.is_book_trade() => Vec::new(),
+            } if !is_print(*price, *size) || !extra.is_book_trade() => Vec::new(),
             Self::Trade {
                 side,
                 price,
@@ -183,18 +183,18 @@ impl<T: TradeExtra> LevelPayload<T> {
                 trade_id,
                 ..
             } => vec![LiveMarketDataUpdate::Trade {
-                side: trade_side.aggressor_side(side).into(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
+                side: trade_side.aggressor_side(*side).into(),
+                price: *price,
+                quantity: *size,
+                trade_id: Some(trade_id.clone()),
             }],
         }
     }
 }
 
-fn live_levels(levels: Vec<Level>) -> Vec<LiveBookLevel> {
+fn live_levels(levels: &[Level]) -> Vec<LiveBookLevel> {
     levels
-        .into_iter()
+        .iter()
         .map(|level| LiveBookLevel::new(level.price, level.size))
         .collect()
 }

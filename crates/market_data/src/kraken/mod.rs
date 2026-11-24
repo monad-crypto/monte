@@ -470,7 +470,7 @@ impl MarketRuntime {
             event.received_timestamp_ns,
         )
         .with_source_sequence(event.source_sequence);
-        let updates = event.payload.clone().live_updates(TRADE_SIDE);
+        let updates = event.payload.live_updates(TRADE_SIDE);
         // Publish first: the live stream should not wait on the archive row.
         self.publisher.publish(&self.live_header, fields, &updates);
         // Files segment on receive time, the clock a live strategy ran on.

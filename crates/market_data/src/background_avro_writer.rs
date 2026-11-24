@@ -30,10 +30,18 @@ pub(crate) struct BackgroundAvroWriter {
     failure: Arc<OnceLock<String>>,
 }
 
+/// A row the writer thread builds itself, so the thread that queues it does
+/// not pay for the `Value` tree.
+type BuildRow = Box<dyn FnOnce() -> Value + Send + Sync>;
+
 enum WriterCommand {
     Append {
         timestamp_ns: i64,
         value: Value,
+    },
+    AppendBuilt {
+        timestamp_ns: i64,
+        build: BuildRow,
     },
     Close {
         reply: mpsc::Sender<WriterReply<()>>,
@@ -85,6 +93,24 @@ impl BackgroundAvroWriter {
             .send(WriterCommand::Append {
                 timestamp_ns,
                 value,
+            })
+            .with_context(|| format!("failed to queue append for {}", self.label))
+    }
+
+    /// Queue the row `build` returns, building it on the writer thread. A
+    /// large row's `Value` tree costs as much as everything a recorder does
+    /// before publishing, and the recorder thread then waits on it before
+    /// reading the next message.
+    pub(crate) fn append_with(
+        &mut self,
+        timestamp_ns: i64,
+        build: impl FnOnce() -> Value + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.check()?;
+        self.sender
+            .send(WriterCommand::AppendBuilt {
+                timestamp_ns,
+                build: Box::new(build),
             })
             .with_context(|| format!("failed to queue append for {}", self.label))
     }
@@ -143,6 +169,16 @@ fn background_writer_loop<W: BackgroundAvroWriterBackend>(
             } => {
                 if error.is_none()
                     && let Err(err) = writer.append(timestamp_ns, value)
+                {
+                    error = Some(format!("{err:#}"));
+                }
+            }
+            WriterCommand::AppendBuilt {
+                timestamp_ns,
+                build,
+            } => {
+                if error.is_none()
+                    && let Err(err) = writer.append(timestamp_ns, build())
                 {
                     error = Some(format!("{err:#}"));
                 }

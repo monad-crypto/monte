@@ -6,8 +6,9 @@
 //! vectors. Building one `serde_json::Map` per update, and per snapshot
 //! level, made allocation most of the cost of an envelope. The bytes are the
 //! ones those maps wrote, keys in the same sorted order.
-use super::{LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate};
-use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
+use super::{LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate, LiveSide};
+use serde::ser::{Serialize, SerializeMap, Serializer};
+use serde_json::ser::{CompactFormatter, Formatter as _};
 use std::fmt::{self, Display, Write as _};
 
 /// The serialized parts of a market's envelopes that never change: every
@@ -86,7 +87,7 @@ pub(super) fn write_envelope(
     );
     serde_json::to_writer(&mut *out, &Source(fields.source_sequence))?;
     out.extend_from_slice(br#","updates":"#);
-    serde_json::to_writer(&mut *out, &Updates(updates))?;
+    write_updates(out, updates)?;
     out.push(b'}');
     Ok(())
 }
@@ -146,109 +147,131 @@ impl Serialize for Source {
     }
 }
 
-struct Updates<'a>(&'a [LiveMarketDataUpdate]);
-
-impl Serialize for Updates<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut updates = serializer.serialize_seq(Some(self.0.len()))?;
-        for update in self.0 {
-            updates.serialize_element(&Update(update))?;
+/// Write `updates` as a JSON array, by hand rather than through a
+/// `Serializer`: a large diff or book image is thousands of updates, and
+/// serializing them key by key cost about twice as much. The bytes are
+/// `serde_json`'s: the same keys in the same order, numbers as it writes them
+/// (see [`write_f64`]), and strings and `MarketDataUpdate`s through it.
+fn write_updates(out: &mut Vec<u8>, updates: &[LiveMarketDataUpdate]) -> serde_json::Result<()> {
+    out.push(b'[');
+    for (index, update) in updates.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
         }
-        updates.end()
+        write_update(out, update)?;
     }
+    out.push(b']');
+    Ok(())
 }
 
 /// One update. A `MarketDataUpdate` goes `type` first, so a consumer knows it
 /// before reading its body; the hand-written kinds keep their keys sorted.
-struct Update<'a>(&'a LiveMarketDataUpdate);
-
-impl Serialize for Update<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            LiveMarketDataUpdate::Update(update) => {
-                let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("type", "MarketDataUpdate")?;
-                map.serialize_entry("update", update)?;
-                map.end()
+fn write_update(out: &mut Vec<u8>, update: &LiveMarketDataUpdate) -> serde_json::Result<()> {
+    match update {
+        LiveMarketDataUpdate::Update(update) => {
+            out.extend_from_slice(br#"{"type":"MarketDataUpdate","update":"#);
+            serde_json::to_writer(&mut *out, update)?;
+            out.push(b'}');
+        }
+        LiveMarketDataUpdate::BookSnapshot { bids, asks } => {
+            out.extend_from_slice(br#"{"asks":"#);
+            write_levels(out, asks);
+            out.extend_from_slice(br#","bids":"#);
+            write_levels(out, bids);
+            out.extend_from_slice(br#","type":"BookSnapshot"}"#);
+        }
+        LiveMarketDataUpdate::BookDelta {
+            side,
+            price,
+            qty_before,
+            qty_after,
+            level,
+        } => {
+            out.push(b'{');
+            if let Some(level) = level {
+                out.extend_from_slice(br#""level":"#);
+                write_integer(out, *level);
+                out.push(b',');
             }
-            LiveMarketDataUpdate::BookSnapshot { bids, asks } => {
-                let mut map = serializer.serialize_map(Some(3))?;
-                map.serialize_entry("asks", &Levels(asks))?;
-                map.serialize_entry("bids", &Levels(bids))?;
-                map.serialize_entry("type", "BookSnapshot")?;
-                map.end()
+            out.extend_from_slice(br#""price":"#);
+            write_f64(out, *price);
+            out.extend_from_slice(br#","qty_after":"#);
+            write_f64(out, *qty_after);
+            if let Some(qty_before) = qty_before {
+                out.extend_from_slice(br#","qty_before":"#);
+                write_f64(out, *qty_before);
             }
-            LiveMarketDataUpdate::BookDelta {
-                side,
-                price,
-                qty_before,
-                qty_after,
-                level,
-            } => {
-                let mut map = serializer.serialize_map(None)?;
-                if let Some(level) = level {
-                    map.serialize_entry("level", level)?;
-                }
-                map.serialize_entry("price", price)?;
-                map.serialize_entry("qty_after", qty_after)?;
-                if let Some(qty_before) = qty_before {
-                    map.serialize_entry("qty_before", qty_before)?;
-                }
-                map.serialize_entry("side", side.as_str())?;
-                map.serialize_entry("type", "BookDelta")?;
-                map.end()
+            write_side(out, *side);
+            out.extend_from_slice(br#","type":"BookDelta"}"#);
+        }
+        LiveMarketDataUpdate::Trade {
+            side,
+            price,
+            quantity,
+            trade_id,
+        } => {
+            out.extend_from_slice(br#"{"price":"#);
+            write_f64(out, *price);
+            out.extend_from_slice(br#","quantity":"#);
+            write_f64(out, *quantity);
+            write_side(out, *side);
+            if let Some(trade_id) = trade_id {
+                out.extend_from_slice(br#","trade_id":"#);
+                serde_json::to_writer(&mut *out, trade_id)?;
             }
-            LiveMarketDataUpdate::Trade {
-                side,
-                price,
-                quantity,
-                trade_id,
-            } => {
-                let mut map = serializer.serialize_map(None)?;
-                map.serialize_entry("price", price)?;
-                map.serialize_entry("quantity", quantity)?;
-                map.serialize_entry("side", side.as_str())?;
-                if let Some(trade_id) = trade_id {
-                    map.serialize_entry("trade_id", trade_id)?;
-                }
-                map.serialize_entry("type", "Trade")?;
-                map.end()
-            }
-            LiveMarketDataUpdate::Status { message } => {
-                let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("message", message)?;
-                map.serialize_entry("type", "Status")?;
-                map.end()
-            }
+            out.extend_from_slice(br#","type":"Trade"}"#);
+        }
+        LiveMarketDataUpdate::Status { message } => {
+            out.extend_from_slice(br#"{"message":"#);
+            serde_json::to_writer(&mut *out, message)?;
+            out.extend_from_slice(br#","type":"Status"}"#);
         }
     }
+    Ok(())
 }
 
-struct Levels<'a>(&'a [LiveBookLevel]);
-
-impl Serialize for Levels<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut levels = serializer.serialize_seq(Some(self.0.len()))?;
-        for level in self.0 {
-            levels.serialize_element(&Level(level))?;
+fn write_levels(out: &mut Vec<u8>, levels: &[LiveBookLevel]) {
+    out.push(b'[');
+    for (index, level) in levels.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
         }
-        levels.end()
-    }
-}
-
-struct Level<'a>(&'a LiveBookLevel);
-
-impl Serialize for Level<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let level = self.0;
-        let mut map = serializer.serialize_map(None)?;
+        out.push(b'{');
         if let Some(order_count) = &level.order_count {
-            map.serialize_entry("order_count", order_count)?;
+            out.extend_from_slice(br#""order_count":"#);
+            write_integer(out, u64::from(*order_count));
+            out.push(b',');
         }
-        map.serialize_entry("price", &level.price)?;
-        map.serialize_entry("quantity", &level.quantity)?;
-        map.end()
+        out.extend_from_slice(br#""price":"#);
+        write_f64(out, level.price);
+        out.extend_from_slice(br#","quantity":"#);
+        write_f64(out, level.quantity);
+        out.push(b'}');
     }
+    out.push(b']');
+}
+
+/// `,"side":"buy"` or `,"side":"sell"`.
+fn write_side(out: &mut Vec<u8>, side: LiveSide) {
+    out.extend_from_slice(br#","side":""#);
+    out.extend_from_slice(side.as_str().as_bytes());
+    out.push(b'"');
+}
+
+/// A number as `serde_json`'s serializer writes one: `null` unless it is
+/// finite, else through the formatter it would use.
+fn write_f64(out: &mut Vec<u8>, value: f64) {
+    if value.is_finite() {
+        // Writing to a `Vec` cannot fail.
+        let _ = CompactFormatter.write_f64(out, value);
+    } else {
+        out.extend_from_slice(b"null");
+    }
+}
+
+fn write_integer(out: &mut Vec<u8>, value: u64) {
+    // Writing to a `Vec` cannot fail.
+    let _ = CompactFormatter.write_u64(out, value);
 }
 
 #[cfg(test)]

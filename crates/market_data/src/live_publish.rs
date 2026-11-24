@@ -399,6 +399,17 @@ pub(crate) fn encode_envelope(
     .stamped(now_unix_nanos())
 }
 
+/// An envelope's bytes as [`BestEffortNatsPublisher::publish`] serializes
+/// them, before the frame stamps `published_ts_ns`.
+#[cfg(test)]
+pub(crate) fn encode_body(
+    header: &LiveEnvelopeHeader,
+    fields: LiveEnvelopeFields,
+    updates: &[LiveMarketDataUpdate],
+) -> Vec<u8> {
+    EnvelopeBody::encode(header, &fields, updates).unwrap().0
+}
+
 #[cfg(test)]
 fn market_data_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> JsonValue {
     serde_json::from_slice(&encode_envelope(meta, updates)).unwrap()

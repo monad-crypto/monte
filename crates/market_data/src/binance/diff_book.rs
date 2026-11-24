@@ -168,8 +168,12 @@ impl CategoryApp {
             value: event,
         }) {
             DiffOutcome::Apply(event) => {
+                // Publish before the local book catches up: only the minute
+                // image reads it, and a large diff takes as long to apply as
+                // to publish.
+                let sequence_number = market.publish(&event);
                 apply_changes(&mut diff_book.book, &event);
-                market.append_event(event)?;
+                market.archive(event, sequence_number)?;
                 false
             }
             DiffOutcome::Skip => false,
@@ -262,9 +266,10 @@ impl CategoryApp {
         market.append_event(event)?;
         let replayed = replay.len();
         for mut event in replay {
-            apply_changes(&mut diff_book.book, &event);
             event.received_timestamp_ns = accepted_ns;
-            market.append_event(event)?;
+            let sequence_number = market.publish(&event);
+            apply_changes(&mut diff_book.book, &event);
+            market.archive(event, sequence_number)?;
         }
         diff_book.next_image_ns = Some(next_image_ns(accepted_ns));
         eprintln!(
@@ -339,7 +344,7 @@ fn snapshot_event(
     }
 }
 
-fn level_changes(bids: Vec<Level>, asks: Vec<Level>) -> Vec<LevelChange> {
+pub(super) fn level_changes(bids: Vec<Level>, asks: Vec<Level>) -> Vec<LevelChange> {
     let change = |side| {
         move |level: Level| LevelChange {
             side,

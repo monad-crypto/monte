@@ -408,12 +408,16 @@ impl CategoryApp {
         let envelope: WsCombinedEnvelope = serde_json::from_str(text)
             .with_context(|| format!("bad Binance websocket message {text}"))?;
         let stream = envelope.stream.to_ascii_lowercase();
+        // Fields are checked after the message is published: a scan of a
+        // large diff costs about as much as decoding it.
         if stream.contains("@depth") {
+            let result = self.handle_depth(stream, envelope.data.get(), received_timestamp_ns);
             self.warn_unknown_fields("depth", envelope.data, DEPTH_FIELDS);
-            self.handle_depth(stream, envelope.data.get(), received_timestamp_ns)
+            result
         } else if stream.contains("@trade") {
+            let result = self.handle_trade(envelope.data.get(), received_timestamp_ns);
             self.warn_unknown_fields("trade", envelope.data, TRADE_FIELDS);
-            self.handle_trade(envelope.data.get(), received_timestamp_ns)
+            result
         } else {
             Ok(())
         }
@@ -536,19 +540,16 @@ struct MarketRuntime {
 
 impl MarketRuntime {
     fn append_event(&mut self, event: BinanceEvent) -> Result<()> {
-        let sequence_number = self.sequence_number;
-        self.sequence_number += 1;
-        // Publish first: building and queueing the archive row takes about as
-        // long as everything before it, and the live stream should not wait
-        // on it.
-        self.publish_live_event(event.clone(), sequence_number);
-        // Files segment on receive time, the clock a live strategy ran on.
-        let timestamp_ns = event.received_timestamp_ns;
-        let value = event.to_avro(sequence_number);
-        self.writer.append(timestamp_ns, value)
+        let sequence_number = self.publish(&event);
+        self.archive(event, sequence_number)
     }
 
-    fn publish_live_event(&self, event: BinanceEvent, sequence_number: i64) {
+    /// Number `event` and publish it, before anything else is done with it:
+    /// the live stream should not wait on the local book or the archive.
+    /// Returns its sequence number, which [`Self::archive`] takes.
+    fn publish(&mut self, event: &BinanceEvent) -> i64 {
+        let sequence_number = self.sequence_number;
+        self.sequence_number += 1;
         let fields = LiveEnvelopeFields::new(
             sequence_number,
             event.timestamp_ns,
@@ -557,6 +558,17 @@ impl MarketRuntime {
         .with_source_sequence(event.source_sequence);
         let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
         self.publisher.publish(&self.live_header, fields, &updates);
+        sequence_number
+    }
+
+    /// Queue `event`'s archive row. The writer thread builds it: a large
+    /// diff's row costs more than publishing it, and this thread reads the
+    /// next message once it returns.
+    fn archive(&mut self, event: BinanceEvent, sequence_number: i64) -> Result<()> {
+        // Files segment on receive time, the clock a live strategy ran on.
+        let timestamp_ns = event.received_timestamp_ns;
+        self.writer
+            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
     }
 }
 
@@ -1490,3 +1502,6 @@ mod recorder_tests;
 
 #[cfg(test)]
 mod latency_bench;
+
+#[cfg(test)]
+mod large_diff_bench;
