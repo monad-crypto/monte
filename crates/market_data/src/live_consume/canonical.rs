@@ -27,6 +27,9 @@
 use super::wire::{FlatLevel, FlatUpdate, WireEnvelope, WireUpdate};
 use algo_mm_core::Side;
 use serde::de::IgnoredAny;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// The envelope, if its updates are exactly in the shapes above; `None`
 /// sends it to serde.
@@ -45,6 +48,92 @@ pub(super) fn parse_envelope(payload: &[u8]) -> Option<WireEnvelope<Vec<WireUpda
     // unless the rest of the payload is not what it seemed.
     envelope.updates.as_ref()?;
     Some(envelope.map_updates(|_| updates))
+}
+
+/// Says so on stderr when serde parsed an envelope whose updates are all flat
+/// recorder shapes, which [`parse_envelope`] should have taken. A recorder
+/// that changes what it writes, even by one optional field, otherwise puts
+/// its venue's every envelope back on serde's several times slower parse
+/// with nothing to show for it. The envelope still parses as before: failing
+/// it would drop a sequence number and hold the feed invalid. Reported once
+/// per feed, then at most once per [`FALLBACK_REPORT_INTERVAL`] with how many
+/// went unreported.
+pub(super) fn report_unexpected_fallback(envelope: &WireEnvelope<Vec<WireUpdate>>, payload: &[u8]) {
+    if !is_unexpected_fallback(envelope) {
+        return;
+    }
+    let feed = match (&envelope.feed_id, &envelope.exchange, &envelope.instrument) {
+        (Some(feed_id), _, _) => feed_id.clone(),
+        (None, Some(exchange), Some(instrument)) => format!("{exchange}.{instrument}"),
+        _ => "unknown feed".to_owned(),
+    };
+    let Some(unreported) = FALLBACK_REPORTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .due(&feed, Instant::now())
+    else {
+        return;
+    };
+    let at = rejected_at(payload);
+    let context = &payload[at.saturating_sub(80)..(at + 80).min(payload.len())];
+    eprintln!(
+        "{feed}: live envelope left the hand-read fast path at byte {at} of {}, so serde \
+         parsed it, several times slower ({unreported} more since the last report): ...{}...",
+        payload.len(),
+        String::from_utf8_lossy(context)
+    );
+}
+
+pub(super) const FALLBACK_REPORT_INTERVAL: Duration = Duration::from_secs(60);
+
+static FALLBACK_REPORTS: Mutex<FallbackReports> = Mutex::new(FallbackReports {
+    last: BTreeMap::new(),
+});
+
+/// Whether serde's parse holds only shapes the hand reader takes.
+pub(super) fn is_unexpected_fallback(envelope: &WireEnvelope<Vec<WireUpdate>>) -> bool {
+    envelope.updates.as_deref().is_some_and(|updates| {
+        !updates.is_empty()
+            && updates
+                .iter()
+                .all(|update| matches!(update, WireUpdate::Flat(_)))
+    })
+}
+
+/// Where the hand reader gave up on `payload`.
+fn rejected_at(payload: &[u8]) -> usize {
+    let mut reader = Reader {
+        bytes: payload,
+        at: 0,
+    };
+    let _ = reader.updates_field();
+    reader.at
+}
+
+/// When each feed last reported a fallback, and how many it has had since.
+pub(super) struct FallbackReports {
+    pub(super) last: BTreeMap<String, (Instant, u64)>,
+}
+
+impl FallbackReports {
+    /// Counts a fallback on `feed` and, if one is due to be reported, how
+    /// many went unreported before it.
+    pub(super) fn due(&mut self, feed: &str, now: Instant) -> Option<u64> {
+        match self.last.get_mut(feed) {
+            Some((last, unreported)) if now.duration_since(*last) < FALLBACK_REPORT_INTERVAL => {
+                *unreported += 1;
+                None
+            }
+            Some((last, unreported)) => {
+                *last = now;
+                Some(std::mem::take(unreported))
+            }
+            None => {
+                self.last.insert(feed.to_owned(), (now, 0));
+                Some(0)
+            }
+        }
+    }
 }
 
 struct Reader<'a> {

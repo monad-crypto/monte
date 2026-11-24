@@ -325,3 +325,44 @@ fn what_the_recorders_publish_is_read_by_hand() {
         );
     }
 }
+
+/// Serde parsing a flat recorder shape is reported, and anything the hand
+/// reader is not meant to take is not.
+#[test]
+fn only_flat_shapes_left_to_serde_count_as_unexpected_fallbacks() {
+    let unexpected = |updates: &str| {
+        let payload = envelope(updates);
+        let envelope = serde_json::from_slice(&payload).unwrap();
+        canonical::is_unexpected_fallback(&envelope)
+    };
+    // A delta with an optional field the recorders do not write today.
+    assert!(unexpected(
+        r#"{"price":1.0,"qty_after":2.0,"qty_before":1.0,"side":"buy","type":"BookDelta"}"#
+    ));
+    assert!(unexpected(
+        r#"{"price":1.0, "qty_after":2.0,"side":"buy","type":"BookDelta"}"#
+    ));
+    assert!(!unexpected(r#"{"type":"Status","message":"bbo"}"#));
+    assert!(!unexpected(
+        r#"{"type":"Status","message":"bbo"},{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#
+    ));
+    assert!(!unexpected(""));
+}
+
+/// A feed's first fallback is reported, later ones at most once an interval
+/// with the count in between, and each feed on its own.
+#[test]
+fn fallbacks_are_reported_once_per_interval_per_feed() {
+    let mut reports = canonical::FallbackReports {
+        last: Default::default(),
+    };
+    let start = std::time::Instant::now();
+    let interval = canonical::FALLBACK_REPORT_INTERVAL;
+    assert_eq!(reports.due("a", start), Some(0));
+    assert_eq!(reports.due("b", start), Some(0));
+    assert_eq!(reports.due("a", start + interval / 2), None);
+    assert_eq!(reports.due("a", start + interval / 2), None);
+    assert_eq!(reports.due("a", start + interval), Some(2));
+    assert_eq!(reports.due("a", start + interval), None);
+    assert_eq!(reports.due("b", start + interval), Some(0));
+}

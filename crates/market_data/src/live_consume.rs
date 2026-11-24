@@ -558,6 +558,7 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
         }
         Err(_) => serde_json::from_slice(payload).context("invalid market data envelope")?,
     };
+    canonical::report_unexpected_fallback(&envelope, payload);
     venue_envelope(envelope)
 }
 
