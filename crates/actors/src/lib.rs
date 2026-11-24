@@ -1739,6 +1739,83 @@ mod tests {
     }
 
     #[test]
+    fn aggressor_rounds_off_tick_limits_away_from_the_book() {
+        // Fair value 100.0037 with a 1 bp edge gives limits of 99.993699... and
+        // 100.013700..., neither on the 0.01 tick. A venue may refuse an
+        // off-tick price, so the buy rounds down and the sell rounds up,
+        // keeping at least the configured edge.
+        let aggressor = sample_aggressor();
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.fair_value.value = SignalValue::Number(100.0037);
+        context.book = BookEvent::new(
+            "KURU1.MONUSDC",
+            vec![BookLevel::new(100.05, 700.0)],
+            vec![BookLevel::new(99.95, 600.0)],
+        );
+
+        let prices: Vec<(Side, f64)> = aggressor
+            .on_signal_update(&context)
+            .into_iter()
+            .map(|intent| match intent {
+                OrderIntent::SubmitIoc {
+                    side, limit_price, ..
+                } => (side, limit_price),
+                other => panic!("unexpected intent {other:?}"),
+            })
+            .collect();
+
+        assert_eq!(prices.len(), 2);
+        assert_eq!(prices[0].0, Side::Buy);
+        assert!((prices[0].1 - 99.99).abs() < 1e-9, "{prices:?}");
+        assert_eq!(prices[1].0, Side::Sell);
+        assert!((prices[1].1 - 100.02).abs() < 1e-9, "{prices:?}");
+    }
+
+    #[test]
+    fn aggressor_sells_on_a_fine_tick_at_the_limit_rounded_up() {
+        // A 1 bp sell limit off fair value 1680.7498 is 1680.9178849...; on a
+        // 0.0001 tick it goes out at 1680.9179, which a venue that refuses
+        // off-tick prices accepts.
+        let aggressor = sample_aggressor();
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.tick_size = 0.0001;
+        context.fair_value.value = SignalValue::Number(1680.7498);
+        context.book = BookEvent::new(
+            "KURU1.MONUSDC",
+            vec![BookLevel::new(1681.0, 700.0)],
+            vec![BookLevel::new(1682.0, 600.0)],
+        );
+
+        assert_eq!(
+            aggressor.on_signal_update(&context),
+            vec![OrderIntent::SubmitIoc {
+                actor_id: ActorId::from("Aggressor:a1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Sell,
+                limit_price: 1680.9179,
+                quantity: 700.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn aggressor_skips_a_side_the_book_no_longer_crosses_after_rounding() {
+        // The bid of 100.012 clears the raw sell limit of 100.0110..., but not
+        // that limit rounded up to 100.02; likewise the ask of 99.9915 and the
+        // buy limit rounded down to 99.99.
+        let aggressor = sample_aggressor();
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.fair_value.value = SignalValue::Number(100.001);
+        context.book = BookEvent::new(
+            "KURU1.MONUSDC",
+            vec![BookLevel::new(100.012, 700.0)],
+            vec![BookLevel::new(99.9915, 600.0)],
+        );
+
+        assert!(aggressor.on_signal_update(&context).is_empty());
+    }
+
+    #[test]
     fn aggressor_skips_position_increasing_side_at_iterations_max() {
         let aggressor = sample_aggressor();
         let mut context = ctx(100_000.0, StrategyMode::Normal, true, vec![]);
@@ -1750,7 +1827,7 @@ mod tests {
                 actor_id: ActorId::from("Aggressor:a1"),
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
-                limit_price: 100.00750000000001,
+                limit_price: 100.01,
                 quantity: 700.0,
             }]
         );
@@ -1762,7 +1839,7 @@ mod tests {
                 actor_id: ActorId::from("Aggressor:a1"),
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
-                limit_price: 99.99249999999999,
+                limit_price: 99.99,
                 quantity: 600.0,
             }]
         );
@@ -1953,7 +2030,7 @@ mod tests {
                 actor_id: ActorId::from("Aggressor:a1"),
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
-                limit_price: 100.00998750000001,
+                limit_price: 100.01,
                 quantity: 500.0,
             }]
         );

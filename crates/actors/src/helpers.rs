@@ -229,12 +229,17 @@ pub(crate) fn edge_bps(side: Side, price: f64, fair_value: f64) -> f64 {
     }
 }
 
+/// An IOC buy at `limit_price` rounded down onto the tick, if the best ask is
+/// still at or below it. Rounding down never gives up edge, and a venue may
+/// refuse a price off its tick rather than round it.
 pub(crate) fn executable_buy(
     asks: &[BookLevel],
     limit_price: f64,
+    tick_size: f64,
     max_quantity: f64,
 ) -> Option<(f64, f64)> {
     let ask = asks.first()?;
+    let limit_price = limit_on_tick(limit_price, tick_size, f64::floor);
     if ask.price <= limit_price {
         Some((limit_price, max_quantity.min(ask.quantity)))
     } else {
@@ -242,16 +247,43 @@ pub(crate) fn executable_buy(
     }
 }
 
+/// An IOC sell at `limit_price` rounded up onto the tick, if the best bid is
+/// still at or above it; see [`executable_buy`].
 pub(crate) fn executable_sell(
     bids: &[BookLevel],
     limit_price: f64,
+    tick_size: f64,
     max_quantity: f64,
 ) -> Option<(f64, f64)> {
     let bid = bids.first()?;
+    let limit_price = limit_on_tick(limit_price, tick_size, f64::ceil);
     if bid.price >= limit_price {
         Some((limit_price, max_quantity.min(bid.quantity)))
     } else {
         None
+    }
+}
+
+/// `price` rounded onto the tick by `round`, leaving a price already on the
+/// tick to within float error, such as 100 * (1 - 1 bp) on a 0.01 tick, where
+/// it is rather than a whole tick away. A tick whose inverse is a whole number
+/// divides by that inverse, so 9999 ticks of 0.01 is 99.99, not
+/// 99.99000000000001.
+fn limit_on_tick(price: f64, tick_size: f64, round: fn(f64) -> f64) -> f64 {
+    if tick_size <= 0.0 {
+        return price;
+    }
+    let ticks = price / tick_size;
+    let nearest = ticks.round();
+    if (ticks - nearest).abs() <= 1e-9 * nearest.abs().max(1.0) {
+        return price;
+    }
+    let ticks = round(ticks);
+    let per_unit = (1.0 / tick_size).round();
+    if per_unit >= 1.0 && (per_unit * tick_size - 1.0).abs() <= 1e-12 {
+        ticks / per_unit
+    } else {
+        ticks * tick_size
     }
 }
 

@@ -314,7 +314,7 @@ fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
             actor_id: ActorId::from("Aggressor:a1"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
-            limit_price: 100.00998750000001,
+            limit_price: 100.01,
             quantity: 500.0,
         }]
     );

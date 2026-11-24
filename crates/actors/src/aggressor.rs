@@ -49,9 +49,12 @@ impl Actor for Aggressor {
             ctx.instrument_position,
             ctx.global_position,
             buy_in_flight,
-        ) && let Some((price, quantity)) =
-            executable_buy(&ctx.book.asks, buy_limit, self.params.quantity)
-        {
+        ) && let Some((price, quantity)) = executable_buy(
+            &ctx.book.asks,
+            buy_limit,
+            ctx.tick_size,
+            self.params.quantity,
+        ) {
             intents.push(OrderIntent::SubmitIoc {
                 actor_id: self.params.id.clone(),
                 instrument: self.params.instrument.clone(),
@@ -78,9 +81,12 @@ impl Actor for Aggressor {
             ctx.instrument_position,
             ctx.global_position,
             sell_in_flight,
-        ) && let Some((price, quantity)) =
-            executable_sell(&ctx.book.bids, sell_limit, self.params.quantity)
-        {
+        ) && let Some((price, quantity)) = executable_sell(
+            &ctx.book.bids,
+            sell_limit,
+            ctx.tick_size,
+            self.params.quantity,
+        ) {
             intents.push(OrderIntent::SubmitIoc {
                 actor_id: self.params.id.clone(),
                 instrument: self.params.instrument.clone(),
