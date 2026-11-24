@@ -86,3 +86,45 @@ fn envelope_parse_cost() {
         );
     }
 }
+
+/// The parse of captured envelopes, one file each, named by
+/// `LIVE_ENVELOPE_FILES` (comma-separated). Run with
+/// `LIVE_ENVELOPE_FILES=<a.json,b.json> cargo test -p algo-mm-market-data --release captured_envelope_parse_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn captured_envelope_parse_cost() {
+    let Ok(files) = std::env::var("LIVE_ENVELOPE_FILES") else {
+        eprintln!("LIVE_ENVELOPE_FILES is not set");
+        return;
+    };
+    for path in files.split(',') {
+        let payload = std::fs::read(path).unwrap();
+        let iterations = (50_000_000 / payload.len()).clamp(20, 200_000) as u32;
+        let parse = fastest_nanos(iterations, || {
+            black_box(parse_market_data_envelope(black_box(&payload)).unwrap());
+        });
+        let skip = fastest_nanos(iterations, || {
+            black_box(
+                serde_json::from_slice::<serde::de::IgnoredAny>(black_box(&payload)).unwrap(),
+            );
+        });
+        eprintln!(
+            "{path} ({} bytes), fastest of {iterations}: parse {:.1} us, IgnoredAny scan {:.1} us",
+            payload.len(),
+            parse / 1e3,
+            skip / 1e3
+        );
+    }
+}
+
+/// The fastest of `iterations` runs, which leaves out what the host's other
+/// work cost: a captured envelope is long enough to time one run at a time.
+fn fastest_nanos(iterations: u32, mut run: impl FnMut()) -> f64 {
+    (0..iterations)
+        .map(|_| {
+            let start = Instant::now();
+            run();
+            start.elapsed().as_nanos() as f64
+        })
+        .fold(f64::INFINITY, f64::min)
+}

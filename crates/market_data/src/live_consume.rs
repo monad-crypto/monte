@@ -20,6 +20,9 @@ use std::net::TcpStream;
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod canonical;
+#[cfg(test)]
+mod canonical_tests;
 #[cfg(test)]
 mod one_pass_tests;
 #[cfg(test)]
@@ -543,8 +546,12 @@ fn required_header(value: Option<String>, name: &str) -> Result<String> {
 }
 
 fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
-    // Nearly every envelope parses in one pass. One that does not, for any
-    // reason, gets the parse that reads every shape and reports the error.
+    // An exchange recorder's envelope is read by hand, nearly every other
+    // envelope parses in one pass, and one that does neither, for any reason,
+    // gets the parse that reads every shape and reports the error.
+    if let Some(envelope) = canonical::parse_envelope(payload) {
+        return venue_envelope(envelope);
+    }
     let envelope = match serde_json::from_slice::<WireEnvelope<Vec<OnePassUpdate>>>(payload) {
         Ok(envelope) => {
             envelope.map_updates(|updates| updates.into_iter().map(|update| update.0).collect())

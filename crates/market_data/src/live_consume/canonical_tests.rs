@@ -1,0 +1,319 @@
+//! The hand-read envelope parse gives exactly what serde's parse gives, and
+//! takes what the exchange recorders publish.
+use super::{canonical, parse_venue_envelope, parse_venue_envelope_in_two_passes, venue_envelope};
+use crate::live_publish::{
+    LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate, LiveSide, encode_envelope,
+};
+use rand::{Rng, SeedableRng, rngs::StdRng};
+
+/// Whether the hand-read parse takes `payload`, after checking that what it
+/// gives is what serde's parse gives.
+fn hand_read_matches_serde(payload: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(payload);
+    let serde = parse_venue_envelope_in_two_passes(payload);
+    assert_eq!(
+        format!("{:?}", parse_venue_envelope(payload)),
+        format!("{serde:?}"),
+        "{text}"
+    );
+    let Some(hand_read) = canonical::parse_envelope(payload) else {
+        return false;
+    };
+    assert_eq!(
+        format!("{:?}", venue_envelope(hand_read)),
+        format!("{serde:?}"),
+        "{text}"
+    );
+    true
+}
+
+fn envelope(updates: &str) -> Vec<u8> {
+    format!(
+        r#"{{"schema_version":1,"feed_id":"BINANCE.BTCUSDTP.default","exchange":"BINANCE","instrument":"BTCUSDTP","market_type":"usdm","channel":"default","publisher_sequence":7,"publisher_session_id":"s","packet_type":"Data","event_ts_ns":10,"received_ts_ns":11,"normalized_ts_ns":10,"source":{{"source_sequence":12}},"updates":[{updates}],"published_ts_ns":13}}"#
+    )
+    .into_bytes()
+}
+
+/// Every shape the exchange recorders write is read by hand, alone and
+/// together; every other spelling, including ones serde reads the same, goes
+/// to serde.
+#[test]
+fn only_the_recorders_exact_shapes_are_read_by_hand() {
+    let hand_read = [
+        r#"{"price":60338.51,"qty_after":0.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1000,"qty_after":16.827,"side":"sell","type":"BookDelta"}"#,
+        r#"{"price":0.5,"qty_after":0,"side":"sell","type":"BookDelta"}"#,
+        r#"{"price":2250.89,"qty_after":9.5e-6,"side":"sell","type":"BookDelta"}"#,
+        r#"{"price":1e2,"qty_after":1.0E+2,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":61184.0,"quantity":0.001,"side":"sell","trade_id":"8329014380","type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":"968276e7-8659-50bb-8be5-aff517886704","type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":17,"type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","type":"Trade"}"#,
+        r#"{"asks":[{"price":61175.0,"quantity":1.236},{"price":61175.1,"quantity":0.001}],"bids":[{"price":61174.9,"quantity":4.366}],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"order_count":3,"price":2.0,"quantity":1}],"bids":[{"order_count":4294967295,"price":1,"quantity":3.5}],"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"price":2.0,"quantity":1.0}],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[{"price":2.0,"quantity":1.0}],"recorder":false,"type":"BookSnapshot"}"#,
+    ];
+    let to_serde = [
+        // Spellings serde reads the same.
+        r#"{"price":1.0, "qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"qty_after":2.0,"price":1.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"Buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"bid","type":"BookDelta"}"#,
+        r#"{"price":1e23,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":5e-324,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":-1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":-0.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"qty_before":1.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"level":1,"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"bookdelta"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":"a\"b","type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":"é","type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":null,"type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":-1,"type":"Trade"}"#,
+        r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":1}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"bids":[],"asks":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[ ],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"type":"MarketDataUpdate","update":{}}"#,
+        // Spellings serde reads differently or rejects.
+        r#"{"price":"1.0","qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":01.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":.5,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"middle","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta","venue":"x"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","trade_id":"a\qb","type":"Trade"}"#,
+        r#"{"asks":[{"order_count":4294967296,"price":1.0,"quantity":2.0}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"order_count":1.0,"price":1.0,"quantity":2.0}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[],"recorder":"yes","type":"BookSnapshot"}"#,
+        r#"{"asks":[],"type":"BookSnapshot"}"#,
+        r#"{"type":"Status","message":"hi"}"#,
+        r#"{}"#,
+        r#"7"#,
+    ];
+    let flat = hand_read[0];
+    for update in hand_read {
+        assert!(hand_read_matches_serde(&envelope(update)), "{update}");
+        assert!(
+            hand_read_matches_serde(&envelope(&format!("{update},{flat}"))),
+            "{update}"
+        );
+    }
+    for update in to_serde {
+        assert!(!hand_read_matches_serde(&envelope(update)), "{update}");
+        assert!(
+            !hand_read_matches_serde(&envelope(&format!("{flat},{update}"))),
+            "{update}"
+        );
+    }
+    assert!(hand_read_matches_serde(&envelope(&hand_read.join(","))));
+    assert!(hand_read_matches_serde(&envelope("")));
+}
+
+/// The header is serde's whatever it holds, and anything about the envelope
+/// around the updates that is not plain sends the whole envelope to serde.
+#[test]
+fn the_header_is_serdes_and_anything_unusual_goes_to_serde() {
+    let delta = r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#;
+    for payload in [
+        format!(r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[{delta}]}}"#),
+        format!(
+            r#"{{"updates":[{delta}],"exchange":"BINANCE","instrument":"BTCUSDTP","publisherSequence":"8","note":{{"a":[1,"]",{{"updates":[]}}],"b":"\"updates\":["}}}}"#
+        ),
+        format!(r#"{{"packet_type":"Heartbeat","updates":[{delta}]}}"#),
+        format!(r#"{{"exchange":"BINANCE","updates":[{delta}]}}"#),
+        format!(
+            r#"{{"exchange":"BINANCE","note":"x,\"updates\":[]}}","instrument":"BTCUSDTP","flags":[true,false,null,-1.5e3],"updates":[{delta}]}}"#
+        ),
+    ] {
+        assert!(hand_read_matches_serde(payload.as_bytes()), "{payload}");
+    }
+    // `updates` with its `a` escaped, which serde reads as `updates`.
+    let backslash = char::from(92u8);
+    let escaped_key = format!("upd{backslash}u0061tes");
+    for payload in [
+        format!(r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[{delta}]}} "#),
+        format!(r#" {{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[{delta}]}}"#),
+        format!(
+            r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[{delta}],"updates":[]}}"#
+        ),
+        format!(
+            r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[],"updates":[{delta}]}}"#
+        ),
+        format!(
+            r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","{escaped_key}":[],"updates":[{delta}]}}"#
+        ),
+        format!(r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","{escaped_key}":[{delta}]}}"#),
+        format!(r#"{{"exchange": "BINANCE","note": "x,","updates":[{delta}]}}"#),
+        format!(r#"{{"exchange":"BINANCE","flags":[1, 2],"updates":[{delta}]}}"#),
+        format!(r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[{delta}]"#),
+        format!(r#"{{"exchange":"BINANCE","instrument":BTCUSDTP,"updates":[{delta}]}}"#),
+        format!(
+            r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","publisher_sequence":null,"updates":[{delta}]}}"#
+        ),
+        format!(r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":{delta}}}"#),
+        r#"{"exchange":"BINANCE","instrument":"BTCUSDTP"}"#.to_owned(),
+        r#"{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":null}"#.to_owned(),
+        "{}".to_owned(),
+        "not json".to_owned(),
+    ] {
+        assert!(!hand_read_matches_serde(payload.as_bytes()), "{payload}");
+    }
+}
+
+/// A number read by hand is exactly, to the bit, the one serde reads, or is
+/// left to serde.
+#[test]
+fn numbers_read_by_hand_are_serdes_to_the_bit() {
+    let mut rng = StdRng::seed_from_u64(7);
+    let digits = |rng: &mut StdRng, count: usize| -> String {
+        (0..count)
+            .map(|_| char::from(b'0' + rng.random_range(0..10u8)))
+            .collect()
+    };
+    let mut numbers: Vec<String> = [
+        "0",
+        "0.0",
+        "1",
+        "0.1",
+        "0.3",
+        "61174.9",
+        "1705.59",
+        "9007199254740993",
+        "9007199254740993.0",
+        "18446744073709551615",
+        "18446744073709551616",
+        "1844674407370955161.5",
+        "0.0000000000000000000001",
+        "0.00000000000000000000001",
+        "123456789012345678.9",
+        "4.35",
+        "9.5e-6",
+        "1e22",
+        "1e23",
+        "1.5e-30",
+        "123.456e-19",
+        "123.456e-20",
+        "0e5",
+        "1E+0",
+        "18446744073709551615e-22",
+        "0.001",
+    ]
+    .iter()
+    .map(|number| number.to_string())
+    .collect();
+    for _ in 0..20_000 {
+        let integer_digits = rng.random_range(1..=20);
+        let mut number = digits(&mut rng, integer_digits);
+        if number.len() > 1 && rng.random_bool(0.9) {
+            number = number.trim_start_matches('0').to_owned();
+            if number.is_empty() {
+                number.push('0');
+            }
+        }
+        if rng.random_bool(0.8) {
+            let fraction_digits = rng.random_range(1..=24);
+            number = format!("{number}.{}", digits(&mut rng, fraction_digits));
+        }
+        if rng.random_bool(0.3) {
+            let sign = ["", "+", "-"][rng.random_range(0..3)];
+            let e = ["e", "E"][rng.random_range(0..2)];
+            number = format!("{number}{e}{sign}{}", rng.random_range(0..30));
+        }
+        numbers.push(number);
+    }
+    // What the recorders write: the shortest text that reads back as the
+    // same float.
+    for _ in 0..20_000 {
+        let value: f64 = rng.random_range(0.0..100_000.0);
+        let rounded = (value * 10f64.powi(rng.random_range(0..9))).round()
+            / 10f64.powi(rng.random_range(0..9));
+        let tiny = rounded / 10f64.powi(rng.random_range(5..12));
+        numbers.push(serde_json::to_string(&value).unwrap());
+        numbers.push(serde_json::to_string(&rounded).unwrap());
+        numbers.push(serde_json::to_string(&tiny).unwrap());
+    }
+    let mut taken = 0;
+    for number in &numbers {
+        let update = format!(
+            r#"{{"asks":[{{"price":{number},"quantity":{number}}}],"bids":[],"type":"BookSnapshot"}},{{"price":{number},"qty_after":{number},"side":"buy","type":"BookDelta"}}"#
+        );
+        taken += usize::from(hand_read_matches_serde(&envelope(&update)));
+    }
+    // Nearly every number a recorder writes, and most of the rest.
+    assert!(
+        taken * 10 > numbers.len() * 7,
+        "{taken} of {}",
+        numbers.len()
+    );
+}
+
+/// Every envelope of a recorded live stream, one JSON envelope a line, named
+/// by `CAPTURE`. Run with `CAPTURE=<file> cargo test -p algo-mm-market-data
+/// --release hand_read_parse_matches_on_a_capture -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn hand_read_parse_matches_on_a_capture() {
+    let path = std::env::var("CAPTURE").expect("CAPTURE names a capture file");
+    let text = std::fs::read_to_string(path).unwrap();
+    let (mut envelopes, mut hand_read) = (0, 0);
+    for line in text.lines() {
+        envelopes += 1;
+        hand_read += usize::from(hand_read_matches_serde(line.as_bytes()));
+    }
+    eprintln!("{envelopes} envelopes parse the same; {hand_read} were read by hand");
+}
+
+/// What the recorders publish is read by hand, whatever its values.
+#[test]
+fn what_the_recorders_publish_is_read_by_hand() {
+    let mut rng = StdRng::seed_from_u64(11);
+    let level = |rng: &mut StdRng| LiveBookLevel {
+        price: (rng.random_range(1.0..100_000.0f64) * 100.0).round() / 100.0,
+        quantity: (rng.random_range(0.0..50.0f64) * 1000.0).round() / 1000.0,
+        order_count: rng.random_bool(0.3).then(|| rng.random_range(0..1000)),
+    };
+    for round in 0..200 {
+        let side = |rng: &mut StdRng| match rng.random_bool(0.5) {
+            true => LiveSide::Buy,
+            false => LiveSide::Sell,
+        };
+        let updates = match round % 2 {
+            0 => vec![LiveMarketDataUpdate::BookSnapshot {
+                bids: (0..rng.random_range(0..200))
+                    .map(|_| level(&mut rng))
+                    .collect(),
+                asks: (0..rng.random_range(0..200))
+                    .map(|_| level(&mut rng))
+                    .collect(),
+            }],
+            _ => (0..rng.random_range(1..50))
+                .map(|n| match n % 3 {
+                    0 => LiveMarketDataUpdate::Trade {
+                        side: side(&mut rng),
+                        price: level(&mut rng).price,
+                        quantity: level(&mut rng).quantity,
+                        trade_id: rng.random_bool(0.8).then(|| format!("{n}-{round}")),
+                    },
+                    _ => LiveMarketDataUpdate::BookDelta {
+                        side: side(&mut rng),
+                        price: level(&mut rng).price,
+                        qty_before: None,
+                        qty_after: level(&mut rng).quantity,
+                        level: None,
+                    },
+                })
+                .collect(),
+        };
+        let payload = encode_envelope(
+            LiveEnvelopeMeta::new("binance", "BTCUSDTP", round, "session-1", 11, 12),
+            updates,
+        );
+        assert!(
+            hand_read_matches_serde(&payload),
+            "{}",
+            String::from_utf8_lossy(&payload)
+        );
+    }
+}
