@@ -56,6 +56,10 @@ pub(crate) struct WindowWriter {
     jobs: Option<mpsc::Sender<Job>>,
     results: mpsc::Receiver<Result<()>>,
     pending: usize,
+    /// Set once a write has failed. The thread stops after reporting it, but
+    /// closes its queue only when it exits, so until then a send would still
+    /// succeed and queue a window nothing will write.
+    failed: bool,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -84,6 +88,7 @@ impl WindowWriter {
             jobs: Some(jobs),
             results,
             pending: 0,
+            failed: false,
             thread: Some(thread),
         })
     }
@@ -95,6 +100,9 @@ impl WindowWriter {
         persisted: Option<Persisted>,
     ) -> Result<()> {
         self.check()?;
+        if self.failed {
+            return Err(self.stopped());
+        }
         self.jobs
             .as_ref()
             .expect("jobs are open until drop")
@@ -108,10 +116,7 @@ impl WindowWriter {
     pub(crate) fn check(&mut self) -> Result<()> {
         loop {
             match self.results.try_recv() {
-                Ok(result) => {
-                    self.pending -= 1;
-                    result?;
-                }
+                Ok(result) => self.take(result)?,
                 Err(mpsc::TryRecvError::Empty) => return Ok(()),
                 Err(mpsc::TryRecvError::Disconnected) if self.pending == 0 => return Ok(()),
                 Err(mpsc::TryRecvError::Disconnected) => return Err(self.stopped()),
@@ -123,10 +128,16 @@ impl WindowWriter {
     pub(crate) fn wait(&mut self) -> Result<()> {
         while self.pending > 0 {
             let result = self.results.recv().map_err(|_| self.stopped())?;
-            self.pending -= 1;
-            result?;
+            self.take(result)?;
         }
         Ok(())
+    }
+
+    /// Account for one written window's result.
+    fn take(&mut self, result: Result<()>) -> Result<()> {
+        self.pending -= 1;
+        self.failed |= result.is_err();
+        result
     }
 
     fn stopped(&self) -> anyhow::Error {
