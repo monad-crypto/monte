@@ -1773,7 +1773,7 @@ mod tests {
 
     #[test]
     fn aggressor_sells_on_a_fine_tick_at_the_limit_rounded_up() {
-        // A 1 bp sell limit off fair value 1680.7498 is 1680.9178849...; on a
+        // A 1 bp sell limit off fair value 1680.7498 is 1680.9178749...; on a
         // 0.0001 tick it goes out at 1680.9179, which a venue that refuses
         // off-tick prices accepts.
         let aggressor = sample_aggressor();
@@ -1793,6 +1793,34 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 1680.9179,
+                quantity: 700.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn aggressor_snaps_a_limit_within_float_tolerance_onto_the_tick() {
+        // A 1 bp sell limit off fair value 1680.749726 is 1680.91780097...,
+        // about 0.01 of a 0.0001 tick above 1680.9178. On a price this many
+        // ticks deep that is inside the on-tick tolerance, so it goes out as
+        // 1680.9178 rather than unchanged and off the tick.
+        let aggressor = sample_aggressor();
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.tick_size = 0.0001;
+        context.fair_value.value = SignalValue::Number(1680.749726);
+        context.book = BookEvent::new(
+            "KURU1.MONUSDC",
+            vec![BookLevel::new(1681.0, 700.0)],
+            vec![BookLevel::new(1682.0, 600.0)],
+        );
+
+        assert_eq!(
+            aggressor.on_signal_update(&context),
+            vec![OrderIntent::SubmitIoc {
+                actor_id: ActorId::from("Aggressor:a1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Sell,
+                limit_price: 1680.9178,
                 quantity: 700.0,
             }]
         );

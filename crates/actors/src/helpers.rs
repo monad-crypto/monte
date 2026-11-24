@@ -264,10 +264,10 @@ pub(crate) fn executable_sell(
     }
 }
 
-/// `price` rounded onto the tick by `round`, leaving a price already on the
-/// tick to within float error, such as 100 * (1 - 1 bp) on a 0.01 tick, where
-/// it is rather than a whole tick away. A tick whose inverse is a whole number
-/// divides by that inverse, so 9999 ticks of 0.01 is 99.99, not
+/// `price` rounded onto the tick by `round`, snapping a price already on the
+/// tick to within float error, such as 100 * (1 - 1 bp) on a 0.01 tick, to
+/// that tick rather than a whole tick away. A tick whose inverse is a whole
+/// number divides by that inverse, so 9999 ticks of 0.01 is 99.99, not
 /// 99.99000000000001.
 fn limit_on_tick(price: f64, tick_size: f64, round: fn(f64) -> f64) -> f64 {
     if tick_size <= 0.0 {
@@ -275,10 +275,11 @@ fn limit_on_tick(price: f64, tick_size: f64, round: fn(f64) -> f64) -> f64 {
     }
     let ticks = price / tick_size;
     let nearest = ticks.round();
-    if (ticks - nearest).abs() <= 1e-9 * nearest.abs().max(1.0) {
-        return price;
-    }
-    let ticks = round(ticks);
+    let ticks = if (ticks - nearest).abs() <= 1e-9 * nearest.abs().max(1.0) {
+        nearest
+    } else {
+        round(ticks)
+    };
     let per_unit = (1.0 / tick_size).round();
     if per_unit >= 1.0 && (per_unit * tick_size - 1.0).abs() <= 1e-12 {
         ticks / per_unit
