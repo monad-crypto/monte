@@ -217,7 +217,7 @@ mod tests {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
         let updates = runtime.on_trade_update(&FeedTradeUpdate::new(
-            feed,
+            &feed,
             TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
         ));
         assert!(
@@ -276,7 +276,7 @@ mod tests {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
 
-        let updates = runtime.on_book_update(&FeedBookUpdate::synthetic(feed, 1));
+        let updates = runtime.on_book_update(&FeedBookUpdate::synthetic(&feed, 1));
 
         assert!(updates.is_empty());
         assert_eq!(

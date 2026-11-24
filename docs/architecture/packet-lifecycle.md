@@ -181,7 +181,8 @@ For each update, `MarketDataEngine`:
    `FeedBookUpdate`. See
    [Adjusting Books for Trades](../concepts/market-data.md#adjusting-books-for-trades).
 4. Builds a `FeedBookUpdate`, `FeedMultiLevelBookUpdate`, or `FeedTradeUpdate`
-   holding the updated `Feed` view and the update payload.
+   holding the update payload and the engine's `Feed` as this step leaves it,
+   borrowed: signals read the feed in place, and nothing copies it.
 5. Dispatches to `SignalGraph`:
    - `on_book_update` for single-level or order-level book cycles;
    - `on_multi_level_book_update` for venue snapshots and multi-level book
@@ -205,10 +206,18 @@ Dirty tracking:
 - Dirty bits update immediately, so signals later in the same walk react to
   changes made earlier in it.
 
-Output: one or more `MarketDataEngineCycle`s, each carrying the
-`FeedBookUpdate`, `FeedMultiLevelBookUpdate`, or `FeedTradeUpdate` and the
+Output: one or more `MarketDataEngineCycle`s, each carrying the update it
+applied (`BookCycleUpdate`, `MultiLevelBookCycleUpdate`, or
+`TradeCycleUpdate`: the instrument and payload, without the feed) and the
 ordered `SignalNotification`s emitted while processing it. A multi-level book
 message is one cycle even when it touches many price levels.
+
+A cycle does not carry the feed because a later step of the same update, such
+as a fill's trade after its book change, changes the feed in place. A caller
+that needs the book as each cycle left it, as signal sampling does to detect
+BBO changes, reads it as the cycle is made through
+`MarketDataEngine::on_update_observing`. The strategy reads only the
+notifications, so it gets no cycles at all.
 
 ## Strategy Consumer
 

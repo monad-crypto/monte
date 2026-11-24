@@ -1450,8 +1450,7 @@ pub(crate) mod test_support {
         bid: f64,
         ask: f64,
     ) -> Vec<SignalNotification> {
-        let update = book(runtime, instrument, bid, ask);
-        runtime.on_book_update(&update)
+        apply_book_from_levels(runtime, instrument, vec![(bid, 1.0)], vec![(ask, 1.0)])
     }
 
     pub(crate) fn apply_book_from_levels(
@@ -1460,25 +1459,6 @@ pub(crate) mod test_support {
         bids: Vec<(f64, f64)>,
         asks: Vec<(f64, f64)>,
     ) -> Vec<SignalNotification> {
-        let update = book_from_levels(runtime, instrument, bids, asks);
-        runtime.on_book_update(&update)
-    }
-
-    pub(crate) fn book(
-        runtime: &SignalGraph,
-        instrument: &str,
-        bid: f64,
-        ask: f64,
-    ) -> FeedBookUpdate<'static> {
-        book_from_levels(runtime, instrument, vec![(bid, 1.0)], vec![(ask, 1.0)])
-    }
-
-    pub(crate) fn book_from_levels(
-        runtime: &SignalGraph,
-        instrument: &str,
-        bids: Vec<(f64, f64)>,
-        asks: Vec<(f64, f64)>,
-    ) -> FeedBookUpdate<'static> {
         let mut feed = Feed::from_levels(
             instrument,
             bids.into_iter()
@@ -1489,7 +1469,10 @@ pub(crate) mod test_support {
                 .collect::<Vec<_>>(),
         );
         runtime.apply_feed_subscriptions(&mut feed);
-        FeedBookUpdate::new(feed, BookUpdate::new(1, Side::Buy, 0.0, 0.0, 0.0))
+        runtime.on_book_update(&FeedBookUpdate::new(
+            &feed,
+            BookUpdate::new(1, Side::Buy, 0.0, 0.0, 0.0),
+        ))
     }
 
     pub(crate) fn assert_notification(

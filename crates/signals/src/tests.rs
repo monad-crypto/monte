@@ -41,7 +41,7 @@ fn builds_feed_local_book_subscriptions() {
         vec![FeedBookLevel::aggregate(12.0, 1.0)],
     );
     let updates = runtime.on_book_update(&FeedBookUpdate::new(
-        unsubscribed_feed,
+        &unsubscribed_feed,
         BookUpdate::new(1, Side::Buy, 0.0, 0.0, 0.0),
     ));
 

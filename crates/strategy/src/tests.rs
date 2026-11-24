@@ -1071,20 +1071,23 @@ fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_c
         })
     );
 
-    let cycles = engine.on_packet(MarketDataPacket::trade_update(
-        instrument.clone(),
-        TradeUpdate::new(2, Side::Buy, 101.0, 1.25),
-    ));
+    let (cycles, cycle_feeds) = on_packet_with_feeds(
+        &mut engine,
+        MarketDataPacket::trade_update(
+            instrument.clone(),
+            TradeUpdate::new(2, Side::Buy, 101.0, 1.25),
+        ),
+    );
 
     assert_eq!(cycles.len(), 2);
     let MarketDataEngineCycle::Trade {
-        update,
         signal_notifications,
+        ..
     } = &cycles[0]
     else {
         panic!("expected trade cycle, got {:?}", cycles[0]);
     };
-    assert_eq!(update.feed.sell_book().quantity_at(101.0), 1.75);
+    assert_eq!(cycle_feeds[0].sell_book().quantity_at(101.0), 1.75);
     assert!(signal_notifications.is_empty());
     let MarketDataEngineCycle::Book {
         update,
@@ -1096,7 +1099,7 @@ fn market_data_engine_cleans_supported_feed_books_on_trade_with_synthetic_book_c
     assert!(update.is_synthetic);
     assert!(update.update.is_none());
     assert_eq!(update.timestamp, 2);
-    assert_eq!(update.feed.sell_book().quantity_at(101.0), 1.75);
+    assert_eq!(cycle_feeds[1].sell_book().quantity_at(101.0), 1.75);
     assert_eq!(signal_notifications.len(), 1);
     assert_eq!(
         engine.signal_snapshot(&signal_id),
@@ -1133,16 +1136,19 @@ fn market_data_engine_does_not_clean_unsupported_feed_books_on_trade() {
         vec![FeedBookLevel::aggregate(101.0, 3.0)],
     )));
 
-    let cycles = engine.on_packet(MarketDataPacket::trade_update(
-        instrument.clone(),
-        TradeUpdate::new(2, Side::Buy, 101.0, 1.25),
-    ));
+    let (cycles, cycle_feeds) = on_packet_with_feeds(
+        &mut engine,
+        MarketDataPacket::trade_update(
+            instrument.clone(),
+            TradeUpdate::new(2, Side::Buy, 101.0, 1.25),
+        ),
+    );
 
     assert_eq!(cycles.len(), 1);
-    let MarketDataEngineCycle::Trade { update, .. } = &cycles[0] else {
+    let MarketDataEngineCycle::Trade { .. } = &cycles[0] else {
         panic!("expected trade cycle, got {:?}", cycles[0]);
     };
-    assert_eq!(update.feed.sell_book().quantity_at(101.0), 3.0);
+    assert_eq!(cycle_feeds[0].sell_book().quantity_at(101.0), 3.0);
     assert_eq!(
         engine
             .feeds
@@ -1152,6 +1158,20 @@ fn market_data_engine_does_not_clean_unsupported_feed_books_on_trade() {
             .quantity_at(101.0),
         3.0
     );
+}
+
+/// Apply `packet` as `MarketDataEngine::on_packet` does, also returning the
+/// feed as each cycle left it.
+fn on_packet_with_feeds(
+    engine: &mut MarketDataEngine,
+    packet: MarketDataPacket,
+) -> (Vec<MarketDataEngineCycle>, Vec<algo_mm_feed::Feed>) {
+    let mut cycles = Vec::new();
+    let mut feeds = Vec::new();
+    for update in packet.into_updates() {
+        engine.on_update_observing(update, &mut cycles, &mut |feed| feeds.push(feed.clone()));
+    }
+    (cycles, feeds)
 }
 
 /// An order-keyed book with a stale bid at 0.0215 and a stale ask at 0.0211:
@@ -1195,16 +1215,19 @@ fn market_data_engine_removes_orders_a_trade_crosses_on_order_by_order_venues() 
     let mut engine = engine_with_stale_orders(&instrument);
     engine.record_stale_order_removals();
 
-    let cycles = engine.on_packet(MarketDataPacket::trade_update(
-        instrument.clone(),
-        TradeUpdate::new(2, Side::Sell, 0.0213, 1.0),
-    ));
+    let (cycles, cycle_feeds) = on_packet_with_feeds(
+        &mut engine,
+        MarketDataPacket::trade_update(
+            instrument.clone(),
+            TradeUpdate::new(2, Side::Sell, 0.0213, 1.0),
+        ),
+    );
 
     assert_eq!(cycles.len(), 2);
-    let MarketDataEngineCycle::Trade { update, .. } = &cycles[0] else {
+    let MarketDataEngineCycle::Trade { .. } = &cycles[0] else {
         panic!("expected trade cycle, got {:?}", cycles[0]);
     };
-    assert!(!update.feed.is_crossed());
+    assert!(!cycle_feeds[0].is_crossed());
     let MarketDataEngineCycle::Book { update, .. } = &cycles[1] else {
         panic!("expected synthetic book cycle, got {:?}", cycles[1]);
     };
@@ -1269,17 +1292,20 @@ fn market_data_engine_removes_levels_a_level_update_crosses() {
     let mut engine = engine_with_a_stale_level(&instrument);
     engine.record_stale_order_removals();
 
-    let cycles = engine.on_packet(MarketDataPacket::book_update(
-        instrument.clone(),
-        BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
-    ));
+    let (cycles, cycle_feeds) = on_packet_with_feeds(
+        &mut engine,
+        MarketDataPacket::book_update(
+            instrument.clone(),
+            BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
+        ),
+    );
 
     assert_eq!(cycles.len(), 1);
-    let MarketDataEngineCycle::Book { update, .. } = &cycles[0] else {
+    let MarketDataEngineCycle::Book { .. } = &cycles[0] else {
         panic!("expected book cycle, got {:?}", cycles[0]);
     };
     // The cycle already shows the repaired book, not a crossed one.
-    assert!(!update.feed.is_crossed());
+    assert!(!cycle_feeds[0].is_crossed());
     assert_eq!(best_prices(&engine, &instrument), (0.0212, 0.0213));
     let removals = engine.take_stale_order_removals();
     assert_eq!(
@@ -1545,8 +1571,9 @@ fn market_data_engine_removes_orders_a_new_resting_order_crosses() {
     let mut engine = engine_with_stale_orders(&instrument);
     engine.record_stale_order_removals();
 
-    let cycles = engine.on_packet(MarketDataPacket::single(
-        MarketDataUpdate::perpl_order_update(
+    let (cycles, cycle_feeds) = on_packet_with_feeds(
+        &mut engine,
+        MarketDataPacket::single(MarketDataUpdate::perpl_order_update(
             instrument.clone(),
             algo_mm_engine::PerplSourceEventType::OrderPlaced,
             algo_mm_feed::OrderBookUpdate::new(
@@ -1554,14 +1581,14 @@ fn market_data_engine_removes_orders_a_new_resting_order_crosses() {
                 "b3",
                 5.0,
             ),
-        ),
-    ));
+        )),
+    );
 
     assert_eq!(cycles.len(), 1);
-    let MarketDataEngineCycle::Book { update, .. } = &cycles[0] else {
+    let MarketDataEngineCycle::Book { .. } = &cycles[0] else {
         panic!("expected book cycle, got {:?}", cycles[0]);
     };
-    assert_eq!(update.feed.best_ask().unwrap().price, 0.0214);
+    assert_eq!(cycle_feeds[0].best_ask().unwrap().price, 0.0214);
     // The stale bid at 0.0215 crosses nothing that is resting now.
     assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0214));
     let removals = engine.take_stale_order_removals();
@@ -1582,8 +1609,9 @@ fn market_data_engine_removes_orders_a_fill_crosses_in_the_fill_book_cycle() {
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
     let mut engine = engine_with_stale_orders(&instrument);
 
-    let cycles = engine.on_packet(MarketDataPacket::single(
-        MarketDataUpdate::crystal_maker_order_filled(
+    let (cycles, cycle_feeds) = on_packet_with_feeds(
+        &mut engine,
+        MarketDataPacket::single(MarketDataUpdate::crystal_maker_order_filled(
             instrument.clone(),
             algo_mm_engine::CrystalTradeOrderUpdate {
                 order_book_update: algo_mm_feed::OrderBookUpdate::new(
@@ -1606,15 +1634,15 @@ fn market_data_engine_removes_orders_a_fill_crosses_in_the_fill_book_cycle() {
                 received_size_raw: None,
                 fee_quote: None,
             },
-        ),
-    ));
+        )),
+    );
 
     assert_eq!(cycles.len(), 2);
-    let MarketDataEngineCycle::Book { update, .. } = &cycles[0] else {
+    let MarketDataEngineCycle::Book { .. } = &cycles[0] else {
         panic!("expected book cycle, got {:?}", cycles[0]);
     };
-    assert_eq!(update.feed.best_bid().unwrap().price, 0.0212);
-    assert_eq!(update.feed.best_ask().unwrap().price, 0.0214);
+    assert_eq!(cycle_feeds[0].best_bid().unwrap().price, 0.0212);
+    assert_eq!(cycle_feeds[0].best_ask().unwrap().price, 0.0214);
     assert!(matches!(cycles[1], MarketDataEngineCycle::Trade { .. }));
     // Nothing asked to keep a record, so none piles up.
     assert!(engine.take_stale_order_removals().is_empty());

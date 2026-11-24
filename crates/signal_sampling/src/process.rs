@@ -70,11 +70,17 @@ pub(crate) fn apply_packet_to_sampling(
     #[cfg(feature = "profiling")]
     let packet_start = signal_sampling.profile.enabled().then(Instant::now);
     let mut cycles = Vec::with_capacity(2);
+    // The BBO each cycle left, read as the cycle is made: a later step of the
+    // same update can change the book again.
+    let mut cycle_bbos = Vec::with_capacity(2);
     for update in packet.into_updates() {
         cycles.clear();
+        cycle_bbos.clear();
         #[cfg(feature = "profiling")]
         let market_data_start = signal_sampling.profile.enabled().then(Instant::now);
-        market_data.on_update_into(update, &mut cycles);
+        market_data.on_update_observing(update, &mut cycles, &mut |feed| {
+            cycle_bbos.push(SampleBbo::of(feed));
+        });
         #[cfg(feature = "profiling")]
         {
             if let Some(market_data_start) = market_data_start {
@@ -87,7 +93,7 @@ pub(crate) fn apply_packet_to_sampling(
         }
         #[cfg(feature = "profiling")]
         let sampling_start = signal_sampling.profile.enabled().then(Instant::now);
-        signal_sampling.on_market_data_update(&cycles, market_data);
+        signal_sampling.on_market_data_update(&cycles, &cycle_bbos, market_data);
         #[cfg(feature = "profiling")]
         if let Some(sampling_start) = sampling_start {
             signal_sampling
@@ -247,13 +253,21 @@ struct SampleRow {
     pending_lookaheads: usize,
 }
 
+/// A book's best bid and ask, each as `(price, quantity)`.
 #[derive(Clone, Debug, PartialEq)]
-struct SampleBbo {
+pub(crate) struct SampleBbo {
     bid: Option<(f64, f64)>,
     ask: Option<(f64, f64)>,
 }
 
 impl SampleBbo {
+    pub(crate) fn of(feed: &Feed) -> Self {
+        Self {
+            bid: feed.best_bid().map(|level| (level.price, level.quantity)),
+            ask: feed.best_ask().map(|level| (level.price, level.quantity)),
+        }
+    }
+
     pub(crate) fn same_prices(&self, other: &Self) -> bool {
         self.bid.map(|(price, _)| price) == other.bid.map(|(price, _)| price)
             && self.ask.map(|(price, _)| price) == other.ask.map(|(price, _)| price)
@@ -441,11 +455,14 @@ impl SignalSamplingProcess {
         Ok(())
     }
 
+    /// `cycle_bbos` holds the BBO each of `cycles` left, in the same order.
     pub(crate) fn on_market_data_update(
         &mut self,
         cycles: &[MarketDataEngineCycle],
+        cycle_bbos: &[SampleBbo],
         engine: &MarketDataEngine,
     ) {
+        debug_assert_eq!(cycles.len(), cycle_bbos.len());
         let Some(first_cycle) = cycles.first() else {
             return;
         };
@@ -455,7 +472,7 @@ impl SignalSamplingProcess {
         }
         #[cfg(feature = "profiling")]
         let lookahead_start = self.profile.enabled().then(Instant::now);
-        self.fulfill_event_clock_lookaheads(cycles, engine);
+        self.fulfill_event_clock_lookaheads(cycles, cycle_bbos, engine);
         #[cfg(feature = "profiling")]
         if let Some(lookahead_start) = lookahead_start {
             self.profile
@@ -465,9 +482,9 @@ impl SignalSamplingProcess {
         if timestamp_ns < self.start_ns || timestamp_ns >= self.end_ns {
             #[cfg(feature = "profiling")]
             let sampler_start = self.profile.enabled().then(Instant::now);
-            for cycle in cycles {
+            for (cycle, bbo) in cycles.iter().zip(cycle_bbos) {
                 for sampler in &mut self.samplers {
-                    sampler.on_market_data_cycle(cycle);
+                    sampler.on_market_data_cycle(cycle, bbo);
                 }
             }
             #[cfg(feature = "profiling")]
@@ -480,9 +497,9 @@ impl SignalSamplingProcess {
         let mut sampler_fired = vec![false; self.samplers.len()];
         #[cfg(feature = "profiling")]
         let sampler_start = self.profile.enabled().then(Instant::now);
-        for cycle in cycles {
+        for (cycle, bbo) in cycles.iter().zip(cycle_bbos) {
             for (fired, sampler) in sampler_fired.iter_mut().zip(&mut self.samplers) {
-                *fired |= sampler.on_market_data_cycle(cycle);
+                *fired |= sampler.on_market_data_cycle(cycle, bbo);
             }
         }
         #[cfg(feature = "profiling")]
@@ -688,6 +705,7 @@ impl SignalSamplingProcess {
     pub(crate) fn fulfill_event_clock_lookaheads(
         &mut self,
         cycles: &[MarketDataEngineCycle],
+        cycle_bbos: &[SampleBbo],
         engine: &MarketDataEngine,
     ) {
         if !self.has_trade_count_lookaheads
@@ -697,9 +715,9 @@ impl SignalSamplingProcess {
         {
             return;
         }
-        for cycle in cycles {
+        for (cycle, bbo) in cycles.iter().zip(cycle_bbos) {
             self.fulfill_trade_count_lookaheads(cycle, engine);
-            self.fulfill_bbo_change_lookaheads(cycle, engine);
+            self.fulfill_bbo_change_lookaheads(cycle, bbo, engine);
             self.fulfill_volume_lookaheads(cycle, engine);
         }
     }
@@ -717,13 +735,14 @@ impl SignalSamplingProcess {
         };
         let fulfilled = self
             .trade_count_lookaheads
-            .advance(update.feed.instrument().clone());
+            .advance(update.instrument.clone());
         self.fulfill_lookaheads(fulfilled, engine);
     }
 
     pub(crate) fn fulfill_bbo_change_lookaheads(
         &mut self,
         cycle: &MarketDataEngineCycle,
+        bbo: &SampleBbo,
         engine: &MarketDataEngine,
     ) {
         if !self.has_bbo_price_change_lookaheads && !self.has_bbo_quantity_change_lookaheads {
@@ -731,30 +750,21 @@ impl SignalSamplingProcess {
         }
         // A synthetic cycle, the book a trade has cleaned, counts like any
         // other: the BBO it leaves is this packet's BBO change.
-        let feed: &Feed = match cycle {
-            MarketDataEngineCycle::Book { update, .. } => &update.feed,
-            MarketDataEngineCycle::MultiLevelBook { update, .. } => &update.feed,
-            MarketDataEngineCycle::Trade { .. } => {
-                return;
-            }
-        };
-
-        let bbo = SampleBbo {
-            bid: feed.best_bid().map(|level| (level.price, level.quantity)),
-            ask: feed.best_ask().map(|level| (level.price, level.quantity)),
-        };
-        let instrument = feed.instrument().clone();
+        if matches!(cycle, MarketDataEngineCycle::Trade { .. }) {
+            return;
+        }
+        let instrument = cycle.instrument().clone();
         let previous = self
             .bbo_by_instrument
             .insert(instrument.clone(), bbo.clone());
         let price_changed = previous
             .as_ref()
-            .map(|last| !last.same_prices(&bbo))
+            .map(|last| !last.same_prices(bbo))
             .unwrap_or(true);
         // Read from the feed, as BookSampler's quantity mode is, so a book
         // snapshot counts as well as a level or order change.
         let quantity_changed = match &previous {
-            Some(last) => last != &bbo,
+            Some(last) => last != bbo,
             None => bbo.has_level(),
         };
 
@@ -789,7 +799,7 @@ impl SignalSamplingProcess {
         let MarketDataEngineCycle::Trade { update, .. } = cycle else {
             return;
         };
-        let instrument = update.feed.instrument().clone();
+        let instrument = update.instrument.clone();
         let Some(mut instances) = self
             .volume_lookahead_instances_by_instrument
             .remove(&instrument)

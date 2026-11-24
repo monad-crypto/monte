@@ -1,7 +1,7 @@
+use crate::process::SampleBbo;
 use algo_mm_config::SamplerConfig;
 use algo_mm_core::{InstrumentId, SignalId};
 use algo_mm_engine::{MarketDataEngine, MarketDataEngineCycle};
-use algo_mm_feed::Feed;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value as JsonValue;
 
@@ -48,9 +48,14 @@ impl SamplerNode {
         Ok(Self { id, state })
     }
 
-    pub(crate) fn on_market_data_cycle(&mut self, cycle: &MarketDataEngineCycle) -> bool {
+    /// `bbo` is the book's BBO as `cycle` left it.
+    pub(crate) fn on_market_data_cycle(
+        &mut self,
+        cycle: &MarketDataEngineCycle,
+        bbo: &SampleBbo,
+    ) -> bool {
         match &mut self.state {
-            SamplerState::Book(sampler) => sampler.on_market_data_cycle(cycle),
+            SamplerState::Book(sampler) => sampler.on_market_data_cycle(cycle, bbo),
             SamplerState::Trade(sampler) => sampler.on_market_data_cycle(cycle),
             SamplerState::Clock(_) | SamplerState::EopSignal(_) | SamplerState::End => false,
             SamplerState::Impulse(sampler) => sampler.on_market_data_cycle(cycle),
@@ -84,7 +89,7 @@ struct BookSamplerState {
     mode: BookSamplerMode,
     intra_packet: bool,
     packet_matched: bool,
-    last_bbo: Option<BookBbo>,
+    last_bbo: Option<SampleBbo>,
 }
 
 impl BookSamplerState {
@@ -144,29 +149,24 @@ impl BookSamplerState {
         })
     }
 
-    fn on_market_data_cycle(&mut self, cycle: &MarketDataEngineCycle) -> bool {
+    fn on_market_data_cycle(&mut self, cycle: &MarketDataEngineCycle, bbo: &SampleBbo) -> bool {
         // A synthetic cycle, the book a trade has changed, by cleaning a level
         // or proving resting orders stale, is a book change like any other.
-        let Some(feed) = book_cycle_feed(cycle) else {
-            return false;
-        };
-        if feed.instrument() != &self.instrument {
+        if matches!(cycle, MarketDataEngineCycle::Trade { .. })
+            || cycle.instrument() != &self.instrument
+        {
             return false;
         }
         let should_sample = match &self.mode {
             BookSamplerMode::AnyBookUpdate => true,
             BookSamplerMode::BboPrice | BookSamplerMode::BboPriceOrQuantity => {
-                let bbo = BookBbo {
-                    bid: feed.best_bid().map(|level| (level.price, level.quantity)),
-                    ask: feed.best_ask().map(|level| (level.price, level.quantity)),
-                };
                 let should_sample = match (&self.mode, &self.last_bbo) {
                     (_, None) => true,
-                    (BookSamplerMode::BboPrice, Some(last_bbo)) => !last_bbo.same_prices(&bbo),
-                    (BookSamplerMode::BboPriceOrQuantity, Some(last_bbo)) => last_bbo != &bbo,
+                    (BookSamplerMode::BboPrice, Some(last_bbo)) => !last_bbo.same_prices(bbo),
+                    (BookSamplerMode::BboPriceOrQuantity, Some(last_bbo)) => last_bbo != bbo,
                     (BookSamplerMode::AnyBookUpdate, Some(_)) => true,
                 };
-                self.last_bbo = Some(bbo);
+                self.last_bbo = Some(bbo.clone());
                 should_sample
             }
         };
@@ -184,32 +184,11 @@ impl BookSamplerState {
     }
 }
 
-fn book_cycle_feed(cycle: &MarketDataEngineCycle) -> Option<&Feed> {
-    match cycle {
-        MarketDataEngineCycle::Book { update, .. } => Some(&update.feed),
-        MarketDataEngineCycle::MultiLevelBook { update, .. } => Some(&update.feed),
-        MarketDataEngineCycle::Trade { .. } => None,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum BookSamplerMode {
     AnyBookUpdate,
     BboPrice,
     BboPriceOrQuantity,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct BookBbo {
-    bid: Option<(f64, f64)>,
-    ask: Option<(f64, f64)>,
-}
-
-impl BookBbo {
-    fn same_prices(&self, other: &Self) -> bool {
-        self.bid.map(|(price, _)| price) == other.bid.map(|(price, _)| price)
-            && self.ask.map(|(price, _)| price) == other.ask.map(|(price, _)| price)
-    }
 }
 
 #[derive(Clone)]
@@ -263,11 +242,11 @@ impl TradeSamplerState {
             return false;
         };
         let matched =
-            update.feed.instrument() == &self.instrument && update.update.size >= self.min_quantity;
+            update.instrument == self.instrument && update.update.size >= self.min_quantity;
         if self.intra_packet {
             matched
         } else {
-            if update.feed.instrument() == &self.instrument {
+            if update.instrument == self.instrument {
                 self.packet_quantity += update.update.size;
             }
             false

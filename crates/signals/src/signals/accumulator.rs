@@ -214,7 +214,7 @@ mod tests {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
         runtime.on_trade_update(&FeedTradeUpdate::new(
-            feed,
+            &feed,
             TradeUpdate::new(1, algo_mm_core::Side::Buy, 1.0, 1.0),
         ));
         let updates = runtime.on_before_end_of_packet();

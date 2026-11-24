@@ -195,7 +195,7 @@ mod tests {
         );
         feed.apply_book_update(&update);
         runtime.apply_feed_subscriptions(&mut feed);
-        let updates = runtime.on_book_update(&FeedBookUpdate::new(feed, update));
+        let updates = runtime.on_book_update(&FeedBookUpdate::new(&feed, update));
 
         assert_notification(&updates, "BlockchainAttr:block", true, true);
         assert_notification(&updates, "BlockchainAttr:tx", true, true);

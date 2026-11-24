@@ -476,7 +476,7 @@ mod tests {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
         runtime.on_trade_update(&FeedTradeUpdate::new(
-            feed,
+            &feed,
             TradeUpdate::new(timestamp_ns, Side::Buy, price, 1.0),
         ));
     }

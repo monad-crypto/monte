@@ -19,7 +19,6 @@ use algo_mm_signals::{
     write_indented_profile_counter_line, write_profile_counter_line as write_counter_line,
 };
 use serde_json::Value;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 #[cfg(feature = "profiling")]
 use std::fmt::Write as _;
@@ -30,54 +29,121 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug)]
 pub enum MarketDataEngineCycle {
     Book {
-        update: FeedBookUpdate<'static>,
+        update: BookCycleUpdate,
         signal_notifications: Vec<SignalNotification>,
     },
     MultiLevelBook {
-        update: FeedMultiLevelBookUpdate<'static>,
+        update: MultiLevelBookCycleUpdate,
         signal_notifications: Vec<SignalNotification>,
     },
     Trade {
-        update: FeedTradeUpdate<'static>,
+        update: TradeCycleUpdate,
         signal_notifications: Vec<SignalNotification>,
     },
+}
+
+/// The book update a cycle applied, without the feed it left.
+///
+/// An update's steps change the engine's feed in place, and signals read it
+/// at each step, so a cycle kept past its step has no feed to show. A caller
+/// that needs the feed as a cycle left it reads it as the cycle is made,
+/// through [`MarketDataEngine::on_update_observing`].
+#[derive(Clone, Debug)]
+pub struct BookCycleUpdate {
+    pub instrument: InstrumentId,
+    /// Source book update when the exchange emitted one; `None` for a
+    /// synthetic cycle, where only the feed state changed locally.
+    pub update: Option<BookUpdate>,
+    pub is_synthetic: bool,
+    pub timestamp: Timestamp,
+}
+
+impl From<FeedBookUpdate<'_>> for BookCycleUpdate {
+    fn from(update: FeedBookUpdate<'_>) -> Self {
+        Self {
+            instrument: update.feed.instrument().clone(),
+            update: update.update,
+            is_synthetic: update.is_synthetic,
+            timestamp: update.timestamp,
+        }
+    }
+}
+
+/// The multi-level book update or snapshot a cycle applied, without the feed
+/// it left, as for [`BookCycleUpdate`].
+#[derive(Clone, Debug)]
+pub struct MultiLevelBookCycleUpdate {
+    pub instrument: InstrumentId,
+    pub updates: Vec<BookUpdate>,
+    pub is_snapshot: bool,
+    pub timestamp: Timestamp,
+}
+
+impl From<FeedMultiLevelBookUpdate<'_>> for MultiLevelBookCycleUpdate {
+    fn from(update: FeedMultiLevelBookUpdate<'_>) -> Self {
+        Self {
+            instrument: update.feed.instrument().clone(),
+            updates: update.updates,
+            is_snapshot: update.is_snapshot,
+            timestamp: update.timestamp,
+        }
+    }
+}
+
+/// The trade a cycle applied, without the feed it left, as for
+/// [`BookCycleUpdate`].
+#[derive(Clone, Debug)]
+pub struct TradeCycleUpdate {
+    pub instrument: InstrumentId,
+    pub update: TradeUpdate,
+}
+
+impl From<FeedTradeUpdate<'_>> for TradeCycleUpdate {
+    fn from(update: FeedTradeUpdate<'_>) -> Self {
+        Self {
+            instrument: update.feed.instrument().clone(),
+            update: update.update,
+        }
+    }
 }
 
 /// Where an applied update's results go.
 ///
-/// Signals are always handed the engine's own feed, borrowed. A caller that
-/// keeps cycles gets each with its own copy of the feed; one that reads only
-/// the notifications, as replay does for every update, gets no copy at all.
+/// Signals always read the engine's own feed at each step. A caller that
+/// keeps cycles gets each without a feed, and may observe the feed as each
+/// cycle is made; one that reads only the notifications, as replay does for
+/// every update, gets no cycle at all.
 enum CycleSink<'a> {
-    Cycles(&'a mut Vec<MarketDataEngineCycle>),
-    /// For the single-update entry points, which return their one cycle.
-    One(&'a mut Option<MarketDataEngineCycle>),
+    Cycles {
+        cycles: &'a mut Vec<MarketDataEngineCycle>,
+        observe: Option<&'a mut dyn FnMut(&Feed)>,
+    },
     Notifications(&'a mut Vec<SignalNotification>),
 }
 
 impl CycleSink<'_> {
-    /// Whether a cycle is kept, so the update must own its feed.
-    #[cfg(feature = "profiling")]
-    fn keeps_cycles(&self) -> bool {
-        !matches!(self, Self::Notifications(_))
+    fn cycles(cycles: &mut Vec<MarketDataEngineCycle>) -> CycleSink<'_> {
+        CycleSink::Cycles {
+            cycles,
+            observe: None,
+        }
     }
 
-    fn keep(&mut self, cycle: MarketDataEngineCycle) {
-        match self {
-            Self::Cycles(cycles) => cycles.push(cycle),
-            Self::One(slot) => {
-                debug_assert!(slot.is_none(), "a single update yields one cycle");
-                **slot = Some(cycle);
-            }
-            Self::Notifications(_) => unreachable!("notifications keep no cycle"),
+    fn keep(&mut self, feed: &Feed, cycle: impl FnOnce() -> MarketDataEngineCycle) {
+        let Self::Cycles { cycles, observe } = self else {
+            unreachable!("notifications keep no cycle");
+        };
+        if let Some(observe) = observe {
+            observe(feed);
         }
+        cycles.push(cycle());
     }
 
     fn book(&mut self, update: FeedBookUpdate<'_>, signal_notifications: Vec<SignalNotification>) {
         match self {
             Self::Notifications(all) => append_notifications(all, signal_notifications),
-            _ => self.keep(MarketDataEngineCycle::Book {
-                update: update.into_owned(),
+            _ => self.keep(update.feed, || MarketDataEngineCycle::Book {
+                update: update.into(),
                 signal_notifications,
             }),
         }
@@ -90,8 +156,8 @@ impl CycleSink<'_> {
     ) {
         match self {
             Self::Notifications(all) => append_notifications(all, signal_notifications),
-            _ => self.keep(MarketDataEngineCycle::MultiLevelBook {
-                update: update.into_owned(),
+            _ => self.keep(update.feed, || MarketDataEngineCycle::MultiLevelBook {
+                update: update.into(),
                 signal_notifications,
             }),
         }
@@ -104,8 +170,8 @@ impl CycleSink<'_> {
     ) {
         match self {
             Self::Notifications(all) => append_notifications(all, signal_notifications),
-            _ => self.keep(MarketDataEngineCycle::Trade {
-                update: update.into_owned(),
+            _ => self.keep(update.feed, || MarketDataEngineCycle::Trade {
+                update: update.into(),
                 signal_notifications,
             }),
         }
@@ -149,9 +215,9 @@ impl MarketDataEngineCycle {
 
     pub fn instrument(&self) -> &InstrumentId {
         match self {
-            Self::Book { update, .. } => update.feed.instrument(),
-            Self::MultiLevelBook { update, .. } => update.feed.instrument(),
-            Self::Trade { update, .. } => update.feed.instrument(),
+            Self::Book { update, .. } => &update.instrument,
+            Self::MultiLevelBook { update, .. } => &update.instrument,
+            Self::Trade { update, .. } => &update.instrument,
         }
     }
 
@@ -216,7 +282,6 @@ pub struct MarketDataEngineProfile {
     pub after_packets: TimedCounter,
     pub feed_apply: TimedCounter,
     pub feed_mutate: TimedCounter,
-    pub feed_clone: TimedCounter,
     pub signal_graph_book: TimedCounter,
     pub signal_graph_trade: TimedCounter,
     pub signal_graph_after_packet: TimedCounter,
@@ -250,7 +315,6 @@ impl MarketDataEngineProfile {
         write_counter_line(&mut output, "after_packets", &self.after_packets);
         write_counter_line(&mut output, "feed_apply", &self.feed_apply);
         write_counter_line(&mut output, "feed_mutate", &self.feed_mutate);
-        write_counter_line(&mut output, "feed_clone", &self.feed_clone);
         write_counter_line(&mut output, "signal_graph_book", &self.signal_graph_book);
         write_counter_line(&mut output, "signal_graph_trade", &self.signal_graph_trade);
         write_counter_line(
@@ -658,9 +722,10 @@ impl MarketDataEngine {
         &mut self,
         apply: impl FnOnce(&mut Self, &mut CycleSink<'_>),
     ) -> MarketDataEngineCycle {
-        let mut cycle = None;
-        apply(self, &mut CycleSink::One(&mut cycle));
-        cycle.expect("the update yields a cycle")
+        let mut cycles = Vec::with_capacity(1);
+        apply(self, &mut CycleSink::cycles(&mut cycles));
+        debug_assert_eq!(cycles.len(), 1, "the update yields one cycle");
+        cycles.pop().expect("the update yields a cycle")
     }
 
     pub fn on_update(&mut self, update: MarketDataUpdate) -> Vec<MarketDataEngineCycle> {
@@ -674,7 +739,28 @@ impl MarketDataEngine {
         update: MarketDataUpdate,
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
-        self.apply_update(update, &mut CycleSink::Cycles(cycles));
+        self.apply_update(update, &mut CycleSink::cycles(cycles));
+    }
+
+    /// [`Self::on_update_into`] for a caller that needs the feed as each
+    /// cycle left it. An update can take several steps, such as a fill's book
+    /// change and then its trade, each changing the feed in place, so a kept
+    /// cycle cannot show it afterwards. `observe` is called once for each
+    /// cycle, in order, as that cycle is made, with the feed as it then
+    /// stands.
+    pub fn on_update_observing(
+        &mut self,
+        update: MarketDataUpdate,
+        cycles: &mut Vec<MarketDataEngineCycle>,
+        observe: &mut dyn FnMut(&Feed),
+    ) {
+        self.apply_update(
+            update,
+            &mut CycleSink::Cycles {
+                cycles,
+                observe: Some(observe),
+            },
+        );
     }
 
     fn apply_update(&mut self, update: MarketDataUpdate, out: &mut CycleSink<'_>) {
@@ -688,12 +774,12 @@ impl MarketDataEngine {
             append_notifications(all, std::mem::take(&mut now_notifications));
         }
         let first_cycle = match out {
-            CycleSink::Cycles(cycles) => cycles.len(),
-            _ => 0,
+            CycleSink::Cycles { cycles, .. } => cycles.len(),
+            CycleSink::Notifications(_) => 0,
         };
         let instrument = self.feed_index(&update.header.instrument);
-        // Applied with the update's first book change, so the cycle for it
-        // already shows the book the update leaves.
+        // Applied with the update's first book change, so signals at that
+        // step already see the book the update leaves.
         let evidence = match self.feeds.order_by_order_at(instrument) {
             true => update.crossing_evidence(),
             false => NO_EVIDENCE,
@@ -775,8 +861,7 @@ impl MarketDataEngine {
         if !now_notifications.is_empty() {
             // Every update yields a cycle; the `now_ns` change leads the first.
             let first = match out {
-                CycleSink::Cycles(cycles) => &mut cycles[first_cycle],
-                CycleSink::One(slot) => slot.as_mut().expect("an update yields a cycle"),
+                CycleSink::Cycles { cycles, .. } => &mut cycles[first_cycle],
                 CycleSink::Notifications(_) => unreachable!("already led the notifications"),
             };
             first
@@ -811,7 +896,7 @@ impl MarketDataEngine {
             ],
             false => NO_EVIDENCE,
         };
-        self.apply_trade_update(instrument, update, evidence, &mut CycleSink::Cycles(cycles));
+        self.apply_trade_update(instrument, update, evidence, &mut CycleSink::cycles(cycles));
     }
 
     fn apply_trade_update(
@@ -854,8 +939,7 @@ impl MarketDataEngine {
             self.profile.feed_apply.record(elapsed);
         }
         let timestamp = update.timestamp;
-        let feed_update =
-            FeedTradeUpdate::with_feed(Cow::Borrowed(self.feeds.at(instrument)), update);
+        let feed_update = FeedTradeUpdate::new(self.feeds.at(instrument), update);
         #[cfg(feature = "profiling")]
         let signal_graph_start = self.profile.enabled().then(Instant::now);
         let signal_notifications = self.signal_graph.on_trade_update(&feed_update);
@@ -869,19 +953,10 @@ impl MarketDataEngine {
         if let Some(update_start) = update_start {
             self.profile.trade_updates.record(update_start.elapsed());
         }
-        #[cfg(feature = "profiling")]
-        let clone_start = (self.profile.enabled() && out.keeps_cycles()).then(Instant::now);
         out.trade(feed_update, signal_notifications);
-        #[cfg(feature = "profiling")]
-        if let Some(clone_start) = clone_start {
-            self.profile.feed_clone.record(clone_start.elapsed());
-        }
 
         if book_cleaned {
-            let synthetic_update = FeedBookUpdate::synthetic_with_feed(
-                Cow::Borrowed(self.feeds.at(instrument)),
-                timestamp,
-            );
+            let synthetic_update = FeedBookUpdate::synthetic(self.feeds.at(instrument), timestamp);
             #[cfg(feature = "profiling")]
             let signal_graph_start = self.profile.enabled().then(Instant::now);
             let signal_notifications = self.signal_graph.on_book_update(&synthetic_update);
@@ -933,10 +1008,7 @@ impl MarketDataEngine {
         }
         #[cfg(feature = "profiling")]
         let signal_graph_start = self.profile.enabled().then(Instant::now);
-        let feed_update = FeedMultiLevelBookUpdate::snapshot_with_feed(
-            Cow::Borrowed(self.feeds.at(index)),
-            timestamp,
-        );
+        let feed_update = FeedMultiLevelBookUpdate::snapshot(self.feeds.at(index), timestamp);
         let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
         #[cfg(feature = "profiling")]
         if let Some(signal_graph_start) = signal_graph_start {
@@ -948,13 +1020,7 @@ impl MarketDataEngine {
         if let Some(update_start) = update_start {
             self.profile.book_snapshots.record(update_start.elapsed());
         }
-        #[cfg(feature = "profiling")]
-        let clone_start = (self.profile.enabled() && out.keeps_cycles()).then(Instant::now);
         out.multi_level_book(feed_update, signal_notifications);
-        #[cfg(feature = "profiling")]
-        if let Some(clone_start) = clone_start {
-            self.profile.feed_clone.record(clone_start.elapsed());
-        }
     }
 
     pub fn on_multi_level_book_update(
@@ -1010,8 +1076,7 @@ impl MarketDataEngine {
             let elapsed = feed_start.elapsed();
             self.profile.feed_apply.record(elapsed);
         }
-        let feed_update =
-            FeedMultiLevelBookUpdate::with_feed(Cow::Borrowed(self.feeds.at(instrument)), update);
+        let feed_update = FeedMultiLevelBookUpdate::new(self.feeds.at(instrument), update);
         #[cfg(feature = "profiling")]
         let signal_graph_start = self.profile.enabled().then(Instant::now);
         let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
@@ -1025,13 +1090,7 @@ impl MarketDataEngine {
         if let Some(update_start) = update_start {
             self.profile.book_updates.record(update_start.elapsed());
         }
-        #[cfg(feature = "profiling")]
-        let clone_start = (self.profile.enabled() && out.keeps_cycles()).then(Instant::now);
         out.multi_level_book(feed_update, signal_notifications);
-        #[cfg(feature = "profiling")]
-        if let Some(clone_start) = clone_start {
-            self.profile.feed_clone.record(clone_start.elapsed());
-        }
     }
 
     pub fn on_book_update(
@@ -1087,8 +1146,7 @@ impl MarketDataEngine {
             let elapsed = feed_start.elapsed();
             self.profile.feed_apply.record(elapsed);
         }
-        let feed_update =
-            FeedBookUpdate::with_feed(Cow::Borrowed(self.feeds.at(instrument)), update);
+        let feed_update = FeedBookUpdate::new(self.feeds.at(instrument), update);
         #[cfg(feature = "profiling")]
         let signal_graph_start = self.profile.enabled().then(Instant::now);
         let signal_notifications = self.signal_graph.on_book_update(&feed_update);
@@ -1102,13 +1160,7 @@ impl MarketDataEngine {
         if let Some(update_start) = update_start {
             self.profile.book_updates.record(update_start.elapsed());
         }
-        #[cfg(feature = "profiling")]
-        let clone_start = (self.profile.enabled() && out.keeps_cycles()).then(Instant::now);
         out.book(feed_update, signal_notifications);
-        #[cfg(feature = "profiling")]
-        if let Some(clone_start) = clone_start {
-            self.profile.feed_clone.record(clone_start.elapsed());
-        }
     }
 
     pub fn on_order_book_update(
@@ -1164,8 +1216,7 @@ impl MarketDataEngine {
             let elapsed = feed_start.elapsed();
             self.profile.feed_apply.record(elapsed);
         }
-        let feed_update =
-            FeedBookUpdate::with_feed(Cow::Borrowed(self.feeds.at(instrument)), book_update);
+        let feed_update = FeedBookUpdate::new(self.feeds.at(instrument), book_update);
         #[cfg(feature = "profiling")]
         let signal_graph_start = self.profile.enabled().then(Instant::now);
         let signal_notifications = self.signal_graph.on_book_update(&feed_update);
@@ -1181,13 +1232,7 @@ impl MarketDataEngine {
                 .order_book_updates
                 .record(update_start.elapsed());
         }
-        #[cfg(feature = "profiling")]
-        let clone_start = (self.profile.enabled() && out.keeps_cycles()).then(Instant::now);
         out.book(feed_update, signal_notifications);
-        #[cfg(feature = "profiling")]
-        if let Some(clone_start) = clone_start {
-            self.profile.feed_clone.record(clone_start.elapsed());
-        }
     }
 
     pub fn on_after_packet(&mut self) -> Vec<SignalNotification> {

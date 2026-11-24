@@ -220,7 +220,7 @@ fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
     let mut feed = Feed::new("EX.A");
     runtime.apply_feed_subscriptions(&mut feed);
     let updates = runtime.on_trade_update(&FeedTradeUpdate::new(
-        feed,
+        &feed,
         TradeUpdate::new(1, Side::Buy, 10.25, 7.5),
     ));
 

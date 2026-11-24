@@ -2,7 +2,6 @@ use algo_mm_core::{
     BookEvent, BookLevel as AggregateBookLevel, InstrumentId, OrderId, Side, SignalId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt;
@@ -1195,16 +1194,11 @@ impl BlockchainAttrs {
     }
 }
 
-/// A book update as signals see it: the feed after the update applied, and
-/// what changed.
-///
-/// The feed is borrowed from the engine when a signal callback is all that
-/// reads it, and owned only when the update outlives the call: a cycle a
-/// caller keeps. Copying a feed per update to hand signals a value they only
-/// read was a steady cost of every replayed update.
+/// A book update as signals see it: the engine's feed as the update leaves
+/// it, borrowed for the callback, and what changed.
 #[derive(Clone, Debug)]
 pub struct FeedBookUpdate<'a> {
-    pub feed: Cow<'a, Feed>,
+    pub feed: &'a Feed,
     /// Source book update when the exchange emitted one. Synthetic callbacks
     /// use `None` because only the feed state changed locally.
     pub update: Option<BookUpdate>,
@@ -1212,18 +1206,8 @@ pub struct FeedBookUpdate<'a> {
     pub timestamp: Timestamp,
 }
 
-impl FeedBookUpdate<'static> {
-    pub fn new(feed: Feed, update: BookUpdate) -> Self {
-        Self::with_feed(Cow::Owned(feed), update)
-    }
-
-    pub fn synthetic(feed: Feed, timestamp: Timestamp) -> Self {
-        Self::synthetic_with_feed(Cow::Owned(feed), timestamp)
-    }
-}
-
 impl<'a> FeedBookUpdate<'a> {
-    pub fn with_feed(feed: Cow<'a, Feed>, update: BookUpdate) -> Self {
+    pub fn new(feed: &'a Feed, update: BookUpdate) -> Self {
         let timestamp = update.timestamp;
         Self {
             feed,
@@ -1233,7 +1217,7 @@ impl<'a> FeedBookUpdate<'a> {
         }
     }
 
-    pub fn synthetic_with_feed(feed: Cow<'a, Feed>, timestamp: Timestamp) -> Self {
+    pub fn synthetic(feed: &'a Feed, timestamp: Timestamp) -> Self {
         Self {
             feed,
             update: None,
@@ -1241,40 +1225,20 @@ impl<'a> FeedBookUpdate<'a> {
             timestamp,
         }
     }
-
-    /// This update with its own copy of the feed, to outlive the borrow.
-    pub fn into_owned(self) -> FeedBookUpdate<'static> {
-        FeedBookUpdate {
-            feed: Cow::Owned(self.feed.into_owned()),
-            update: self.update,
-            is_synthetic: self.is_synthetic,
-            timestamp: self.timestamp,
-        }
-    }
 }
 
-/// A multi-level book update or snapshot as signals see it; the feed is
-/// borrowed or owned as for [`FeedBookUpdate`].
+/// A multi-level book update or snapshot as signals see it, with the feed
+/// borrowed as for [`FeedBookUpdate`].
 #[derive(Clone, Debug)]
 pub struct FeedMultiLevelBookUpdate<'a> {
-    pub feed: Cow<'a, Feed>,
+    pub feed: &'a Feed,
     pub updates: Vec<BookUpdate>,
     pub is_snapshot: bool,
     pub timestamp: Timestamp,
 }
 
-impl FeedMultiLevelBookUpdate<'static> {
-    pub fn new(feed: Feed, update: MultiLevelBookUpdate) -> Self {
-        Self::with_feed(Cow::Owned(feed), update)
-    }
-
-    pub fn snapshot(feed: Feed, timestamp: Timestamp) -> Self {
-        Self::snapshot_with_feed(Cow::Owned(feed), timestamp)
-    }
-}
-
 impl<'a> FeedMultiLevelBookUpdate<'a> {
-    pub fn with_feed(feed: Cow<'a, Feed>, update: MultiLevelBookUpdate) -> Self {
+    pub fn new(feed: &'a Feed, update: MultiLevelBookUpdate) -> Self {
         Self {
             feed,
             updates: update.updates,
@@ -1283,7 +1247,7 @@ impl<'a> FeedMultiLevelBookUpdate<'a> {
         }
     }
 
-    pub fn snapshot_with_feed(feed: Cow<'a, Feed>, timestamp: Timestamp) -> Self {
+    pub fn snapshot(feed: &'a Feed, timestamp: Timestamp) -> Self {
         Self {
             feed,
             updates: Vec::new(),
@@ -1292,52 +1256,27 @@ impl<'a> FeedMultiLevelBookUpdate<'a> {
         }
     }
 
-    /// The update as a single book update, sharing this one's feed.
-    pub fn as_book_update(&self) -> FeedBookUpdate<'_> {
+    pub fn as_book_update(&self) -> FeedBookUpdate<'a> {
         FeedBookUpdate {
-            feed: Cow::Borrowed(&*self.feed),
+            feed: self.feed,
             update: self.updates.last().cloned(),
             is_synthetic: false,
             timestamp: self.timestamp,
         }
     }
-
-    /// This update with its own copy of the feed, to outlive the borrow.
-    pub fn into_owned(self) -> FeedMultiLevelBookUpdate<'static> {
-        FeedMultiLevelBookUpdate {
-            feed: Cow::Owned(self.feed.into_owned()),
-            updates: self.updates,
-            is_snapshot: self.is_snapshot,
-            timestamp: self.timestamp,
-        }
-    }
 }
 
-/// A trade as signals see it; the feed is borrowed or owned as for
+/// A trade as signals see it, with the feed borrowed as for
 /// [`FeedBookUpdate`].
 #[derive(Clone, Debug)]
 pub struct FeedTradeUpdate<'a> {
-    pub feed: Cow<'a, Feed>,
+    pub feed: &'a Feed,
     pub update: TradeUpdate,
 }
 
-impl FeedTradeUpdate<'static> {
-    pub fn new(feed: Feed, update: TradeUpdate) -> Self {
-        Self::with_feed(Cow::Owned(feed), update)
-    }
-}
-
 impl<'a> FeedTradeUpdate<'a> {
-    pub fn with_feed(feed: Cow<'a, Feed>, update: TradeUpdate) -> Self {
+    pub fn new(feed: &'a Feed, update: TradeUpdate) -> Self {
         Self { feed, update }
-    }
-
-    /// This update with its own copy of the feed, to outlive the borrow.
-    pub fn into_owned(self) -> FeedTradeUpdate<'static> {
-        FeedTradeUpdate {
-            feed: Cow::Owned(self.feed.into_owned()),
-            update: self.update,
-        }
     }
 }
 

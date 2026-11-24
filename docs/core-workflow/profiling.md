@@ -108,7 +108,7 @@ Which large top-level total points where:
 | Counters | Dominant cost |
 | --- | --- |
 | `replay_load_total`, `historical_replay.avro_read`, `historical_replay.packet_normalize` | Data loading or normalization. |
-| `market_data_update`, `feed_apply`, `feed_mutate`, `feed_clone` | Book maintenance or feed copying. |
+| `market_data_update`, `feed_apply`, `feed_mutate` | Book maintenance. |
 | `signal_graph_book`, `signal_graph_trade`, `feed_callbacks`, `signal_updates`, `signal_valid_updates` | Signal graph computation. |
 | `sampling_update`, `sampler_cycle`, `sampler_end_of_packet`, `event_clock_lookaheads`, `signal_lookaheads`, `lookahead_instantiate` | Sampling or lookahead work. |
 | `append_rows`, `row_signal_snapshots`, `csv_total`, `csv_rows` | Row materialization or output writing. |
