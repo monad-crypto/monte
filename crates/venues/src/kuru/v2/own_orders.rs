@@ -3,9 +3,9 @@
 //! order that ended.
 //!
 //! A transaction of ours can remove a resting order of ours that none of its
-//! legs cancels: an IOC that crosses our own quote removes the quote, with no
-//! trade. The receipt marks only a Delete record, and market data reports it
-//! later, if at all before the strategy acts on the order. Without an event
+//! legs cancels: an IOC that crosses our own resting order removes that
+//! order, with no trade. The receipt marks only a Delete record, and market
+//! data reports it later, if at all before the strategy acts on the order. Without an event
 //! the order manager keeps the order resting, a later cancel of it comes back
 //! "already filled", and the fill it then waits for never comes.
 

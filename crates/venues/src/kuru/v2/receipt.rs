@@ -351,8 +351,8 @@ pub(in crate::kuru) fn events_from_receipt(
 }
 
 /// Expire each order of ours the transaction removed without any of its legs
-/// cancelling it, such as a quote our own IOC crossed, which the venue removes
-/// rather than trades against. Record which order each newly rested order id
+/// cancelling it, such as a resting order our own IOC crossed, which the venue
+/// removes rather than trades against. Record which order each newly rested order id
 /// is, and expire one an earlier receipt already removed.
 fn unannounced_removals(
     receipt: &KuruTransactionReceipt,
