@@ -781,6 +781,221 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
     assert!((first_fee - 0.004128 * 12.36 / 20.64).abs() < 1e-12);
 }
 
+fn rested_quote_log(slot: u8, order_id: u64) -> KuruTransactionLog {
+    book_log(&[Book {
+        user: ACCOUNT,
+        slot,
+        live: true,
+        is_buy: true,
+        outcome: 2,
+        price: 2_060_000,
+        size: 1000 * MON,
+        order_id,
+        op: 0,
+    }])
+}
+
+/// A delete of our order in `slot`, tagged with `outcome`: 0 untagged, 7
+/// cancelled.
+fn quote_deleted(slot: u8, order_id: u64, outcome: u8) -> Book {
+    Book {
+        user: ACCOUNT,
+        slot,
+        live: false,
+        is_buy: true,
+        outcome,
+        price: 2_060_000,
+        size: 1000 * MON,
+        order_id,
+        op: 0,
+    }
+}
+
+/// What an IOC of ours that crosses only our own resting quote leaves: an
+/// untagged delete of the quote, no trade, and the IOC's sentinel, unfilled.
+fn self_crossing_ioc_log(slot: u8, quote_order_id: u64) -> KuruTransactionLog {
+    book_log(&[
+        quote_deleted(slot, quote_order_id, 0),
+        Book {
+            user: 0,
+            slot: crate::kuru2::packed::NATIVE_ORDER_SLOT,
+            live: false,
+            is_buy: false,
+            outcome: 5,
+            price: 0,
+            size: 0,
+            order_id: 0,
+            op: 0,
+        },
+    ])
+}
+
+/// An IOC of ours that crosses our own quote removes the quote without a
+/// trade, and no leg of its transaction cancels it. The quote expires: left
+/// resting, a later cancel of it would come back "already filled", and the
+/// strategy would wait for a fill that never comes.
+#[test]
+fn an_ioc_that_removes_our_own_quote_expires_the_quote() {
+    let context = context(&[]);
+    let params = params(&context);
+    let place = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("quote", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let events = events_from_receipt(
+        &place.pending,
+        &receipt(true, vec![rested_quote_log(0, 300)]),
+        &params,
+        &context,
+    );
+    assert!(
+        matches!(&events[..], [KuruOrderEvent::Accepted { venue_order_id, .. }] if venue_order_id.as_str() == "300"),
+        "unexpected events {events:?}"
+    );
+
+    let take = ioc_transaction(&params, &context, ioc("take", Side::Sell, 0.0205, 1000.0)).unwrap();
+    let events = events_from_receipt(
+        &take.pending,
+        &receipt(true, vec![self_crossing_ioc_log(0, 300)]),
+        &params,
+        &context,
+    );
+    assert!(
+        matches!(
+            &events[..],
+            [
+                KuruOrderEvent::Accepted { internal_order_id: a, .. },
+                KuruOrderEvent::Expired { internal_order_id: b, .. },
+                KuruOrderEvent::Expired { internal_order_id: c, .. },
+            ] if a.as_str() == "take" && b.as_str() == "take" && c.as_str() == "quote"
+        ),
+        "unexpected events {events:?}"
+    );
+    assert_eq!(context.free_slots(), 62);
+
+    // Removed once: a later receipt naming it again reports nothing more.
+    let again =
+        ioc_transaction(&params, &context, ioc("again", Side::Sell, 0.0205, 1000.0)).unwrap();
+    let events = events_from_receipt(
+        &again.pending,
+        &receipt(true, vec![self_crossing_ioc_log(0, 300)]),
+        &params,
+        &context,
+    );
+    assert_eq!(events.len(), 2, "unexpected events {events:?}");
+}
+
+/// Receipts from different relay lanes can be read out of order: the IOC that
+/// removed the quote first, then the placement that rested it. The quote is
+/// accepted, then expires, and its slot is free again.
+#[test]
+fn a_quote_removed_before_its_receipt_rested_it_expires_as_it_rests() {
+    let context = context(&[]);
+    let params = params(&context);
+    let place = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("quote", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let take = ioc_transaction(&params, &context, ioc("take", Side::Sell, 0.0205, 1000.0)).unwrap();
+
+    let events = events_from_receipt(
+        &take.pending,
+        &receipt(true, vec![self_crossing_ioc_log(0, 300)]),
+        &params,
+        &context,
+    );
+    assert!(
+        matches!(
+            &events[..],
+            [KuruOrderEvent::Accepted { .. }, KuruOrderEvent::Expired { internal_order_id, .. }]
+                if internal_order_id.as_str() == "take"
+        ),
+        "unexpected events {events:?}"
+    );
+
+    let events = events_from_receipt(
+        &place.pending,
+        &receipt(true, vec![rested_quote_log(0, 300)]),
+        &params,
+        &context,
+    );
+    assert!(
+        matches!(
+            &events[..],
+            [
+                KuruOrderEvent::Accepted { internal_order_id: a, venue_order_id, .. },
+                KuruOrderEvent::Expired { internal_order_id: b, .. },
+            ] if a.as_str() == "quote" && venue_order_id.as_str() == "300" && b.as_str() == "quote"
+        ),
+        "unexpected events {events:?}"
+    );
+    assert_eq!(context.free_slots(), 62);
+}
+
+/// Our own cancel's delete and a market data removal are reported by their
+/// own paths, not as an unannounced removal.
+#[test]
+fn a_cancelled_or_market_data_removed_quote_is_not_expired_again() {
+    let context = context(&[]);
+    let params = params(&context);
+    for (id, slot, order_id) in [("cancelled", 0, 300), ("traded", 1, 301)] {
+        let place = packed_transaction(
+            &params,
+            &context,
+            &[],
+            &[limit(id, Side::Buy, 0.0206, 1000.0)],
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .unwrap();
+        events_from_receipt(
+            &place.pending,
+            &receipt(true, vec![rested_quote_log(slot, order_id)]),
+            &params,
+            &context,
+        );
+    }
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[cancel("cancelled", 300)],
+        &[],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let events = events_from_receipt(
+        &request.pending,
+        &receipt(true, vec![book_log(&[quote_deleted(0, 300, 7)])]),
+        &params,
+        &context,
+    );
+    assert!(
+        matches!(&events[..], [KuruOrderEvent::CancelAccepted { .. }]),
+        "unexpected events {events:?}"
+    );
+
+    context.orders_gone([301]);
+    let take = ioc_transaction(&params, &context, ioc("take", Side::Sell, 0.0205, 1000.0)).unwrap();
+    let events = events_from_receipt(
+        &take.pending,
+        &receipt(true, vec![self_crossing_ioc_log(1, 301)]),
+        &params,
+        &context,
+    );
+    assert_eq!(events.len(), 2, "unexpected events {events:?}");
+}
+
 /// An IOC that matched in full has nothing left to expire: its last fill takes
 /// it off the book. An Expired after it would reach the order manager as an
 /// invalid transition on a filled order, which stops the strategy.

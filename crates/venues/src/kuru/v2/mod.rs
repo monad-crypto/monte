@@ -21,6 +21,7 @@
 mod intent;
 mod lost_intent;
 pub mod onboard;
+mod own_orders;
 mod receipt;
 mod relay;
 mod relay_send;
@@ -45,6 +46,7 @@ use crate::kuru2::packed::{
     TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_trades,
 };
 use crate::kuru2::quote::QuoteScales;
+use own_orders::OwnOrders;
 use slots::SlotBook;
 use std::sync::Mutex;
 
@@ -154,6 +156,7 @@ pub struct Kuru2Context {
     pub min_quote_notional: u128,
     pub gas: Kuru2Gas,
     slots: Mutex<SlotBook>,
+    own_orders: Mutex<OwnOrders>,
 }
 
 impl Kuru2Context {
@@ -172,6 +175,7 @@ impl Kuru2Context {
             min_quote_notional,
             gas,
             slots: Mutex::new(slots),
+            own_orders: Mutex::new(OwnOrders::default()),
         }
     }
 
@@ -179,11 +183,24 @@ impl Kuru2Context {
         self.slots.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Orders seen leaving the book in market data free their slots.
+    fn own_orders(&self) -> std::sync::MutexGuard<'_, OwnOrders> {
+        self.own_orders
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Orders seen leaving the book in market data free their slots. Their
+    /// orders hear of it from market data, so no receipt reports them.
     pub fn orders_gone(&self, order_ids: impl IntoIterator<Item = u64>) {
+        let order_ids: Vec<u64> = order_ids.into_iter().collect();
         let mut slots = self.slots();
+        for order_id in &order_ids {
+            slots.gone(*order_id);
+        }
+        drop(slots);
+        let mut own_orders = self.own_orders();
         for order_id in order_ids {
-            slots.gone(order_id);
+            own_orders.gone(order_id);
         }
     }
 

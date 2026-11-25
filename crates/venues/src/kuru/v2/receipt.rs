@@ -22,6 +22,9 @@ struct ReceiptResults {
     /// (its operation's tag goes to the new order), so a cancel leg is read
     /// from here rather than from its operation.
     deleted: BTreeSet<u64>,
+    /// Every resting order of ours a trade in the transaction emptied. Its
+    /// fill reaches the order through market data.
+    emptied: BTreeSet<u64>,
 }
 
 /// Group the receipt's records by operation, and apply what they say about
@@ -34,6 +37,7 @@ fn read_receipt(
 ) -> ReceiptResults {
     let mut results: BTreeMap<u8, OperationResult> = BTreeMap::new();
     let mut deleted = BTreeSet::new();
+    let mut emptied = BTreeSet::new();
     let mut run: Vec<TradeRecord> = Vec::new();
     for log in &receipt.logs {
         if !log.address.eq_ignore_ascii_case(&ctx.market_address) {
@@ -79,6 +83,7 @@ fn read_receipt(
             for record in trades.records {
                 if record.user_id == ctx.account_id && record.updated_size == 0 {
                     slots.gone(record.order_id);
+                    emptied.insert(record.order_id);
                 }
                 run.push(record);
                 if !record.match_end {
@@ -111,6 +116,7 @@ fn read_receipt(
     ReceiptResults {
         operations: results,
         deleted,
+        emptied,
     }
 }
 
@@ -332,12 +338,88 @@ pub(in crate::kuru) fn events_from_receipt(
             })
             .collect();
     };
-    legs.iter()
+    let mut events: Vec<KuruOrderEvent> = legs
+        .iter()
         .flat_map(|leg| {
             let kind = leg.kuru2.expect("KURU2 legs carry their op");
             leg_events(params, receipt, leg, kind, &results)
         })
-        .collect()
+        .collect();
+    let removed = unannounced_removals(receipt, &legs, &results, &events, ctx);
+    events.extend(removed);
+    events
+}
+
+/// Expire each order of ours the transaction removed without any of its legs
+/// cancelling it, such as a quote our own IOC crossed, which the venue removes
+/// rather than trades against. Record which order each newly rested order id
+/// is, and expire one an earlier receipt already removed.
+fn unannounced_removals(
+    receipt: &KuruTransactionReceipt,
+    legs: &[&PendingKuruTransaction],
+    results: &ReceiptResults,
+    events: &[KuruOrderEvent],
+    ctx: &Kuru2Context,
+) -> Vec<KuruOrderEvent> {
+    let expired = |internal_order_id: InternalOrderId| KuruOrderEvent::Expired {
+        timestamp: receipt.timestamp,
+        internal_order_id,
+        transaction_hash: Some(receipt.tx_hash.clone()),
+    };
+    let cancelled: BTreeSet<u64> = legs
+        .iter()
+        .filter_map(|leg| match leg.kuru2 {
+            Some(Kuru2Leg::Cancel { order_id, .. }) => Some(order_id),
+            _ => None,
+        })
+        .collect();
+    let mut removed = Vec::new();
+    let mut ended_as_rested = Vec::new();
+    let mut own_orders = ctx.own_orders();
+    // Accepted names a rested order by its numeric order id; one that filled
+    // in full is named by its transaction hash and never rests.
+    for event in events {
+        if let KuruOrderEvent::Accepted {
+            internal_order_id,
+            venue_order_id,
+            ..
+        } = event
+            && let Ok(order_id) = venue_order_id.as_str().parse::<u64>()
+            && own_orders.rested(order_id, internal_order_id.clone())
+        {
+            eprintln!(
+                "KURU2 receipt {}: {internal_order_id} (order {order_id}) was already removed \
+                 from the book; expiring it",
+                receipt.tx_hash
+            );
+            ended_as_rested.push(order_id);
+            removed.push(expired(internal_order_id.clone()));
+        }
+    }
+    for order_id in &results.emptied {
+        own_orders.gone(*order_id);
+    }
+    for order_id in &results.deleted {
+        if cancelled.contains(order_id) || results.emptied.contains(order_id) {
+            own_orders.gone(*order_id);
+        } else if let Some(internal_order_id) = own_orders.removed_unannounced(*order_id) {
+            eprintln!(
+                "KURU2 receipt {}: removed {internal_order_id} (order {order_id}) without \
+                 cancelling it; expiring it",
+                receipt.tx_hash
+            );
+            removed.push(expired(internal_order_id));
+        }
+    }
+    drop(own_orders);
+    // The receipt that rested an order already removed marked its slot taken.
+    if !ended_as_rested.is_empty() {
+        let mut slots = ctx.slots();
+        for order_id in ended_as_rested {
+            slots.gone(order_id);
+        }
+    }
+    removed
 }
 
 /// Topic of the event Kuru Relay's wrapper logs when a wallet intent inside a
