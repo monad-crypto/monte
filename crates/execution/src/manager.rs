@@ -113,8 +113,8 @@ impl OrderManager {
             .collect()
     }
 
-    /// Unfilled quantity of the actor's open IOC orders on `instrument`, per
-    /// side.
+    /// The actor's open IOC orders on `instrument`, per side: their unfilled
+    /// quantity and their most aggressive limit.
     pub fn in_flight_ioc_for(&self, actor_id: &ActorId, instrument: &InstrumentId) -> InFlightIoc {
         let key = RestingOrderIndexKey {
             actor_id: actor_id.clone(),
@@ -129,8 +129,22 @@ impl OrderManager {
             .filter_map(|internal_order_id| self.orders.get(internal_order_id))
         {
             match order.side {
-                Side::Buy => in_flight.buy += order.remaining_quantity,
-                Side::Sell => in_flight.sell += order.remaining_quantity,
+                Side::Buy => {
+                    in_flight.buy += order.remaining_quantity;
+                    in_flight.buy_limit = Some(
+                        in_flight
+                            .buy_limit
+                            .map_or(order.price, |p| p.max(order.price)),
+                    );
+                }
+                Side::Sell => {
+                    in_flight.sell += order.remaining_quantity;
+                    in_flight.sell_limit = Some(
+                        in_flight
+                            .sell_limit
+                            .map_or(order.price, |p| p.min(order.price)),
+                    );
+                }
             }
         }
         in_flight

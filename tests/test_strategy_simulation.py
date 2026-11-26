@@ -996,11 +996,14 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_aggressor_in_flight_limit_out_of_reach_trades_as_before(self) -> None:
         """With iterations_max_with_inflights far above iterations_max, in-flight
-        IOCs never stop the Aggressor, so it trades exactly as it did before they
-        counted: IOCs in flight carry the position past its 10,000 limit.
+        quantity never stops the Aggressor, so it trades as it did before that
+        quantity counted.
 
         The Strategy sets no max_short_position here, which would count those
-        IOCs and stop the position at 10,000."""
+        IOCs. Before an IOC in flight kept the Aggressor from firing again at
+        levels that IOC already reaches, a second sell went out behind one in
+        flight and the position reached -11,000; now it stops at the 10,000
+        limit."""
         cargo = shutil.which("cargo")
         if cargo is None:
             self.skipTest("cargo is required to run the Rust simulation backend")
@@ -1014,13 +1017,13 @@ class StrategySimulationTests(unittest.TestCase):
                 output, max_short_position=None, iterations_max_with_inflights=1e9
             ).run(self.REPO_ROOT, cargo=cargo)
             stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 40)
-            self.assertEqual(stats["num_fills"], 34)
+            self.assertEqual(stats["num_submit_attempts"], 38)
+            self.assertEqual(stats["num_fills"], 32)
             self.assertEqual(stats["ending_position"], -10_000.0)
-            self.assertAlmostEqual(result.summary["pnl"], 0.11100000000004684)
+            self.assertAlmostEqual(result.summary["pnl"], 0.04500000000004434)
             with output.actions_csv.open() as handle:
                 positions = [float(row["position_instr"]) for row in csv.DictReader(handle)]
-            self.assertEqual(min(positions), -11_000.0)
+            self.assertEqual(min(positions), -10_000.0)
 
     @staticmethod
     def short_exposure_path(
@@ -1104,8 +1107,8 @@ class StrategySimulationTests(unittest.TestCase):
             # Sell IOCs from different cycles were in flight at once, so the
             # limit held because they counted, not because none overlapped.
             self.assertGreaterEqual(max(open_sells for *_, open_sells in path), 2)
-            self.assertEqual(stats["num_submit_attempts"], 30)
-            self.assertEqual(stats["num_fills"], 21)
+            self.assertEqual(stats["num_submit_attempts"], 24)
+            self.assertEqual(stats["num_fills"], 17)
             self.assertEqual(stats["ending_position"], -5_000.0)
 
     def test_quoter_short_limit_counts_sells_until_their_cancel_is_confirmed(
@@ -1174,12 +1177,12 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 43)
+            self.assertEqual(stats["num_submit_attempts"], 38)
             self.assertEqual(stats["num_cancel_successes"], 0)
-            self.assertEqual(stats["num_fills"], 36)
+            self.assertEqual(stats["num_fills"], 32)
             self.assertEqual(stats["ending_position"], -10_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.03500000000005343)
+            self.assertAlmostEqual(result.summary["pnl"], 0.04500000000004434)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
@@ -1205,9 +1208,9 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 43)
-            self.assertEqual(response_types.count("fill"), 36)
-            self.assertEqual(response_types.count("expired"), 7)
+            self.assertEqual(response_types.count("accepted"), 38)
+            self.assertEqual(response_types.count("fill"), 32)
+            self.assertEqual(response_types.count("expired"), 6)
             self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
             response_deltas_ns = {
                 int(row["timestamp"]) - action_timestamps[row["internal_order_id"]]

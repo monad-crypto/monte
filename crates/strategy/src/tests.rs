@@ -436,6 +436,7 @@ fn runtime_short_limit_counts_unanswered_ioc_sells() {
     ioc_sender.in_flight_ioc = InFlightIoc {
         buy: 500.0,
         sell: 300.0,
+        ..InFlightIoc::default()
     };
     runtime.add_actor(ioc_sender);
 

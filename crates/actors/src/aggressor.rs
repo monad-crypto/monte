@@ -1,4 +1,4 @@
-use algo_mm_core::{ActorId, Side};
+use algo_mm_core::{ActorId, BookLevel, Side};
 
 use crate::helpers::{
     executable_buy, executable_sell, order_quantity, side_allowed, skewed_edges, tradable,
@@ -49,7 +49,14 @@ impl Actor for Aggressor {
             ctx.instrument_position,
             ctx.global_position,
             buy_in_flight,
-        ) && let Some(price) = executable_buy(&ctx.book.asks, buy_limit, ctx.tick_size) {
+        ) && let Some(price) = executable_buy(&ctx.book.asks, buy_limit, ctx.tick_size)
+            && reaches_past_in_flight(
+                &ctx.book.asks,
+                Side::Buy,
+                price,
+                ctx.in_flight_ioc.buy_limit,
+            )
+        {
             intents.push(OrderIntent::SubmitIoc {
                 actor_id: self.params.id.clone(),
                 instrument: self.params.instrument.clone(),
@@ -76,7 +83,14 @@ impl Actor for Aggressor {
             ctx.instrument_position,
             ctx.global_position,
             sell_in_flight,
-        ) && let Some(price) = executable_sell(&ctx.book.bids, sell_limit, ctx.tick_size) {
+        ) && let Some(price) = executable_sell(&ctx.book.bids, sell_limit, ctx.tick_size)
+            && reaches_past_in_flight(
+                &ctx.book.bids,
+                Side::Sell,
+                price,
+                ctx.in_flight_ioc.sell_limit,
+            )
+        {
             intents.push(OrderIntent::SubmitIoc {
                 actor_id: self.params.id.clone(),
                 instrument: self.params.instrument.clone(),
@@ -107,4 +121,24 @@ impl Actor for Aggressor {
     fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         Vec::new()
     }
+}
+
+/// Whether an IOC at `limit` on `side` crosses a level the most aggressive
+/// IOC already in flight on that side cannot reach: a buy must cross an ask
+/// above that IOC's limit, a sell a bid below it. Until the venue answers,
+/// the book still shows what that IOC is taking, so an IOC that reaches no
+/// further would only fire at the same liquidity again.
+fn reaches_past_in_flight(
+    levels: &[BookLevel],
+    side: Side,
+    limit: f64,
+    in_flight_limit: Option<f64>,
+) -> bool {
+    let Some(in_flight_limit) = in_flight_limit else {
+        return true;
+    };
+    levels.iter().any(|level| match side {
+        Side::Buy => level.price > in_flight_limit && level.price <= limit,
+        Side::Sell => level.price < in_flight_limit && level.price >= limit,
+    })
 }

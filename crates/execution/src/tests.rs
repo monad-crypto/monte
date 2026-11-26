@@ -1504,7 +1504,9 @@ fn in_flight_ioc_counts_unanswered_ioc_quantity_per_side() {
         manager.in_flight_ioc_for(&actor, &instrument),
         InFlightIoc {
             buy: 3.0,
-            sell: 12.0
+            sell: 12.0,
+            buy_limit: Some(100.5),
+            sell_limit: Some(100.5),
         }
     );
 
@@ -1535,7 +1537,9 @@ fn in_flight_ioc_counts_unanswered_ioc_quantity_per_side() {
         manager.in_flight_ioc_for(&actor, &instrument),
         InFlightIoc {
             buy: 3.0,
-            sell: 0.0
+            sell: 0.0,
+            buy_limit: Some(100.5),
+            sell_limit: None,
         }
     );
     assert!(manager.resting_orders_for(&actor, &instrument).is_empty());
