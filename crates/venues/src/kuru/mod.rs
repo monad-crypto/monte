@@ -1493,7 +1493,12 @@ impl KuruRpcReceiptClient {
             return Ok(None);
         };
         let receipt_observed_ts = now_timestamp_ns();
-        let chain_block_ts = self.block_timestamp_ns(receipt.block_number.as_deref())?;
+        // The events wait on this, so read the block time from the logs where
+        // the node puts it there: a block lookup is a second round trip.
+        let chain_block_ts = match receipt.log_block_timestamp_ns()? {
+            Some(ts) => Some(ts),
+            None => self.block_timestamp_ns(receipt.block_number.as_deref())?,
+        };
         Ok(Some(receipt.into_kuru_receipt(
             receipt_poll_start_ts,
             receipt_observed_ts,
@@ -1536,6 +1541,20 @@ struct KuruRpcBlock {
 }
 
 impl KuruRpcTransactionReceipt {
+    /// The block time a log carries as `blockTimestamp`, as Monad's nodes
+    /// write it; `None` when no log has one, as on a receipt with no logs.
+    fn log_block_timestamp_ns(&self) -> Result<Option<Timestamp>, KuruClientError> {
+        let Some(hex) = self
+            .logs
+            .iter()
+            .find_map(|log| log.block_timestamp.as_deref())
+        else {
+            return Ok(None);
+        };
+        let seconds = parse_hex_u64(hex)?;
+        Ok(seconds.checked_mul(1_000_000_000))
+    }
+
     fn into_kuru_receipt(
         self,
         receipt_poll_start_ts: Timestamp,
@@ -1570,6 +1589,8 @@ struct KuruRpcLog {
     data: String,
     #[serde(rename = "logIndex")]
     log_index: Option<String>,
+    #[serde(rename = "blockTimestamp")]
+    block_timestamp: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2697,5 +2718,50 @@ mod tests {
             quantity: 10.0,
             post_only: false,
         }
+    }
+
+    /// A receipt whose logs carry `blockTimestamp` is answered without the
+    /// block lookup its events would otherwise wait on; one without falls
+    /// back to the lookup.
+    #[test]
+    fn a_receipt_reads_its_block_time_from_its_logs() {
+        use crate::mock_rpc::mock_rpc;
+        use serde_json::json;
+
+        let receipt = |block_timestamp: Option<&str>| {
+            let mut log = json!({
+                "address": "0x01",
+                "topics": ["0x02"],
+                "data": "0x",
+                "logIndex": "0x0",
+            });
+            if let Some(ts) = block_timestamp {
+                log["blockTimestamp"] = json!(ts);
+            }
+            json!({"result": {
+                "transactionHash": "0xa1",
+                "status": "0x1",
+                "blockNumber": "0x10",
+                "logs": [log],
+            }})
+        };
+        let (url, server) = mock_rpc(vec![
+            ("eth_getTransactionReceipt", receipt(Some("0x6b0625cc"))),
+            ("eth_getTransactionReceipt", receipt(None)),
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"timestamp": "0x2"}}),
+            ),
+        ]);
+        let client =
+            KuruRpcReceiptClient::new(JsonRpc::new(url, None).unwrap(), 1, GasSpent::default());
+
+        let from_logs = client.transaction_receipt("0xa1", 7).unwrap().unwrap();
+        assert_eq!(from_logs.chain_block_ts, Some(1_795_565_004_000_000_000));
+        let looked_up = client.transaction_receipt("0xa1", 7).unwrap().unwrap();
+        assert_eq!(looked_up.chain_block_ts, Some(2_000_000_000));
+        // Had the first receipt looked its block up, the script would be off
+        // by one call and the server would have failed its method check.
+        assert_eq!(server.join().unwrap().len(), 3);
     }
 }
