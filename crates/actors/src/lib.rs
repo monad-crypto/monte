@@ -1705,6 +1705,9 @@ mod tests {
         );
     }
 
+    /// Each IOC is the full `quantity` even where the best level shows less
+    /// (600 and 700 here): its limit keeps every unit it fills within the
+    /// edge, and what does not fill expires.
     #[test]
     fn aggressor_submits_iocs_when_book_crosses_required_edge() {
         let aggressor = sample_aggressor();
@@ -1725,14 +1728,14 @@ mod tests {
                     instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     limit_price: 99.99,
-                    quantity: 600.0,
+                    quantity: 1000.0,
                 },
                 OrderIntent::SubmitIoc {
                     actor_id: ActorId::from("Aggressor:a1"),
                     instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     limit_price: 100.01,
-                    quantity: 700.0,
+                    quantity: 1000.0,
                 },
             ]
         );
@@ -1793,7 +1796,7 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 1680.9179,
-                quantity: 700.0,
+                quantity: 1000.0,
             }]
         );
     }
@@ -1821,7 +1824,7 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 1680.9178,
-                quantity: 700.0,
+                quantity: 1000.0,
             }]
         );
     }
@@ -1856,7 +1859,7 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.01,
-                quantity: 700.0,
+                quantity: 1000.0,
             }]
         );
 
@@ -1868,7 +1871,7 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 limit_price: 99.99,
-                quantity: 600.0,
+                quantity: 1000.0,
             }]
         );
     }
@@ -1898,7 +1901,7 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.01,
-                quantity: 700.0,
+                quantity: 1000.0,
             }]
         );
 
@@ -1910,7 +1913,7 @@ mod tests {
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 limit_price: 99.99,
-                quantity: 600.0,
+                quantity: 1000.0,
             }]
         );
     }

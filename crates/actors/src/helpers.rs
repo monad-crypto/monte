@@ -229,39 +229,23 @@ pub(crate) fn edge_bps(side: Side, price: f64, fair_value: f64) -> f64 {
     }
 }
 
-/// An IOC buy at `limit_price` rounded down onto the tick, if the best ask is
-/// still at or below it. Rounding down never gives up edge, and a venue may
-/// refuse a price off its tick rather than round it.
-pub(crate) fn executable_buy(
-    asks: &[BookLevel],
-    limit_price: f64,
-    tick_size: f64,
-    max_quantity: f64,
-) -> Option<(f64, f64)> {
+/// The limit for an IOC buy: `limit_price` rounded down onto the tick, if the
+/// best ask is still at or below it. Rounding down never gives up edge, and a
+/// venue may refuse a price off its tick rather than round it. The IOC's size
+/// does not depend on the book: every unit it fills is within the limit, and
+/// what does not fill expires.
+pub(crate) fn executable_buy(asks: &[BookLevel], limit_price: f64, tick_size: f64) -> Option<f64> {
     let ask = asks.first()?;
     let limit_price = limit_on_tick(limit_price, tick_size, f64::floor);
-    if ask.price <= limit_price {
-        Some((limit_price, max_quantity.min(ask.quantity)))
-    } else {
-        None
-    }
+    (ask.price <= limit_price).then_some(limit_price)
 }
 
-/// An IOC sell at `limit_price` rounded up onto the tick, if the best bid is
-/// still at or above it; see [`executable_buy`].
-pub(crate) fn executable_sell(
-    bids: &[BookLevel],
-    limit_price: f64,
-    tick_size: f64,
-    max_quantity: f64,
-) -> Option<(f64, f64)> {
+/// The limit for an IOC sell: `limit_price` rounded up onto the tick, if the
+/// best bid is still at or above it; see [`executable_buy`].
+pub(crate) fn executable_sell(bids: &[BookLevel], limit_price: f64, tick_size: f64) -> Option<f64> {
     let bid = bids.first()?;
     let limit_price = limit_on_tick(limit_price, tick_size, f64::ceil);
-    if bid.price >= limit_price {
-        Some((limit_price, max_quantity.min(bid.quantity)))
-    } else {
-        None
-    }
+    (bid.price >= limit_price).then_some(limit_price)
 }
 
 /// `price` rounded onto the tick by `round`, snapping a price already on the

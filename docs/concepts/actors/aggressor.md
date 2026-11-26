@@ -4,7 +4,9 @@
   `aggressor_buy_price` when the best ask is at or below it, sells at
   `aggressor_sell_price` when the best bid is at or above it, and otherwise
   does nothing.
-- **IOC size is `quantity`, capped at the best level's quantity.**
+- **Every IOC is `quantity`,** whatever the best level shows. Its limit
+  keeps every unit it fills within the edge, so it may fill past the best
+  level; what does not fill expires.
 - **Unanswered IOCs count toward a limit.** The side that grows the position
   stops once the filled position plus that side's in-flight IOCs reaches
   `iterations_max_with_inflights`, which defaults to `iterations_max`, so a
@@ -61,7 +63,7 @@ aggressor_sell_price = fair_value * (1 + ask_edge_bps / 10,000)   (min sell pric
 - If `aggressor_buy_price >= best ask`: IOC buy at `aggressor_buy_price`.
 - If `aggressor_sell_price <= best bid`: IOC sell at `aggressor_sell_price`.
 - Otherwise do nothing.
-- IOC quantity is `quantity`, capped at the best level's quantity.
+- IOC quantity is `quantity`, less any position-limit or reduce-only trim.
 - Skew uses the filled position, reaching full effect at `iterations_max`.
 
 ## In-flight IOCs
