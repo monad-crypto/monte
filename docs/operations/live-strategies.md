@@ -144,8 +144,9 @@ Keep each strategy's files in a dedicated host-local directory:
   Compare `strategy.json` hashes across simulation and live runs.
 - `runtime.json` does not embed or point at `strategy.json`; pass it with
   `--strategy`.
-- `secrets.env` should be owned by the strategy service user with restrictive
-  permissions, such as `0600`.
+- `secrets.env` is owned by the service user and `0600`; the configs are
+  `0640`, so operators in the service group can review them. Owners, modes,
+  and the systemd unit: [Users And Permissions](users-and-permissions.md).
 - Version-control `strategy.json` and `runtime.json`, never `secrets.env`, in a
   team repo; see [Tracking Production Strategies](strategy-repo.md).
 

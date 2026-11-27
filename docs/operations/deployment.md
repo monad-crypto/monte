@@ -22,6 +22,8 @@
 
 How the pieces fit together:
 [Live Deployment Design](../architecture/live-deployment-design.md).
+Accounts, file modes, and strategy units:
+[Users And Permissions](users-and-permissions.md).
 
 ## Contents
 

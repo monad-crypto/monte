@@ -92,6 +92,8 @@ each piece works underneath is in the internals sections below.
     minimal host needs, and the host helper.
     - [NATS Server](operations/nats-server.md): production's settings,
       restarting safely, and delivery latency.
+  - [Users And Permissions](operations/users-and-permissions.md): the service
+    user, operator access, file modes, and the strategy unit.
 - **Record market data**
   - [Live Recording Setup](operations/recorder-setup/README.md): recorder
     environment, per-venue settings, supervision, and repair.
