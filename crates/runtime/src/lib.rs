@@ -24,6 +24,7 @@ pub mod crystal;
 pub mod hellotrade;
 mod onchain;
 pub mod order_rules;
+pub mod output_access;
 pub mod perpl;
 pub mod secrets_env;
 pub mod venue_position;
@@ -559,12 +560,20 @@ pub fn open_post_trade_sink(
         .as_ref()
         .and_then(|post_trade| post_trade.async_queue_capacity)
         .unwrap_or(DEFAULT_POST_TRADE_QUEUE_CAPACITY);
-    open_async_post_trade_log_sink_with_capacity(
-        &output.post_trade_jsonl(),
-        &output.actions_csv(),
-        &output.responses_csv(),
-        queue_capacity,
-    )
+    let (jsonl, actions, responses) = (
+        output.post_trade_jsonl(),
+        output.actions_csv(),
+        output.responses_csv(),
+    );
+    let sink =
+        open_async_post_trade_log_sink_with_capacity(&jsonl, &actions, &responses, queue_capacity)?;
+    output_access::grant_group_read_or_report([
+        output.dir.as_path(),
+        jsonl.as_path(),
+        actions.as_path(),
+        responses.as_path(),
+    ]);
+    Ok(sink)
 }
 
 pub fn open_async_post_trade_log_sink(
@@ -775,6 +784,41 @@ mod tests {
                 max_quote_notional: Some(250.0),
             }
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runs_post_trade_files_are_group_readable_under_a_private_umask() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let config = valid_config();
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("test-output")
+            .join(format!("post-trade-group-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let output = RunOutput::new(&dir, "run_a");
+        let files = [
+            output.post_trade_jsonl(),
+            output.actions_csv(),
+            output.responses_csv(),
+        ];
+        // What a unit's `UMask=0077` leaves: owner-only directory and files.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        for file in &files {
+            std::fs::write(file, b"").unwrap();
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        drop(open_post_trade_sink(&config, &output).unwrap());
+
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o750);
+        for file in &files {
+            assert_eq!(mode(file), 0o640, "{}", file.display());
+        }
     }
 
     #[test]

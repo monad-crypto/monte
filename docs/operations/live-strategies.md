@@ -372,6 +372,11 @@ Shadow and live runs write all their files to one directory, one set per run:
   sort by start time. A restart never writes into the last run's files.
 - The bot prints the output dir and session id at startup. A dry run writes
   nothing.
+- The files are readable by the bot user's group, and the output dir by its
+  group too (group read, plus traverse on the dir), even under a unit's
+  private `UMask=0077`, so operators in that group can analyze a run without
+  sudo. The bot only adds these bits; it never removes any. If it cannot add
+  them, it prints a warning and keeps trading.
 
 ## Strategy Log File
 

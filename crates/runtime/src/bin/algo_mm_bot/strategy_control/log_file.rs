@@ -32,6 +32,12 @@ impl StrategyLogFile {
             std::fs::create_dir_all(dir)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
+        algo_mm_runtime::output_access::grant_group_read_or_report(
+            path.parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .into_iter()
+                .chain([path]),
+        );
         Ok(Self {
             writer: BufWriter::new(file),
             path: path.to_path_buf(),
@@ -145,6 +151,27 @@ mod tests {
         assert_eq!(lines[0]["price"], 0.0341);
         assert_eq!(lines[0]["instrument"], "KURU1.MONUSDC");
         assert_eq!(lines[1]["kind"], "cancel_ack");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_group_readable_under_a_private_umask() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("group-read");
+        let path = dir.join("s1-strategy_log.jsonl");
+        // What a unit's `UMask=0077` leaves: owner-only directory and file.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        drop(StrategyLogFile::open(&path).unwrap());
+
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o750);
+        assert_eq!(mode(&path), 0o640);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
