@@ -293,24 +293,31 @@ pub fn build_runtime_options_with_prod_strategy_id(
         .strategy_id
         .clone()
         .ok_or(RuntimeBuildError::MissingField("strategy_id"))?;
-    let instrument = config
-        .venue
-        .instrument()
-        .cloned()
-        .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
-    let tick_size = config
-        .venue
-        .tick_size()
+    // Every traded instrument has its venue's tick; the default only covers
+    // an instrument no venue trades, which validation refuses for actors.
+    let default_tick_size = config
+        .venues
+        .first()
+        .and_then(VenueConfig::tick_size)
         .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
-
-    let options = RuntimeBuildOptions::new(tick_size)
+    let mut options = RuntimeBuildOptions::new(default_tick_size)
         .with_strategy_id(strategy_id)
-        .with_prod_strategy_id(prod_strategy_id)
-        .with_cancel_identifier_for_instrument(
-            instrument.clone(),
-            cancel_identifier_for_venue(&config.venue),
-        )
-        .with_tick_size(instrument, tick_size);
+        .with_prod_strategy_id(prod_strategy_id);
+    for venue in &config.venues {
+        let instrument = venue
+            .instrument()
+            .cloned()
+            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
+        let tick_size = venue
+            .tick_size()
+            .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
+        options = options
+            .with_cancel_identifier_for_instrument(
+                instrument.clone(),
+                cancel_identifier_for_venue(venue),
+            )
+            .with_tick_size(instrument, tick_size);
+    }
     Ok(options)
 }
 
@@ -429,26 +436,26 @@ pub fn build_strategy_engine_with_prod_strategy_id(
         signal_registry,
         prod_strategy_id,
         BTreeMap::new(),
-        OrderSizeRules::default(),
+        BTreeMap::new(),
     )
 }
 
 /// The strategy engine, starting at `starting_positions` (unlisted
-/// instruments start flat), with the venue's `order_rules` for the
-/// configured instrument. Live, both come from the venue at startup; see
-/// [`venue_position`] and [`order_rules`].
+/// instruments start flat), with each venue's `order_rules` for its
+/// instrument (unlisted instruments have none). Live, both come from the
+/// venues at startup; see [`venue_position`] and [`order_rules`].
 pub fn build_strategy_engine_starting_at(
     config: &RuntimeConfig,
     signal_registry: &SignalRegistry,
     prod_strategy_id: u64,
     starting_positions: BTreeMap<InstrumentId, f64>,
-    order_rules: OrderSizeRules,
+    order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
     config.validate()?;
     let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     options.starting_positions = starting_positions;
-    if let Some(instrument) = config.venue.instrument() {
-        options = options.with_order_rules(instrument.clone(), order_rules);
+    for (instrument, rules) in order_rules {
+        options = options.with_order_rules(instrument, rules);
     }
     Ok(StrategyEngine::from_config(
         &config.strategy,
@@ -479,9 +486,28 @@ where
     )
 }
 
+/// The config's KURU2 venue: the first, as a multi-venue config holds at most
+/// the venues its actors trade.
+pub fn kuru2_venue(config: &RuntimeConfig) -> Result<&VenueConfig, RuntimeBuildError> {
+    config
+        .venues
+        .iter()
+        .find(|venue| matches!(venue, VenueConfig::Kuru2(_)))
+        .ok_or_else(|| {
+            RuntimeBuildError::UnsupportedVenue(
+                config
+                    .venues
+                    .iter()
+                    .map(VenueConfig::venue_type)
+                    .collect::<Vec<_>>()
+                    .join("+"),
+            )
+        })
+}
+
 /// [`build_guarded_kuru_runner_with_prod_strategy_id`], with the strategy
-/// starting at `starting_positions` instead of flat and sizing by the
-/// market's `order_rules`.
+/// starting at `starting_positions` instead of flat and sizing the KURU2
+/// market's orders by `order_rules`.
 pub fn build_guarded_kuru_runner_starting_at<C, S>(
     config: &RuntimeConfig,
     client: C,
@@ -495,6 +521,11 @@ where
     C: KuruExecutionClient,
     S: PostTradeSink,
 {
+    let venue = kuru2_venue(config)?;
+    let order_rules = venue
+        .instrument()
+        .map(|instrument| BTreeMap::from([(instrument.clone(), order_rules)]))
+        .unwrap_or_default();
     let engine = build_strategy_engine_starting_at(
         config,
         signal_registry,
@@ -502,8 +533,8 @@ where
         starting_positions,
         order_rules,
     )?;
-    let market = build_kuru_market(&config.venue)?;
-    let limits = build_kuru_execution_limits(&config.venue)?;
+    let market = build_kuru_market(venue)?;
+    let limits = build_kuru_execution_limits(venue)?;
     let client = GuardedKuruExecutionClient::new(client, limits);
     let venue = KuruExecutionVenue::new(client, market);
     Ok(StrategyRunner::new(engine, venue, sink))
@@ -694,7 +725,7 @@ mod tests {
         fn quoting() -> Self {
             let config = valid_config();
             let engine = build_strategy_engine(&config, &SignalRegistry::with_builtins()).unwrap();
-            let market = build_kuru_market(&config.venue).unwrap();
+            let market = build_kuru_market(&config.venues[0]).unwrap();
             let venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
             let mut bot = Self {
                 runner: StrategyRunner::new(engine, venue, InMemoryPostTradeSink::new()),
@@ -748,7 +779,7 @@ mod tests {
     fn builds_kuru_market_from_venue_config() {
         let config = valid_config();
 
-        let market = build_kuru_market(&config.venue).unwrap();
+        let market = build_kuru_market(&config.venues[0]).unwrap();
 
         assert_eq!(market.instrument.as_str(), "KURU2.MONUSDC");
         assert_eq!(market.market_address, "0xmarket");
@@ -758,7 +789,7 @@ mod tests {
     #[test]
     fn builds_guarded_runner_with_external_prod_strategy_id_and_limits() {
         let mut config = valid_config();
-        let VenueConfig::Kuru2(venue) = &mut config.venue else {
+        let VenueConfig::Kuru2(venue) = &mut config.venues[0] else {
             unreachable!("the fixture is a Kuru venue")
         };
         venue

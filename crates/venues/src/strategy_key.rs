@@ -3,7 +3,9 @@
 //! Every strategy gets its own key, named the same on every venue, in its own
 //! `--secrets-env` file. There is no fallback to a shared or venue-wide key:
 //! two strategies on one wallet race for nonces and net their positions into
-//! one balance, so neither knows what it holds.
+//! one balance, so neither knows what it holds. A strategy trading several
+//! venues has one key per venue, each named by the venue's `private_key_env`,
+//! for the same reason.
 
 use crate::evm::signer::EvmLocalSigner;
 use std::env;
@@ -12,14 +14,17 @@ pub const STRATEGY_PRIVATE_KEY: &str = "STRATEGY_PRIVATE_KEY";
 
 /// This strategy's private key, from `STRATEGY_PRIVATE_KEY`.
 pub fn from_env() -> Result<String, String> {
-    env::var(STRATEGY_PRIVATE_KEY)
+    from_env_named(STRATEGY_PRIVATE_KEY)
+}
+
+/// A venue's private key, from the environment variable `name`: the venue's
+/// `private_key_env`, which a strategy trading several venues sets on each.
+pub fn from_env_named(name: &str) -> Result<String, String> {
+    env::var(name)
         .ok()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| {
-            format!(
-                "{STRATEGY_PRIVATE_KEY} is not set; put this strategy's own key in its \
-                 --secrets-env file"
-            )
+            format!("{name} is not set; put this strategy's own key in its --secrets-env file")
         })
 }
 

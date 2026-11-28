@@ -6,17 +6,15 @@
 use crate::RuntimeBuildError;
 use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{CrystalVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_config::{CrystalVenueConfig, VenueConfig};
 use algo_mm_venues::crystal::{
     CrystalExecutionVenue, CrystalLiveSettings, CrystalMarketParams, CrystalRpcConfig,
     DEFAULT_ROUTER, spawn_crystal_live_venue,
 };
 use std::time::Duration;
 
-pub fn crystal_venue_config(
-    config: &RuntimeConfig,
-) -> Result<&CrystalVenueConfig, RuntimeBuildError> {
-    match &config.venue {
+pub fn crystal_venue_config(venue: &VenueConfig) -> Result<&CrystalVenueConfig, RuntimeBuildError> {
+    match venue {
         VenueConfig::Crystal(venue) => Ok(venue),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
@@ -32,9 +30,9 @@ pub fn crystal_shutdown_grace(venue: &CrystalVenueConfig) -> Duration {
 /// transactions, and cancels the cloid orders it already rests in the market
 /// before the strategy sends any.
 pub fn build_crystal_live_venue(
-    config: &RuntimeConfig,
+    venue_config: &VenueConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
-    let venue = crystal_venue_config(config)?;
+    let venue = crystal_venue_config(venue_config)?;
     let instrument = venue
         .instrument
         .clone()
@@ -53,7 +51,7 @@ pub fn build_crystal_live_venue(
         .router_address
         .clone()
         .unwrap_or_else(|| DEFAULT_ROUTER.to_owned());
-    let secrets = OnchainSecrets::claim("Crystal")?;
+    let secrets = OnchainSecrets::claim("Crystal", venue_config.private_key_env())?;
 
     let params = CrystalMarketParams::fetch(
         &secrets.rpc_url,

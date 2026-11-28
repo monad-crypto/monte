@@ -12,9 +12,7 @@
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{
-    HyperliquidNetworkConfig, HyperliquidVenueConfig, RuntimeConfig, VenueConfig,
-};
+use algo_mm_config::{HyperliquidNetworkConfig, HyperliquidVenueConfig, VenueConfig};
 use algo_mm_venues::hyperliquid::{
     HyperliquidLiveConfig, HyperliquidNetwork, connect_hyperliquid_live_venue,
 };
@@ -25,9 +23,9 @@ use std::time::Duration;
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 pub fn hyperliquid_venue_config(
-    config: &RuntimeConfig,
+    venue: &VenueConfig,
 ) -> Result<&HyperliquidVenueConfig, RuntimeBuildError> {
-    match &config.venue {
+    match venue {
         VenueConfig::Hyperliquid(venue) => Ok(venue),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
@@ -63,9 +61,9 @@ pub fn hyperliquid_account(venue: &HyperliquidVenueConfig, key_address: &str) ->
 /// leverage, and subscribes to the account's orders and fills; it places no
 /// order.
 pub fn build_hyperliquid_live_venue(
-    config: &RuntimeConfig,
+    venue_config: &VenueConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
-    let venue = hyperliquid_venue_config(config)?;
+    let venue = hyperliquid_venue_config(venue_config)?;
     let instrument = venue
         .instrument
         .clone()
@@ -82,7 +80,8 @@ pub fn build_hyperliquid_live_venue(
         .leverage
         .ok_or(RuntimeBuildError::MissingField("venue.leverage"))? as u32;
     let network = hyperliquid_network(venue);
-    let private_key_hex = strategy_key::from_env().map_err(venue_error)?;
+    let private_key_hex =
+        strategy_key::from_env_named(venue_config.private_key_env()).map_err(venue_error)?;
     let key_address = strategy_key::address(&private_key_hex).map_err(venue_error)?;
     let account = hyperliquid_account(venue, &key_address);
     // The key's nonces and the account's balance are each one strategy's.

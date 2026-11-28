@@ -9,7 +9,7 @@
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{HelloTradeNetworkConfig, HelloTradeVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_config::{HelloTradeNetworkConfig, HelloTradeVenueConfig, VenueConfig};
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::FeeBps;
 use algo_mm_venues::fees::default_fee_bps;
@@ -23,9 +23,9 @@ use std::time::Duration;
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 pub fn hellotrade_venue_config(
-    config: &RuntimeConfig,
+    venue: &VenueConfig,
 ) -> Result<&HelloTradeVenueConfig, RuntimeBuildError> {
-    match &config.venue {
+    match venue {
         VenueConfig::HelloTrade(venue) => Ok(venue),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
@@ -71,9 +71,9 @@ fn hellotrade_fees(
 }
 
 pub fn build_hellotrade_live_venue(
-    config: &RuntimeConfig,
+    venue_config: &VenueConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
-    let venue = hellotrade_venue_config(config)?;
+    let venue = hellotrade_venue_config(venue_config)?;
     let instrument = venue
         .instrument
         .clone()
@@ -95,7 +95,8 @@ pub fn build_hellotrade_live_venue(
     };
     // Fills do not report their fee, so each is charged these.
     let fees = hellotrade_fees(venue, &instrument)?;
-    let private_key_hex = strategy_key::from_env().map_err(venue_error)?;
+    let private_key_hex =
+        strategy_key::from_env_named(venue_config.private_key_env()).map_err(venue_error)?;
     let address = strategy_key::address(&private_key_hex).map_err(venue_error)?;
     crate::wallet_lock::claim(&address)?;
 

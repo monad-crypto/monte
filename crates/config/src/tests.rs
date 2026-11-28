@@ -418,8 +418,8 @@ fn parses_valid_runtime_json() {
         config.strategy.pnl_mark_signal,
         Some(PnlMarkSignalConfig::single("LinearCombination:fair"))
     );
-    assert_eq!(config.venue.venue_type(), "Kuru2");
-    let venue = config.venue.as_kuru2().unwrap();
+    assert_eq!(config.venues[0].venue_type(), "Kuru2");
+    let venue = config.venues[0].as_kuru2().unwrap();
     assert_eq!(venue.instrument, Some(InstrumentId::from("KURU2.MONUSDC")));
     assert_eq!(venue.tick_size, Some(0.01));
     assert_eq!(venue.market_address.as_deref(), Some("0xmarket"));
@@ -502,7 +502,7 @@ fn parses_kuru_order_limits() {
     );
 
     let config = RuntimeConfig::from_json(&json).unwrap();
-    let venue = config.venue.as_kuru2().unwrap();
+    let venue = config.venues[0].as_kuru2().unwrap();
 
     assert_eq!(
         venue
@@ -1378,14 +1378,14 @@ const CRYSTAL_VENUE: &str = r#"    "instrument": "CRYSTAL.MONUSDC",
 fn parses_crystal_venue() {
     let config = RuntimeConfig::from_json(&crystal_runtime_json(CRYSTAL_VENUE)).unwrap();
 
-    assert_eq!(config.venue.venue_type(), "Crystal");
-    assert!(config.venue.as_kuru2().is_none());
+    assert_eq!(config.venues[0].venue_type(), "Crystal");
+    assert!(config.venues[0].as_kuru2().is_none());
     assert_eq!(
-        config.venue.instrument(),
+        config.venues[0].instrument(),
         Some(&InstrumentId::from("CRYSTAL.MONUSDC"))
     );
-    assert_eq!(config.venue.tick_size(), Some(0.00001));
-    let venue = config.venue.as_crystal().unwrap();
+    assert_eq!(config.venues[0].tick_size(), Some(0.00001));
+    let venue = config.venues[0].as_crystal().unwrap();
     assert_eq!(venue.deposited_balances, Some(true));
     assert_eq!(venue.max_order_quantity, Some(500.0));
     assert_eq!(venue.router_address, None);
@@ -1416,14 +1416,14 @@ const PERPL_VENUE: &str = r#"    "instrument": "PERPL.MONAUSDP",
 fn parses_perpl_venue() {
     let config = RuntimeConfig::from_json(&perpl_runtime_json(PERPL_VENUE)).unwrap();
 
-    assert_eq!(config.venue.venue_type(), "Perpl");
-    assert!(config.venue.as_crystal().is_none());
+    assert_eq!(config.venues[0].venue_type(), "Perpl");
+    assert!(config.venues[0].as_crystal().is_none());
     assert_eq!(
-        config.venue.instrument(),
+        config.venues[0].instrument(),
         Some(&InstrumentId::from("PERPL.MONAUSDP"))
     );
-    assert_eq!(config.venue.tick_size(), Some(0.000001));
-    let venue = config.venue.as_perpl().unwrap();
+    assert_eq!(config.venues[0].tick_size(), Some(0.000001));
+    let venue = config.venues[0].as_perpl().unwrap();
     assert_eq!(venue.leverage, Some(5.0));
     assert_eq!(venue.exchange_address, None);
     assert_eq!(venue.max_order_quantity, Some(10000.0));
@@ -1461,14 +1461,14 @@ const HELLOTRADE_VENUE: &str = r#"    "instrument": "HELLOTRADE.BTCUSDCP",
 fn parses_hellotrade_venue() {
     let config = RuntimeConfig::from_json(&hellotrade_runtime_json(HELLOTRADE_VENUE)).unwrap();
 
-    assert_eq!(config.venue.venue_type(), "HelloTrade");
-    assert!(config.venue.as_crystal().is_none());
+    assert_eq!(config.venues[0].venue_type(), "HelloTrade");
+    assert!(config.venues[0].as_crystal().is_none());
     assert_eq!(
-        config.venue.instrument(),
+        config.venues[0].instrument(),
         Some(&InstrumentId::from("HELLOTRADE.BTCUSDCP"))
     );
-    assert_eq!(config.venue.tick_size(), Some(0.5));
-    let venue = config.venue.as_hellotrade().unwrap();
+    assert_eq!(config.venues[0].tick_size(), Some(0.5));
+    let venue = config.venues[0].as_hellotrade().unwrap();
     assert_eq!(venue.native_id.as_deref(), Some("BTC"));
     assert_eq!(venue.network, None);
     assert_eq!(venue.max_order_quantity, Some(0.1));
@@ -1476,7 +1476,7 @@ fn parses_hellotrade_venue() {
     let venue = format!("{HELLOTRADE_VENUE},\n    \"network\": \"testnet\"");
     let config = RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).unwrap();
     assert_eq!(
-        config.venue.as_hellotrade().unwrap().network,
+        config.venues[0].as_hellotrade().unwrap().network,
         Some(HelloTradeNetworkConfig::Testnet)
     );
 }
@@ -1494,7 +1494,7 @@ fn hellotrade_fees_are_bps() {
     let venue =
         format!("{HELLOTRADE_VENUE},\n    \"maker_fee_bps\": -1,\n    \"taker_fee_bps\": 2");
     let config = RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).unwrap();
-    let VenueConfig::HelloTrade(venue) = &config.venue else {
+    let VenueConfig::HelloTrade(venue) = &config.venues[0] else {
         panic!("not HelloTrade");
     };
     assert_eq!(
@@ -1530,14 +1530,14 @@ const HYPERLIQUID_VENUE: &str = r#"    "instrument": "HYPERLIQUID.BTCUSDCP",
 #[test]
 fn parses_hyperliquid_venue() {
     let config = RuntimeConfig::from_json(&hyperliquid_runtime_json(HYPERLIQUID_VENUE)).unwrap();
-    assert_eq!(config.venue.venue_type(), "Hyperliquid");
+    assert_eq!(config.venues[0].venue_type(), "Hyperliquid");
     assert_eq!(
-        config.venue.instrument(),
+        config.venues[0].instrument(),
         Some(&InstrumentId::from("HYPERLIQUID.BTCUSDCP"))
     );
-    assert_eq!(config.venue.tick_size(), Some(1.0));
-    assert_eq!(config.venue.target_base_quantity(), None);
-    let venue = config.venue.as_hyperliquid().unwrap();
+    assert_eq!(config.venues[0].tick_size(), Some(1.0));
+    assert_eq!(config.venues[0].target_base_quantity(), None);
+    let venue = config.venues[0].as_hyperliquid().unwrap();
     assert_eq!(venue.native_id.as_deref(), Some("BTC"));
     assert_eq!(venue.network, None);
     assert_eq!(venue.account_address, None);
@@ -1547,7 +1547,7 @@ fn parses_hyperliquid_venue() {
          \"0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A\""
     );
     let config = RuntimeConfig::from_json(&hyperliquid_runtime_json(&venue)).unwrap();
-    let venue = config.venue.as_hyperliquid().unwrap();
+    let venue = config.venues[0].as_hyperliquid().unwrap();
     assert_eq!(venue.network, Some(HyperliquidNetworkConfig::Testnet));
     assert!(venue.account_address.is_some());
 }
@@ -1631,13 +1631,13 @@ const KURU2_VENUE: &str = r#"    "instrument": "KURU2.MONUSDC",
 fn parses_kuru2_venue() {
     let config = RuntimeConfig::from_json(&kuru2_runtime_json(KURU2_VENUE)).unwrap();
 
-    assert_eq!(config.venue.venue_type(), "Kuru2");
+    assert_eq!(config.venues[0].venue_type(), "Kuru2");
     assert_eq!(
-        config.venue.instrument(),
+        config.venues[0].instrument(),
         Some(&InstrumentId::from("KURU2.MONUSDC"))
     );
-    assert_eq!(config.venue.tick_size(), Some(0.00001));
-    let venue = config.venue.as_kuru2().unwrap();
+    assert_eq!(config.venues[0].tick_size(), Some(0.00001));
+    let venue = config.venues[0].as_kuru2().unwrap();
     assert_eq!(
         venue.params.get("account_id").and_then(Value::as_u64),
         Some(42)
@@ -1649,12 +1649,12 @@ fn parses_kuru2_venue() {
 fn spot_venues_take_a_non_negative_target_base_quantity() {
     let kuru2 = format!("{KURU2_VENUE},\n    \"target_base_quantity\": 0.04");
     let config = RuntimeConfig::from_json(&kuru2_runtime_json(&kuru2)).unwrap();
-    assert_eq!(config.venue.target_base_quantity(), Some(0.04));
+    assert_eq!(config.venues[0].target_base_quantity(), Some(0.04));
     let crystal = format!("{CRYSTAL_VENUE},\n    \"target_base_quantity\": 1500");
     let config = RuntimeConfig::from_json(&crystal_runtime_json(&crystal)).unwrap();
-    assert_eq!(config.venue.target_base_quantity(), Some(1500.0));
+    assert_eq!(config.venues[0].target_base_quantity(), Some(1500.0));
     let config = RuntimeConfig::from_json(&kuru2_runtime_json(KURU2_VENUE)).unwrap();
-    assert_eq!(config.venue.target_base_quantity(), None);
+    assert_eq!(config.venues[0].target_base_quantity(), None);
 
     let negative = format!("{KURU2_VENUE},\n    \"target_base_quantity\": -0.04");
     assert_validation_message_contains(
@@ -1850,7 +1850,7 @@ fn kuru2_direct_venue_takes_gas_limits_and_fee_caps() {
     "max_priority_fee_per_gas_gwei": 2.5"#,
     ))
     .unwrap();
-    let venue = config.venue.as_kuru2().unwrap();
+    let venue = config.venues[0].as_kuru2().unwrap();
     assert_eq!(venue.params["gas"]["packed_per_op"], Value::from(70000));
     assert_eq!(
         venue.params["max_priority_fee_per_gas_gwei"],
@@ -1918,12 +1918,280 @@ fn kuru2_order_entry_is_relay_or_direct_and_relay_needs_an_account() {
     let direct = format!("{without_account},\n    \"order_entry\": \"direct\"");
     let config = RuntimeConfig::from_json(&kuru2_runtime_json(&direct)).unwrap();
     assert_eq!(
-        config.venue.as_kuru2().unwrap().params.get("order_entry"),
+        config.venues[0]
+            .as_kuru2()
+            .unwrap()
+            .params
+            .get("order_entry"),
         Some(&Value::from("direct"))
     );
     let bad = format!("{},\n    \"order_entry\": \"websocket\"", KURU2_VENUE);
     assert_validation_message_contains(
         RuntimeConfig::from_json(&kuru2_runtime_json(&bad)),
         "venue.order_entry: must be \"relay\" or \"direct\"",
+    );
+}
+
+/// A strategy quoting KURU2 cbBTC and the Perpl BTC perpetual: a KURU2
+/// Quoter replacing by cancel-and-submit, a Perpl Quoter modifying in place.
+fn two_venue_runtime() -> Value {
+    serde_json::json!({
+        "strategy_id": "Strategy:test",
+        "venues": [
+            {
+                "type": "Kuru2",
+                "instrument": "KURU2.CBBTCUSDC",
+                "tick_size": 0.1,
+                "market_address": "0xmarket",
+                "order_entry": "direct",
+                "private_key_env": "KURU2_PRIVATE_KEY"
+            },
+            {
+                "type": "Perpl",
+                "instrument": "PERPL.BTCAUSDP",
+                "tick_size": 0.1,
+                "leverage": 10,
+                "private_key_env": "PERPL_PRIVATE_KEY"
+            }
+        ],
+        "strategy": {
+            "actors": [
+                {
+                    "id": "Quoter:kuru2", "type": "Quoter", "valuation": "Midpoint:fair",
+                    "instrument": "KURU2.CBBTCUSDC", "quantity": 0.0002,
+                    "iterations_widen": 4, "iterations_max": 6, "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.15, "prop_skew_exit": 0.05, "prop_maintain": 0.4,
+                    "post_only": true, "price_change_mode": "cancel_and_submit"
+                },
+                {
+                    "id": "Quoter:perpl", "type": "Quoter", "valuation": "Midpoint:fair",
+                    "instrument": "PERPL.BTCAUSDP", "quantity": 0.0002,
+                    "iterations_widen": 4, "iterations_max": 6, "baseline_edge_bps": 5,
+                    "prop_skew_entry": 0.15, "prop_skew_exit": 0.075, "prop_maintain": 0.2,
+                    "post_only": true, "price_change_mode": "modify"
+                }
+            ],
+            "signals": [
+                {"id": "Midpoint:fair", "type": "Midpoint", "instrument": "COINBASE.BTCUSD"}
+            ],
+            "feeds": [
+                {"instrument": "KURU2.CBBTCUSDC"},
+                {"instrument": "PERPL.BTCAUSDP"},
+                {"instrument": "COINBASE.BTCUSD"}
+            ],
+            "pnl_monitor_params": {"drawdown_reduce": 10, "drawdown_shutdown": 20}
+        }
+    })
+}
+
+fn runtime_error_paths(json: &Value) -> Vec<(String, String)> {
+    match RuntimeConfig::from_json(&json.to_string()) {
+        Err(ConfigError::Validation(errors)) => errors
+            .into_iter()
+            .map(|error| (error.path, error.message))
+            .collect(),
+        other => panic!("expected validation errors, got {other:?}"),
+    }
+}
+
+/// Each actor is checked against its own venue's rules: a cancel-and-submit
+/// Quoter on KURU2 and a modify Quoter on Perpl both pass.
+#[test]
+fn parses_a_strategy_trading_two_venues() {
+    let config = RuntimeConfig::from_json(&two_venue_runtime().to_string()).unwrap();
+
+    let types: Vec<_> = config.venues.iter().map(VenueConfig::venue_type).collect();
+    assert_eq!(types, ["Kuru2", "Perpl"]);
+    let perpl = InstrumentId::from("PERPL.BTCAUSDP");
+    assert_eq!(config.venue_for(&perpl).unwrap().venue_type(), "Perpl");
+    assert_eq!(config.venues[0].private_key_env(), "KURU2_PRIVATE_KEY");
+    assert_eq!(config.venue_path(1), "venues[1]");
+}
+
+/// `venue` and `venues` name the same thing; a file sets exactly one.
+#[test]
+fn a_runtime_names_one_venue_or_lists_them() {
+    let config = RuntimeConfig::from_json(&valid_runtime_json()).unwrap();
+    assert_eq!(config.venues.len(), 1);
+    assert_eq!(config.venues[0].private_key_env(), "STRATEGY_PRIVATE_KEY");
+    assert_eq!(config.venue_path(0), "venue");
+
+    let mut both = two_venue_runtime();
+    both["venue"] = both["venues"][0].clone();
+    let error = RuntimeConfig::from_json(&both.to_string()).unwrap_err();
+    assert!(error.to_string().contains("not both"), "{error}");
+
+    let mut neither = two_venue_runtime();
+    neither.as_object_mut().unwrap().remove("venues");
+    let error = RuntimeConfig::from_json(&neither.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("missing field `venue`"),
+        "{error}"
+    );
+
+    let mut empty = two_venue_runtime();
+    empty["venues"] = serde_json::json!([]);
+    assert!(runtime_error_paths(&empty).contains(&(
+        "venues".to_owned(),
+        "must list at least one venue".to_owned()
+    )));
+}
+
+/// Errors name a listed venue by its place in the list.
+#[test]
+fn a_listed_venues_errors_name_it_by_index() {
+    let mut json = two_venue_runtime();
+    json["venues"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("tick_size");
+
+    let paths: Vec<_> = runtime_error_paths(&json)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+
+    assert!(
+        paths.contains(&"venues[1].tick_size".to_owned()),
+        "{paths:?}"
+    );
+}
+
+/// Venues may share a key only where their nonces cannot collide: two that
+/// send their own transactions cannot, while KURU2 through Relay sends none.
+#[test]
+fn venues_share_a_key_only_where_their_nonces_cannot_collide() {
+    // KURU2 direct and Perpl both send transactions from the key's nonce.
+    let mut direct = two_venue_runtime();
+    direct["venues"][1]["private_key_env"] = Value::from("KURU2_PRIVATE_KEY");
+    assert!(
+        runtime_error_paths(&direct)
+            .iter()
+            .any(|(path, message)| path == "venues[1].private_key_env"
+                && message.contains("venues[0], venues[1] all sign with KURU2_PRIVATE_KEY")),
+    );
+
+    // Leaving both unset shares STRATEGY_PRIVATE_KEY just the same.
+    let mut defaulted = two_venue_runtime();
+    for venue in defaulted["venues"].as_array_mut().unwrap() {
+        venue.as_object_mut().unwrap().remove("private_key_env");
+    }
+    assert!(
+        runtime_error_paths(&defaulted)
+            .iter()
+            .any(|(path, message)| path == "venues[1].private_key_env"
+                && message.contains("STRATEGY_PRIVATE_KEY")),
+    );
+
+    // Through Relay, KURU2 only signs intents, so it may share Perpl's key.
+    let mut relay = defaulted.clone();
+    relay["venues"][0]["order_entry"] = Value::from("relay");
+    relay["venues"][0]["account_id"] = Value::from(12);
+    let config = RuntimeConfig::from_json(&relay.to_string()).unwrap();
+    assert_eq!(
+        config
+            .venues
+            .iter()
+            .map(VenueConfig::key_use)
+            .collect::<Vec<_>>(),
+        [KeyUse::RelayIntents, KeyUse::AccountNonce]
+    );
+
+    let mut invalid = two_venue_runtime();
+    invalid["venues"][0]["private_key_env"] = Value::from("KURU2-KEY");
+    assert!(
+        runtime_error_paths(&invalid)
+            .iter()
+            .any(|(path, _)| path == "venues[0].private_key_env"),
+    );
+}
+
+#[test]
+fn a_key_shares_one_account_nonce_sender_and_one_relay_signer_at_most() {
+    use KeyUse::{AccountNonce, RelayIntents, Unshared};
+    assert!(KeyUse::can_share(&[Unshared]));
+    assert!(KeyUse::can_share(&[RelayIntents, AccountNonce]));
+    assert!(!KeyUse::can_share(&[AccountNonce, AccountNonce]));
+    assert!(!KeyUse::can_share(&[RelayIntents, RelayIntents]));
+    assert!(!KeyUse::can_share(&[Unshared, RelayIntents]));
+}
+
+/// Every actor trades on some venue, each instrument on one, and every venue
+/// is traded.
+#[test]
+fn actors_and_venues_match_one_to_one_by_instrument() {
+    let mut untraded = two_venue_runtime();
+    untraded["strategy"]["actors"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    assert!(
+        runtime_error_paths(&untraded)
+            .iter()
+            .any(|(path, message)| path == "venues[1].instrument"
+                && message.contains("no actor trades PERPL.BTCAUSDP")),
+    );
+
+    let mut orphan = two_venue_runtime();
+    orphan["strategy"]["actors"][1]["instrument"] = Value::from("PERPL.ETHAUSDP");
+    orphan["strategy"]["feeds"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"instrument": "PERPL.ETHAUSDP"}));
+    assert!(
+        runtime_error_paths(&orphan)
+            .iter()
+            .any(|(path, message)| path == "strategy.actors[1].instrument"
+                && message.contains("not traded by any venue")),
+    );
+
+    let mut duplicate = two_venue_runtime();
+    duplicate["venues"][1] = serde_json::json!({
+        "type": "Kuru2",
+        "instrument": "KURU2.CBBTCUSDC",
+        "tick_size": 0.1,
+        "market_address": "0xother",
+        "order_entry": "direct",
+        "private_key_env": "OTHER_PRIVATE_KEY"
+    });
+    assert!(
+        runtime_error_paths(&duplicate)
+            .iter()
+            .any(|(path, message)| path == "venues[1].instrument"
+                && message.contains("already traded by venues[0]")),
+    );
+}
+
+/// The post-only and modify rules follow each actor's own venue, which the
+/// strategy's own checks read from the actor's instrument.
+#[test]
+fn venue_rules_apply_to_the_actors_on_that_venue() {
+    let mut json = two_venue_runtime();
+    // A modify Quoter that is not post-only: KURU2 refuses it, while the
+    // same on Perpl is refused only for not being post-only.
+    json["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    json["strategy"]["actors"][0]["post_only"] = Value::from(false);
+    json["strategy"]["actors"][1]["post_only"] = Value::from(false);
+
+    let paths: Vec<_> = runtime_error_paths(&json)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+
+    assert!(
+        paths.contains(&"actors[0].price_change_mode".to_owned()),
+        "{paths:?}"
+    );
+    assert!(
+        !paths.contains(&"actors[0].post_only".to_owned()),
+        "{paths:?}"
+    );
+    assert!(
+        paths.contains(&"actors[1].post_only".to_owned()),
+        "{paths:?}"
+    );
+    assert!(
+        !paths.contains(&"actors[1].price_change_mode".to_owned()),
+        "{paths:?}"
     );
 }

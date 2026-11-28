@@ -20,28 +20,72 @@ use validation::{
     validate_global_position_projectors, validate_lookaheads, validate_max_feed_silence,
     validate_optional_non_negative_number, validate_output_format, validate_output_signals,
     validate_pnl_mark_signal, validate_pnl_monitor_params, validate_post_trade, validate_samplers,
-    validate_signals, validate_strategy_id, validate_strategy_venue_compatibility, validate_venue,
+    validate_signals, validate_strategy_id, validate_strategy_venue_compatibility, validate_venues,
 };
 
+/// A live strategy's runtime config. It trades one venue per instrument its
+/// actors trade: `"venue": {...}` for one, or `"venues": [...]` for several.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawRuntimeConfig")]
 pub struct RuntimeConfig {
-    #[serde(default)]
     pub strategy_id: Option<StrategyId>,
-    pub venue: VenueConfig,
-    #[serde(deserialize_with = "deserialize_strategy")]
+    /// Each venue traded, at least one. Every actor's instrument is exactly
+    /// one venue's.
+    pub venues: Vec<VenueConfig>,
     pub strategy: StrategyConfig,
-    #[serde(default)]
     pub post_trade: Option<PostTradeConfig>,
     /// Which blocks the live stream of an on-chain venue's feeds follows.
     /// Off-chain feeds are unaffected.
-    #[serde(default)]
     pub onchain_blocks: OnchainBlocks,
     /// Live only: how many seconds a feed may go without an envelope before
     /// the runtime marks it stale, for feeds that should not use the default.
     /// See docs/architecture/feed-validity.md.
-    #[serde(default)]
     pub max_feed_silence_seconds: BTreeMap<InstrumentId, f64>,
+    /// Whether the file listed its venues (`venues`) rather than naming one
+    /// (`venue`); validation errors name a venue the way the file did.
+    listed_venues: bool,
+}
+
+/// `runtime.json` as written: one `venue` or a `venues` list.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRuntimeConfig {
+    #[serde(default)]
+    strategy_id: Option<StrategyId>,
+    #[serde(default)]
+    venue: Option<VenueConfig>,
+    #[serde(default)]
+    venues: Option<Vec<VenueConfig>>,
+    #[serde(deserialize_with = "deserialize_strategy")]
+    strategy: StrategyConfig,
+    #[serde(default)]
+    post_trade: Option<PostTradeConfig>,
+    #[serde(default)]
+    onchain_blocks: OnchainBlocks,
+    #[serde(default)]
+    max_feed_silence_seconds: BTreeMap<InstrumentId, f64>,
+}
+
+impl TryFrom<RawRuntimeConfig> for RuntimeConfig {
+    type Error = String;
+
+    fn try_from(raw: RawRuntimeConfig) -> Result<Self, Self::Error> {
+        let (venues, listed_venues) = match (raw.venue, raw.venues) {
+            (Some(venue), None) => (vec![venue], false),
+            (None, Some(venues)) => (venues, true),
+            (Some(_), Some(_)) => return Err("set venue or venues, not both".to_owned()),
+            (None, None) => return Err("missing field `venue` (or `venues`)".to_owned()),
+        };
+        Ok(Self {
+            strategy_id: raw.strategy_id,
+            venues,
+            strategy: raw.strategy,
+            post_trade: raw.post_trade,
+            onchain_blocks: raw.onchain_blocks,
+            max_feed_silence_seconds: raw.max_feed_silence_seconds,
+            listed_venues,
+        })
+    }
 }
 
 /// Which blocks a live strategy's on-chain feeds follow, as
@@ -87,15 +131,33 @@ impl RuntimeConfig {
         {
             errors.append(&mut strategy_errors);
         }
-        validate_venue(&self.venue, &mut errors);
+        validate_venues(&self.venues, self.listed_venues, &mut errors);
         validate_post_trade(self.post_trade.as_ref(), &mut errors);
         validate_max_feed_silence(
             &self.max_feed_silence_seconds,
             &self.strategy.feeds,
             &mut errors,
         );
-        validate_strategy_venue_compatibility(&self.strategy, &self.venue, &mut errors);
+        validate_strategy_venue_compatibility(
+            &self.strategy,
+            &self.venues,
+            self.listed_venues,
+            &mut errors,
+        );
         finish_validation(errors)
+    }
+
+    /// The venue that trades `instrument`, if any.
+    pub fn venue_for(&self, instrument: &InstrumentId) -> Option<&VenueConfig> {
+        self.venues
+            .iter()
+            .find(|venue| venue.instrument() == Some(instrument))
+    }
+
+    /// The config path of venue `index`, as the file names it: `venue` or
+    /// `venues[index]`.
+    pub fn venue_path(&self, index: usize) -> String {
+        validation::venue_path(self.listed_venues, index)
     }
 
     fn validate_and_return(
@@ -104,6 +166,43 @@ impl RuntimeConfig {
     ) -> Result<Self, ConfigError> {
         config.validate_with_registry(registry)?;
         Ok(config)
+    }
+}
+
+/// The environment variable a venue's signing key is read from when its
+/// config sets no `private_key_env`.
+pub const DEFAULT_PRIVATE_KEY_ENV: &str = "STRATEGY_PRIVATE_KEY";
+
+/// How a venue uses its signing key, which decides what else may sign with
+/// the same key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyUse {
+    /// Sends its own transactions, numbered from the key's account nonce:
+    /// Crystal, Perpl, and KURU2 with `order_entry` `direct`. A second sender
+    /// on the key would take its nonces, and Perpl and Crystal stop when the
+    /// nonce moves under them.
+    AccountNonce,
+    /// Signs Kuru Relay intents, numbered by the key's own intent nonce on
+    /// the trading wallet, and sends no transaction: KURU2 through Relay. Its
+    /// account nonce never moves.
+    RelayIntents,
+    /// Signs for an off-chain venue (HelloTrade, Hyperliquid), whose signing
+    /// nonces are not checked against the others; it shares its key with
+    /// nothing.
+    Unshared,
+}
+
+impl KeyUse {
+    /// Whether venues using one key in these ways can share it: at most one
+    /// of them moves the account nonce, at most one signs Relay intents (two
+    /// would interleave intent nonces and each other's would revert), and
+    /// none is [`KeyUse::Unshared`] unless it is alone.
+    pub fn can_share(uses: &[KeyUse]) -> bool {
+        let count = |kind| uses.iter().filter(|&&used| used == kind).count();
+        uses.len() <= 1
+            || (count(KeyUse::Unshared) == 0
+                && count(KeyUse::AccountNonce) <= 1
+                && count(KeyUse::RelayIntents) <= 1)
     }
 }
 
@@ -231,6 +330,38 @@ impl VenueConfig {
         }
     }
 
+    /// The environment variable holding the key this venue signs with:
+    /// `private_key_env`, or `STRATEGY_PRIVATE_KEY` when unset. A strategy
+    /// trading several venues gives each its own key, since two senders on one
+    /// key would race for its nonces.
+    pub fn private_key_env(&self) -> &str {
+        self.configured_private_key_env()
+            .unwrap_or(DEFAULT_PRIVATE_KEY_ENV)
+    }
+
+    /// How the venue uses its signing key; see [`KeyUse`].
+    pub fn key_use(&self) -> KeyUse {
+        match self {
+            Self::Kuru2(config) => match config.params.get("order_entry").and_then(Value::as_str) {
+                Some("direct") => KeyUse::AccountNonce,
+                _ => KeyUse::RelayIntents,
+            },
+            Self::Crystal(_) | Self::Perpl(_) => KeyUse::AccountNonce,
+            Self::HelloTrade(_) | Self::Hyperliquid(_) => KeyUse::Unshared,
+        }
+    }
+
+    /// `private_key_env` as configured, `None` when it is left to default.
+    pub fn configured_private_key_env(&self) -> Option<&str> {
+        match self {
+            Self::Kuru2(config) => config.private_key_env.as_deref(),
+            Self::Crystal(config) => config.private_key_env.as_deref(),
+            Self::HelloTrade(config) => config.private_key_env.as_deref(),
+            Self::Hyperliquid(config) => config.private_key_env.as_deref(),
+            Self::Perpl(config) => config.private_key_env.as_deref(),
+        }
+    }
+
     pub fn tick_size(&self) -> Option<f64> {
         match self {
             Self::Kuru2(config) => config.tick_size,
@@ -290,6 +421,11 @@ pub struct KuruVenueConfig {
     /// See [`CrystalVenueConfig::target_base_quantity`].
     #[serde(default)]
     pub target_base_quantity: Option<f64>,
+    /// The environment variable holding this venue's signing key; defaults
+    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
+    /// strategy that trades several.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
 }
@@ -331,6 +467,11 @@ pub struct CrystalVenueConfig {
     /// without it.
     #[serde(default)]
     pub target_base_quantity: Option<f64>,
+    /// The environment variable holding this venue's signing key; defaults
+    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
+    /// strategy that trades several.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
 }
 
 /// A HelloTrade perpetual, traded over HelloTrade's websocket with orders the
@@ -370,6 +511,11 @@ pub struct HelloTradeVenueConfig {
     pub max_order_quantity: Option<f64>,
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
+    /// The environment variable holding this venue's signing key; defaults
+    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
+    /// strategy that trades several.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
 }
 
 /// A Hyperliquid perp on the main dex, traded over Hyperliquid's websocket
@@ -406,6 +552,11 @@ pub struct HyperliquidVenueConfig {
     pub max_order_quantity: Option<f64>,
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
+    /// The environment variable holding this venue's signing key; defaults
+    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
+    /// strategy that trades several.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -445,6 +596,11 @@ pub struct PerplVenueConfig {
     pub max_order_quantity: Option<f64>,
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
+    /// The environment variable holding this venue's signing key; defaults
+    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
+    /// strategy that trades several.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

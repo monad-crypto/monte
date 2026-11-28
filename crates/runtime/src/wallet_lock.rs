@@ -9,23 +9,32 @@
 //! A venue whose funds sit in an account other signers may trade (KURU2
 //! through Kuru Relay, Hyperliquid through API wallets) also claims that
 //! account, so two strategies with different keys cannot share one balance.
+//!
+//! A strategy trading several venues may sign for two of them with one key
+//! where their nonces cannot collide (see `algo_mm_config::KeyUse`), so a
+//! process's second claim of a name it already holds succeeds.
 
 use crate::RuntimeBuildError;
 use algo_mm_market_data::process_lock::{self, LockError};
 use std::{
+    collections::BTreeSet,
     env, fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
+
+/// The names this process holds. A lock belongs to its open file, so the
+/// process's own second attempt would find it held.
+static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Overrides where wallet locks live.
 pub const WALLET_LOCK_DIR_ENV: &str = "ALGO_MM_WALLET_LOCK_DIR";
 const DEFAULT_WALLET_LOCK_DIR: &str = "/run/lock/algo-mm-wallets";
 
-/// Claim `address` for this process until it exits.
-///
-/// Call once per process, when the live venue is built: a second claim from
-/// this process conflicts with its own lock.
+/// Claim `address` for this process until it exits. A second claim from this
+/// process succeeds: config and startup checks decide which of a strategy's
+/// venues may share a key.
 pub fn claim(address: &str) -> Result<(), RuntimeBuildError> {
     let address = address.to_ascii_lowercase();
     claim_named(&address, |holder| {
@@ -61,12 +70,18 @@ pub fn claim_hyperliquid_account(account: &str) -> Result<(), RuntimeBuildError>
 }
 
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
+    let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
+    if held_here.contains(name) {
+        return Ok(());
+    }
     let dir = env::var_os(WALLET_LOCK_DIR_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WALLET_LOCK_DIR));
     let file = acquire(&dir, name, held)?;
     process_lock::hold_for_process(file)
-        .map_err(|error| RuntimeBuildError::Venue(format!("wallet lock: {error:#}")))
+        .map_err(|error| RuntimeBuildError::Venue(format!("wallet lock: {error:#}")))?;
+    held_here.insert(name.to_owned());
+    Ok(())
 }
 
 fn acquire(
@@ -110,6 +125,23 @@ mod tests {
         assert!(error.contains("held by pid"), "{error}");
         // A different account is free.
         acquire(&dir, "kuru2-143-account-13", |_| unreachable!()).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Two venues of one strategy signing with one key both claim it.
+    #[test]
+    fn a_process_claims_a_name_it_already_holds() {
+        let dir = std::env::temp_dir().join(format!("algo-mm-reclaim-test-{}", std::process::id()));
+        // SAFETY: only this test sets the variable.
+        unsafe { env::set_var(WALLET_LOCK_DIR_ENV, &dir) };
+        let name = "0xreclaim-test-wallet";
+        claim_named(name, |_| unreachable!()).unwrap();
+        claim_named(name, |holder| format!("held by {holder}")).unwrap();
+        // Another process would still find it held.
+        let error = acquire(&dir, name, |holder| format!("held by {holder}"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("held by pid"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

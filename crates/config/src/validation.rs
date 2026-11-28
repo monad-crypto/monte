@@ -941,6 +941,122 @@ pub(crate) fn validate_strategy_id(
     }
 }
 
+/// The config path of venue `index`: `venue` when the file named one,
+/// `venues[index]` when it listed them.
+pub(crate) fn venue_path(listed_venues: bool, index: usize) -> String {
+    if listed_venues {
+        format!("venues[{index}]")
+    } else {
+        "venue".to_owned()
+    }
+}
+
+/// Every venue on its own, then what holds across them: at least one, one
+/// instrument each, and, with several, a separate signing key for each.
+pub(crate) fn validate_venues(
+    venues: &[VenueConfig],
+    listed_venues: bool,
+    errors: &mut Vec<ValidationError>,
+) {
+    if venues.is_empty() {
+        errors.push(ValidationError::new(
+            "venues",
+            "must list at least one venue",
+        ));
+        return;
+    }
+    for (index, venue) in venues.iter().enumerate() {
+        let mut venue_errors = Vec::new();
+        validate_venue(venue, &mut venue_errors);
+        validate_private_key_env(venue, &mut venue_errors);
+        // The checks name fields `venue.<field>`; name this venue instead.
+        let path = venue_path(listed_venues, index);
+        errors.extend(venue_errors.into_iter().map(|mut error| {
+            if let Some(field) = error.path.strip_prefix("venue.") {
+                error.path = format!("{path}.{field}");
+            }
+            error
+        }));
+    }
+    let mut instruments = BTreeMap::new();
+    for (index, venue) in venues.iter().enumerate() {
+        let Some(instrument) = venue.instrument() else {
+            continue;
+        };
+        if let Some(first) = instruments.insert(instrument, index) {
+            errors.push(ValidationError::new(
+                format!("{}.instrument", venue_path(listed_venues, index)),
+                format!(
+                    "{instrument} is already traded by {}; each instrument has one venue",
+                    venue_path(listed_venues, first)
+                ),
+            ));
+        }
+    }
+    if venues.len() > 1 {
+        validate_separate_signing_keys(venues, listed_venues, errors);
+    }
+}
+
+/// `private_key_env` names an environment variable.
+fn validate_private_key_env(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
+    let Some(name) = venue.configured_private_key_env() else {
+        return;
+    };
+    let valid = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        errors.push(ValidationError::new(
+            "venue.private_key_env",
+            "must name an environment variable: letters, digits, and underscores",
+        ));
+    }
+}
+
+/// Venues signing with one key must not collide on its nonces (see
+/// [`crate::KeyUse::can_share`]): a KURU2 venue through Relay can share a key
+/// with a Perpl or Crystal venue, but two venues that each send their own
+/// transactions cannot. A venue that sets no `private_key_env` signs with
+/// `STRATEGY_PRIVATE_KEY`. Two names holding the same key are refused at
+/// startup, when the keys are read.
+fn validate_separate_signing_keys(
+    venues: &[VenueConfig],
+    listed_venues: bool,
+    errors: &mut Vec<ValidationError>,
+) {
+    let mut by_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, venue) in venues.iter().enumerate() {
+        by_key
+            .entry(venue.private_key_env())
+            .or_default()
+            .push(index);
+    }
+    for (name, indices) in by_key {
+        let uses: Vec<_> = indices
+            .iter()
+            .map(|&index| venues[index].key_use())
+            .collect();
+        if crate::KeyUse::can_share(&uses) {
+            continue;
+        }
+        let paths: Vec<_> = indices
+            .iter()
+            .map(|&index| venue_path(listed_venues, index))
+            .collect();
+        errors.push(ValidationError::new(
+            format!("{}.private_key_env", paths[paths.len() - 1]),
+            format!(
+                "{} all sign with {name}, and their nonces would collide; give each venue \
+                 that sends its own transactions (Perpl, Crystal, Kuru2 direct) or trades \
+                 HelloTrade or Hyperliquid its own key. A Kuru2 venue through Relay may share \
+                 one",
+                paths.join(", ")
+            ),
+        ));
+    }
+}
+
 pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
     validate_optional_non_negative_number(
         venue.target_base_quantity(),
@@ -1356,35 +1472,77 @@ pub(crate) fn validate_output_format(
     }
 }
 
+/// Each actor trades on the venue of its instrument, by that venue's rules,
+/// and each venue is traded by some actor.
 pub(crate) fn validate_strategy_venue_compatibility(
     strategy: &StrategyConfig,
-    venue: &VenueConfig,
+    venues: &[VenueConfig],
+    listed_venues: bool,
     errors: &mut Vec<ValidationError>,
 ) {
-    let Some(venue_instrument) = venue.instrument() else {
-        return;
-    };
-    // KURU2 learns of maker fills, and frees order slots, only from its own
-    // market's feed; without it the venue runs out of slots.
-    if matches!(venue, VenueConfig::Kuru2(_))
-        && !strategy.feeds.iter().any(|feed| {
-            feed.params.get("instrument").and_then(Value::as_str) == Some(venue_instrument.as_str())
-        })
-    {
-        errors.push(ValidationError::new(
-            "strategy.feeds",
-            format!("must include the Kuru2 venue instrument {venue_instrument}"),
-        ));
+    for (index, venue) in venues.iter().enumerate() {
+        let Some(venue_instrument) = venue.instrument() else {
+            continue;
+        };
+        // KURU2 learns of maker fills, and frees order slots, only from its
+        // own market's feed; without it the venue runs out of slots.
+        if matches!(venue, VenueConfig::Kuru2(_))
+            && !strategy.feeds.iter().any(|feed| {
+                feed.params.get("instrument").and_then(Value::as_str)
+                    == Some(venue_instrument.as_str())
+            })
+        {
+            errors.push(ValidationError::new(
+                "strategy.feeds",
+                format!("must include the Kuru2 venue instrument {venue_instrument}"),
+            ));
+        }
+        // A venue nothing trades would still connect, claim its wallet, and
+        // cancel the account's orders at startup.
+        if venues.len() > 1
+            && !strategy
+                .actors
+                .iter()
+                .any(|actor| actor.instrument() == venue_instrument)
+        {
+            errors.push(ValidationError::new(
+                format!("{}.instrument", venue_path(listed_venues, index)),
+                format!("no actor trades {venue_instrument}"),
+            ));
+        }
     }
     for (index, actor) in strategy.actors.iter().enumerate() {
         let actor_instrument = actor.instrument();
-        if actor_instrument != venue_instrument {
-            errors.push(ValidationError::new(
-                format!("strategy.actors[{index}].instrument"),
-                format!(
-                    "actor instrument {actor_instrument} does not match venue instrument {venue_instrument}"
-                ),
-            ));
+        // Post-only and modify rules follow each actor's own venue already:
+        // `validate_quoter_venue_rules` reads it from the instrument.
+        if !venues
+            .iter()
+            .any(|venue| venue.instrument() == Some(actor_instrument))
+        {
+            // A venue missing its instrument has already been reported.
+            if venues.iter().all(|venue| venue.instrument().is_some()) {
+                let traded = venues
+                    .iter()
+                    .filter_map(VenueConfig::instrument)
+                    .map(InstrumentId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let message = if venues.len() == 1 {
+                    format!(
+                        "actor instrument {actor_instrument} does not match venue instrument \
+                         {traded}"
+                    )
+                } else {
+                    format!(
+                        "actor instrument {actor_instrument} is not traded by any venue; the \
+                         venues trade {traded}"
+                    )
+                };
+                errors.push(ValidationError::new(
+                    format!("strategy.actors[{index}].instrument"),
+                    message,
+                ));
+            }
         }
     }
 }

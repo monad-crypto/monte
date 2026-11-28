@@ -100,7 +100,7 @@ impl StrategyComms {
             session_id,
             status_subject,
             control_subject,
-            wallet_monitor: None,
+            wallet_monitors: Vec::new(),
         };
         let log_subject = default_log_subject(&context.strategy_id);
 
@@ -157,7 +157,7 @@ impl StrategyComms {
                 session_id: new_strategy_session_id(strategy_id),
                 status_subject: default_status_subject(strategy_id),
                 control_subject: default_control_subject(strategy_id),
-                wallet_monitor: None,
+                wallet_monitors: Vec::new(),
             },
         }
     }

@@ -1322,8 +1322,14 @@ impl KuruRpcTransactionClientConfig {
     }
 
     pub fn from_env() -> Result<Self, KuruClientError> {
+        Self::from_env_with_key(crate::strategy_key::STRATEGY_PRIVATE_KEY)
+    }
+
+    /// [`Self::from_env`], with the signing key read from `key_env`.
+    pub fn from_env_with_key(key_env: &str) -> Result<Self, KuruClientError> {
         let rpc_url = fees::rpc_url_from_env("Kuru")?;
-        let private_key_hex = crate::strategy_key::from_env().map_err(KuruClientError::new)?;
+        let private_key_hex =
+            crate::strategy_key::from_env_named(key_env).map_err(KuruClientError::new)?;
         let mut config = Self::new(rpc_url, private_key_hex);
         config.chain_id = optional_env_u64("KURU_CHAIN_ID")?;
         config.fees = FeeCaps::from_env("Kuru")?;

@@ -22,6 +22,15 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError>;
 
+    /// Called as graceful shutdown starts, before its cancels.
+    fn begin_shutdown(&mut self) {}
+
+    /// Added to the shutdown line when shutdown left something undone, such
+    /// as a venue that failed while its cancels went out.
+    fn shutdown_summary(&self) -> Option<String> {
+        None
+    }
+
     /// The venue's last step of a graceful shutdown, after the strategy's own
     /// cancels: cancel whatever the account still rests that the strategy
     /// does not know of. Returns a summary for the shutdown line, if it ran.
@@ -253,7 +262,7 @@ fn after_strategy_cycles<V: LiveVenue>(
 /// quiet: the venue's fills, acks, and failures arrive on its own threads, and
 /// waiting for the next packet to take them would hold them back as long as
 /// the feed stays quiet. Returns a summary when the cancel-reject policy ends the run.
-fn between_messages<V: LiveVenue>(
+pub(super) fn between_messages<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
     comms: &strategy_control::StrategyComms,
     stats: &mut ShadowLiveStats,
@@ -325,7 +334,15 @@ fn graceful_shutdown<V: LiveVenue>(
     stats: &mut ShadowLiveStats,
     reason: &str,
 ) -> Result<String, CliError> {
+    runtime.runner.venue.begin_shutdown();
     let result = cancel_open_orders_for_shutdown(runtime, stats, reason);
+    // A venue that failed during the cancels fails the shutdown, though the
+    // others' cancels went out.
+    let result = match (result, runtime.runner.venue.shutdown_summary()) {
+        (Ok(summary), Some(undone)) => Err(CliError::Live(format!("{summary} {undone}"))),
+        (Err(error), Some(undone)) => Err(CliError::Live(format!("{error} {undone}"))),
+        (result, None) => result,
+    };
     // Runs even when the cancels failed: it is the backstop for what they
     // left resting.
     let sweep = runtime.runner.venue.sweep_after_shutdown();
@@ -980,7 +997,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }
 
-    fn open_order_count(&self) -> usize {
+    pub(super) fn open_order_count(&self) -> usize {
         self.runner
             .engine
             .order_manager
@@ -1174,6 +1191,49 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
         );
         Ok(())
     }
+}
+
+/// A runtime on `venue` for the strategy in `config_json`, trading in
+/// `Normal`, after a two-sided book has seeded each of `seeded` feeds: by then
+/// the strategy has sent its first quotes, not yet acknowledged.
+#[cfg(test)]
+pub(super) fn quoting_strategy_runtime<V: LiveVenue>(
+    config_json: &str,
+    venue: V,
+    seeded: &[&str],
+) -> LiveRuntime<V> {
+    use algo_mm_engine::MarketDataUpdate;
+    let mut config = RuntimeConfig::from_json(config_json).unwrap();
+    config
+        .strategy
+        .pnl_monitor_params
+        .pnl_mark_resume_delay_seconds = Some(0.0);
+    let engine =
+        build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
+            .unwrap();
+    let sink = open_post_trade_sink(&config, &crate::tests::test_output()).unwrap();
+    let runner = StrategyRunner::new(engine, venue, sink);
+    let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
+    runtime.apply_initial_mode(Some(StrategyMode::Normal));
+    for instrument in seeded {
+        let snapshot = MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+            algo_mm_engine::BookSnapshot::new(
+                now_timestamp_ns(),
+                *instrument,
+                vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+            ),
+        ));
+        runtime
+            .on_market_data_packet(
+                snapshot,
+                now_timestamp_ns(),
+                ActionLifecycleTimestamps::default(),
+                None,
+            )
+            .unwrap();
+    }
+    runtime
 }
 
 #[cfg(test)]

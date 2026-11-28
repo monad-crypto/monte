@@ -17,28 +17,27 @@
 //! balances the dashboard shows.
 
 use crate::wallet_telemetry::balance_reader;
-use algo_mm_config::{RuntimeConfig, VenueConfig};
+use algo_mm_config::VenueConfig;
 use algo_mm_core::InstrumentId;
 use algo_mm_venues::{strategy_key, wallet_balances::WalletBalance};
 use std::collections::BTreeMap;
 
-/// Where the strategy starts in the venue's instrument, read from the account.
+/// Where the strategy starts in `config`'s instrument, read from the account.
 pub fn venue_starting_positions(
-    config: &RuntimeConfig,
+    config: &VenueConfig,
 ) -> Result<BTreeMap<InstrumentId, f64>, String> {
-    let read = match &config.venue {
+    let read = match config {
         VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) | VenueConfig::Hyperliquid(_) => {
             AccountRead::Position
         }
         VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
-            AccountRead::BaseBalance(config.venue.target_base_quantity().ok_or(
+            AccountRead::BaseBalance(config.target_base_quantity().ok_or(
                 "venue.target_base_quantity is required to trade spot live: set it to the base \
                  balance the account holds when flat",
             )?)
         }
     };
     let instrument = config
-        .venue
         .instrument()
         .ok_or("the venue names no instrument")?
         .clone();
@@ -53,9 +52,10 @@ pub fn venue_starting_positions(
 
 /// The account whose balances and position the strategy reads: the signing
 /// key's own, or on Hyperliquid the account an API wallet signs for.
-pub(crate) fn account_address(config: &RuntimeConfig) -> Result<String, String> {
-    let key_address = strategy_key::from_env().and_then(|key| strategy_key::address(&key))?;
-    Ok(match &config.venue {
+pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
+    let key_address = strategy_key::from_env_named(config.private_key_env())
+        .and_then(|key| strategy_key::address(&key))?;
+    Ok(match config {
         VenueConfig::Hyperliquid(venue) => {
             crate::hyperliquid::hyperliquid_account(venue, &key_address)
         }
@@ -114,6 +114,7 @@ fn amount(balance: &WalletBalance) -> Result<f64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_config::RuntimeConfig;
 
     fn balance(asset: &str, amount: &str, kind: &str) -> WalletBalance {
         WalletBalance {
@@ -185,7 +186,7 @@ mod tests {
                 "market_address": "0x8121EE960066e4344A213F9aC7502395502aEe7a",
                 "account_id": 54}"#,
         );
-        let error = venue_starting_positions(&config).unwrap_err();
+        let error = venue_starting_positions(&config.venues[0]).unwrap_err();
         assert!(
             error.contains("target_base_quantity is required"),
             "{error}"
@@ -205,7 +206,7 @@ mod tests {
             &algo_mm_signals::SignalRegistry::with_builtins(),
             3,
             BTreeMap::from([(weth.clone(), 0.006)]),
-            algo_mm_actors::OrderSizeRules::default(),
+            BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(engine.strategy.position_for_instrument(&weth), 0.006);

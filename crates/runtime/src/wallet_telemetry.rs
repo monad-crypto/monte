@@ -1,5 +1,5 @@
 //! Periodic read-only wallet telemetry, independent of order processing.
-use algo_mm_config::{HelloTradeNetworkConfig, RuntimeConfig, VenueConfig};
+use algo_mm_config::{HelloTradeNetworkConfig, VenueConfig};
 use algo_mm_core::InstrumentId;
 use algo_mm_strategy::StrategyEngine;
 use algo_mm_venues::{
@@ -22,6 +22,10 @@ pub struct WalletSnapshot {
     /// MON held directly by the account, for gas; absent on gasless venues.
     #[serde(default)]
     pub native_balance: Option<String>,
+    /// The instrument whose venue the account trades, which tells a
+    /// multi-venue strategy's wallets apart.
+    #[serde(default)]
+    pub instrument: Option<String>,
 }
 
 /// Value in the quote (spot) or collateral (perpetual) currency, not assumed USD.
@@ -78,7 +82,8 @@ impl WalletSnapshot {
 pub struct WalletMonitor(Arc<Mutex<WalletSnapshot>>, Option<InstrumentId>);
 
 impl WalletMonitor {
-    pub fn start(config: &RuntimeConfig) -> Option<Self> {
+    /// Poll `config`'s account; `None` without a signing key, as in shadow runs.
+    pub fn start(config: &VenueConfig) -> Option<Self> {
         // Shadow runs without a signing key have no associated wallet.
         let address = crate::venue_position::account_address(config).ok()?;
         let state = Arc::new(Mutex::new(WalletSnapshot {
@@ -88,9 +93,10 @@ impl WalletMonitor {
             error: None,
             deposit_value: None,
             native_balance: None,
+            instrument: config.instrument().map(ToString::to_string),
         }));
         let weak = Arc::downgrade(&state);
-        let instrument = match &config.venue {
+        let instrument = match config {
             VenueConfig::Kuru2(v) => v.instrument.clone(),
             VenueConfig::Crystal(v) => v.instrument.clone(),
             VenueConfig::Perpl(v) => v.instrument.clone(),
@@ -163,7 +169,7 @@ impl WalletMonitor {
 }
 
 pub(crate) fn balance_reader(
-    config: &RuntimeConfig,
+    config: &VenueConfig,
     address: String,
 ) -> Result<BalanceReader, String> {
     let required = |value: &Option<String>| {
@@ -171,7 +177,7 @@ pub(crate) fn balance_reader(
             .clone()
             .ok_or_else(|| "Missing market address".to_owned())
     };
-    let source = match &config.venue {
+    let source = match config {
         VenueConfig::Kuru2(v) => BalanceSource::Kuru2 {
             market: required(&v.market_address)?,
             account_id: v.params.get("account_id").and_then(|v| v.as_u64()),
@@ -221,7 +227,7 @@ pub(crate) fn balance_reader(
         None
     } else {
         Some(
-            fees::rpc_url_from_env(match &config.venue {
+            fees::rpc_url_from_env(match config {
                 VenueConfig::Kuru2(_) => "Kuru",
                 VenueConfig::Crystal(_) => "Crystal",
                 _ => "Perpl",
@@ -259,6 +265,7 @@ mod tests {
             error: None,
             deposit_value: None,
             native_balance: None,
+            instrument: None,
         }
     }
 

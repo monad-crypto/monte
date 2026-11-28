@@ -68,37 +68,11 @@ impl LiveVenue for ThreadedVenue {
 
 /// A runtime quoting on a seeded book, with its submits not yet acknowledged.
 fn quoting_runtime(venue: &ThreadedVenue) -> LiveRuntime<ThreadedVenue> {
-    use algo_mm_engine::MarketDataUpdate;
-    let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
-    config
-        .strategy
-        .pnl_monitor_params
-        .pnl_mark_resume_delay_seconds = Some(0.0);
-    let engine =
-        build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
-            .unwrap();
-    let sink = open_post_trade_sink(&config, &crate::tests::test_output()).unwrap();
-    let runner = StrategyRunner::new(engine, venue.clone(), sink);
-    let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
-    runtime.apply_initial_mode(Some(StrategyMode::Normal));
-    for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
-        let snapshot = MarketDataPacket::single(MarketDataUpdate::book_snapshot(
-            algo_mm_engine::BookSnapshot::new(
-                now_timestamp_ns(),
-                instrument,
-                vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
-                vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
-            ),
-        ));
-        runtime
-            .on_market_data_packet(
-                snapshot,
-                now_timestamp_ns(),
-                ActionLifecycleTimestamps::default(),
-                None,
-            )
-            .unwrap();
-    }
+    let runtime = quoting_strategy_runtime(
+        runtime_config_json(),
+        venue.clone(),
+        &["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"],
+    );
     assert!(
         !venue.state().submitted.is_empty(),
         "a seeded strategy quotes"

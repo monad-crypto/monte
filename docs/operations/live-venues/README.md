@@ -35,4 +35,5 @@ steps: shadow mode, secrets, wallets, and pre-trade checks.
 | Shutdown grace | 5 s | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) |
 
 Every venue takes optional `max_order_quantity` and
-`max_order_quote_notional` order caps in `venue`.
+`max_order_quote_notional` order caps in `venue`. A strategy can trade several
+venues at once; see [Several Venues](../live-strategies.md#several-venues).

@@ -183,8 +183,9 @@ One Quoter per instrument, sharing a reference price and a
 [global position projector](../actors/global-position.md).
 
 - Simulate it with one `SimulatorConfig` per instrument.
-- It can only be simulated: a live strategy process trades one venue, the
-  `venue` in its runtime config, and this example spans Kuru and Perpl.
+- Run it live with one runtime `venues` entry per instrument, each signing
+  with its own key; see
+  [Several Venues](../../operations/live-strategies.md#several-venues).
 
 ```python
 from algo_trading.signals import Midpoint

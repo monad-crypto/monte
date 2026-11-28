@@ -7,8 +7,8 @@ use algo_mm_engine::{
 use algo_mm_execution::live_wake::{self, LiveWake};
 use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderManager,
-    OrderRequest, RejectReason, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
-    split_replaces,
+    OrderRequest, RejectReason, ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
+    TimedOrderEvent, split_replaces,
 };
 use algo_mm_market_data::live_consume::{
     DEFAULT_CHANNEL, EnvelopeMeta, NatsClient, NatsMessage, ParsedEnvelope, live_channels,
@@ -19,7 +19,7 @@ use algo_mm_market_data::nats_auth::redact_nats_url;
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, ActionType};
 use algo_mm_runtime::{
     DEFAULT_OUTPUT_ROOT, RunOutput, RuntimeBuildError, RuntimePostTradeSink,
-    build_guarded_kuru_runner_with_prod_strategy_id, build_kuru_market,
+    build_kuru_execution_limits, build_kuru_market, build_strategy_engine_starting_at,
     build_strategy_engine_with_prod_strategy_id, kuru2_account_id, open_post_trade_sink,
     process_kuru_market_data_order_fills,
 };
@@ -33,9 +33,12 @@ use algo_mm_venues::kuru::v2::{
     fetch_kuru2_params,
 };
 use algo_mm_venues::kuru::{
-    GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
-    KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,
-    KuruMarket, KuruOrderBookParams, KuruOrderEvent, KuruRpcTransactionClient,
+    GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruClientError, KuruExecutionClient,
+    KuruExecutionVenue, KuruOrderBookParams, KuruRpcTransactionClient,
+};
+#[cfg(test)]
+use algo_mm_venues::kuru::{
+    KuruCancelOrderRequest, KuruIocOrderRequest, KuruLimitOrderRequest, KuruOrderEvent,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -57,19 +60,17 @@ mod feed_silence;
 mod kuru_live;
 #[path = "algo_mm_bot/live.rs"]
 mod live;
+#[path = "algo_mm_bot/multi_venue.rs"]
+mod multi_venue;
 #[path = "algo_mm_bot/strategy_control.rs"]
 mod strategy_control;
-#[path = "algo_mm_bot/worker_live.rs"]
-mod worker_live;
 
 use feed_silence::FeedSilence;
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
-use kuru_live::kuru2_live_runtime;
 use live::run_live;
 #[cfg(test)]
 use live::{CancelRejectPolicy, live_error_after_shutdown_result};
-use worker_live::worker_live_runtime;
 
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const STRATEGY_STATUS_INTERVAL: Duration = Duration::from_millis(250);
@@ -136,30 +137,18 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         )),
         // A dry run only assembles the strategy, so it writes no files.
         CliMode::DryRun => {
-            let sink = algo_mm_post_trade::InMemoryPostTradeSink::new();
-            match &config.venue {
-                // KURU2's market, account, and slots are read from chain, which
-                // a dry run does not need.
-                VenueConfig::Kuru2(_) => {
-                    let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
-                        &config,
-                        NoopKuruClient,
-                        sink,
-                        &SignalRegistry::with_builtins(),
-                        args.prod_strategy_id,
-                    )?;
-                }
-                // Assembling the venue means startup checks against the venue,
-                // which a dry run must not need; build the strategy engine only.
-                VenueConfig::Crystal(_)
-                | VenueConfig::Perpl(_)
-                | VenueConfig::HelloTrade(_)
-                | VenueConfig::Hyperliquid(_) => {
-                    let _engine = build_strategy_engine_with_prod_strategy_id(
-                        &config,
-                        &SignalRegistry::with_builtins(),
-                        args.prod_strategy_id,
-                    )?;
+            // Assembling a venue means startup checks against it, which a dry
+            // run must not need: build the strategy engine, and check what
+            // each KURU2 venue's market and limits say without reading chain.
+            let _engine = build_strategy_engine_with_prod_strategy_id(
+                &config,
+                &SignalRegistry::with_builtins(),
+                args.prod_strategy_id,
+            )?;
+            for venue in &config.venues {
+                if matches!(venue, VenueConfig::Kuru2(_)) {
+                    build_kuru_market(venue)?;
+                    build_kuru_execution_limits(venue)?;
                 }
             }
             Ok(format!(
@@ -174,29 +163,16 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
             settings,
             run_output(&config, args.output_dir.as_deref())?,
         ),
-        // The config names the venue, so it alone picks order entry and fill
+        // The config names the venues, so it alone picks order entry and fill
         // handling; the command line only says "trade".
-        CliMode::Live(settings) => match &config.venue {
-            VenueConfig::Kuru2(_) => run_live(
-                &config,
-                &args.config_path,
-                args.prod_strategy_id,
-                settings,
-                run_output(&config, args.output_dir.as_deref())?,
-                |sink| kuru2_live_runtime(&config, sink, args.prod_strategy_id),
-            ),
-            VenueConfig::Crystal(_)
-            | VenueConfig::Perpl(_)
-            | VenueConfig::HelloTrade(_)
-            | VenueConfig::Hyperliquid(_) => run_live(
-                &config,
-                &args.config_path,
-                args.prod_strategy_id,
-                settings,
-                run_output(&config, args.output_dir.as_deref())?,
-                |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
-            ),
-        },
+        CliMode::Live(settings) => run_live(
+            &config,
+            &args.config_path,
+            args.prod_strategy_id,
+            settings,
+            run_output(&config, args.output_dir.as_deref())?,
+            |sink| multi_venue::live_runtime(&config, sink, args.prod_strategy_id),
+        ),
     }
 }
 
@@ -920,7 +896,11 @@ fn start_strategy_comms(
         settings.strategy_control_subject.clone(),
         output.strategy_log(),
     );
-    comms.context.wallet_monitor = algo_mm_runtime::wallet_telemetry::WalletMonitor::start(config);
+    comms.context.wallet_monitors = config
+        .venues
+        .iter()
+        .filter_map(algo_mm_runtime::wallet_telemetry::WalletMonitor::start)
+        .collect();
     Ok(comms)
 }
 
@@ -2284,26 +2264,6 @@ impl ShadowLiveStats {
             self.busy_timings.take_busy_fields(),
             feeds
         )
-    }
-}
-
-struct NoopKuruClient;
-
-impl KuruExecutionClient for NoopKuruClient {
-    fn submit_limit(&mut self, _request: KuruLimitOrderRequest) -> Result<(), KuruClientError> {
-        Ok(())
-    }
-
-    fn submit_ioc(&mut self, _request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
-        Ok(())
-    }
-
-    fn cancel_order(&mut self, _request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
-        Ok(())
-    }
-
-    fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
-        Vec::new()
     }
 }
 
@@ -4894,7 +4854,7 @@ mod tests {
         "#
     }
 
-    fn test_dir(name: &str) -> PathBuf {
+    pub(super) fn test_dir(name: &str) -> PathBuf {
         let id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

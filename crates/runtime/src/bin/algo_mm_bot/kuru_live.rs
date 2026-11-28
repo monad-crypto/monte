@@ -1,14 +1,10 @@
-//! Kuru live trading on the shared loop in `live.rs`.
+//! KURU2 order entry for the shared live loop in `live.rs`: startup, and the
+//! safety venue that keeps cancels of orders already gone off chain.
 
-use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
-use algo_mm_execution::LiveOrder;
 use algo_mm_runtime::order_rules::kuru2_order_rules;
-use algo_mm_runtime::venue_position::venue_starting_positions;
-use algo_mm_runtime::{
-    Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, has_kuru2_fill_of,
-    kuru2_unmatched_own_fills,
-};
+use algo_mm_runtime::{Kuru2PassiveFill, build_kuru_execution_limits};
+use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::evm::fees::FeeCaps;
 use algo_mm_venues::kuru::KuruRpcTransactionClientConfig;
 
@@ -22,21 +18,19 @@ const KURU_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// its order is held. A receipt follows its block within about a second.
 const KURU2_HELD_FILL_NS: u64 = 30_000_000_000;
 
-/// Build the KURU2 runtime, sending its calls through Kuru Relay unless the
+/// Build a KURU2 venue, sending its calls through Kuru Relay unless the
 /// venue's `order_entry` is `direct`. Startup reads the market's scales,
 /// resolves and checks the trading account, logs in to Relay, and, once every
 /// check has passed, cancels the orders the account already rests in the
-/// market.
-pub(super) fn kuru2_live_runtime(
-    config: &RuntimeConfig,
-    sink: RuntimePostTradeSink,
-    prod_strategy_id: u64,
-) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
-    let account_id = kuru2_account_id(&config.venue)?;
-    let tick_size = config.venue.tick_size();
+/// market. Returns the venue, its market's size rules, and how long graceful
+/// shutdown waits for its cancels.
+pub(super) fn kuru2_live_venue(
+    venue: &VenueConfig,
+) -> Result<(KuruLiveVenue, OrderSizeRules, Duration), CliError> {
+    let account_id = kuru2_account_id(venue)?;
+    let tick_size = venue.tick_size();
     let order_entry = Kuru2OrderEntry::from_config(
-        config
-            .venue
+        venue
             .as_kuru2()
             .and_then(|venue| venue.params.get("order_entry"))
             .and_then(|value| value.as_str()),
@@ -49,28 +43,45 @@ pub(super) fn kuru2_live_runtime(
                 .into(),
         ));
     }
-    build_kuru_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
-        let params = fetch_kuru2_params(
-            tx_client,
-            &market.market_address,
-            account_id,
-            Kuru2Gas::from_env_over(kuru2_config_gas(&config.venue))?,
-        )?;
-        check_kuru2_tick_size(&params, tick_size)?;
-        // Other keys may trade the same account, so claim it as well as the
-        // signer: two strategies on one account would net into one balance.
-        algo_mm_runtime::wallet_lock::claim_account(&format!(
-            "kuru2-{}-account-{}",
-            tx_client.chain_id(),
-            params.kuru2.account_id
-        ))?;
-        // Each extra trading key is a wallet like the signer: lock it too.
-        for wallet in connect_kuru2_order_entry(tx_client, &params, order_entry)? {
-            algo_mm_runtime::wallet_lock::claim(&wallet)?;
-        }
-        cancel_kuru2_resting_at_startup(tx_client, &params)?;
-        Ok(params)
-    })
+    let market = build_kuru_market(venue)?;
+    let mut tx_config = KuruRpcTransactionClientConfig::from_env_with_key(venue.private_key_env())?;
+    tx_config.fees = kuru2_config_fees(venue, tx_config.fees);
+    tx_config
+        .fees
+        .validate()
+        .map_err(|error| CliError::Live(error.to_string()))?;
+    let mut tx_client = KuruRpcTransactionClient::try_new(tx_config)?;
+    // Claim the signer's wallet before reading anything from chain.
+    algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
+    let params = fetch_kuru2_params(
+        &tx_client,
+        &market.market_address,
+        account_id,
+        Kuru2Gas::from_env_over(kuru2_config_gas(venue))?,
+    )?;
+    check_kuru2_tick_size(&params, tick_size)?;
+    // Other keys may trade the same account, so claim it as well as the
+    // signer: two strategies on one account would net into one balance.
+    algo_mm_runtime::wallet_lock::claim_account(&format!(
+        "kuru2-{}-account-{}",
+        tx_client.chain_id(),
+        params.kuru2.account_id
+    ))?;
+    // Each extra trading key is a wallet like the signer: lock it too.
+    for wallet in connect_kuru2_order_entry(&mut tx_client, &params, order_entry)? {
+        algo_mm_runtime::wallet_lock::claim(&wallet)?;
+    }
+    cancel_kuru2_resting_at_startup(&mut tx_client, &params)?;
+    let order_rules = kuru2_order_rules(&params);
+    let client = GuardedKuruExecutionClient::new(
+        KuruAsyncExecutionClient::new(tx_client, params),
+        build_kuru_execution_limits(venue)?,
+    );
+    Ok((
+        KuruLiveSafetyVenue::new(KuruExecutionVenue::new(client, market)),
+        order_rules,
+        KURU_SHUTDOWN_GRACE,
+    ))
 }
 
 /// The defaults with `venue.gas` applied; the environment can still override
@@ -130,91 +141,6 @@ fn check_kuru2_tick_size(
         )));
     }
     Ok(())
-}
-
-fn build_kuru_live_runtime(
-    config: &RuntimeConfig,
-    sink: RuntimePostTradeSink,
-    prod_strategy_id: u64,
-    params: impl FnOnce(
-        &mut KuruRpcTransactionClient,
-        &KuruMarket,
-    ) -> Result<KuruOrderBookParams, CliError>,
-) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
-    let signal_registry = SignalRegistry::with_builtins();
-    let market = build_kuru_market(&config.venue)?;
-    let mut tx_config = KuruRpcTransactionClientConfig::from_env()?;
-    tx_config.fees = kuru2_config_fees(&config.venue, tx_config.fees);
-    tx_config
-        .fees
-        .validate()
-        .map_err(|error| CliError::Live(error.to_string()))?;
-    let mut tx_client = KuruRpcTransactionClient::try_new(tx_config)?;
-    // Claim the signer's wallet before reading anything from chain.
-    algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
-    let params = params(&mut tx_client, &market)?;
-    // Read once the startup cancels have left nothing resting, so no fill
-    // moves the account before the first quote.
-    let starting_positions = venue_starting_positions(config).map_err(CliError::Live)?;
-    let order_rules = kuru2_order_rules(&params);
-    let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
-    let runner = build_guarded_kuru_runner_starting_at(
-        config,
-        onchain_client,
-        sink,
-        &signal_registry,
-        prod_strategy_id,
-        starting_positions,
-        order_rules,
-    )?;
-    let runner = StrategyRunner::new(
-        runner.engine,
-        KuruLiveSafetyVenue::new(runner.venue),
-        runner.post_trade_sink,
-    );
-    LiveRuntime::new(runner, config, KURU_SHUTDOWN_GRACE)
-}
-
-impl LiveVenue for KuruLiveVenue {
-    fn venue_label(&self) -> String {
-        "kuru".to_owned()
-    }
-
-    fn gas_spent_mon(&self) -> f64 {
-        self.inner.client().inner().gas_spent().mon()
-    }
-
-    /// Forget orders market data explicitly removes, so cancels of them are
-    /// expired locally; and turn trades against our orders into passive fills,
-    /// which Kuru receipts do not report. A KURU2 fill of ours that no order
-    /// matches yet is held until its order's acceptance arrives.
-    fn on_market_data_packet(
-        runner: &mut LiveRunner<Self>,
-        packet: &MarketDataPacket,
-    ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
-        runner.venue.apply_market_data_packet(packet);
-        if let Some(account_id) = runner.venue.inner.client().kuru2_account_id()
-            && has_kuru2_fill_of(packet, account_id)
-        {
-            let orders: Vec<&LiveOrder> = runner.engine.order_manager.orders().values().collect();
-            let unmatched = kuru2_unmatched_own_fills(packet, &orders, account_id);
-            runner.venue.hold_fills(unmatched, packet.timestamp());
-        }
-        process_kuru_market_data_order_fills(runner, packet)
-            .map_err(|error| CliError::Live(format!("{error:?}")))
-    }
-
-    /// Through Relay, sweep the KURU2 account's slots (see
-    /// `KuruAsyncExecutionClient::sweep_after_shutdown`).
-    fn sweep_after_shutdown(&mut self) -> Result<Option<String>, CliError> {
-        let swept = self
-            .inner
-            .client_mut()
-            .inner_mut()
-            .sweep_after_shutdown()
-            .map_err(|error| CliError::Live(format!("KURU2 shutdown sweep failed: {error}")))?;
-        Ok(swept.map(|cancels| format!("kuru2_shutdown_sweep_cancels={cancels}")))
-    }
 }
 
 pub(super) struct KuruLiveSafetyVenue<C> {

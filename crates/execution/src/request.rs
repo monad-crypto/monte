@@ -20,6 +20,15 @@ impl OrderRequest {
         }
     }
 
+    /// The instrument the request trades; for a replace, the new order's.
+    pub fn instrument(&self) -> &InstrumentId {
+        match self {
+            Self::Submit(request) => &request.instrument,
+            Self::Replace(request) => &request.submit.instrument,
+            Self::Cancel(request) => &request.instrument,
+        }
+    }
+
     pub fn side(&self) -> Side {
         match self {
             Self::Submit(request) => request.side,

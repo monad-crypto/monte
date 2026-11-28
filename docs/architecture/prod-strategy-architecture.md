@@ -2,7 +2,8 @@
 
 - **A live strategy is one long-running process** (`algo_mm_bot --live`): it
   reads the live stream from NATS, runs the same Engine, Signals, and Actors
-  as simulation, and sends orders through a venue adapter.
+  as simulation, and sends orders through a venue adapter: one per venue,
+  each trading one instrument, when a strategy trades several.
 - **One main thread owns all strategy state.** Signing, sends, receipts, disk,
   and telemetry run on worker threads behind bounded queues, and controls,
   acks, and fills reach the main thread in order with market data.
@@ -64,7 +65,7 @@ Production artifacts belong in the owning team's repo, not this one; see
 | Artifact | Contents | Notes |
 | --- | --- | --- |
 | `strategy.json` | Behavior only: feeds, signals, actors, PnL mark, drawdown defaults. | Shared by simulation, shadow live, and live. Its canonical JSON hash is the strategy identity across runs. |
-| `runtime.json` | Venue wiring, strategy id, tick size, runtime limits and order guardrails, and `onchain_blocks`: whether on-chain feeds follow `finalized` blocks (the default) or `proposed` ones. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `algo_mm_bot --output-dir`, not here. |
+| `runtime.json` | Venue wiring (`venue`, or `venues` for several), strategy id, tick size, runtime limits and order guardrails, and `onchain_blocks`: whether on-chain feeds follow `finalized` blocks (the default) or `proposed` ones. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `algo_mm_bot --output-dir`, not here. |
 | `secrets.env` | `STRATEGY_PRIVATE_KEY`, RPC URL, chain settings, fee overrides. | Host-local, never in a repo. |
 
 The bot takes each separately, so the same strategy payload runs in simulation

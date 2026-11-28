@@ -9,7 +9,7 @@
 use crate::RuntimeBuildError;
 use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{PerplVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_config::{PerplVenueConfig, VenueConfig};
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::perpl::{
     DEFAULT_EXCHANGE, PerplExecutionVenue, PerplLiveSettings, PerplMarketParams,
@@ -17,8 +17,8 @@ use algo_mm_venues::perpl::{
 };
 use std::time::Duration;
 
-pub fn perpl_venue_config(config: &RuntimeConfig) -> Result<&PerplVenueConfig, RuntimeBuildError> {
-    match &config.venue {
+pub fn perpl_venue_config(venue: &VenueConfig) -> Result<&PerplVenueConfig, RuntimeBuildError> {
+    match venue {
         VenueConfig::Perpl(venue) => Ok(venue),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
@@ -35,9 +35,9 @@ pub fn perpl_shutdown_grace(venue: &PerplVenueConfig) -> Duration {
 /// rests on the perpetual before the strategy sends any. Returns the venue
 /// and the perpetual's size rules.
 pub fn build_perpl_live_venue(
-    config: &RuntimeConfig,
+    venue_config: &VenueConfig,
 ) -> Result<(WorkerLiveExecutionVenue, OrderSizeRules), RuntimeBuildError> {
-    let venue = perpl_venue_config(config)?;
+    let venue = perpl_venue_config(venue_config)?;
     let instrument = venue
         .instrument
         .clone()
@@ -60,7 +60,7 @@ pub fn build_perpl_live_venue(
         .exchange_address
         .clone()
         .unwrap_or_else(|| DEFAULT_EXCHANGE.to_owned());
-    let secrets = OnchainSecrets::claim("Perpl")?;
+    let secrets = OnchainSecrets::claim("Perpl", venue_config.private_key_env())?;
 
     let params = PerplMarketParams::fetch(&secrets.rpc_url, &exchange_address, perp_id, instrument)
         .map_err(venue_error)?;

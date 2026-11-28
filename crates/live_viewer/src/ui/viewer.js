@@ -791,8 +791,14 @@ function renderStrategyPositions(strategy, instruments) {
     .join("");
 }
 
+// One block per venue's wallet; strategies built before multi-venue send
+// only `wallet`.
 function renderWalletRisk(strategy) {
-  const wallet = strategy.wallet;
+  const wallets = strategy.wallets && strategy.wallets.length ? strategy.wallets : [strategy.wallet];
+  return wallets.map(renderWallet).join("");
+}
+
+function renderWallet(wallet) {
   if (!wallet || !/^0x[0-9a-fA-F]{40}$/.test(wallet.address || "")) {
     return '<div class="wallet-risk muted">Wallet information unavailable</div>';
   }
@@ -804,7 +810,7 @@ function renderWalletRisk(strategy) {
     <span class="metric-value">${unavailable ? "unavailable" : escapeHtml(balance.amount)}</span>
   </div>`).join("");
   return `<div class="wallet-risk">
-    <div class="metric"><span class="metric-label">Wallet</span>
+    <div class="metric"><span class="metric-label">Wallet${wallet.instrument ? " · " + escapeHtml(wallet.instrument) : ""}</span>
       <a class="wallet-address" href="https://monadscan.com/address/${wallet.address}" target="_blank" rel="noopener noreferrer">${wallet.address}</a>
     </div>
     ${balances}

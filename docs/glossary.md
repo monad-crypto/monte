@@ -344,7 +344,9 @@ telemetry, and accepting control commands, but not trading.
 - **Quote**: the quote currency only (`quote_pnl`, `fee_quote`). Resting orders
   are orders.
 - **Wallet**: the on-chain account a strategy trades from. **Private key**: the
-  key that signs for it (`STRATEGY_PRIVATE_KEY`). One live strategy per wallet.
+  key that signs for it (`STRATEGY_PRIVATE_KEY`, or a venue's `private_key_env`).
+  One live strategy per wallet; a strategy trading several venues has one
+  wallet per venue.
 - **API wallet**: a key a Hyperliquid account approves to trade for it, but
   not withdraw. It is the strategy's `STRATEGY_PRIVATE_KEY`, and
   `account_address` names the account. Hyperliquid's own term.

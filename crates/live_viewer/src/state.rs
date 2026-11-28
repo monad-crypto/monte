@@ -445,6 +445,10 @@ pub(crate) struct ViewerStrategy {
     pub(crate) received_unix_ms: u128,
     #[serde(default)]
     pub(crate) wallet: Option<serde_json::Value>,
+    /// Every venue's wallet; strategies built before multi-venue send only
+    /// `wallet`.
+    #[serde(default)]
+    pub(crate) wallets: Vec<serde_json::Value>,
     pub(crate) mode: String,
     #[serde(default)]
     pub(crate) positions: Vec<ViewerStrategyPosition>,

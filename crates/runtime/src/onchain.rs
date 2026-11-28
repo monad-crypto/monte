@@ -2,7 +2,8 @@
 //! (the `--secrets-env` file):
 //!
 //! - `RPC_URL`
-//! - `STRATEGY_PRIVATE_KEY`: this strategy's own key. The venue stops if the
+//! - `STRATEGY_PRIVATE_KEY`, or the venue's `private_key_env`: this
+//!   strategy's own key. The venue stops if the
 //!   account's nonce moves under it, and startup refuses a wallet another live
 //!   strategy holds.
 //! - Optional `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`; an unset
@@ -27,14 +28,14 @@ pub(crate) struct OnchainSecrets {
 }
 
 impl OnchainSecrets {
-    /// Read the secrets and claim the key's wallet for this strategy. `venue`
-    /// names the venue in errors.
-    pub(crate) fn claim(venue: &str) -> Result<Self, RuntimeBuildError> {
+    /// Read the secrets, with the key from `key_env`, and claim the key's
+    /// wallet for this strategy. `venue` names the venue in errors.
+    pub(crate) fn claim(venue: &str, key_env: &str) -> Result<Self, RuntimeBuildError> {
         let secret_error = |error: String| RuntimeBuildError::Venue(format!("{venue}: {error}"));
         let secrets = Self {
             rpc_url: fees::rpc_url_from_env(venue)
                 .map_err(|error| secret_error(error.to_string()))?,
-            private_key_hex: strategy_key::from_env().map_err(secret_error)?,
+            private_key_hex: strategy_key::from_env_named(key_env).map_err(secret_error)?,
             fees: FeeCaps::from_env(venue).map_err(|error| secret_error(error.to_string()))?,
         };
         let address = strategy_key::address(&secrets.private_key_hex).map_err(secret_error)?;
