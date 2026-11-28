@@ -36,6 +36,22 @@ pub fn persisted_venue(venue: &str) -> &str {
         .map_or(venue, |(old, _)| old)
 }
 
+/// Spot quote currencies that end in `P`, so a spot pair quoted in one
+/// (`BINANCE.BTCGBP`) would otherwise read as a perp.
+const SPOT_QUOTES_ENDING_IN_P: &[&str] = &["GBP"];
+
+/// Whether `symbol`, the part of an instrument ID after the venue
+/// (`BTCUSDTP` in `BINANCE.BTCUSDTP`), names a perp. Naming rules end a
+/// perp's symbol in `P`, but on a venue that names spot by the raw pair
+/// (Binance, Bybit) a spot pair quoted in a currency ending in `P` does too;
+/// those are spot.
+pub fn is_perp_symbol(symbol: &str) -> bool {
+    symbol.ends_with('P')
+        && !SPOT_QUOTES_ENDING_IN_P
+            .iter()
+            .any(|quote| symbol.ends_with(quote))
+}
+
 fn keep_id(value: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Borrowed(value)
 }
@@ -265,6 +281,26 @@ impl TradeEvent {
             instrument: instrument.into(),
             price,
             quantity,
+        }
+    }
+}
+
+#[cfg(test)]
+mod is_perp_symbol_tests {
+    use super::is_perp_symbol;
+
+    #[test]
+    fn a_trailing_p_names_a_perp_unless_it_ends_a_spot_quote() {
+        for (symbol, perp) in [
+            ("BTCUSDTP", true),
+            ("BTCUSDCP", true),
+            ("XYZ.TSLAUSDCP", true),
+            ("MONAUSDP", true),
+            ("BTCUSDT", false),
+            ("HYPEUSDC", false),
+            ("BTCGBP", false),
+        ] {
+            assert_eq!(is_perp_symbol(symbol), perp, "{symbol}");
         }
     }
 }

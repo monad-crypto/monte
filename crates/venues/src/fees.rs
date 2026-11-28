@@ -25,9 +25,7 @@ const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
 pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
     let instrument = algo_mm_core::canonical_id(instrument);
     let (venue, symbol) = instrument.split_once('.')?;
-    // On every venue that lists both, a perp's symbol, and only a perp's,
-    // ends in `P` (`BINANCE.BTCUSDTP`, `HYPERLIQUID.BTCUSDCP`).
-    let perp = symbol.ends_with('P');
+    let perp = algo_mm_core::is_perp_symbol(symbol);
     match venue {
         // binance.com/en/fee/schedule (VIP 0) and the USDⓈ-M FAQ, 2026-11.
         binance::VENUE if perp => bps(2.0, 5.0),
@@ -86,15 +84,17 @@ mod tests {
         default_fee_bps(instrument).map(|fees| (fees.maker, fees.taker))
     }
 
-    /// Spot and perps on one venue pay different fees, told apart by the
-    /// perp's `P`.
+    /// Spot and perps on one venue pay different fees, told apart by
+    /// `is_perp_symbol`, GBP-quoted spot included.
     #[test]
     fn spot_and_perps_pay_their_own_venue_s_fees() {
         for (instrument, expected) in [
             ("BINANCE.BTCUSDT", (10.0, 10.0)),
             ("BINANCE.BTCUSDTP", (2.0, 5.0)),
+            ("BINANCE.BTCGBP", (10.0, 10.0)),
             ("BYBIT.BTCUSDT", (10.0, 10.0)),
             ("BYBIT.BTCUSDTP", (2.0, 5.5)),
+            ("BYBIT.ETHGBP", (10.0, 10.0)),
             ("OKX.BTCUSDT", (8.0, 10.0)),
             ("OKX.BTCUSDTP", (2.0, 5.0)),
             ("COINBASE.BTCUSD", (50.0, 90.0)),
