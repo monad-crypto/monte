@@ -113,12 +113,14 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             ..NO_ADAPTER
         },
         // KURU2 cancels by the book's order ID, which only the ack provides. A
-        // post-only reprice is one in-place `replaceBySlotPacked`: both legs
-        // happen or neither does, and a post-only order that would cross is a
-        // no-op, so the old order stays.
+        // post-only reprice is one in-place `replaceBySlotPacked` op; when its
+        // new order would cross, the op still deletes the old order and rests
+        // nothing (pinned by the adapter's
+        // `an_in_place_post_only_that_would_cross_still_cancels_the_old_order`).
         "KURU2" => VenueCapabilities {
             client_order_ids: false,
             modify: ModifySupport::PostOnlyOnly,
+            rejected_modify_keeps_parent: false,
             ..NO_ADAPTER
         },
         // `replaceOrder` keeps the parent's cloid, assigned before sending.
@@ -181,7 +183,7 @@ mod tests {
                 "KURU2",
                 false,
                 ModifySupport::PostOnlyOnly,
-                true,
+                false,
                 ModifyPipelining::None,
                 false,
             ),

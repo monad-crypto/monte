@@ -387,8 +387,9 @@ impl OrderBookExchangeSimulator {
 
     /// Replace the parent with a new order at the modify latency. If the parent
     /// is gone by then, the new order is rejected. A post-only order that would
-    /// cross leaves the parent where the venue does both or neither, and
-    /// cancels it where the venue cancels it anyway (Hyperliquid).
+    /// cross leaves the parent where the venue does both or neither (Crystal,
+    /// Perpl), and cancels it where the venue cancels it anyway (KURU2,
+    /// Hyperliquid).
     pub fn replace_generic(
         &mut self,
         timestamp: Timestamp,

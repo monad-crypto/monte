@@ -2149,34 +2149,53 @@ fn canceled(internal_order_id: &str, timestamp: Timestamp) -> OrderEvent {
     }
 }
 
-/// Hyperliquid cancels the order a modify replaces even when the post-only
-/// replacement would cross and does not rest (measured on testnet).
+/// KURU2 and Hyperliquid cancel the order a modify replaces even when the
+/// post-only replacement would cross and does not rest (KURU2's in-place
+/// replace deletes the old order; Hyperliquid measured on testnet).
 #[test]
-fn a_hyperliquid_replace_that_would_cross_cancels_the_parent() {
-    let instrument = "HYPERLIQUID.MONUSDCP";
-    let mut simulator = resting_bid_on(instrument, 0);
-    simulator
-        .replace(replace_on(instrument, 2 * MS, "local-1", "local-2", 101.0))
-        .unwrap();
-    simulator.advance_to(2 * MS);
-
-    assert_eq!(
-        simulator.poll_order_events(),
-        vec![
-            canceled("local-1", 2 * MS),
-            OrderEvent::Rejected {
-                timestamp: 2 * MS,
-                internal_order_id: InternalOrderId::from("local-2"),
-                reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
-                transaction_hash: None,
-            },
-        ]
-    );
-    assert!(
+fn a_replace_that_would_cross_cancels_the_parent_on_kuru2_and_hyperliquid() {
+    for instrument in ["KURU2.MONUSDC", "HYPERLIQUID.MONUSDCP"] {
+        let mut simulator = resting_bid_on(instrument, 0);
+        if instrument.starts_with("KURU2.") {
+            // An order-by-order venue crosses real orders, not levels.
+            simulator.on_book_snapshot(&BookSnapshot::new(
+                MS,
+                instrument,
+                vec![FeedBookLevel::new(
+                    100.0,
+                    vec![BookOrder::new("real-b", 5.0)],
+                )],
+                vec![FeedBookLevel::new(
+                    101.0,
+                    vec![BookOrder::new("real-a", 1.0)],
+                )],
+            ));
+        }
         simulator
-            .live_order(&InternalOrderId::from("local-1"))
-            .is_none()
-    );
+            .replace(replace_on(instrument, 2 * MS, "local-1", "local-2", 101.0))
+            .unwrap();
+        simulator.advance_to(2 * MS);
+
+        assert_eq!(
+            simulator.poll_order_events(),
+            vec![
+                canceled("local-1", 2 * MS),
+                OrderEvent::Rejected {
+                    timestamp: 2 * MS,
+                    internal_order_id: InternalOrderId::from("local-2"),
+                    reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
+                    transaction_hash: None,
+                },
+            ],
+            "{instrument}"
+        );
+        assert!(
+            simulator
+                .live_order(&InternalOrderId::from("local-1"))
+                .is_none(),
+            "{instrument}"
+        );
+    }
 }
 
 /// On Hyperliquid a modify can name the new order of a modify still on its

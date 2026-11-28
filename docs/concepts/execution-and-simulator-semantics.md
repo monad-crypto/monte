@@ -157,9 +157,9 @@ table (`algo_mm_core::venue_capabilities`):
   new one rests at the back of its price level (`Accepted`). A crossing
   replacement can match immediately.
 - A post-only replacement that would cross is rejected. Where the venue does
-  both or neither (Crystal, Perpl, KURU2, and venues without an order adapter)
-  the old order stays resting: `CancelRejected` with the batch rollback reason,
-  then `Rejected`. On Hyperliquid the old order is canceled anyway:
+  both or neither (Crystal, Perpl, and venues without an order adapter) the
+  old order stays resting: `CancelRejected` with the batch rollback reason,
+  then `Rejected`. On KURU2 and Hyperliquid the old order is canceled anyway:
   `CancelAccepted`, then `Rejected`.
 - If the old order is already gone (e.g. fully filled), only the new order is
   rejected, with `replaced order already left the book`.

@@ -443,8 +443,8 @@ pub(crate) fn validate_actors(
 ///   and a separate submit, a modify of an order that has just filled still
 ///   rests the new order while the strategy sees the filled one as resting;
 ///   each requote then stacks another order. KURU2 sends a post-only Quoter's
-///   modify as one in-place `replaceBySlotPacked` (both legs or neither), so
-///   it takes a post-only `modify` Quoter only.
+///   modify as one in-place `replaceBySlotPacked` op, so it takes a post-only
+///   `modify` Quoter only.
 /// - Crystal and Perpl refuse resting orders that could take liquidity, so a
 ///   Quoter left at the default `post_only: false` would have every order
 ///   rejected.
