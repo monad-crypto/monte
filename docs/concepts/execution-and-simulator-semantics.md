@@ -203,8 +203,9 @@ Fills are driven by market data:
 
 ## Outputs
 
-Simulation writes `actions.csv`, `responses.csv`, `states.csv`, and a summary
-JSON; see [Build A Strategy](../core-workflow/build-a-strategy.md#outputs).
+Simulation prints a summary JSON, and writes `actions.csv`, `responses.csv`,
+and `states.csv` when the output sets `write_csvs`; see
+[Build A Strategy](../core-workflow/build-a-strategy.md#outputs).
 What each action and response row contains, including stale responses, is in
 [Post-Trade Analysis](../core-workflow/post-trade-analysis.md).
 

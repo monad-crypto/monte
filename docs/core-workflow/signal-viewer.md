@@ -119,8 +119,9 @@ build_signal_viewer(
 
 ## Simulation Events
 
-To debug a simulated decision, run the simulation for the window, then open
-the viewer on the strategy's top-level valuation Signal(s):
+To debug a simulated decision, run the simulation for the window with
+`write_csvs=True` on its `SimulationOutput`, then open the viewer on the
+strategy's top-level valuation Signal(s):
 
 ```python
 result = simulation.run(repo)

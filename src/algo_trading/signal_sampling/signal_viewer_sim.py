@@ -220,6 +220,10 @@ def build_simulation_viewer_request(
     resolved_actions_csv = (
         Path(actions_csv)
         if actions_csv is not None
+        # A run that did not ask for its CSVs left none, or
+        # stale ones from an earlier run at the same path.
+        else None
+        if output.get("write_csvs") is False
         else _optional_resolved_path(
             output.get("actions_csv"),
             base_dir=run_dir,

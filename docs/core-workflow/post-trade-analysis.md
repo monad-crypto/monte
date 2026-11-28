@@ -15,8 +15,9 @@
   response and the new order's accept or reject.
 - **Fill edge is positive when the fill beat fair value,** with the same sign
   convention as order-generation edge.
-- **Simulation writes `actions.csv` and `responses.csv`,** with fills as
-  `fill` rows; live also writes a JSONL log.
+- **Simulation writes `actions.csv` and `responses.csv`** when its output
+  sets `write_csvs`, with fills as `fill` rows; live always writes them, and
+  a JSONL log.
 
 Simulation outputs: [Build A Strategy](build-a-strategy.md#outputs). Order
 states: [Order Management](../concepts/order-management.md).

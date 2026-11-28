@@ -331,11 +331,17 @@ pub(crate) struct SimulatorSpec {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OutputSpec {
     pub(crate) actions_csv: PathBuf,
     pub(crate) responses_csv: PathBuf,
     #[serde(default)]
     pub(crate) states_csv: Option<PathBuf>,
+    /// Write `actions_csv`, `responses_csv` (which holds the fills), and
+    /// `states_csv`. Off by default: the summary does not need them, and a
+    /// long run's rows cost time and disk.
+    #[serde(default)]
+    pub(crate) write_csvs: bool,
 }
 
 impl OutputSpec {
@@ -473,6 +479,21 @@ mod tests {
             let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
             assert!(format!("{error:#}").contains(expected), "{error:#}");
         }
+    }
+
+    /// The CSVs are written only when asked for, and a
+    /// misspelled output key is refused rather than silently writing nothing.
+    #[test]
+    fn csvs_are_off_unless_the_output_asks_for_them() {
+        let output = |extra: &str| {
+            serde_json::from_str::<OutputSpec>(&format!(
+                r#"{{"actions_csv": "actions.csv", "responses_csv": "responses.csv"{extra}}}"#
+            ))
+        };
+        assert!(!output("").unwrap().write_csvs);
+        assert!(output(r#", "write_csvs": true"#).unwrap().write_csvs);
+        let error = output(r#", "write_csv": true"#).unwrap_err();
+        assert!(error.to_string().contains("write_csv"), "{error}");
     }
 
     #[test]

@@ -187,7 +187,8 @@ Single-case simulation:
   "output": {
     "actions_csv": "actions.csv",
     "responses_csv": "responses.csv",
-    "states_csv": "states.csv"
+    "states_csv": "states.csv",
+    "write_csvs": true
   }
 }
 ```
@@ -238,9 +239,10 @@ Simulation outputs:
 
 | Field | Meaning |
 | --- | --- |
-| `actions_csv` | Strategy submit, cancel, modify, and IOC action decisions. |
-| `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, expirations, and fills; a modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. |
-| `states_csv` | Optional per-packet/per-clock Strategy state output. Defaults to `states.csv` next to `actions_csv`. |
+| `actions_csv` | Strategy submit, cancel, modify, and IOC action decisions. Written only with `write_csvs`. |
+| `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, expirations, and fills; a modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. Written only with `write_csvs`. |
+| `states_csv` | Strategy mode changes: one row when the run is ready and one per mode change, with PnL, high-water mark, drawdown, fair value, and fair value validity. Optional path; defaults to `states.csv` next to `actions_csv`. Written only with `write_csvs`. |
+| `write_csvs` | Optional, default `false`. Write `actions_csv`, `responses_csv` (which holds the fills), and `states_csv`. The summary does not need them. |
 
 The summary JSON printed by the runner has top-level `pnl`, `closed_usd`, and
 `instr_stats`. Each traded instrument in `instr_stats` includes

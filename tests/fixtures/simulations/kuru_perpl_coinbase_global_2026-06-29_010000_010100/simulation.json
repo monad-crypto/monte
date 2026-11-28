@@ -10,7 +10,8 @@
   "output": {
     "actions_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/actions.csv",
     "responses_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/responses.csv",
-    "states_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/states.csv"
+    "states_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/states.csv",
+    "write_csvs": true
   },
   "simulators": [
     {

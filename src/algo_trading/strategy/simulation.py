@@ -46,6 +46,10 @@ class SimulationOutput:
     actions_csv: Path
     responses_csv: Path
     states_csv: Path | None = None
+    #: Write ``actions_csv``, ``responses_csv`` (which holds the fills), and
+    #: ``states_csv``.
+    #: Off by default: the summary does not need them.
+    write_csvs: bool = False
 
     @property
     def states_csv_path(self) -> Path:
@@ -56,6 +60,7 @@ class SimulationOutput:
             "actions_csv": str(self.actions_csv),
             "responses_csv": str(self.responses_csv),
             "states_csv": str(self.states_csv_path),
+            "write_csvs": self.write_csvs,
         }
 
 

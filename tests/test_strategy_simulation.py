@@ -152,6 +152,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": "/tmp/actions.csv",
                 "responses_csv": "/tmp/responses.csv",
                 "states_csv": "/tmp/states.csv",
+                "write_csvs": False,
             },
         )
         self.assertEqual(payload["instruments"], ["KURU1.MONUSDC", "COINBASE.MONUSD"])
@@ -227,6 +228,7 @@ class StrategySimulationTests(unittest.TestCase):
                 return SimulationOutput(
                     actions_csv=root / name / "actions.csv",
                     responses_csv=root / name / "responses.csv",
+                    write_csvs=True,
                 )
 
             flat = self._simulation(output("flat"))
@@ -406,6 +408,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -514,6 +517,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -574,6 +578,30 @@ class StrategySimulationTests(unittest.TestCase):
                 {"post_only_would_cross_resting_liquidity": 4},
             )
 
+    def test_csvs_are_written_only_when_asked_for(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        summaries = {}
+        for write in (False, True):
+            with TemporaryDirectory() as tmp:
+                output = SimulationOutput(
+                    actions_csv=Path(tmp) / "actions.csv",
+                    responses_csv=Path(tmp) / "responses.csv",
+                    write_csvs=write,
+                )
+                result = self._simulation(output).run(self.REPO_ROOT, cargo=cargo)
+                self.assertEqual(output.actions_csv.exists(), write)
+                self.assertEqual(output.responses_csv.exists(), write)
+                self.assertEqual(output.states_csv_path.exists(), write)
+                summaries[write] = result.summary
+        # The summary does not depend on the CSVs.
+        self.assertEqual(summaries[False], summaries[True])
+        self.assertGreater(
+            summaries[False]["instr_stats"]["KURU1.MONUSDC"]["num_submit_attempts"], 0
+        )
+
     def test_kuru_coinbase_quoter_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -584,6 +612,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
 
             result = self._simulation(
@@ -672,6 +701,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
             self._simulation(
                 output,
@@ -721,6 +751,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
 
             result = self._modify_simulation(output).run(self.REPO_ROOT, cargo=cargo)
@@ -830,6 +861,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
 
             simulation = self._levels_simulation(output)
@@ -936,6 +968,7 @@ class StrategySimulationTests(unittest.TestCase):
             return SimulationOutput(
                 actions_csv=directory / "actions.csv",
                 responses_csv=directory / "responses.csv",
+                write_csvs=True,
             )
 
         def simulation(output: SimulationOutput, delay_seconds: float) -> StrategySimulation:
@@ -1012,6 +1045,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
             result = self._aggressor_simulation(
                 output, max_short_position=None, iterations_max_with_inflights=1e9
@@ -1091,6 +1125,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
             result = self._aggressor_simulation(
                 output,
@@ -1131,6 +1166,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
             result = self._simulation(
                 output,
@@ -1169,6 +1205,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
 
             result = self._aggressor_simulation(output).run(self.REPO_ROOT, cargo=cargo)
@@ -1237,6 +1274,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=Path(tmp) / "actions.csv",
                 responses_csv=Path(tmp) / "responses.csv",
+                write_csvs=True,
             )
 
             result = self._perpl_simulation(output).run(self.REPO_ROOT, cargo=cargo)
@@ -1343,6 +1381,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1420,6 +1459,7 @@ class StrategySimulationTests(unittest.TestCase):
                     "actions_csv": str(tmp_path / case_name / "actions.csv"),
                     "responses_csv": str(tmp_path / case_name / "responses.csv"),
                     "states_csv": str(tmp_path / case_name / "states.csv"),
+                    "write_csvs": True,
                 }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1555,6 +1595,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1649,6 +1690,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1745,6 +1787,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1841,6 +1884,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -2030,6 +2074,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
+                "write_csvs": True,
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(

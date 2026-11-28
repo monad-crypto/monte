@@ -134,7 +134,7 @@ REGENERATE_SIGNAL_SAMPLING_FIXTURES=1 PYTHONPATH=src \
 | --- | --- |
 | `actions.csv` | Every order request the strategy sent, with the market and valuation it saw |
 | `responses.csv` | Every simulated venue response, including fills and the position after each |
-| `states.csv` | Strategy mode, PnL, high-water mark, drawdown, and valuation over time |
+| `states.csv` | Each Strategy mode change, with PnL, high-water mark, drawdown, and valuation at that moment |
 | `result.json` | Summary: `pnl`, `closed_usd`, and per-instrument fills, volume, positions, and attempt/reject counts |
 
 A batch case (several strategies over one window) has a `summary.json` and

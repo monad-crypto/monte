@@ -67,6 +67,7 @@ class StrategyConfigUnknownKeyTests(unittest.TestCase):
             name: str(tmp_path / f"{name.removesuffix('_csv')}.csv")
             for name in ("actions_csv", "responses_csv", "states_csv")
         }
+        config["output"]["write_csvs"] = True
         (tmp_path / "simulation.json").write_text(json.dumps(config, indent=2))
         strategy = json.loads((FIXTURE_DIR / "strategy.json").read_text())
         for edit in edits:

@@ -425,6 +425,7 @@ class HistoricalResearchTests(unittest.TestCase):
             output = SimulationOutput(
                 actions_csv=root / "actions.csv",
                 responses_csv=root / "responses.csv",
+                write_csvs=True,
             )
             valuation = Midpoint("COINBASE.MONUSD")
             quoter = Quoter(
@@ -594,6 +595,7 @@ class HistoricalResearchTests(unittest.TestCase):
                         "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                         "states.csv"
                     ),
+                    "write_csvs": True,
                 },
             )
 
@@ -657,6 +659,7 @@ class HistoricalResearchTests(unittest.TestCase):
                         SimulationOutput(
                             actions_csv=root / "edge_1" / "actions.csv",
                             responses_csv=root / "edge_1" / "responses.csv",
+                            write_csvs=True,
                         ),
                     ),
                     SimulationCase(
@@ -742,11 +745,6 @@ class HistoricalResearchTests(unittest.TestCase):
                             "timestamp,response_type,response_detail\n1,accepted,\n"
                         ),
                         "edge_1/states.csv": "timestamp,state\n1,normal\n",
-                        "edge_2/actions.csv": "timestamp,action_type\n2,cancel\n",
-                        "edge_2/responses.csv": (
-                            "timestamp,response_type,response_detail\n2,fill,\n"
-                        ),
-                        "edge_2/states.csv": "timestamp,state\n2,normal\n",
                         "summary.json": json.dumps(summary),
                     }
                     for name, text in files.items():
@@ -775,10 +773,9 @@ class HistoricalResearchTests(unittest.TestCase):
                 (root / "edge_1" / "actions.csv").read_text(),
                 "timestamp,action_type\n1,submit\n",
             )
-            self.assertEqual(
-                (root / "edge_2" / "responses.csv").read_text(),
-                "timestamp,response_type,response_detail\n2,fill,\n",
-            )
+            # edge_2 did not ask for its CSVs.
+            for name in ("actions.csv", "responses.csv", "states.csv"):
+                self.assertFalse((root / "edge_2" / name).exists(), name)
             self.assertEqual((root / "summary.json").read_text(), json.dumps(summary))
             progress = stdout.getvalue()
             self.assertIn("remote simulation batch completed at ", progress)

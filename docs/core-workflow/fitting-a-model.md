@@ -214,7 +214,7 @@ valuation in simulation or live trading.
 ## Simulate Before Promotion
 
 1. Plug the valuation into a `Strategy` or strategy JSON.
-2. Run out-of-sample strategy simulations.
+2. Run out-of-sample strategy simulations with `write_csvs=True`.
 3. Inspect `actions.csv`, `responses.csv`, `states.csv`, and `result.json`.
 4. Compare PnL, closed USD, ending inventory, fill counts, and max position.
 5. Open interesting fills in Signal Viewer and confirm the valuation looked

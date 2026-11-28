@@ -30,7 +30,8 @@ pub(crate) struct SimulationOutputCounts {
 }
 
 pub(crate) struct SimulationPostTradeSink {
-    writer: SimulationCsvWriter,
+    /// `None` unless the spec asks for `actions_csv` and `responses_csv`.
+    writer: Option<SimulationCsvWriter>,
     summary: SimulationSummaryBuilder,
     counts: SimulationOutputCounts,
     instruments_by_internal_order_id: BTreeMap<String, InstrumentId>,
@@ -39,10 +40,12 @@ pub(crate) struct SimulationPostTradeSink {
 impl SimulationPostTradeSink {
     pub(crate) fn create(output: &OutputSpec, engine: &StrategyEngine) -> io::Result<Self> {
         Ok(Self {
-            writer: CsvPostTradeWriter::create_buffered(
-                &output.actions_csv,
-                &output.responses_csv,
-            )?,
+            writer: output
+                .write_csvs
+                .then(|| {
+                    CsvPostTradeWriter::create_buffered(&output.actions_csv, &output.responses_csv)
+                })
+                .transpose()?,
             summary: SimulationSummaryBuilder::from_engine(engine),
             counts: SimulationOutputCounts::default(),
             instruments_by_internal_order_id: BTreeMap::new(),
@@ -67,15 +70,20 @@ impl SimulationPostTradeSink {
         ) else {
             return Ok(());
         };
-        self.writer
-            .write_response(&record)
-            .context("failed to write simulation response row")?;
+        if let Some(writer) = self.writer.as_mut() {
+            writer
+                .write_response(&record)
+                .context("failed to write simulation response row")?;
+        }
         self.record_response(&record)?;
         Ok(())
     }
 
     pub(crate) fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
+        match self.writer.as_mut() {
+            Some(writer) => writer.flush(),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn counts(&self) -> SimulationOutputCounts {
@@ -141,7 +149,9 @@ impl PostTradeSink for SimulationPostTradeSink {
         match record {
             PostTradeRecord::Action(record) => {
                 self.record_action(&record);
-                self.writer.write_action(&record)?;
+                if let Some(writer) = self.writer.as_mut() {
+                    writer.write_action(&record)?;
+                }
             }
             PostTradeRecord::Fill(record) => {
                 self.record_fill(&record);

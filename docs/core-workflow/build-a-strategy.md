@@ -154,6 +154,8 @@ strategy = Strategy(
 output = SimulationOutput(
     actions_csv=repo / "target/simulation/actions.csv",
     responses_csv=repo / "target/simulation/responses.csv",
+    # Off by default; this example reads them below.
+    write_csvs=True,
 )
 
 simulation = StrategySimulation(
@@ -264,6 +266,10 @@ print(batch_result.summary["strategies"])
 - `summary`: parsed summary JSON with aggregate counts, PnL, and
   per-instrument stats. Single-case top-level fields are `pnl`, `closed_usd`,
   and `instr_stats`; a batch summary maps each case name to its summary under `strategies`.
+
+The CSVs below are written only when the case's `SimulationOutput` sets
+`write_csvs=True`; otherwise the summary is the whole result.
+
 - `actions_csv`: Strategy submits, cancels, modifies, and IOC submits with
   decision context, including `position_instr`, the instrument position at the
   action.
@@ -271,9 +277,10 @@ print(batch_result.summary["strategies"])
   `cancel_rejected`, `expired`, and `fill` rows, including
   `position_instr_after_fill`.
 
-The run also writes `states.csv`: Strategy mode, PnL, drawdown, and PnL mark
-validity. Positions are per instrument, so they are in the action and response
-CSVs instead.
+- `states_csv`: one row when the run is ready and one per Strategy mode
+  change (for example `normal` to `normal_paused`), with PnL, high-water mark,
+  drawdown, fair value, and fair value validity at that moment. Positions are
+  per instrument, so they are in the action and response CSVs instead.
 
 Read the paths with `csv.DictReader`, pandas, DuckDB, or any CSV reader. Row
 contents are described in [Post-Trade Analysis](post-trade-analysis.md).

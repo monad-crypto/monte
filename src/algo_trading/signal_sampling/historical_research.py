@@ -427,6 +427,7 @@ class RemoteHistoricalResearchClient:
     ) -> SimulationResult:
         runner = runner or _run_checked
         payload = simulation_spec_dict(simulation)
+        write_csvs = _writes_csvs(payload["output"])
         local_actions_path, local_responses_path, local_states_path = (
             _local_simulation_output_paths(payload)
         )
@@ -512,9 +513,11 @@ class RemoteHistoricalResearchClient:
                                 remote_dir,
                                 remote_archive_path,
                                 [
-                                    "actions.csv",
-                                    "responses.csv",
-                                    "states.csv",
+                                    *(
+                                        ["actions.csv", "responses.csv", "states.csv"]
+                                        if write_csvs
+                                        else []
+                                    ),
                                     "summary.json",
                                 ],
                             ),
@@ -539,6 +542,7 @@ class RemoteHistoricalResearchClient:
                 actions_csv=local_actions_path,
                 responses_csv=local_responses_path,
                 states_csv=local_states_path,
+                write_csvs=write_csvs,
             )
             copy_elapsed = time.perf_counter() - copy_start
 
@@ -927,6 +931,10 @@ def _local_simulation_output_paths(payload: JsonObject) -> tuple[Path, Path, Pat
     return Path(actions_csv), Path(responses_csv), Path(states_csv)
 
 
+def _writes_csvs(output: object) -> bool:
+    return isinstance(output, dict) and output.get("write_csvs") is True
+
+
 def _local_simulation_case_outputs(payload: JsonObject) -> dict[str, SimulationOutput]:
     cases = payload.get("strategy_cases")
     if not isinstance(cases, list) or not cases:
@@ -952,6 +960,7 @@ def _local_simulation_case_outputs(payload: JsonObject) -> dict[str, SimulationO
             actions_csv=Path(actions_csv),
             responses_csv=Path(responses_csv),
             states_csv=Path(states_csv),
+            write_csvs=_writes_csvs(output),
         )
     return outputs
 
@@ -1178,17 +1187,17 @@ def _extract_remote_simulation_results(
     actions_csv: Path,
     responses_csv: Path,
     states_csv: Path,
+    write_csvs: bool,
 ) -> None:
     summary_path = actions_csv.parent / "summary.json"
     actions_csv.parent.mkdir(parents=True, exist_ok=True)
     responses_csv.parent.mkdir(parents=True, exist_ok=True)
     states_csv.parent.mkdir(parents=True, exist_ok=True)
-    destinations = {
-        "actions.csv": actions_csv,
-        "responses.csv": responses_csv,
-        "states.csv": states_csv,
-        "summary.json": summary_path,
-    }
+    destinations = {"summary.json": summary_path}
+    if write_csvs:
+        destinations["actions.csv"] = actions_csv
+        destinations["responses.csv"] = responses_csv
+        destinations["states.csv"] = states_csv
     with tarfile.open(archive_path, "r:gz") as archive:
         for name, destination in destinations.items():
             source = archive.extractfile(name)
@@ -1215,6 +1224,8 @@ def _extract_remote_simulation_batch_results(
 
         for name, output in outputs.items():
             case_dir = case_dirs[name]
+            if not output.write_csvs:
+                continue
             destinations = {
                 f"{case_dir}/actions.csv": output.actions_csv,
                 f"{case_dir}/responses.csv": output.responses_csv,
