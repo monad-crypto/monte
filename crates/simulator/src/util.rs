@@ -64,7 +64,3 @@ pub(crate) fn limit_price_crosses_resting(
         Side::Sell => limit_price <= resting_price,
     }
 }
-
-pub(crate) fn option_to_string<T: ToString>(value: Option<T>) -> String {
-    value.map(|value| value.to_string()).unwrap_or_default()
-}

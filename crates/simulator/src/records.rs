@@ -1,4 +1,4 @@
-use crate::{orders::SimulatedOrder, reject_reason::RejectReason, util::option_to_string};
+use crate::{orders::SimulatedOrder, reject_reason::RejectReason};
 use algo_mm_core::{InternalOrderId, OrderId, Side, Timestamp, VenueOrderId};
 use algo_mm_execution::{GenericCancel, GenericOrder, GenericReplace};
 
@@ -251,22 +251,6 @@ impl SimulatedOrderLogRecord {
             reason: None,
         }
     }
-
-    pub(crate) fn to_csv_row(&self) -> Vec<String> {
-        vec![
-            self.timestamp.to_string(),
-            self.event.clone(),
-            self.local_order_id.to_string(),
-            option_to_string(self.exchange_order_id.as_ref()),
-            self.side.map(Side::as_str).unwrap_or_default().to_owned(),
-            option_to_string(self.price),
-            option_to_string(self.size),
-            option_to_string(self.remaining_size),
-            option_to_string(self.visible_timestamp),
-            option_to_string(self.attached_behind_order_id.as_ref()),
-            self.reason.clone().unwrap_or_default(),
-        ]
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,20 +264,4 @@ pub struct SimulatedFillLogRecord {
     pub fee_quote: f64,
     pub remaining_size: f64,
     pub fully_filled: bool,
-}
-
-impl SimulatedFillLogRecord {
-    pub(crate) fn to_csv_row(&self) -> Vec<String> {
-        vec![
-            self.timestamp.to_string(),
-            self.fill_id.clone(),
-            self.local_order_id.to_string(),
-            self.side.as_str().to_owned(),
-            self.price.to_string(),
-            self.quantity.to_string(),
-            self.fee_quote.to_string(),
-            self.remaining_size.to_string(),
-            self.fully_filled.to_string(),
-        ]
-    }
 }

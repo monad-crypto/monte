@@ -6,15 +6,14 @@ use algo_mm_core::{
 };
 use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate, PerplSourceEventType};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway,
-    GenericCancel, GenericOrder, GenericReplace, ORDER_ALREADY_FILLED_REASON, OrderEvent,
-    REPLACED_ORDER_GONE_REASON, ReplaceOrderRequest, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway, GenericCancel, GenericOrder,
+    GenericReplace, ORDER_ALREADY_FILLED_REASON, OrderEvent, REPLACED_ORDER_GONE_REASON,
+    ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_feed::{
     BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
     OrderKeyedBook, TradeUpdate,
 };
-use std::fs;
 
 #[test]
 fn multi_instrument_simulator_routes_requests_by_instrument() {
@@ -977,49 +976,6 @@ fn ioc_submit_crosses_real_liquidity_and_expires_unfilled_remainder() {
                 && record.local_order_id == local_order_id
                 && record.remaining_size == Some(2.0))
     );
-}
-
-#[test]
-fn writes_order_and_fill_csv_logs() {
-    let mut simulator = simulator(0, 0);
-    let local_order_id = InternalOrderId::from("local-1");
-    simulator
-        .submit_order(
-            1,
-            GenericOrder::new(local_order_id.clone(), Side::Sell, 101.0, 10.0),
-        )
-        .unwrap();
-    simulator.advance_to(1);
-    simulator.poll_order_events();
-
-    simulator.on_trade_update(
-        &InstrumentId::from("KURU1.MONUSDC"),
-        &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
-    );
-
-    let root =
-        std::env::temp_dir().join(format!("algo-mm-simulator-log-test-{}", std::process::id()));
-    let order_path = root.join("orders.csv");
-    let fill_path = root.join("fills.csv");
-    simulator.write_csv_logs(&order_path, &fill_path).unwrap();
-
-    let orders = fs::read_to_string(&order_path).unwrap();
-    assert!(orders.starts_with(
-        "timestamp,event,local_order_id,exchange_order_id,side,price,size,remaining_size,visible_timestamp,attached_behind_order_id,reason\n"
-    ));
-    assert!(orders.contains("1,submit_requested,local-1,,sell,101,10,,1,,"));
-    assert!(orders.contains("1,accepted,local-1,sim-1,sell,101,10,10,1,,"));
-    assert!(orders.contains("2,filled,local-1,,sell,101,4,6,,,"));
-
-    let fills = fs::read_to_string(&fill_path).unwrap();
-    assert!(fills.starts_with(
-        "timestamp,fill_id,local_order_id,side,price,quantity,fee_quote,remaining_size,fully_filled\n"
-    ));
-    assert!(fills.contains("2,sim-fill-1,local-1,sell,101,4,0,6,false"));
-
-    let _ = fs::remove_file(order_path);
-    let _ = fs::remove_file(fill_path);
-    let _ = fs::remove_dir(root);
 }
 
 #[test]

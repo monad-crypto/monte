@@ -3,7 +3,6 @@ mod level_venue;
 
 use crate::{
     config::OrderBookExchangeSimulatorConfig,
-    csv::write_csv,
     orders::{
         SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedOrder, SimulatedReplaceRequest,
     },
@@ -33,9 +32,7 @@ pub(crate) use level_queue::LevelQueuePosition;
 use level_queue::{LevelBook, LevelFeed, QueueModel};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    io,
     ops::Bound,
-    path::Path,
 };
 
 #[derive(Clone, Debug)]
@@ -279,56 +276,6 @@ impl OrderBookExchangeSimulator {
 
     pub fn fill_count(&self) -> usize {
         self.fill_count
-    }
-
-    pub fn write_order_log_csv(&self, path: impl AsRef<Path>) -> io::Result<()> {
-        write_csv(
-            path.as_ref(),
-            &[
-                "timestamp",
-                "event",
-                "local_order_id",
-                "exchange_order_id",
-                "side",
-                "price",
-                "size",
-                "remaining_size",
-                "visible_timestamp",
-                "attached_behind_order_id",
-                "reason",
-            ],
-            self.order_log
-                .iter()
-                .map(SimulatedOrderLogRecord::to_csv_row),
-        )
-    }
-
-    pub fn write_fill_log_csv(&self, path: impl AsRef<Path>) -> io::Result<()> {
-        write_csv(
-            path.as_ref(),
-            &[
-                "timestamp",
-                "fill_id",
-                "local_order_id",
-                "side",
-                "price",
-                "quantity",
-                "fee_quote",
-                "remaining_size",
-                "fully_filled",
-            ],
-            self.fill_log.iter().map(SimulatedFillLogRecord::to_csv_row),
-        )
-    }
-
-    pub fn write_csv_logs(
-        &self,
-        order_log_path: impl AsRef<Path>,
-        fill_log_path: impl AsRef<Path>,
-    ) -> io::Result<()> {
-        self.write_order_log_csv(order_log_path)?;
-        self.write_fill_log_csv(fill_log_path)?;
-        Ok(())
     }
 
     pub fn submit_generic(

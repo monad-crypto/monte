@@ -162,9 +162,8 @@ IOC orders use the same crossing model:
 
 ## Logs
 
-- **Low-level logs:** `OrderBookExchangeSimulator::write_csv_logs` writes
-  simulator order and fill logs.
-- **Usual output:** strategy simulation writes post-trade files instead:
+Strategy simulation writes post-trade files:
+
   - `actions.csv`: strategy actions, including `position_instr` at the action
     timestamp.
   - `responses.csv`: acceptances, rejections, cancel acceptances and

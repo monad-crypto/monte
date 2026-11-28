@@ -7,7 +7,6 @@
 //! The queue and fill rules are in `docs/concepts/simulator-fill-model/README.md`.
 
 mod config;
-mod csv;
 mod multi;
 mod orders;
 mod records;
