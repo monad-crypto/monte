@@ -102,6 +102,7 @@ fn rejects_invalid_strategy_configs() {
             &format!("\"prop_maintain\": 0.3, {fields}"),
         )
     };
+    let mut failures = Vec::new();
     for (case, json, expected) in [
         (
             "rejects_a_negative_max_book_depth_bps",
@@ -259,9 +260,13 @@ fn rejects_invalid_strategy_configs() {
             Validation("Quoter:q1.num_levels: must be a positive integer"),
         ),
     ] {
-        assert_ne!(json, VALID_STRATEGY, "{case}: the edit matched nothing");
-        assert_rejected(case, StrategyConfig::from_json(&json), expected);
+        if json == VALID_STRATEGY {
+            failures.push(format!("{case}: the edit matched nothing"));
+            continue;
+        }
+        failures.extend(check_rejected(case, StrategyConfig::from_json(&json), expected));
     }
+    assert_no_failed_rows(&failures);
 }
 
 #[test]
@@ -522,6 +527,7 @@ fn rejects_invalid_runtime_and_venue_configs() {
     use Rejected::{Json, Validation};
     let crystal = crystal_runtime_json(CRYSTAL_VENUE);
     assert_eq!(crystal.matches("\"post_only\": true").count(), 1);
+    let mut failures = Vec::new();
     for (case, json, expected) in [
         (
             "rejects_non_positive_kuru_order_limit",
@@ -650,8 +656,13 @@ fn rejects_invalid_runtime_and_venue_configs() {
             Validation("venue.max_order_qty: unknown Kuru2 field"),
         ),
     ] {
-        assert_rejected(case, RuntimeConfig::from_json(&json), expected);
+        failures.extend(check_rejected(
+            case,
+            RuntimeConfig::from_json(&json),
+            expected,
+        ));
     }
+    assert_no_failed_rows(&failures);
 }
 
 #[test]
@@ -1203,6 +1214,7 @@ fn rejects_invalid_signal_sampling_configs() {
     let midpoint =
         json!({"id": "Midpoint:coinbase", "type": "Midpoint", "instrument": "COINBASE.MONUSD"});
     let threshold = json!({"id": "Constant:threshold", "type": "Constant", "value": 0.01});
+    let mut failures = Vec::new();
     for (case, overrides, expected) in [
         (
             "rejects_event_clock_lookahead_without_instrument",
@@ -1322,12 +1334,13 @@ fn rejects_invalid_signal_sampling_configs() {
             Validation("feeds[0].instrument: missing string field"),
         ),
     ] {
-        assert_rejected(
+        failures.extend(check_rejected(
             case,
             SignalSamplingConfig::from_json(&sampling_json(overrides)),
             expected,
-        );
+        ));
     }
+    assert_no_failed_rows(&failures);
 }
 
 const DEFAULT_VENUE: &str = r#""venue": {
@@ -1695,9 +1708,14 @@ enum Rejected {
     Json(&'static str),
 }
 
-/// `assert_validation_message_contains` or `assert_json_error_contains`, by
-/// `expected`'s kind, naming the table row `case` on failure.
-fn assert_rejected<T>(case: &str, result: Result<T, ConfigError>, expected: Rejected) {
+/// The check `assert_validation_message_contains` or
+/// `assert_json_error_contains` makes, by `expected`'s kind: `None` when the
+/// row passes, or a failure naming the table row `case`.
+fn check_rejected<T>(
+    case: &str,
+    result: Result<T, ConfigError>,
+    expected: Rejected,
+) -> Option<String> {
     let (message, substring) = match (result, &expected) {
         (Err(ConfigError::Validation(errors)), Rejected::Validation(substring)) => (
             errors
@@ -1710,12 +1728,21 @@ fn assert_rejected<T>(case: &str, result: Result<T, ConfigError>, expected: Reje
         (Err(ConfigError::Json(error)), Rejected::Json(substring)) => {
             (error.to_string(), *substring)
         }
-        (Err(error), _) => panic!("{case}: expected {expected:?}, got {error:?}"),
-        (Ok(_), _) => panic!("{case}: expected {expected:?}, got Ok"),
+        (Err(error), _) => return Some(format!("{case}: expected {expected:?}, got {error:?}")),
+        (Ok(_), _) => return Some(format!("{case}: expected {expected:?}, got Ok")),
     };
+    (!message.contains(substring))
+        .then(|| format!("{case}: expected error to contain {substring:?}, got:\n{message}"))
+}
+
+/// Fails once for a whole table, listing every row that failed, so one run
+/// shows them all.
+fn assert_no_failed_rows(failures: &[String]) {
     assert!(
-        message.contains(substring),
-        "{case}: expected error to contain {substring:?}, got:\n{message}"
+        failures.is_empty(),
+        "{} table row(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
     );
 }
 

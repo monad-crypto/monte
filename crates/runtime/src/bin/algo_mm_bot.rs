@@ -2513,15 +2513,33 @@ mod tests {
                 },
             ),
         ];
+        let mut failures = Vec::new();
         for (label, args, expected) in cases {
-            let parsed = CliArgs::parse(args.clone())
-                .unwrap_or_else(|error| panic!("{label}: {args:?}: {error}"));
-            assert_eq!(parsed, expected, "{label}: {args:?}");
+            match CliArgs::parse(args.clone()) {
+                Ok(parsed) if parsed == expected => {}
+                Ok(parsed) => failures.push(format!(
+                    "{label}: {args:?}\n  expected: {expected:?}\n  parsed:   {parsed:?}"
+                )),
+                Err(error) => failures.push(format!("{label}: {args:?}: {error}")),
+            }
         }
+        assert_no_failed_rows(&failures);
+    }
+
+    /// Fails once for a whole table, listing every row that failed, so one
+    /// run shows them all.
+    fn assert_no_failed_rows(failures: &[String]) {
+        assert!(
+            failures.is_empty(),
+            "{} table row(s) failed:\n\n{}",
+            failures.len(),
+            failures.join("\n\n")
+        );
     }
 
     #[test]
     fn rejects_invalid_cli_args() {
+        let mut failures = Vec::new();
         for (label, args, message) in [
             ("missing mode", cli_args(&[]), "choose exactly one mode"),
             (
@@ -2552,14 +2570,16 @@ mod tests {
                 "--prod-strategy-id requires an unsigned integer",
             ),
         ] {
-            let error = CliArgs::parse(args.clone())
-                .expect_err(&format!("{label}: {args:?} should not parse"))
-                .to_string();
-            assert!(
-                error.contains(message),
-                "{label}: {args:?}: expected {message:?} in {error:?}"
-            );
+            match CliArgs::parse(args.clone()) {
+                Ok(_) => failures.push(format!("{label}: {args:?} should not parse")),
+                Err(error) if error.to_string().contains(message) => {}
+                Err(error) => failures.push(format!(
+                    "{label}: {args:?}: expected {message:?} in {:?}",
+                    error.to_string()
+                )),
+            }
         }
+        assert_no_failed_rows(&failures);
     }
 
     /// The settings hold the address with its credentials, for `CONNECT`;
