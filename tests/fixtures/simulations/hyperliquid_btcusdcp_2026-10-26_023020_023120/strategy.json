@@ -12,7 +12,7 @@
       "prop_skew_entry": 0,
       "prop_skew_exit": 0,
       "prop_maintain": 0.5,
-      "price_change_mode": "cancel_and_submit",
+      "price_change_mode": "modify",
       "post_only": true
     }
   ],

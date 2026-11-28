@@ -1842,7 +1842,8 @@ class StrategySimulationTests(unittest.TestCase):
         stats and the responses for the venue's own checks: fills come at the
         order's price and side, for no more than its size, and only post-only
         orders crossing the book are rejected, against the venue's liquidity
-        or what our orders already took from it.
+        or what our orders already took from it. A `modify` Quoter's new order
+        is also rejected when the order it replaces has already left the book.
         """
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -1917,6 +1918,11 @@ class StrategySimulationTests(unittest.TestCase):
             filled[fill["internal_order_id"]] += float(fill["quantity"])
         self.assertLessEqual(max(filled.values()), 0.001 + 1e-12)
         for reject in (row for row in responses if row["response_type"] == "rejected"):
+            if (
+                quoter["price_change_mode"] == "modify"
+                and reject["response_detail"] == "replaced order already left the book"
+            ):
+                continue
             self.assertIn(
                 reject["response_detail"],
                 {
@@ -1983,21 +1989,35 @@ class StrategySimulationTests(unittest.TestCase):
     def test_hyperliquid_btcusdcp_simulation_matches_fixtures(self) -> None:
         """HYPERLIQUID.BTCUSDCP, a level venue that sends an image of 20
         levels a side, each block's a tenth of a millisecond before that
-        block's trades.
+        block's trades. The Quoter reprices with modifies, which Hyperliquid
+        lets it send before the last one is answered.
 
-        11 fills on a $1 tick, 6 of them from images showing the other side
-        at or through our quotes. 13 of 32 orders join behind real quantity.
-        Post-only orders sent as the price moves through our quotes are
-        rejected, and after three on a side within ten seconds the strategy
-        holds that side for 30 seconds: the Quoter quotes neither side from
-        02:30:47.740 to 02:31:10.909.
+        11 fills on a $1 tick, 17 submits and 58 modifies. Seven submits
+        reach the book after the price has moved through them and are
+        rejected as post-only crossings. Seven modifies name an order that
+        filled before the modify arrived, or the new order of such a modify,
+        and are rejected because it already left the book. Three post-only
+        sells rejected from 02:30:53.426 to 02:30:54.572 hold the sell side for
+        the rest of the minute. No modify crosses in this minute; the
+        simulator's unit tests cover one.
         """
         stats, responses = self.run_level_venue_quoter(
             "hyperliquid_btcusdcp", "HYPERLIQUID.BTCUSDCP"
         )
         self.assertEqual(stats["num_fills"], 11)
         self.assertAlmostEqual(stats["pass_volume"], 0.01)
-        self.assertEqual(stats["num_submit_rejects"], 8)
+        self.assertEqual(stats["num_submit_rejects"], 14)
+        details = Counter(
+            row["response_detail"] for row in responses if row["response_type"] == "rejected"
+        )
+        self.assertEqual(
+            details,
+            {
+                "post_only_would_cross_resting_liquidity": 7,
+                "replaced order already left the book": 7,
+            },
+        )
+
 
     def test_lighter_btcusdcp_simulation_matches_fixtures(self) -> None:
         """LIGHTER.BTCUSDCP, a level venue that sends changes after its
