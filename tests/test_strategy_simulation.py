@@ -582,6 +582,21 @@ class StrategySimulationTests(unittest.TestCase):
                 {"fills_csv": "/runs/a/fills.csv", "states_csv": "/runs/b/states.csv"}
             )
 
+    def test_preparing_an_output_deletes_an_earlier_runs_csvs(self) -> None:
+        """A rerun into a directory leaves only the CSVs it asks for, so none
+        from an earlier run looks like its own; other files stay."""
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "run"
+            directory.mkdir()
+            kept = ["strategy.json", "simulation.json", "notes.csv"]
+            for name in [*(f"{csv}.csv" for csv in SIMULATION_CSVS), *kept]:
+                (directory / name).write_text("earlier\n", encoding="utf-8")
+            SimulationOutput(directory, {"fills"}).prepare()
+            self.assertEqual(sorted(path.name for path in directory.iterdir()), sorted(kept))
+            # A directory that does not exist yet is created.
+            SimulationOutput(Path(tmp) / "new" / "run").prepare()
+            self.assertTrue((Path(tmp) / "new" / "run").is_dir())
+
     def test_csvs_are_written_only_when_asked_for(self) -> None:
         """A run writes exactly the CSVs it names, each the same whatever else
         it writes, and its summary does not depend on them."""

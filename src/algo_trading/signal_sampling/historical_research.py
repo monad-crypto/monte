@@ -433,7 +433,7 @@ class RemoteHistoricalResearchClient:
             if isinstance(simulation, StrategySimulation)
             else _output_from_spec(payload.get("output"), "remote simulation")
         )
-        local_output.directory.mkdir(parents=True, exist_ok=True)
+        local_output.prepare()
 
         instruments = _simulation_instruments(payload)
         start = payload.get("start_ns")
@@ -555,7 +555,7 @@ class RemoteHistoricalResearchClient:
             else _local_simulation_case_outputs(payload)
         )
         for output in local_outputs.values():
-            output.directory.mkdir(parents=True, exist_ok=True)
+            output.prepare()
 
         instruments = _simulation_instruments(payload)
         start = payload.get("start_ns")

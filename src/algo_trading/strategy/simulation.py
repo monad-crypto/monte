@@ -57,7 +57,8 @@ class SimulationOutput:
 
     ``directory`` holds the run's ``simulation.json``, ``strategy.json``, and
     the CSVs named in ``csvs``, any of :data:`SIMULATION_CSVS`. A run writes
-    no CSVs unless asked: the summary does not need them.
+    no CSVs unless asked: the summary does not need them. It first deletes
+    any simulation CSV already there (see :meth:`prepare`).
     """
 
     directory: Path
@@ -97,6 +98,15 @@ class SimulationOutput:
         if name not in SIMULATION_CSVS:
             raise ValueError(f"unknown simulation CSV {name}")
         return self.directory / f"{name}.csv" if name in self.csvs else None
+
+    def prepare(self) -> None:
+        """Creates ``directory`` and deletes every simulation CSV in it, so
+        after a run it holds only the CSVs this output names: a rerun that
+        asks for fewer leaves no file from the earlier run looking current.
+        """
+        self.directory.mkdir(parents=True, exist_ok=True)
+        for name in SIMULATION_CSVS:
+            (self.directory / f"{name}.csv").unlink(missing_ok=True)
 
     @property
     def actions_csv(self) -> Path | None:
@@ -244,7 +254,7 @@ class StrategySimulationBatch:
         if not self.cases:
             raise ValueError("simulation batch requires at least one case")
         for case in self.cases:
-            case.output.directory.mkdir(parents=True, exist_ok=True)
+            case.output.prepare()
             case.strategy_json_path.parent.mkdir(parents=True, exist_ok=True)
             case.strategy_json_path.write_text(
                 case.strategy.to_json(),
@@ -350,7 +360,7 @@ class StrategySimulation:
         cargo: str = "cargo",
         env: Mapping[str, str] | None = None,
     ) -> SimulationResult:
-        self.output.directory.mkdir(parents=True, exist_ok=True)
+        self.output.prepare()
         config_path = self.output.directory / "simulation.json"
         self.strategy_json_path.parent.mkdir(parents=True, exist_ok=True)
         self.strategy_json_path.write_text(

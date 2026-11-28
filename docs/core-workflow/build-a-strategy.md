@@ -268,7 +268,10 @@ print(batch_result.summary["strategies"])
 (`SIMULATION_CSVS`). It writes none by default, leaving the summary as the
 whole result; `{"fills", "states"}` is a common choice. `result.actions_csv`,
 `result.responses_csv`, `result.fills_csv`, and `result.states_csv` are each
-the file's path, or `None` when the run did not write it.
+the file's path, or `None` when the run did not write it. Before running, a
+simulation deletes any of those four CSVs already in the directory, so a
+rerun that asks for fewer leaves none from the earlier run behind; other files
+there are kept.
 
 - `actions_csv`: Strategy submits, cancels, modifies, and IOC submits with
   decision context, including `position_instr`, the instrument position at the

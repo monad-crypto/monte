@@ -512,6 +512,9 @@ class HistoricalResearchTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
             stdout = io.StringIO()
+            # CSVs an earlier run left that this one does not ask for.
+            for name in ("actions.csv", "responses.csv"):
+                (root / name).write_text("stale\n", encoding="utf-8")
             with contextlib.redirect_stdout(stdout):
                 result = client.run_simulation(simulation, runner=fake_runner)
 
@@ -748,6 +751,10 @@ class HistoricalResearchTests(unittest.TestCase):
                     )
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
+            # CSVs an earlier run of edge_2 left, which this one does not ask for.
+            (root / "edge_2").mkdir()
+            for name in ("actions.csv", "responses.csv", "fills.csv", "states.csv"):
+                (root / "edge_2" / name).write_text("stale\n", encoding="utf-8")
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 result = client.run_simulation_batch(batch, runner=fake_runner)
