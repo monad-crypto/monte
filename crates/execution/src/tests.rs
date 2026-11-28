@@ -1,6 +1,5 @@
 use super::*;
 use algo_mm_actors::{ActorOrderStatus, InFlightIoc, OrderIntent, RestingOrder};
-use algo_mm_core::venue_capabilities::{ModifySupport, VenueCapabilities, venue_capabilities};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
@@ -427,22 +426,13 @@ fn modify_bid_on(instrument: &str, price: f64) -> OrderIntent {
     }
 }
 
-/// Hyperliquid's venue as its adapter would trade it once it takes modifies.
-fn hyperliquid_with_modify() -> VenueCapabilities {
-    VenueCapabilities {
-        modify: ModifySupport::Supported,
-        ..venue_capabilities("HYPERLIQUID")
-    }
-}
-
 /// Hyperliquid applies a modify to whichever order holds the client order ID
 /// when it arrives, so the new order of an unanswered modify can be modified
 /// again; the chain resolves to the last one.
 #[test]
 fn pipelined_modifies_chain_on_a_venue_that_allows_them() {
     let instrument = "HYPERLIQUID.MONUSDCP";
-    let mut manager = live_bid_on(instrument)
-        .with_venue_capabilities_for_instrument(instrument, hyperliquid_with_modify());
+    let mut manager = live_bid_on(instrument);
     let [parent, first, second, third] =
         [1, 2, 3, 4].map(|n| InternalOrderId::from(format!("Strategy:test|Quoter:q1|buy|{n}")));
 
@@ -510,8 +500,7 @@ fn pipelined_modifies_chain_on_a_venue_that_allows_them() {
 }
 
 /// Elsewhere a modify waits for its answer, even where a pending order could
-/// be cancelled (and on Hyperliquid, whose adapter has no modify yet), and
-/// nowhere does a modify name a fresh unacknowledged submit.
+/// be cancelled, and nowhere does a modify name a fresh unacknowledged submit.
 #[test]
 fn modifies_wait_for_their_answer_unless_the_venue_pipelines_them() {
     let mut crystal = live_bid_on("CRYSTAL.MONUSDC");
@@ -525,19 +514,7 @@ fn modifies_wait_for_their_answer_unless_the_venue_pipelines_them() {
             .is_empty()
     );
 
-    let mut table_hyperliquid = live_bid_on("HYPERLIQUID.MONUSDCP");
-    table_hyperliquid
-        .apply_intents([modify_bid_on("HYPERLIQUID.MONUSDCP", 99.4)], 120)
-        .unwrap();
-    assert!(
-        table_hyperliquid
-            .apply_intents([modify_bid_on("HYPERLIQUID.MONUSDCP", 99.3)], 121)
-            .unwrap()
-            .is_empty()
-    );
-
-    let mut hyperliquid = OrderManager::new("Strategy:test")
-        .with_venue_capabilities_for_instrument("HYPERLIQUID.MONUSDCP", hyperliquid_with_modify());
+    let mut hyperliquid = OrderManager::new("Strategy:test");
     hyperliquid
         .apply_intents([submit_bid_on("HYPERLIQUID.MONUSDCP")], 100)
         .unwrap();

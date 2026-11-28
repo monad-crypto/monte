@@ -1,6 +1,5 @@
 use super::*;
 use crate::util::opposite_side;
-use algo_mm_core::venue_capabilities::{ModifySupport, VenueCapabilities, venue_capabilities};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp,
     VenueOrderId,
@@ -2094,19 +2093,12 @@ fn a_book_crossing_itself_fills_nothing() {
 
 /// A simulator for `instrument` with a resting bid `local-1` for 10 at 99,
 /// on a book of a bid at 100 and an ask at 101 where it is a level venue.
-/// Hyperliquid answers as its venue would once its adapter takes modifies.
 fn resting_bid_on(instrument: &str, modify_latency_to_md_ms: u64) -> OrderBookExchangeSimulator {
     let mut simulator = OrderBookExchangeSimulator::new(
         instrument,
         OrderBookExchangeSimulatorConfig::new(0, 1)
             .with_modify_latency_to_md_ms(modify_latency_to_md_ms),
     );
-    if instrument.starts_with("HYPERLIQUID.") {
-        simulator = simulator.with_venue_capabilities(VenueCapabilities {
-            modify: ModifySupport::Supported,
-            ..venue_capabilities("HYPERLIQUID")
-        });
-    }
     simulator.on_market_data_update(&MarketDataUpdate::book_snapshot(BookSnapshot::new(
         MS,
         instrument,
@@ -2157,8 +2149,8 @@ fn canceled(internal_order_id: &str, timestamp: Timestamp) -> OrderEvent {
     }
 }
 
-/// Hyperliquid's venue cancels the order a modify replaces even when the
-/// post-only replacement would cross and does not rest (measured on testnet).
+/// Hyperliquid cancels the order a modify replaces even when the post-only
+/// replacement would cross and does not rest (measured on testnet).
 #[test]
 fn a_hyperliquid_replace_that_would_cross_cancels_the_parent() {
     let instrument = "HYPERLIQUID.MONUSDCP";

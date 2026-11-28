@@ -4115,64 +4115,88 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
     );
 }
 
-/// A modify Quoter waits for its last modify's answer before repricing again,
-/// where no venue pipelines modifies; the order manager's own tests cover a
-/// venue that does.
+/// On Hyperliquid a modify Quoter reprices again while its last modify is
+/// unanswered: the venue applies the new modify to the order the last one
+/// left. Elsewhere it waits for the answer.
 #[test]
-fn a_modify_quoter_waits_for_its_last_modify_before_repricing_again() {
-    let instrument = "CRYSTAL.MONUSDC";
-    let mut runner = runner_with_quotes_on(
-        instrument,
-        RuntimeBuildOptions::new(0.01)
-            .with_strategy_id("Strategy:runner")
-            .with_cancel_identifier_for_instrument(
-                instrument,
-                cancel_identifier_for_instrument(&InstrumentId::from(instrument)),
-            ),
-        r#""price_change_mode": "modify", "post_only": true,"#,
-    );
-    let quotes = runner
-        .venue
-        .requests()
-        .iter()
-        .map(|request| request.internal_order_id().clone())
-        .collect::<Vec<_>>();
-    for (index, quote) in quotes.iter().enumerate() {
-        runner.venue.push_event(OrderEvent::Accepted {
-            timestamp: 6,
-            internal_order_id: quote.clone(),
-            venue_order_id: VenueOrderId::from(format!("venue-{index}")),
-            transaction_hash: None,
-        });
-    }
-    runner.poll_venue().unwrap();
+fn a_modify_quoter_pipelines_reprices_only_where_the_venue_allows_it() {
+    for (instrument, pipelines) in [("HYPERLIQUID.MONUSDCP", true), ("CRYSTAL.MONUSDC", false)] {
+        let mut runner = runner_with_quotes_on(
+            instrument,
+            RuntimeBuildOptions::new(0.01)
+                .with_strategy_id("Strategy:runner")
+                .with_cancel_identifier_for_instrument(
+                    instrument,
+                    cancel_identifier_for_instrument(&InstrumentId::from(instrument)),
+                ),
+            r#""price_change_mode": "modify", "post_only": true,"#,
+        );
+        let quotes = runner
+            .venue
+            .requests()
+            .iter()
+            .map(|request| request.internal_order_id().clone())
+            .collect::<Vec<_>>();
+        for (index, quote) in quotes.iter().enumerate() {
+            runner.venue.push_event(OrderEvent::Accepted {
+                timestamp: 6,
+                internal_order_id: quote.clone(),
+                venue_order_id: VenueOrderId::from(format!("venue-{index}")),
+                transaction_hash: None,
+            });
+        }
+        runner.poll_venue().unwrap();
 
-    let first = runner
-        .on_book_update(
-            "REF.MONUSDC",
-            BookUpdate::new(7, Side::Buy, 100.2, 100.0, 10_000.0),
-        )
-        .unwrap();
-    assert_eq!(
-        first
+        let first = runner
+            .on_book_update(
+                "REF.MONUSDC",
+                BookUpdate::new(7, Side::Buy, 100.2, 100.0, 10_000.0),
+            )
+            .unwrap();
+        let first_children = first
             .order_requests
             .iter()
-            .filter(|request| matches!(request, OrderRequest::Replace(_)))
-            .count(),
-        2
-    );
-    // Fair moves on before the venue answers.
-    let second = runner
-        .on_book_update(
-            "REF.MONUSDC",
-            BookUpdate::new(8, Side::Buy, 100.6, 100.2, 10_000.0),
-        )
-        .unwrap();
-    assert!(
-        second.order_requests.is_empty(),
-        "{:?}",
-        second.order_requests
-    );
+            .map(|request| match request {
+                OrderRequest::Replace(replace) => replace.submit.internal_order_id.clone(),
+                other => panic!("{instrument}: expected a replace, got {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(first_children.len(), 2, "{instrument}");
+
+        // Fair moves on before the venue answers.
+        let second = runner
+            .on_book_update(
+                "REF.MONUSDC",
+                BookUpdate::new(8, Side::Buy, 100.6, 100.2, 10_000.0),
+            )
+            .unwrap();
+        let second_parents = second
+            .order_requests
+            .iter()
+            .filter_map(|request| match request {
+                OrderRequest::Replace(replace) => Some(replace.cancel.internal_order_id.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if pipelines {
+            assert!(
+                !second_parents.is_empty(),
+                "{instrument}: expected a pipelined modify"
+            );
+            assert!(
+                second_parents
+                    .iter()
+                    .all(|parent| first_children.contains(parent)),
+                "{instrument}: a pipelined modify names the new order of the last one"
+            );
+        } else {
+            assert!(
+                second.order_requests.is_empty(),
+                "{instrument}: {:?}",
+                second.order_requests
+            );
+        }
+    }
 }
 
 fn runner_with_two_pending_quotes(

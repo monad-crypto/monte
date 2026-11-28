@@ -232,14 +232,6 @@ impl OrderBookExchangeSimulator {
         }
     }
 
-    /// Answer as a venue with `capabilities` instead of the instrument's entry
-    /// in the venue capability table, for a harness that exercises a
-    /// capability no venue's adapter has yet.
-    pub fn with_venue_capabilities(mut self, capabilities: VenueCapabilities) -> Self {
-        self.capabilities = capabilities;
-        self
-    }
-
     /// Whether the simulator can place an order of ours in this
     /// instrument's queues: an order-by-order venue, or an enabled level
     /// venue (see `QueueModel::for_instrument`). Anywhere else an order would

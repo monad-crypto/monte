@@ -159,16 +159,15 @@ table (`algo_mm_core::venue_capabilities`):
 - A post-only replacement that would cross is rejected. Where the venue does
   both or neither (Crystal, Perpl, KURU2, and venues without an order adapter)
   the old order stays resting: `CancelRejected` with the batch rollback reason,
-  then `Rejected`. Where the venue cancels the old order anyway
-  (`rejected_modify_keeps_parent: false`; Hyperliquid's venue, once its
-  adapter takes modifies): `CancelAccepted`, then `Rejected`.
+  then `Rejected`. On Hyperliquid the old order is canceled anyway:
+  `CancelAccepted`, then `Rejected`.
 - If the old order is already gone (e.g. fully filled), only the new order is
   rejected, with `replaced order already left the book`.
-- On a venue that pipelines modifies (none today), a modify can name the new
+- On a venue that pipelines modifies (Hyperliquid), a modify can name the new
   order of a modify not yet visible; it applies once that one has. Elsewhere
   the old order must be live when the modify is sent.
 - A cancel of the new order that arrives before the modify cancels both, and
-  where modifies pipeline, every order of a chain of pending modifies.
+  on Hyperliquid every order of a chain of pending modifies.
 
 Fills are driven by market data:
 

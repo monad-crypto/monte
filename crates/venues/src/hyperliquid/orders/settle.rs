@@ -8,7 +8,8 @@ use serde_json::Value;
 
 impl HyperliquidOrders {
     /// The connection is gone: what was queued never went out, and no reply
-    /// to a post sent on it will come. Placements still queued are rejected;
+    /// to a post sent on it will come. Placements still queued, including the
+    /// new orders of queued modifies, are rejected;
     /// queued cancels are left to recovery's cancel-all, which ends their
     /// orders as cancelled. Orders whose placement was sent stay open until
     /// the venue says what became of them.
@@ -20,7 +21,17 @@ impl HyperliquidOrders {
             }
         }
         let mut events = Vec::new();
-        for cloid in std::mem::take(&mut self.queued_places) {
+        // A modify never sent: its old order is already marked cancelled,
+        // which recovery's cancel-all carries out, and its new order never
+        // existed.
+        let unsent_children: Vec<Cloid> = std::mem::take(&mut self.queued_modifies)
+            .into_iter()
+            .map(|(_, child)| child)
+            .collect();
+        for cloid in unsent_children
+            .into_iter()
+            .chain(std::mem::take(&mut self.queued_places))
+        {
             if self.orders.contains_key(&cloid) {
                 let order = self.remove(cloid);
                 events.push(OrderEvent::Rejected {

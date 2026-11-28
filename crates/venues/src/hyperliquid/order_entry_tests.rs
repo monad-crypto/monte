@@ -123,6 +123,276 @@ fn resting(orders: &mut HyperliquidOrders, id: &str, quantity: f64, oid: u64) {
     assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
 }
 
+fn replace(old: &str, new: &str, price: f64) -> ReplaceOrderRequest {
+    ReplaceOrderRequest {
+        cancel: cancel(old, Side::Buy),
+        submit: submit(new, Side::Buy, price, 0.003),
+    }
+}
+
+fn modify_error(post: &Value, error: &str) -> Value {
+    reply(post, json!([{"error": error}]))
+}
+
+fn rejected(id: &str, reason: RejectReason) -> OrderEvent {
+    OrderEvent::Rejected {
+        timestamp: NOW,
+        internal_order_id: id.into(),
+        reason,
+        transaction_hash: None,
+    }
+}
+
+fn rolled_back(id: &str) -> OrderEvent {
+    OrderEvent::CancelRejected {
+        timestamp: NOW,
+        internal_order_id: id.into(),
+        reason: RejectReason::BatchRolledBack,
+        transaction_hash: None,
+    }
+}
+
+fn cancel_accepted(id: &str) -> OrderEvent {
+    OrderEvent::CancelAccepted {
+        timestamp: 1_790_000_000_500_000_000,
+        internal_order_id: id.into(),
+        transaction_hash: None,
+    }
+}
+
+/// A replace is one `batchModify` entry: the old order by cloid, the new one
+/// under its own. Its reply accepts the new order, and the old order's update
+/// ends it as cancelled.
+#[test]
+fn a_replace_is_one_modify_that_cancels_the_old_order_and_rests_the_new() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let posts = posts(&mut orders);
+    assert_eq!(posts.len(), 1);
+    assert_eq!(
+        action(&posts[0]),
+        &json!({"type": "batchModify", "modifies": [{
+            "oid": cloid_text(cloid(1)),
+            "order": {"a": 0, "b": true, "p": "60001", "s": "0.003", "r": false,
+                      "t": {"limit": {"tif": "Alo"}}, "c": cloid_text(cloid(2))},
+        }]})
+    );
+    let accepted = events(
+        &mut orders,
+        reply(
+            &posts[0],
+            json!([{"resting": {"oid": 78, "cloid": cloid_text(cloid(2))}}]),
+        ),
+    );
+    assert!(
+        matches!(accepted.as_slice(), [OrderEvent::Accepted { internal_order_id, .. }] if internal_order_id.as_str() == "o2")
+    );
+    assert_eq!(
+        events(
+            &mut orders,
+            update(cloid(1), 77, "canceled", "0.003", "0.003")
+        ),
+        vec![cancel_accepted("o1")]
+    );
+}
+
+/// A new order the venue refuses after cancelling the old one, such as a
+/// post-only order that would cross, leaves the old order to its update.
+#[test]
+fn a_modify_whose_new_order_is_refused_still_cancels_the_old_order() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_100.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(
+                &post,
+                "Error placing new order during modify: Post only order would have immediately matched, bbo was 60050@60060."
+            )
+        ),
+        vec![rejected(
+            "o2",
+            RejectReason::PostOnlyWouldCross("post-only order would have crossed".to_owned())
+        )]
+    );
+    assert_eq!(
+        events(
+            &mut orders,
+            update(cloid(1), 77, "canceled", "0.003", "0.003")
+        ),
+        vec![cancel_accepted("o1")]
+    );
+}
+
+/// A modify of an order the venue does not hold rolls back while the old
+/// order is open here (it can still be on its way), and only rejects the new
+/// order once the old one has ended.
+#[test]
+fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_unless_it_ended() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&post, "Cannot modify canceled or filled order")
+        ),
+        vec![
+            rolled_back("o1"),
+            rejected("o2", RejectReason::ReplacedOrderGone)
+        ]
+    );
+    // The old order is untouched and can be cancelled or modified again.
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Queued
+    );
+
+    let mut orders = self::orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    // The venue ended the old order before the modify reached it.
+    events(
+        &mut orders,
+        update(cloid(1), 77, "canceled", "0.003", "0.003"),
+    );
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&post, "Cannot modify canceled or filled order")
+        ),
+        vec![rejected("o2", RejectReason::ReplacedOrderGone)]
+    );
+}
+
+/// The new order of an unanswered modify can be modified at once. Applied in
+/// order, the chain ends at the last; a modify that overtakes the one it names
+/// is refused and rolls back, leaving that order to arrive and rest.
+#[test]
+fn a_modify_can_name_the_new_order_of_an_unanswered_modify() {
+    for overtaken in [false, true] {
+        let mut orders = orders();
+        resting(&mut orders, "o1", 0.003, 77);
+        orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+        let first = posts(&mut orders).remove(0);
+        orders.replace(&replace("o2", "o3", 60_002.0), NOW).unwrap();
+        let second = posts(&mut orders).remove(0);
+        assert_eq!(action(&second)["modifies"][0]["oid"], cloid_text(cloid(2)));
+        let resting_as =
+            |oid: u64, n: u64| json!([{"resting": {"oid": oid, "cloid": cloid_text(cloid(n))}}]);
+        let accepted = |events: Vec<OrderEvent>| {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    OrderEvent::Accepted {
+                        internal_order_id, ..
+                    } => Some(internal_order_id.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        if overtaken {
+            assert_eq!(
+                events(
+                    &mut orders,
+                    modify_error(&second, "Cannot modify canceled or filled order")
+                ),
+                vec![
+                    rolled_back("o2"),
+                    rejected("o3", RejectReason::ReplacedOrderGone)
+                ]
+            );
+            assert_eq!(
+                accepted(events(&mut orders, reply(&first, resting_as(78, 2)))),
+                ["o2"]
+            );
+        } else {
+            assert_eq!(
+                accepted(events(&mut orders, reply(&first, resting_as(78, 2)))),
+                ["o2"]
+            );
+            assert_eq!(
+                accepted(events(&mut orders, reply(&second, resting_as(79, 3)))),
+                ["o3"]
+            );
+            assert_eq!(
+                events(
+                    &mut orders,
+                    update(cloid(2), 78, "canceled", "0.003", "0.003")
+                ),
+                vec![cancel_accepted("o2")]
+            );
+        }
+        assert_eq!(
+            events(
+                &mut orders,
+                update(cloid(1), 77, "canceled", "0.003", "0.003")
+            ),
+            vec![cancel_accepted("o1")]
+        );
+    }
+}
+
+/// What a replace cannot do is refused before anything is sent, and a refusal
+/// of the whole post rolls the modify back.
+#[test]
+fn replaces_are_refused_or_rolled_back_when_they_cannot_apply() {
+    let mut orders = orders();
+    assert!(matches!(
+        orders.replace(&replace("missing", "o2", 60_001.0), NOW),
+        Err(RejectReason::OrderNotLive(_))
+    ));
+    resting(&mut orders, "o1", 0.003, 77);
+    let mut ioc = replace("o1", "o2", 60_001.0);
+    ioc.submit.time_in_force = TimeInForce::Ioc;
+    ioc.submit.order_type = OrderType::Ioc;
+    ioc.submit.post_only = false;
+    assert!(matches!(
+        orders.replace(&ioc, NOW),
+        Err(RejectReason::InvalidOrder(_))
+    ));
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Queued
+    );
+    assert!(matches!(
+        orders.replace(&replace("o1", "o2", 60_001.0), NOW),
+        Err(RejectReason::OrderNotLive(_))
+    ));
+
+    let mut orders = self::orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    let refused = json!({"channel": "post", "data": {"id": post["id"], "response": {
+        "type": "action", "payload": {"status": "err", "response": "Too many cumulative requests sent"},
+    }}});
+    let events = events(&mut orders, refused);
+    assert_eq!(events[0], rolled_back("o1"));
+    assert!(
+        matches!(&events[1], OrderEvent::Rejected { internal_order_id, reason: RejectReason::VenueError(_), .. } if internal_order_id.as_str() == "o2")
+    );
+}
+
+/// A modify still queued when the connection drops never went out: its new
+/// order is rejected, and recovery's cancel-all cancels the old one.
+#[test]
+fn a_lost_connection_rejects_the_new_order_of_an_unsent_modify() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let events = orders.lose_connection(NOW);
+    assert!(
+        matches!(events.as_slice(), [OrderEvent::Rejected { internal_order_id, reason: RejectReason::NotSent(_), .. }] if internal_order_id.as_str() == "o2")
+    );
+    assert_eq!(orders.open_orders(), vec![cloid(1)]);
+}
+
 #[test]
 fn queued_orders_go_out_as_one_signed_action_per_time_in_force() {
     let mut orders = orders();
@@ -1127,18 +1397,18 @@ fn the_live_venue_starts_trades_and_replaces() {
     socket.send(reply(&post, json!([{"resting": {"oid": 77}}])));
     wait_for(&mut venue, |events| !events.is_empty());
 
-    // A replace goes out as a cancel, then the new order.
+    // A replace goes out as one modify naming the old order by cloid, the new
+    // order under its own.
     venue
         .replace(ReplaceOrderRequest {
             cancel: cancel("o1", Side::Buy),
             submit: submit("o2", Side::Buy, 60_001.0, 0.002),
         })
         .unwrap();
-    let cancel = socket.expect("cancelByCloid");
-    assert_eq!(action(&cancel)["cancels"][0]["cloid"], first_cloid);
-    let placed = socket.expect("order");
-    assert_eq!(action(&placed)["orders"][0]["p"], "60001");
-    assert_ne!(action(&placed)["orders"][0]["c"], first_cloid);
+    let modify = socket.expect("batchModify");
+    assert_eq!(action(&modify)["modifies"][0]["oid"], first_cloid);
+    assert_eq!(action(&modify)["modifies"][0]["order"]["p"], "60001");
+    assert_ne!(action(&modify)["modifies"][0]["order"]["c"], first_cloid);
 }
 
 #[test]
@@ -1431,6 +1701,75 @@ fn hyperliquid_testnet_takes_our_signed_orders_and_cancels() {
         matches!(cancelled.as_slice(), [OrderEvent::CancelAccepted { .. }]),
         "{cancelled:?}"
     );
+}
+
+/// The live testnet takes our modifies: a replace cancels the old order and
+/// rests the new one under its own cloid, and a replace of a new order whose
+/// modify is unanswered still lands on it. Needs a funded testnet account's
+/// key in `HYPERLIQUID_TESTNET_KEY`. Run with
+/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet_takes_our_modifies`.
+#[test]
+#[ignore = "trades on the Hyperliquid testnet"]
+fn hyperliquid_testnet_takes_our_modifies() {
+    let key = std::env::var("HYPERLIQUID_TESTNET_KEY").expect("HYPERLIQUID_TESTNET_KEY");
+    let config = HyperliquidLiveConfig {
+        instrument: instrument(),
+        coin: "BTC".to_owned(),
+        tick_size: 1.0,
+        api_url: "https://api.hyperliquid-testnet.xyz".to_owned(),
+        websocket_url: "wss://api.hyperliquid-testnet.xyz/ws".to_owned(),
+        mainnet: false,
+        private_key_hex: key.clone(),
+        account: std::env::var("HYPERLIQUID_TESTNET_ACCOUNT").ok(),
+        leverage: 2,
+    };
+    let mut venue = spawn_live_venue_with(
+        config,
+        HyperliquidSigner::new(&key, false).unwrap(),
+        RecoveryLimits::default(),
+    )
+    .unwrap();
+    let has = |events: &[OrderEvent], kind: &str, id: &str| {
+        events.iter().any(|event| {
+            let name = match event {
+                OrderEvent::Accepted { .. } => "accepted",
+                OrderEvent::CancelAccepted { .. } => "canceled",
+                OrderEvent::Rejected { .. } => "rejected",
+                _ => "other",
+            };
+            name == kind && event.internal_order_id().as_str() == id
+        })
+    };
+    let replace = |old: &str, new: &str, price: f64| ReplaceOrderRequest {
+        cancel: cancel(old, Side::Buy),
+        submit: submit(new, Side::Buy, price, 0.0006),
+    };
+
+    // Far below the market, at the $10 minimum notional.
+    venue
+        .submit(submit("m1", Side::Buy, 20_000.0, 0.0006))
+        .unwrap();
+    wait_for(&mut venue, |events| has(events, "accepted", "m1"));
+    venue.replace(replace("m1", "m2", 20_001.0)).unwrap();
+    wait_for(&mut venue, |events| {
+        has(events, "accepted", "m2") && has(events, "canceled", "m1")
+    });
+
+    // Pipelined: m3's modify names m2, then m4's names m3 before any answer.
+    venue.replace(replace("m2", "m3", 20_002.0)).unwrap();
+    venue.replace(replace("m3", "m4", 20_003.0)).unwrap();
+    let pipelined = wait_for(&mut venue, |events| {
+        has(events, "canceled", "m2")
+            && (has(events, "accepted", "m4") && has(events, "canceled", "m3")
+                || has(events, "rejected", "m4") && has(events, "accepted", "m3"))
+    });
+    let last = if has(&pipelined, "accepted", "m4") {
+        "m4"
+    } else {
+        "m3"
+    };
+    venue.cancel(cancel(last, Side::Buy)).unwrap();
+    wait_for(&mut venue, |events| has(events, "canceled", last));
 }
 
 /// The live testnet recovers our signer's address from our signature: an

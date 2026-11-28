@@ -37,40 +37,51 @@ impl HyperliquidOrders {
                 )));
             }
         };
-        let (Batch::Place(cloids) | Batch::Cancel(cloids)) = &batch;
+        let requests = batch.len();
         let statuses = match outcome {
             Ok(statuses) => {
                 let statuses = statuses.as_array().ok_or_else(|| {
                     fatal(format!("Hyperliquid post reply without statuses: {data}"))
                 })?;
                 // An error found before the batch ran comes once for all.
-                if statuses.len() == 1 && cloids.len() > 1 {
-                    vec![statuses[0].clone(); cloids.len()]
-                } else if statuses.len() == cloids.len() {
+                if statuses.len() == 1 && requests > 1 {
+                    vec![statuses[0].clone(); requests]
+                } else if statuses.len() == requests {
                     statuses.clone()
                 } else {
                     return Err(fatal(format!(
                         "Hyperliquid replied with {} statuses for {} requests: {data}",
                         statuses.len(),
-                        cloids.len()
+                        requests
                     )));
                 }
             }
             Err(reason) => {
-                vec![serde_json::json!({ "error": reason }); cloids.len()]
+                vec![serde_json::json!({ "error": reason }); requests]
             }
         };
         let timestamp = now;
-        for (cloid, status) in cloids.iter().zip(&statuses) {
-            match &batch {
-                Batch::Place(_) => self.on_place_status(*cloid, status, timestamp, events)?,
-                Batch::Cancel(_) => self.on_cancel_status(*cloid, status, timestamp, events),
+        match &batch {
+            Batch::Place(cloids) => {
+                for (cloid, status) in cloids.iter().zip(&statuses) {
+                    self.on_place_status(*cloid, status, timestamp, events)?;
+                }
+            }
+            Batch::Cancel(cloids) => {
+                for (cloid, status) in cloids.iter().zip(&statuses) {
+                    self.on_cancel_status(*cloid, status, timestamp, events);
+                }
+            }
+            Batch::Modify(pairs) => {
+                for ((parent, child), status) in pairs.iter().zip(&statuses) {
+                    self.on_modify_status(*parent, *child, status, timestamp, events)?;
+                }
             }
         }
         Ok(())
     }
 
-    fn on_place_status(
+    pub(super) fn on_place_status(
         &mut self,
         cloid: Cloid,
         status: &Value,

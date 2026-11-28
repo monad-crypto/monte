@@ -10,9 +10,9 @@
 //! fills into order events. Nothing paces requests here: one over the
 //! venue's limits comes back as a rejection like any other.
 //!
-//! A replace is sent as a cancel and then a new order: Hyperliquid's modify
-//! needs the order's own `oid` and keeps the order, which the order manager's
-//! separate parent and child orders cannot follow.
+//! A replace is one `batchModify` entry that names the old order by cloid and
+//! gives the new order its own cloid: the venue cancels the one and rests the
+//! other, the order manager's parent and child (see [`super::orders`]).
 //!
 //! Hyperliquid drops connections without notice, so a lost or silent one is
 //! recovered: the worker reconnects, cancels every order, and settles them
@@ -254,8 +254,9 @@ impl Session {
                 }
             }
             WorkerCommand::Replace(request) => {
-                self.on_command(WorkerCommand::Cancel(request.cancel.clone()));
-                self.on_command(WorkerCommand::Submit(request.submit.clone()));
+                if let Err(reason) = self.orders.replace(request, now) {
+                    self.output.emit_all(command.rejected(now, reason));
+                }
             }
         }
     }

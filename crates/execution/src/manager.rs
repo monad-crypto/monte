@@ -7,7 +7,7 @@ use crate::{
     OrderRequest, OrderStatus, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_actors::{ActorOrderStatus, InFlightIoc, OrderIntent, RestingOrder};
-use algo_mm_core::venue_capabilities::{VenueCapabilities, venue_capabilities_for_instrument};
+use algo_mm_core::venue_capabilities::venue_capabilities_for_instrument;
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, StrategyId, TimeInForce, Timestamp,
 };
@@ -25,8 +25,6 @@ pub struct OrderManager {
     next_nonce: u64,
     default_cancel_identifier: CancelOrderIdentifier,
     cancel_identifiers_by_instrument: BTreeMap<InstrumentId, CancelOrderIdentifier>,
-    /// Venue capabilities that replace the table's for an instrument.
-    venue_capabilities_by_instrument: BTreeMap<InstrumentId, VenueCapabilities>,
     orders: BTreeMap<InternalOrderId, LiveOrder>,
     resting_order_ids_by_actor_instrument:
         BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
@@ -60,7 +58,6 @@ impl OrderManager {
             next_nonce: 1,
             default_cancel_identifier: CancelOrderIdentifier::default(),
             cancel_identifiers_by_instrument: BTreeMap::new(),
-            venue_capabilities_by_instrument: BTreeMap::new(),
             orders: BTreeMap::new(),
             resting_order_ids_by_actor_instrument: BTreeMap::new(),
             open_ioc_ids_by_actor_instrument: BTreeMap::new(),
@@ -81,26 +78,6 @@ impl OrderManager {
         self.cancel_identifiers_by_instrument
             .insert(instrument.into(), cancel_identifier);
         self
-    }
-
-    /// Use `capabilities` for `instrument` instead of its venue's entry in the
-    /// venue capability table, for a harness that exercises a capability no
-    /// venue has yet.
-    pub fn with_venue_capabilities_for_instrument(
-        mut self,
-        instrument: impl Into<InstrumentId>,
-        capabilities: VenueCapabilities,
-    ) -> Self {
-        self.venue_capabilities_by_instrument
-            .insert(instrument.into(), capabilities);
-        self
-    }
-
-    fn venue_capabilities_for(&self, instrument: &InstrumentId) -> VenueCapabilities {
-        self.venue_capabilities_by_instrument
-            .get(instrument)
-            .copied()
-            .unwrap_or_else(|| venue_capabilities_for_instrument(instrument))
     }
 
     pub fn strategy_id(&self) -> &StrategyId {
@@ -656,9 +633,7 @@ impl OrderManager {
                 && order.parent_internal_order_id.is_some()
                 && order.order_type == OrderType::Limit
                 && order.time_in_force == TimeInForce::Gtc
-                && self
-                    .venue_capabilities_for(&order.instrument)
-                    .pipelines_modifies());
+                && venue_capabilities_for_instrument(&order.instrument).pipelines_modifies());
         modifiable && self.is_cancelable(order)
     }
 

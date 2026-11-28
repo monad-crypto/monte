@@ -26,7 +26,7 @@ steps: shadow mode, secrets, wallets, and pre-trade checks.
 | Secrets | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL` | Key + `RPC_URL` | Key only (no gas) | Key only (no gas); an API wallet for `account_address` |
 | Funds | AccountCore deposit | Deposits or wallet (`deposited_balances`) | Perpl account collateral | HelloTrade account | Account perp balance |
 | Gas limits | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Limit/replace 350,000; cancel 250,000; IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None | None |
-| Modify | None: rejected at startup | One `replaceOrder`, same cloid | One `Change`, same order ID | None: rejected at startup | None: rejected at startup |
+| Modify | Post-only Quoter only: one in-place `replaceBySlotPacked` | One `replaceOrder`, same cloid | One `Change`, same order ID | None: rejected at startup | One `batchModify` by cloid, the new order under its own cloid; can name an unanswered modify's new order |
 | Maker fills | `KURU2` live stream (must be in `feeds`) | Venue log polling | Venue log polling | Execution reports | `userFills` |
 | Taker fills | Receipt, with fee share | Receipt, applied in chain order by polling | One fill per maker, fee split by size | Execution reports | `userFills` |
 | Resting orders at startup | Cancelled (own market only) | Cancelled | Cancelled | Cancelled | Cancelled |

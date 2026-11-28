@@ -32,7 +32,19 @@
 //! A cancel requested while its order's placement is unacknowledged waits for
 //! the acknowledgment, so the cancel can never reach the exchange first and
 //! leave the order resting. At most one cancel per order is in flight.
+//!
+//! A replace is one `batchModify` entry: it names the old order by cloid and
+//! gives the new order its own cloid, so the venue cancels the one and rests
+//! the other, the order manager's parent and child. It goes out at once, even
+//! while the old order's own placement or modify is unanswered: the venue
+//! applies it to whichever order holds that cloid when it arrives. A modify
+//! that overtakes the placement it names finds no order and is refused, which
+//! reads as a rollback that leaves the old order to arrive and rest. A new
+//! order the venue refuses after cancelling the old one (`Error placing new
+//! order during modify`, such as a post-only order that would cross) leaves
+//! the old order's cancel to its own update.
 
+mod modify;
 mod replies;
 mod settle;
 
@@ -60,6 +72,12 @@ const OFF_TICK: &str = "Price must be divisible by tick size";
 /// The start of the venue's reply to an order worth less than its minimum
 /// value (`minTradeNtlRejected`).
 const BELOW_MINIMUM_VALUE: &str = "Order must have minimum value";
+/// The venue's reply to a modify whose old order it does not hold: never
+/// placed yet, already cancelled, or filled.
+const MODIFY_TARGET_GONE: &str = "Cannot modify canceled or filled order";
+/// The start of the venue's reply to a modify whose old order it cancelled
+/// but whose new order it refused; the reason follows.
+const MODIFY_PLACEMENT_FAILED: &str = "Error placing new order during modify: ";
 
 pub(crate) type Cloid = u128;
 
@@ -112,6 +130,17 @@ struct Order {
 enum Batch {
     Place(Vec<Cloid>),
     Cancel(Vec<Cloid>),
+    /// Each modify's old and new order.
+    Modify(Vec<(Cloid, Cloid)>),
+}
+
+impl Batch {
+    fn len(&self) -> usize {
+        match self {
+            Self::Place(cloids) | Self::Cancel(cloids) => cloids.len(),
+            Self::Modify(pairs) => pairs.len(),
+        }
+    }
 }
 
 /// What to do with a cancel request.
@@ -139,6 +168,8 @@ pub(crate) struct HyperliquidOrders {
     oids: HashMap<u64, Cloid>,
     queued_places: Vec<Cloid>,
     queued_cancels: Vec<Cloid>,
+    /// Each queued modify's old and new order.
+    queued_modifies: Vec<(Cloid, Cloid)>,
     in_flight: HashMap<u64, Batch>,
     next_post_id: u64,
     /// Trade IDs already counted, so a fill that two streams report (or a
@@ -171,6 +202,7 @@ impl HyperliquidOrders {
             oids: HashMap::new(),
             queued_places: Vec::new(),
             queued_cancels: Vec::new(),
+            queued_modifies: Vec::new(),
             in_flight: HashMap::new(),
             next_post_id: 1,
             seen_fills: HashSet::new(),
@@ -202,6 +234,17 @@ impl HyperliquidOrders {
         request: &SubmitOrderRequest,
         now: Timestamp,
     ) -> Result<(), RejectReason> {
+        let cloid = self.open_order(request, now)?;
+        self.queued_places.push(cloid);
+        Ok(())
+    }
+
+    /// Validate `request` and open it under a new cloid, not yet queued.
+    pub(super) fn open_order(
+        &mut self,
+        request: &SubmitOrderRequest,
+        now: Timestamp,
+    ) -> Result<Cloid, RejectReason> {
         if request.instrument != self.instrument {
             return Err(RejectReason::InvalidOrder(format!(
                 "Hyperliquid venue trades {}, not {}",
@@ -256,8 +299,7 @@ impl HyperliquidOrders {
                 ending: None,
             },
         );
-        self.queued_places.push(cloid);
-        Ok(())
+        Ok(cloid)
     }
 
     pub(crate) fn cancel(&mut self, request: &CancelOrderRequest) -> CancelAction {
@@ -290,7 +332,9 @@ impl HyperliquidOrders {
 
     /// Whether a flush has anything to send.
     pub(crate) fn has_queued(&self) -> bool {
-        !self.queued_places.is_empty() || !self.queued_cancels.is_empty()
+        !self.queued_places.is_empty()
+            || !self.queued_cancels.is_empty()
+            || !self.queued_modifies.is_empty()
     }
 
     /// Sign the queued requests into websocket posts, cancels first. Requests
@@ -316,6 +360,9 @@ impl HyperliquidOrders {
                 let action = self.cancel_action(&cancels);
                 posts.push(self.post(action, Some(Batch::Cancel(cancels)), now)?);
             }
+        }
+        if let Some(post) = self.modify_post(now)? {
+            posts.push(post);
         }
         for tif in ["Alo", "Gtc", "Ioc"] {
             if self.in_flight.len() >= MAX_POSTS_IN_FLIGHT {

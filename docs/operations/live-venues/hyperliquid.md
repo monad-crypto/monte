@@ -15,9 +15,9 @@
   10,000 actions plus one per USDC it has traded, then one every 10 seconds.
   Every order and cancel counts, batched or not. Startup logs how much is
   spent. A quoter that requotes far more than it trades will run out.
-- **No modify and no local pacing.** Startup rejects a `modify` Quoter, and
-  requests over Hyperliquid's limits come back as rejections that count
-  toward the reject policies.
+- **No local pacing.** Requests over Hyperliquid's limits come back as
+  rejections that count toward the reject policies. A `modify` Quoter spends
+  one action per reprice where `cancel_and_submit` spends two.
 - **A lost connection is recovered; anything that may leave the position
   wrong is fatal:** a fill the strategy did not place, a liquidation, or a
   position the fills do not explain after a reconnect. An order on another
@@ -111,9 +111,21 @@ Comparison with other venues: [Live Venues](README.md).
 - **Batching**: requests that queue together go out as one action per kind,
   one cancel action and one order action per time in force, each with one
   signature. The address budget still counts every order in it.
-- **No modify**: startup rejects a Quoter in `modify` mode. Hyperliquid's
-  modify keeps the order, which the order manager's separate old and new
-  orders cannot follow.
+- **Modify**: a replace is one `batchModify` entry. It names the old order
+  by cloid and gives the new order its own cloid, so the venue cancels the
+  one and rests the other under a new `oid`: the order manager's parent and
+  child. All of this was measured on testnet:
+  - A modify can name the new order of a modify not yet answered; the venue
+    applies it to whichever order holds that cloid when it arrives
+    ([pipelined modifies](../../concepts/order-management.md#pipelined-modifies)).
+  - Modifies sent together can land out of order. One that overtakes the
+    modify it names finds no order (`Cannot modify canceled or filled
+    order`) and rolls back, leaving that order to arrive and rest; it never
+    leaves an older price resting in place of a newer one.
+  - A post-only new order that would cross is refused after the venue has
+    cancelled the old one (`Error placing new order during modify`): the new
+    order is rejected and the old order's own update ends it as cancelled.
+  - A modify of an order already gone places nothing.
 - **An IOC that matches nothing expires.** Hyperliquid calls it a rejection,
   but it is not counted toward the submit-reject policy.
 - **A price off the tick or an order under the minimum value fails fast.**

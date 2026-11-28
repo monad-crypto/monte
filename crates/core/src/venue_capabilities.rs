@@ -25,10 +25,12 @@ pub enum ModifySupport {
 pub enum ModifyPipelining {
     /// The order manager waits for each modify's answer before sending another.
     None,
-    /// The venue applies a modify to whichever order holds the client order ID
-    /// when it arrives, but may apply modifies sent together out of order
-    /// (Hyperliquid, measured on testnet). The simulator applies them in the
-    /// order sent.
+    /// The venue applies a modify to whichever order holds the named client
+    /// order ID when it arrives, but may apply modifies sent together out of
+    /// order (Hyperliquid, measured on testnet). With a new client order ID per
+    /// order, a modify that overtakes the one it names finds no order and is
+    /// refused, rather than leaving an older price resting. The simulator
+    /// applies them in the order sent.
     Unordered,
 }
 
@@ -136,15 +138,12 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             ..NO_ADAPTER
         },
         // Orders are named by client order ID (cloid), assigned before
-        // sending, and cancelled by it (`cancelByCloid`). The adapter has no
-        // modify yet (startup rejects a `modify` Quoter), so neither does the
-        // simulator. What a modify would do there, measured on testnet, is kept
-        // for when it does: a modify by cloid finds the order an earlier
-        // unanswered modify created (modifies sent together can land out of
-        // order), and a post-only replacement that would cross cancels the
-        // old order and rests nothing.
+        // sending, and cancelled by it. A modify names the old order by cloid
+        // and gives the new one its own, so it finds the order an earlier
+        // unanswered modify created; one that overtakes the modify it names is
+        // refused rather than misapplied. A post-only replacement that would
+        // cross cancels the old order and rests nothing (measured on testnet).
         "HYPERLIQUID" => VenueCapabilities {
-            modify: ModifySupport::Unsupported,
             rejected_modify_keeps_parent: false,
             modify_pipelining: ModifyPipelining::Unordered,
             ..NO_ADAPTER
@@ -213,7 +212,7 @@ mod tests {
             (
                 "HYPERLIQUID",
                 true,
-                ModifySupport::Unsupported,
+                ModifySupport::Supported,
                 false,
                 ModifyPipelining::Unordered,
                 false,
@@ -259,13 +258,12 @@ mod tests {
         assert!(!venue_capabilities("KURU2").allows_modify(false));
         assert!(venue_capabilities("KURU2").allows_modify(true));
         assert!(!venue_capabilities("HELLOTRADE").allows_modify(true));
-        assert!(!venue_capabilities("HYPERLIQUID").allows_modify(true));
-        // Pipelining needs modifies: Hyperliquid would, once its adapter
-        // takes them.
-        assert!(!venue_capabilities("HYPERLIQUID").pipelines_modifies());
+        assert!(venue_capabilities("HYPERLIQUID").allows_modify(true));
+        assert!(venue_capabilities("HYPERLIQUID").pipelines_modifies());
+        // Pipelining needs modifies.
         assert!(
-            VenueCapabilities {
-                modify: ModifySupport::Supported,
+            !VenueCapabilities {
+                modify: ModifySupport::Unsupported,
                 ..venue_capabilities("HYPERLIQUID")
             }
             .pipelines_modifies()

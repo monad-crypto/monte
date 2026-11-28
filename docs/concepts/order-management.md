@@ -11,13 +11,13 @@
   modifies, and required post-only. Live validation, the order manager, and
   the exchange simulator all read it, so simulation behaves as the venue does.
 - **An order has at most one cancel in flight.** Nothing is queued: until the
-  venue answers, no other cancel or modify is sent for that order, except on
-  a venue that pipelines modifies (none today).
+  venue answers, no other cancel or modify is sent for that order. On
+  Hyperliquid a modify's new order can be modified again before the answer.
 - **A pending submit can be canceled only where the venue cancels by our
   ID** (Crystal, HelloTrade, Hyperliquid). On Kuru, KURU2, and Perpl an order
   waits for its ack before it can be canceled.
 - **A modify is a cancel plus a new order,** sent as one request, and only on
-  a venue with a native modify (Crystal, Perpl), or on KURU2 for
+  a venue with a native modify (Crystal, Perpl, Hyperliquid), or on KURU2 for
   a post-only Quoter (one in-place replace). Strategy validation, live and in
   simulation, rejects a `modify` Quoter anywhere else.
 - **Rejects escalate.** Every reject has a kind. Repeated submit rejects hold
@@ -211,7 +211,8 @@ requote stacks another order.
 | Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
 | Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
 | KURU2 | Post-only Quoter only: one `replaceBySlotPacked` transaction that cancels the parent and rests the new order in its slot. If the parent already left the book, its cancel is answered as already filled (it waits in `PendingFill` for its fill) and the new order still rests. Not post-only: rejected at startup, since the cancel and submit would go out as separate transactions. |
-| Kuru, HelloTrade, Hyperliquid | No native modify: rejected by strategy validation, live and in simulation. On Hyperliquid this is the adapter's limit, not the venue's (see [Pipelined modifies](#pipelined-modifies)). |
+| Hyperliquid | One `batchModify` by cloid; the new order takes its own cloid and a new `oid`. A post-only new order that would cross is refused after the old order is cancelled. See [Hyperliquid Live](../operations/live-venues/hyperliquid.md#orders). |
+| Kuru, HelloTrade | No native modify: rejected by strategy validation, live and in simulation. |
 | Shadow | Local cancel and submit acknowledgements. |
 
 A venue with a native modify reports the outcome as one event per order
@@ -221,7 +222,7 @@ A venue with a native modify reports the outcome as one event per order
 | --- | --- | --- |
 | Accepted | `CancelAccepted` | `Accepted` |
 | Nothing changed | `CancelRejected` (`atomic cancel/replace batch reverted`) | `Rejected` |
-| Parent canceled, new order did not rest (Hyperliquid's venue, when the new order would cross) | `CancelAccepted` | `Rejected` |
+| Parent canceled, new order did not rest (Hyperliquid, when the new order would cross) | `CancelAccepted` | `Rejected` |
 | Parent already left the book | none | `Rejected` (`replaced order already left the book`) |
 
 A failed modify is a submit reject for the new order and a cancel reject for
@@ -231,22 +232,21 @@ again whether to keep or reprice it.
 
 ### Pipelined modifies
 
-On a venue whose capability table entry pipelines modifies, the new order of an
-unanswered modify can be modified again: the venue applies a modify by client
-order ID to whichever order holds that ID when it arrives, so the chain
-resolves to the last modify sent. The modified pending order goes to
+On a venue whose capability table entry pipelines modifies (Hyperliquid), the
+new order of an unanswered modify can be modified again: the venue applies a
+modify to whichever order holds the named client order ID when it arrives, so
+the chain resolves to the last modify sent. The modified pending order goes to
 `PendingSubmitAndCancel`; its own ack moves it to `PendingCancel`, and the next
 modify's answer ends it.
 
 - Pipelining needs a venue that takes modifies and names orders by client
-  order ID. Hyperliquid's venue does both (measured on testnet), but its
-  adapter has no modify yet, so no venue pipelines today; the order manager and
-  the simulator support it for when one does.
+  order ID (`client_order_ids`).
 - Only a modify's own new order is pipelined. A fresh submit still waits for
   its ack before it can be modified.
-- Hyperliquid can apply modifies sent together out of order, so an adapter
-  must check which modify landed last. The simulator applies them in the
-  order sent.
+- Hyperliquid can apply modifies sent together out of order. Each order has
+  its own cloid, so a modify that overtakes the one it names is refused and
+  rolls back rather than leaving an older price resting. The simulator applies
+  them in the order sent.
 - A cancel of the last order in a chain of pending modifies cancels the whole
   chain in the simulator: none of them reaches the book.
 

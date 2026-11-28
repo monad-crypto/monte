@@ -1964,19 +1964,14 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
     for json in [
         crystal_runtime_json(CRYSTAL_VENUE),
         perpl_runtime_json(PERPL_VENUE),
+        hyperliquid_runtime_json(HYPERLIQUID_VENUE),
     ] {
         RuntimeConfig::from_json(&with_modify(json)).unwrap();
     }
-    for (json, venue) in [
-        (hellotrade_runtime_json(HELLOTRADE_VENUE), "HELLOTRADE"),
-        (hyperliquid_runtime_json(HYPERLIQUID_VENUE), "HYPERLIQUID"),
-    ] {
-        RuntimeConfig::from_json(&json).unwrap();
-        assert_validation_message_contains(
-            RuntimeConfig::from_json(&with_modify(json)),
-            &format!("actors[0].price_change_mode: {venue} has no native modify"),
-        );
-    }
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&with_modify(hellotrade_runtime_json(HELLOTRADE_VENUE))),
+        "actors[0].price_change_mode: HELLOTRADE has no native modify",
+    );
 
     // KURU2 replaces a post-only order in place, in one transaction, so it
     // takes a post-only modify Quoter and refuses any other.
@@ -2010,11 +2005,7 @@ fn strategy_validation_applies_each_actors_venue_rules() {
             )
     };
     let modify = ", \"price_change_mode\": \"modify\"";
-    // Hyperliquid's adapter has no modify yet, so simulation refuses one too.
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&on("HYPERLIQUID.MONUSDCP", modify)),
-        "actors[0].price_change_mode: HYPERLIQUID has no native modify",
-    );
+    StrategyConfig::from_json(&on("HYPERLIQUID.MONUSDCP", modify)).unwrap();
     StrategyConfig::from_json(&on("BINANCE.MONUSDTP", modify)).unwrap();
     assert_validation_message_contains(
         StrategyConfig::from_json(&on("HELLOTRADE.BTCUSDCP", modify)),
