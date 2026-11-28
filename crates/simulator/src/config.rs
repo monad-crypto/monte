@@ -1,4 +1,6 @@
 use algo_mm_core::Timestamp;
+use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
+use algo_mm_execution::FeeBps;
 use std::{error::Error, fmt};
 
 const NS_PER_MS: Timestamp = 1_000_000;
@@ -18,6 +20,8 @@ pub struct OrderBookExchangeSimulatorConfig {
     /// cancels evenly through the queue; above 1 puts them toward the back.
     /// See `docs/concepts/simulator-fill-model/level-venues.md`.
     pub level_cancel_ahead_exponent: f64,
+    /// The fees each fill pays.
+    pub fees: FeeBps,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +38,10 @@ enum ConfigErrorKind {
         fill_delta_vs_md_ms: i64,
     },
     LevelCancelAheadExponent(f64),
+    Fee {
+        field: &'static str,
+        bps: f64,
+    },
 }
 
 impl fmt::Display for OrderBookExchangeSimulatorConfigError {
@@ -53,6 +61,10 @@ impl fmt::Display for OrderBookExchangeSimulatorConfigError {
                 f,
                 "level_cancel_ahead_exponent must be positive and finite; got {exponent}"
             ),
+            ConfigErrorKind::Fee { field, bps } => write!(
+                f,
+                "{field} must be finite bps below {MAX_FEE_BPS} in magnitude; got {bps}"
+            ),
         }
     }
 }
@@ -67,7 +79,13 @@ impl OrderBookExchangeSimulatorConfig {
             modify_latency_to_md_ms: cancel_latency_to_md_ms,
             fill_delta_vs_md_ms: 0,
             level_cancel_ahead_exponent: DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT,
+            fees: FeeBps::ZERO,
         }
+    }
+
+    pub fn with_fees(mut self, fees: FeeBps) -> Self {
+        self.fees = fees;
+        self
     }
 
     pub fn with_level_cancel_ahead_exponent(mut self, exponent: f64) -> Self {
@@ -91,6 +109,16 @@ impl OrderBookExchangeSimulatorConfig {
             return Err(OrderBookExchangeSimulatorConfigError {
                 kind: ConfigErrorKind::LevelCancelAheadExponent(exponent),
             });
+        }
+        for (field, bps) in [
+            ("maker fee", self.fees.maker),
+            ("taker fee", self.fees.taker),
+        ] {
+            if !valid_fee_bps(bps) {
+                return Err(OrderBookExchangeSimulatorConfigError {
+                    kind: ConfigErrorKind::Fee { field, bps },
+                });
+            }
         }
         let Some(required_ms) = self.negative_fill_delta_ms() else {
             return Ok(());

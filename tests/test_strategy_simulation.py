@@ -185,6 +185,33 @@ class StrategySimulationTests(unittest.TestCase):
             1.5,
         )
 
+    def test_simulation_fee_overrides_belong_to_the_spec(self) -> None:
+        simulation = self._simulation(SimulationOutput(Path("/tmp")))
+        self.assertNotIn("fees_bps", simulation.to_dict())
+        # The archive's `KURU` names the instrument KURU1 names now.
+        priced = replace(simulation, fees_bps={"KURU.MONUSDC": {"taker": 0.5}})
+        self.assertEqual(priced.to_dict()["fees_bps"], {"KURU1.MONUSDC": {"taker": 0.5}})
+
+    def test_fee_overrides_replace_an_instrument_s_default_fees(self) -> None:
+        """At zero fees the aggressor fixture pays nothing, and makes what it
+        made before fills paid fees: what its 2 bps taker fee costs is all
+        that moved its PnL."""
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
+            simulation = replace(
+                self._aggressor_simulation(output),
+                fees_bps={"KURU1.MONUSDC": {"maker": 0, "taker": 0}},
+            )
+            result = simulation.run(self.REPO_ROOT, cargo=cargo)
+            self.assertEqual(result.summary["instr_stats"]["KURU1.MONUSDC"]["num_fills"], 32)
+            self.assertAlmostEqual(result.summary["pnl"], 0.04500000000004434)
+            with output.fills_csv.open() as handle:
+                fees = {row["fee_quote"] for row in csv.DictReader(handle)}
+            self.assertEqual(fees, {"0"})
+
     def test_simulation_starting_positions_belong_to_the_spec(self) -> None:
         output = SimulationOutput(Path("/tmp"))
         simulation = self._simulation(output)
@@ -453,7 +480,7 @@ class StrategySimulationTests(unittest.TestCase):
                 },
                 {"KURU1.MONUSDC": 0.018755, "PERPL.MONAUSDP": 0.018755},
             )
-            self.assertAlmostEqual(expected_result["pnl"], 0.16200000000000614)
+            self.assertAlmostEqual(expected_result["pnl"], 0.12633470000000102)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
@@ -663,7 +690,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_fills"], 27)
             self.assertEqual(stats["ending_position"], -3_244.5174890000003)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.008952299170978506)
+            self.assertAlmostEqual(result.summary["pnl"], -0.05997891304845382)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
@@ -1057,7 +1084,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_submit_attempts"], 38)
             self.assertEqual(stats["num_fills"], 32)
             self.assertEqual(stats["ending_position"], -10_000.0)
-            self.assertAlmostEqual(result.summary["pnl"], 0.04500000000004434)
+            self.assertAlmostEqual(result.summary["pnl"], -0.0750210000000493)
             with output.actions_csv.open() as handle:
                 positions = [float(row["position_instr"]) for row in csv.DictReader(handle)]
             self.assertEqual(min(positions), -10_000.0)
@@ -1209,7 +1236,11 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_fills"], 32)
             self.assertEqual(stats["ending_position"], -10_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.04500000000004434)
+            self.assertAlmostEqual(result.summary["pnl"], -0.0750210000000493)
+            # Every fill takes, at KURU1's 2 bps: 0.120021 on 600.105 of notional.
+            with output.fills_csv.open() as handle:
+                fees = sum(float(row["fee_quote"]) for row in csv.DictReader(handle))
+            self.assertAlmostEqual(fees, 0.120021)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
@@ -1274,7 +1305,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_fills"], 21)
             self.assertEqual(stats["ending_position"], 8.0)
             self.assertEqual(stats["ending_mark_price"], 0.018885)
-            self.assertAlmostEqual(result.summary["pnl"], -0.04058000000000017)
+            self.assertAlmostEqual(result.summary["pnl"], -0.04228514269999961)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
@@ -1395,7 +1426,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_fills"], 28)
             self.assertEqual(stats["ending_position"], -107_191.660946)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
-            self.assertAlmostEqual(expected_result["pnl"], -7.120466057433077)
+            self.assertAlmostEqual(expected_result["pnl"], -7.747874844584203)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")

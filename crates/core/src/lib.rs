@@ -1,4 +1,5 @@
 pub mod build_info;
+pub mod fees;
 pub mod strategy_subjects;
 pub mod venue_capabilities;
 

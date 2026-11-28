@@ -1,5 +1,5 @@
 {
-  "closed_usd": 159.073,
+  "closed_usd": 158.95364275000009,
   "instr_stats": {
     "HYPERLIQUID.BTCUSDCP": {
       "aggr_volume": 0.0,
@@ -18,5 +18,5 @@
       "volume": 0.010000000000000002
     }
   },
-  "pnl": -0.11599999999998545
+  "pnl": -0.23535724999990748
 }

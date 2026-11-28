@@ -5,8 +5,9 @@
   the feeds; you list neither.
 - **Simulation runs the same code as live.** Signals, Actors, and the order
   manager run unchanged; the exchange simulator stands in for the venue.
-- **The simulator records zero fees.** Account for fees and gas in a separate
-  cost analysis.
+- **Simulated fills pay fees,** by default each venue's lowest-volume tier;
+  set `fees_bps` to simulate others. Gas is not charged: account for it on
+  on-chain venues separately.
 - **Simulate out of sample from the fitting period** before trading live, and
   review when the valuation was invalid or produced outliers.
 - **Compare parameter sets in one batch.** It reads data and evaluates Signals
@@ -192,8 +193,13 @@ print(states)
   On a level venue the queue ahead is an estimate.
 - **Crossing orders fill against visible recorded liquidity** at its prices,
   and liquidity a simulated order takes stays taken.
-- **Simplifications:** zero fees, simulated orders never match each other,
-  and only GTC limit and IOC orders.
+- **Fees:** a passive fill pays its instrument's maker fee and any other its
+  taker fee, in bps of notional, as its `fee_quote`. Defaults are each
+  venue's lowest-volume tier (`default_fee_bps` in
+  `crates/venues/src/fees.rs`); `fees_bps` overrides them per instrument,
+  for example to see what a better tier is worth.
+- **Simplifications:** no gas, simulated orders never match each other, and
+  only GTC limit and IOC orders.
 
 The full rules: [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 and the [Simulator Fill Model](../concepts/simulator-fill-model/README.md).
@@ -295,8 +301,9 @@ file are numbered the same whichever CSVs a run writes, so
 
 ## Validation
 
-The simulator records zero fees. Include fees and gas costs in a separate cost
-analysis when evaluating results.
+Simulated PnL is after trading fees at the instrument's default tier, or
+`fees_bps`, but before gas. Include gas in a separate cost analysis for
+on-chain venues.
 
 Before live trading:
 

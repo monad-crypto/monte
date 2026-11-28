@@ -604,6 +604,7 @@ fn simulator_from_spec(spec: &SimulationSpec) -> Result<MultiInstrumentOrderBook
                     .unwrap_or(simulator.cancel_latency_to_md_ms),
             )
             .with_fill_delta_vs_md_ms(simulator.fill_delta_vs_md_ms)
+            .with_fees(spec.fees[&simulator.instrument])
             .with_level_cancel_ahead_exponent(
                 simulator
                     .level_cancel_ahead_exponent

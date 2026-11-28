@@ -203,6 +203,11 @@ class StrategySimulationBatch:
     #: live venue sets them; a reducing actor sizes orders by them.
     size_steps: Mapping[str, int | float] = field(default_factory=dict)
     min_order_notionals: Mapping[str, int | float] = field(default_factory=dict)
+    #: Fees to simulate in place of an instrument's default (its venue's
+    #: lowest-volume tier), in bps of notional: ``{"KURU2.MONUSDC": {"maker":
+    #: 0, "taker": 1}}``. A side left out keeps the default; an instrument with
+    #: no default must give both.
+    fees_bps: Mapping[str, Mapping[str, int | float]] = field(default_factory=dict)
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -229,6 +234,10 @@ class StrategySimulationBatch:
             payload["size_steps"] = dict(self.size_steps)
         if self.min_order_notionals:
             payload["min_order_notionals"] = dict(self.min_order_notionals)
+        if self.fees_bps:
+            payload["fees_bps"] = {
+                instrument: dict(fees) for instrument, fees in self.fees_bps.items()
+            }
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return canonicalize_payload(payload)
@@ -306,6 +315,11 @@ class StrategySimulation:
     #: live venue sets them; a reducing actor sizes orders by them.
     size_steps: Mapping[str, int | float] = field(default_factory=dict)
     min_order_notionals: Mapping[str, int | float] = field(default_factory=dict)
+    #: Fees to simulate in place of an instrument's default (its venue's
+    #: lowest-volume tier), in bps of notional: ``{"KURU2.MONUSDC": {"maker":
+    #: 0, "taker": 1}}``. A side left out keeps the default; an instrument with
+    #: no default must give both.
+    fees_bps: Mapping[str, Mapping[str, int | float]] = field(default_factory=dict)
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -333,6 +347,10 @@ class StrategySimulation:
             payload["size_steps"] = dict(self.size_steps)
         if self.min_order_notionals:
             payload["min_order_notionals"] = dict(self.min_order_notionals)
+        if self.fees_bps:
+            payload["fees_bps"] = {
+                instrument: dict(fees) for instrument, fees in self.fees_bps.items()
+            }
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return canonicalize_payload(payload)

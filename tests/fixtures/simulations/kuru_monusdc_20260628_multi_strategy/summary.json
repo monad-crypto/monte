@@ -1,7 +1,7 @@
 {
   "strategies": {
     "edge_3": {
-      "closed_usd": 2020.4968905738363,
+      "closed_usd": 2020.1760321497784,
       "instr_stats": {
         "KURU1.MONUSDC": {
           "aggr_volume": 63211.0,
@@ -20,10 +20,10 @@
           "volume": 107496.178817
         }
       },
-      "pnl": -2.6886909409208783
+      "pnl": -3.0095493649787386
     },
     "edge_3_clone": {
-      "closed_usd": 2020.4968905738363,
+      "closed_usd": 2020.1760321497784,
       "instr_stats": {
         "KURU1.MONUSDC": {
           "aggr_volume": 63211.0,
@@ -42,10 +42,10 @@
           "volume": 107496.178817
         }
       },
-      "pnl": -2.6886909409208783
+      "pnl": -3.0095493649787386
     },
     "edge_3_prop_improve_0_2": {
-      "closed_usd": 2020.4968905738363,
+      "closed_usd": 2020.1572351497787,
       "instr_stats": {
         "KURU1.MONUSDC": {
           "aggr_volume": 73211.0,
@@ -64,10 +64,10 @@
           "volume": 107496.178817
         }
       },
-      "pnl": -2.6886909409208783
+      "pnl": -3.0283463649784608
     },
     "edge_3_submit_then_cancel": {
-      "closed_usd": 2084.3093105738362,
+      "closed_usd": 2083.994485665778,
       "instr_stats": {
         "KURU1.MONUSDC": {
           "aggr_volume": 56606.0,
@@ -86,10 +86,10 @@
           "volume": 110891.178817
         }
       },
-      "pnl": -2.7735659409208893
+      "pnl": -3.0883908489790883
     },
     "edge_5": {
-      "closed_usd": 1612.8454946859713,
+      "closed_usd": 1612.5589261956025,
       "instr_stats": {
         "KURU1.MONUSDC": {
           "aggr_volume": 66577.0,
@@ -108,7 +108,7 @@
           "volume": 85728.550583
         }
       },
-      "pnl": -0.6515558366718324
+      "pnl": -0.9381243270406685
     }
   }
 }

@@ -11,8 +11,9 @@
 - **Crossing and IOC orders fill at once against visible real liquidity,** at
   the resting real order's price. Liquidity they take stays taken, and an
   IOC's unfilled remainder expires.
-- **The model is deterministic and simplified:** zero fees, simulated orders
-  never match each other, and only GTC limit and IOC orders.
+- **The model is deterministic and simplified:** no gas, simulated orders
+  never match each other, and only GTC limit and IOC orders. Fills pay the
+  instrument's maker or taker fee.
 
 Read [Execution And Simulator Semantics](../execution-and-simulator-semantics.md)
 first for the simulation loop and latency. Level venues:
@@ -191,7 +192,9 @@ Simulator rejection reason IDs:
   per instrument in `MultiInstrumentOrderBookExchangeSimulator`.
 - **GTC limit and IOC orders only.** Other order shapes, and modifies to
   anything but a GTC limit order, return an `ExecutionError`.
-- **Zero fees** on simulator fills.
+- **Fees but no gas.** A passive fill pays the maker fee and any other fill
+  the taker fee, in bps of notional; see `fees_bps` in the
+  [config schema](../../reference/config-schema.md).
 - **Simulated orders never match each other.**
 - **Exact same-price queueing needs stable source order IDs.** On a level
   venue it is an [estimate](level-venues.md).

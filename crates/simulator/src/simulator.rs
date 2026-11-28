@@ -1041,6 +1041,7 @@ impl OrderBookExchangeSimulator {
             return 0.0;
         };
         let fill_id = self.next_fill_id();
+        let fee_quote = self.config.fees.fee_quote(liquidity, price * fill_quantity);
         self.fill_count += 1;
         if self.retain_logs {
             self.order_log.push(SimulatedOrderLogRecord::filled(
@@ -1058,7 +1059,7 @@ impl OrderBookExchangeSimulator {
                 side,
                 price,
                 quantity: fill_quantity,
-                fee_quote: 0.0,
+                fee_quote,
                 remaining_size,
                 fully_filled,
             });
@@ -1075,7 +1076,7 @@ impl OrderBookExchangeSimulator {
             side,
             price,
             quantity: fill_quantity,
-            fee_quote: 0.0,
+            fee_quote,
             transaction_hash: None,
             left_book: false,
         };

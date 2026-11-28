@@ -1,5 +1,6 @@
 mod error;
 mod event;
+mod fees;
 mod limits;
 pub mod live_wake;
 mod manager;
@@ -12,6 +13,7 @@ mod venue;
 
 pub use error::{BatchSendError, ExecutionError, OrderManagerError};
 pub use event::{FillLiquidity, OrderEvent};
+pub use fees::FeeBps;
 pub use limits::{ExecutionLimits, GuardedExecutionVenue};
 pub use manager::{OrderManager, PRUNED_ORDER_RETENTION_NS, actor_order_status};
 pub use order::{CancelOrderIdentifier, LiveOrder, OrderStatus};

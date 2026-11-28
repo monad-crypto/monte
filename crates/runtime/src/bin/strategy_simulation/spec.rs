@@ -1,8 +1,11 @@
 use algo_mm_config::StrategyConfig;
+use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_execution::FeeBps;
 use algo_mm_market_data::replay::recorded_size_rules;
 use algo_mm_simulator::OrderBookExchangeSimulator;
 use algo_mm_strategy::OrderSizeRules;
+use algo_mm_venues::fees::default_fee_bps;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -33,6 +36,10 @@ struct RawSimulationSpec {
     /// sets it.
     #[serde(default)]
     min_order_notionals: BTreeMap<InstrumentId, f64>,
+    /// Fees to simulate in place of an instrument's default
+    /// (`algo_mm_venues::fees::default_fee_bps`), each side on its own.
+    #[serde(default)]
+    fees_bps: BTreeMap<InstrumentId, FeeBpsSpec>,
     #[serde(default)]
     simulator: Option<SimulatorSpec>,
     #[serde(default)]
@@ -79,6 +86,20 @@ pub(crate) struct SimulationSpec {
     /// instrument's recording says, as live trading reads them from the venue
     /// at startup.
     pub(crate) order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
+    /// Each simulated instrument's fees: `fees_bps` where the spec gives
+    /// them, else the instrument's default.
+    pub(crate) fees: BTreeMap<InstrumentId, FeeBps>,
+}
+
+/// A spec's fee override for one instrument. A side it leaves out keeps the
+/// instrument's default.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeeBpsSpec {
+    #[serde(default)]
+    maker: Option<f64>,
+    #[serde(default)]
+    taker: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -112,11 +133,14 @@ impl SimulationSpec {
             min_order_notionals: raw.min_order_notionals,
             simulators,
             order_rules: BTreeMap::new(),
+            fees: BTreeMap::new(),
         };
         spec.validate()?;
         let order_rules = spec.resolve_order_rules()?;
+        let fees = resolve_fees(&spec.simulators, &raw.fees_bps)?;
         Ok(Self {
             order_rules,
+            fees,
             ..spec
         })
     }
@@ -236,6 +260,48 @@ impl SimulationSpec {
         }
         Ok(())
     }
+}
+
+/// Every simulated instrument's fees, each side from `overrides` if it gives
+/// it, else from the instrument's default. An instrument with no default must
+/// give both: simulating it at zero fees would overstate its PnL unnoticed.
+fn resolve_fees(
+    simulators: &[SimulatorSpec],
+    overrides: &BTreeMap<InstrumentId, FeeBpsSpec>,
+) -> Result<BTreeMap<InstrumentId, FeeBps>> {
+    let simulated: BTreeSet<&InstrumentId> = simulators
+        .iter()
+        .map(|simulator| &simulator.instrument)
+        .collect();
+    if let Some(instrument) = overrides.keys().find(|key| !simulated.contains(key)) {
+        bail!("fees_bps.{instrument} is not a simulated instrument");
+    }
+    simulated
+        .into_iter()
+        .map(|instrument| {
+            let given = overrides.get(instrument).copied().unwrap_or_default();
+            let default = default_fee_bps(instrument.as_str());
+            let side = |given: Option<f64>, default: Option<f64>, name: &str| {
+                let bps = given.or(default).with_context(|| {
+                    format!(
+                        "{instrument} has no default {name} fee; set fees_bps.{instrument}.{name}"
+                    )
+                })?;
+                if !valid_fee_bps(bps) {
+                    bail!(
+                        "fees_bps.{instrument}.{name} must be in bps, finite and below \
+                         {MAX_FEE_BPS} in magnitude (2.5 is 0.025%), not {bps}"
+                    );
+                }
+                Ok(bps)
+            };
+            let fees = FeeBps {
+                maker: side(given.maker, default.map(|fees| fees.maker), "maker")?,
+                taker: side(given.taker, default.map(|fees| fees.taker), "taker")?,
+            };
+            Ok((instrument.clone(), fees))
+        })
+        .collect()
 }
 
 impl RawSimulationSpec {
@@ -799,6 +865,91 @@ mod tests {
         let spec = SimulationSpec::from_path(&simulation_path);
         std::fs::remove_dir_all(dir).unwrap();
         spec
+    }
+
+    fn simulators(instruments: &[&str]) -> Vec<SimulatorSpec> {
+        instruments
+            .iter()
+            .map(|instrument| {
+                serde_json::from_value(serde_json::json!({ "instrument": instrument })).unwrap()
+            })
+            .collect()
+    }
+
+    fn fee_overrides(json: serde_json::Value) -> BTreeMap<InstrumentId, FeeBpsSpec> {
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// A simulated instrument pays its default fees, unless `fees_bps`
+    /// overrides a side, which leaves the other at its default.
+    #[test]
+    fn simulated_fills_pay_default_fees_unless_overridden() {
+        let default = default_fee_bps("HELLOTRADE.BTCUSDCP").unwrap();
+        let simulated = simulators(&["HELLOTRADE.BTCUSDCP", "KURU2.MONUSDC"]);
+        let fees = resolve_fees(&simulated, &BTreeMap::new()).unwrap();
+        assert_eq!(fees[&InstrumentId::from("HELLOTRADE.BTCUSDCP")], default);
+        assert_eq!(
+            fees[&InstrumentId::from("KURU2.MONUSDC")],
+            default_fee_bps("KURU2.MONUSDC").unwrap()
+        );
+
+        let overrides = fee_overrides(serde_json::json!({"HELLOTRADE.BTCUSDCP": {"taker": 1.25}}));
+        let fees = resolve_fees(&simulated, &overrides).unwrap();
+        assert_eq!(
+            fees[&InstrumentId::from("HELLOTRADE.BTCUSDCP")],
+            FeeBps {
+                maker: default.maker,
+                taker: 1.25
+            }
+        );
+    }
+
+    #[test]
+    fn fee_overrides_must_be_bps_for_a_simulated_instrument() {
+        let simulated = simulators(&["HELLOTRADE.BTCUSDCP"]);
+        for (overrides, expected) in [
+            (
+                serde_json::json!({"KURU2.MONUSDC": {"maker": 0.0}}),
+                "fees_bps.KURU2.MONUSDC is not a simulated instrument",
+            ),
+            (
+                serde_json::json!({"HELLOTRADE.BTCUSDCP": {"taker": 100.0}}),
+                "fees_bps.HELLOTRADE.BTCUSDCP.taker must be in bps",
+            ),
+        ] {
+            let error = resolve_fees(&simulated, &fee_overrides(overrides)).unwrap_err();
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+        }
+        let error = serde_json::from_value::<FeeBpsSpec>(serde_json::json!({"maker_bps": 1.0}))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `maker_bps`"),
+            "{error}"
+        );
+    }
+
+    /// Simulating an instrument with no default fees at zero would overstate
+    /// its PnL unnoticed, so the spec must say what it pays.
+    #[test]
+    fn an_instrument_with_no_default_fees_needs_both_sides_given() {
+        let simulated = simulators(&["NOWHERE.BTCUSD"]);
+        let error = resolve_fees(&simulated, &BTreeMap::new()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(
+                "NOWHERE.BTCUSD has no default maker fee; set fees_bps.NOWHERE.BTCUSD.maker"
+            ),
+            "{error:#}"
+        );
+        let overrides =
+            fee_overrides(serde_json::json!({"NOWHERE.BTCUSD": {"maker": 1.0, "taker": 3.0}}));
+        let fees = resolve_fees(&simulated, &overrides).unwrap();
+        assert_eq!(
+            fees[&InstrumentId::from("NOWHERE.BTCUSD")],
+            FeeBps {
+                maker: 1.0,
+                taker: 3.0
+            }
+        );
     }
 
     fn simulation_error(instrument: &str) -> String {
