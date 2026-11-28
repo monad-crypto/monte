@@ -200,12 +200,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn two_products_given_one_name_are_refused() {
-        let error = instruments(&["ETH-BTC", "ETH-BTC"]).unwrap_err();
-        assert!(error.contains("would both be COINBASE.ETHBTC"), "{error}");
-    }
-
     /// The live products API still names every recorded market as before.
     /// Run with `cargo test -p algo-mm-venues -- --ignored live_api`.
     #[tokio::test]

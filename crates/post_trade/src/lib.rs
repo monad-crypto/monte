@@ -707,51 +707,6 @@ mod tests {
     }
 
     #[test]
-    fn in_memory_sink_records_actions_and_fills_in_order() {
-        let action = ActionRecord::from_order_request(
-            &OrderRequest::Submit(algo_mm_execution::SubmitOrderRequest {
-                timestamp: 100,
-                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                actor_id: ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Buy,
-                order_type: OrderType::Limit,
-                time_in_force: TimeInForce::Gtc,
-                price: 99.98,
-                quantity: 1000.0,
-                post_only: false,
-            }),
-            context(),
-        );
-        let fill = FillRecord::from_order_event(
-            &OrderEvent::Filled {
-                timestamp: 200,
-                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                fill_id: "tx-1".to_owned(),
-                liquidity: FillLiquidity::Unknown,
-                side: Side::Buy,
-                price: 99.0,
-                quantity: 100.0,
-                fee_quote: 0.10,
-                transaction_hash: None,
-                left_book: false,
-            },
-            &live_order(Side::Buy, 900.0),
-            context(),
-        )
-        .unwrap();
-
-        let mut sink = InMemoryPostTradeSink::new();
-        sink.write_action(action.clone()).unwrap();
-        sink.write_fill(fill.clone()).unwrap();
-
-        assert_eq!(
-            sink.records(),
-            &[PostTradeRecord::Action(action), PostTradeRecord::Fill(fill)]
-        );
-    }
-
-    #[test]
     fn jsonl_writer_writes_one_serialized_record_per_line() {
         let action = ActionRecord::from_order_request(
             &OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {

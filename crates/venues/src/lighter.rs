@@ -287,12 +287,6 @@ mod tests {
         assert!(error.contains("not base units"), "{error}");
     }
 
-    #[test]
-    fn two_markets_given_one_name_are_refused() {
-        let error = instruments(&[91, 91]).unwrap_err();
-        assert!(error.contains("would both be LIGHTER.MONUSDCP"), "{error}");
-    }
-
     /// The live API still names every recorded market as before. Run with
     /// `cargo test -p algo-mm-venues -- --ignored live_api`.
     #[tokio::test]

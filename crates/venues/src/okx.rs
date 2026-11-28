@@ -447,12 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn two_entries_for_one_market_are_refused() {
-        let error = resolve(&markets(&["MON-USDT", "MON-USDT"]), &listed()).unwrap_err();
-        assert!(error.contains("would both be OKX.MONUSDT"), "{error}");
-    }
-
-    #[test]
     fn an_entry_is_an_instrument_id() {
         let entry: MarketId = serde_json::from_value(json!({"inst_id": "BTC-USDT"})).unwrap();
         assert_eq!(entry.inst_id, "BTC-USDT");

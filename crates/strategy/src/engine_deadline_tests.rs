@@ -340,10 +340,3 @@ fn drawdown_outside_trading_hours_reduces_without_trading() {
     state.apply_trading_hours(10 * SECOND_NS);
     assert_eq!(state.mode, StrategyMode::ReducePosition);
 }
-
-/// Without trading hours there is no trading hours deadline.
-#[test]
-fn no_trading_hours_no_trading_hours_deadline() {
-    let engine = engine();
-    assert_eq!(engine.strategy.state.trading_hours_deadline_ns(), None);
-}

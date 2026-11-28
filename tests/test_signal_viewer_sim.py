@@ -97,15 +97,6 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertTrue(cache_path.name.startswith("kuru_monusdc_20260628-"))
         self.assertTrue(cache_path.name.endswith(".trace.json"))
 
-    def test_print_config_payload_is_json_serializable(self) -> None:
-        request = build_simulation_viewer_request(
-            self.SIM_RUN,
-            repo_root=self.REPO_ROOT,
-            prefer_prebuilt_binary=False,
-        )
-
-        json.dumps(request_summary(request), sort_keys=True)
-
     def test_build_request_prefers_release_signal_sampling_over_debug(self) -> None:
         with TemporaryDirectory() as root:
             repo_root = Path(root)

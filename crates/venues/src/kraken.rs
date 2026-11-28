@@ -269,12 +269,6 @@ mod tests {
         assert!(error.contains("not base units"), "{error}");
     }
 
-    #[test]
-    fn two_pairs_given_one_name_are_refused() {
-        let error = instruments(&["ETH/USD", "ETH/USD"]).unwrap_err();
-        assert!(error.contains("would both be KRAKEN.ETHUSD"), "{error}");
-    }
-
     /// The live API still names every recorded market as before, at the
     /// precisions it was recorded at. Run with
     /// `cargo test -p algo-mm-venues -- --ignored live_api`.

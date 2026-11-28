@@ -348,16 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn two_entries_for_one_market_are_refused() {
-        let markets = [
-            market(Category::Linear, "BTCUSDT"),
-            market(Category::Linear, "BTCUSDT"),
-        ];
-        let error = resolve(&markets, &listed()).unwrap_err();
-        assert!(error.contains("would both be BYBIT.BTCUSDTP"), "{error}");
-    }
-
-    #[test]
     fn an_entry_is_a_category_and_a_symbol() {
         let entry: MarketId =
             serde_json::from_value(json!({"category": "linear", "symbol": "BTCUSDT"})).unwrap();

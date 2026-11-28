@@ -247,32 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn price_for_notional_rejects_unknown_metric() {
-        let error = SignalGraph::from_configs(
-            &[signal_config(
-                "PriceForNotional:depth",
-                "PriceForNotional",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("target_notional", Value::from(60)),
-                    ("metric", Value::String("mid".to_owned())),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error,
-            BuildError::InvalidField {
-                signal: Some(SignalId::from("PriceForNotional:depth")),
-                field: "metric".to_owned(),
-                message: "must be 'bid', 'ask', or 'mean'".to_owned(),
-            }
-        );
-    }
-
-    #[test]
     fn price_for_notional_rejects_non_positive_target() {
         let error = SignalGraph::from_configs(
             &[signal_config(

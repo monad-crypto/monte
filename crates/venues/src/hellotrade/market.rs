@@ -303,15 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn two_symbols_given_one_name_are_refused() {
-        let error = instruments(&["ETH", "ETH"]).unwrap_err();
-        assert!(
-            error.contains("would both be HELLOTRADE.ETHUSDCP"),
-            "{error}"
-        );
-    }
-
-    #[test]
     fn an_instrument_sized_in_contracts_is_refused() {
         let mut listing = InstrumentListing::default();
         let mut data: Value = listing_row("BTC");

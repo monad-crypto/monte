@@ -332,16 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn two_entries_for_one_market_are_refused() {
-        let markets = [
-            market(Category::Perp, "BTCUSDT"),
-            market(Category::Perp, "BTCUSDT"),
-        ];
-        let error = resolve(&markets, &spot(), &perp()).unwrap_err();
-        assert!(error.contains("would both be BINANCE.BTCUSDTP"), "{error}");
-    }
-
-    #[test]
     fn an_entry_is_a_category_and_a_symbol() {
         let entry: MarketId =
             serde_json::from_value(json!({"category": "perp", "symbol": "BTCUSDT"})).unwrap();

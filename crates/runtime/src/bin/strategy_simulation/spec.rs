@@ -702,45 +702,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_inline_strategy() {
-        let dir = test_dir("rejects-inline-strategy");
-        let strategy_path = dir.join("strategy.json");
-        let simulation_path = dir.join("simulation.json");
-        std::fs::write(&strategy_path, minimal_strategy_json()).unwrap();
-        std::fs::write(
-            &simulation_path,
-            format!(
-                r#"{{
-                  "strategy": {},
-                  "strategy_path": "strategy.json",
-                  "market_data_root": "/data/market_data",
-                  "instruments": ["KURU1.MONUSDC"],
-                  "start_ns": 1,
-                  "end_ns": 2,
-                  "default_tick_size": 0.000001,
-                  "simulator": {{
-                    "instrument": "KURU1.MONUSDC"
-                  }},
-                  "output": {{
-                    "actions_csv": "actions.csv",
-                    "responses_csv": "responses.csv"
-                  }}
-                }}"#,
-                minimal_strategy_json()
-            ),
-        )
-        .unwrap();
-
-        let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
-        let message = format!("{error:#}");
-
-        assert!(message.contains("unknown field `strategy`"));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn rejects_top_level_pnl_mark_signal() {
-        let dir = test_dir("rejects-top-level-pnl-valuation");
+    fn rejects_unknown_top_level_fields() {
+        let dir = test_dir("rejects-unknown-top-level-fields");
         let strategy_path = dir.join("strategy.json");
         let simulation_path = dir.join("simulation.json");
         std::fs::write(&strategy_path, minimal_strategy_json()).unwrap();
@@ -753,7 +716,7 @@ mod tests {
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
-              "pnl_mark_signal": "Midpoint:fair",
+              "not_a_field": true,
               "simulator": {
                 "instrument": "KURU1.MONUSDC"
               },
@@ -768,7 +731,7 @@ mod tests {
         let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
         let message = format!("{error:#}");
 
-        assert!(message.contains("unknown field `pnl_mark_signal`"));
+        assert!(message.contains("unknown field `not_a_field`"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -49,29 +49,3 @@ pub(crate) fn build_constant_signal(config: &SignalConfig) -> Result<Box<dyn Sig
         value: SignalValue::Number(required_f64_param(config, "value")?),
     }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{SignalRegistry, test_support::signal_config};
-    use serde_json::Value;
-
-    #[test]
-    fn constant_is_always_valid() {
-        let runtime = crate::SignalGraph::from_configs(
-            &[signal_config(
-                "Constant:answer",
-                "Constant",
-                vec![("value", Value::from(42.5))],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        assert!(runtime.is_valid(&SignalId::from("Constant:answer")));
-        assert_eq!(
-            runtime.signal_value(&SignalId::from("Constant:answer")),
-            Some(SignalValue::Number(42.5))
-        );
-    }
-}

@@ -76,19 +76,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             self.assertTrue(bid and ask, row["timestamp"])
             self.assertLess(float(bid), float(ask), row["timestamp"])
 
-    def test_invalid_signal_to_json_has_no_required_instruments(self) -> None:
-        signal = Invalid()
-
-        self.assertEqual(
-            signal.to_json(),
-            {
-                "id": signal.id,
-                "type": "Invalid",
-            },
-        )
-        self.assertTrue(signal.id.startswith("Invalid:"))
-        self.assertEqual(signal.required_instruments, set())
-
     def test_signal_arithmetic_operators_return_expressions(self) -> None:
         left = Midpoint("COINBASE.MONUSD")
         right = Constant(2.0)

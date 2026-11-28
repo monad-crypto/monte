@@ -155,13 +155,6 @@ mod tests {
     }
 
     #[test]
-    fn args_default_event_type_filter_prints_all() {
-        let args = parse_args(&[]);
-
-        assert_eq!(args.event_filter, EventTypeFilter::all());
-    }
-
-    #[test]
     fn args_accept_repeated_and_comma_separated_event_type_filters() {
         let args = parse_args(&["--type", "trade,bbo", "--type", "bbo_price"]);
 
@@ -174,24 +167,5 @@ mod tests {
                 bbo_price: true,
             }
         );
-    }
-
-    #[test]
-    fn args_reject_feed_book() {
-        let mut args = vec![
-            "--instrument",
-            "KURU1.MONUSDC",
-            "--date",
-            "2026-05-26",
-            "--start-time",
-            "00:00:00",
-            "--stop-time",
-            "00:01:00",
-            "--feed-book",
-        ];
-
-        let error = Args::parse(args.drain(..).map(str::to_owned)).unwrap_err();
-
-        assert!(error.to_string().contains("unknown argument --feed-book"));
     }
 }

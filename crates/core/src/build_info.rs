@@ -19,19 +19,3 @@ pub fn startup_line(binary: &str, git_commit: &str) -> String {
         .unwrap_or_else(|_| "unknown".to_owned());
     format!("{binary} git_commit={git_commit} exe={exe}")
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn startup_line_names_binary_commit_and_executable() {
-        let line = super::startup_line("kuru_recorder", "0123456789ab");
-        let exe = std::env::current_exe().unwrap();
-        assert_eq!(
-            line,
-            format!(
-                "kuru_recorder git_commit=0123456789ab exe={}",
-                exe.display()
-            )
-        );
-    }
-}

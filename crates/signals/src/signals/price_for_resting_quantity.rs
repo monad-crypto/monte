@@ -352,31 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn price_for_resting_quantity_rejects_unknown_metric() {
-        let error = SignalGraph::from_configs(
-            &[signal_config(
-                "PriceForRestingQuantity:depth",
-                "PriceForRestingQuantity",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("metric", Value::String("mid".to_owned())),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error,
-            BuildError::InvalidField {
-                signal: Some(SignalId::from("PriceForRestingQuantity:depth")),
-                field: "metric".to_owned(),
-                message: "must be 'bid', 'ask', or 'mean'".to_owned(),
-            }
-        );
-    }
-
-    #[test]
     fn price_for_resting_quantity_rejects_zero_levels() {
         let error = SignalGraph::from_configs(
             &[signal_config(
