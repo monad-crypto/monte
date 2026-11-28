@@ -69,20 +69,20 @@ class CrystalSignalSamplingTests(unittest.TestCase):
             if not states or state != states[-1][1]:
                 states.append((row["timestamp"], state))
         self.assertEqual(states, [
-            ("1789884771000000000", ("0.024000", "208.333333", "", "")),
-            ("1789884908000000000", ("0.024000", "208.333333", "250.000000", "0.030000")),
-            ("1789885224000000000", ("0.020000", "250.000000", "250.000000", "0.030000")),
+            ("1789884771000000000", ("0.024", "208.33333333333334", "", "")),
+            ("1789884908000000000", ("0.024", "208.33333333333334", "250", "0.03")),
+            ("1789885224000000000", ("0.02", "250", "250", "0.03")),
         ])
         trades = [row for row in rows if float(row["trade_signed_quantity"]) != 0]
         # One maker Fill; the aggregate taker Trade log is not replayed as well.
         self.assertEqual(len(trades), 1)
         self.assertEqual(trades[0]["timestamp"], "1789885224000000000")
         # The Fill fully consumes the 5 USDC bid at the maker price.
-        self.assertEqual(trades[0]["trade_signed_quantity"], "-208.333333")
-        self.assertEqual(trades[0]["trade_price"], "0.024000")
+        self.assertEqual(trades[0]["trade_signed_quantity"], "-208.33333333333334")
+        self.assertEqual(trades[0]["trade_price"], "0.024")
         for row in rows:
             if row not in trades:
-                self.assertEqual(row["trade_price"], "0.000000")
+                self.assertEqual(row["trade_price"], "0")
 
 
     def test_sampling_window_and_trade_evidence(self):

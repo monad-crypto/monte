@@ -146,9 +146,15 @@ pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
         .unwrap_or_else(|| timestamp_ns.to_string())
 }
 
+/// Formats a sampled value for the output CSV.
+///
+/// Numbers use the shortest decimal that parses back to the same `f64`, so a
+/// reader gets the exact value whatever its magnitude. A fixed number of
+/// decimal places would round prices of low-priced assets to a coarse
+/// relative step (six places is about 1 bp at 0.01).
 pub(crate) fn format_signal_value(value: &SignalValue) -> String {
     match value {
-        SignalValue::Number(value) => format!("{value:.6}"),
+        SignalValue::Number(value) => value.to_string(),
         SignalValue::Integer(value) => value.to_string(),
         SignalValue::Text(value) => value.clone(),
     }

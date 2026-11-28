@@ -185,7 +185,7 @@ def market_stats_signals(
 
     Trade statistics sum or bound each packet's trades. Spreads and the start
     price sample on a `TimeClock` every `sample_interval_ms`; spreads are in
-    basis points, since signal sampling writes six decimals.
+    basis points.
     """
     clock = TimeClock(sample_interval_ms / 1000)
     bid = BookField(instrument, "bid", "price", 0)

@@ -99,7 +99,7 @@ fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,TradeSampler:any,trade_signed_quantity\n100,1,-3.000000\n"
+        "timestamp,TradeSampler:any,trade_signed_quantity\n100,1,-3\n"
     );
 }
 
@@ -154,7 +154,7 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,TradeSampler:any,trade_signed_quantity\n100,1,7.000000\n100,1,-3.000000\n"
+        "timestamp,TradeSampler:any,trade_signed_quantity\n100,1,7\n100,1,-3\n"
     );
 }
 
@@ -210,7 +210,7 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,TradeSampler:any,ImpulseSampler:signed,trade_signed_quantity\n100,1,1,7.000000\n101,1,1,7.000000\n"
+        "timestamp,TradeSampler:any,ImpulseSampler:signed,trade_signed_quantity\n100,1,1,7\n101,1,1,7\n"
     );
 }
 
@@ -284,7 +284,7 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,TradeSampler:eop,trade_packet_signed_quantity\n100,1,4.000000\n"
+        "timestamp,TradeSampler:eop,trade_packet_signed_quantity\n100,1,4\n"
     );
 }
 
@@ -433,7 +433,7 @@ fn book_sampler_snapshots_signals_at_packet_end_by_default() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,Midpoint:mid\n100,1,21.000000\n"
+        "timestamp,BookSampler:any,Midpoint:mid\n100,1,21\n"
     );
 }
 
@@ -492,7 +492,7 @@ fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,Midpoint:mid\n100,1,11.000000\n100,1,21.000000\n"
+        "timestamp,BookSampler:any,Midpoint:mid\n100,1,11\n100,1,21\n"
     );
 }
 
@@ -578,7 +578,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,PriceForRestingQuantity:bid_l2,PriceForRestingQuantity:ask_l2,PriceForRestingQuantity:mean_l2,PriceForRestingQuantity:ask_l1\n100,1,8.625000,10.750000,9.687500,10.600000\n"
+        "timestamp,BookSampler:any,PriceForRestingQuantity:bid_l2,PriceForRestingQuantity:ask_l2,PriceForRestingQuantity:mean_l2,PriceForRestingQuantity:ask_l1\n100,1,8.625,10.75,9.6875,10.6\n"
     );
 }
 
@@ -660,7 +660,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,TradeSampler:any,best_bid_quantity_0,trade_signed_quantity\n100,1,1,2.000000,2.000000\n"
+        "timestamp,BookSampler:any,TradeSampler:any,best_bid_quantity_0,trade_signed_quantity\n100,1,1,2,2\n"
     );
 }
 
@@ -733,7 +733,7 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,BookSampler:bbo,best_bid_price_0\n100,1,1,10.000000\n200,1,1,\n"
+        "timestamp,BookSampler:any,BookSampler:bbo,best_bid_price_0\n100,1,1,10\n200,1,1,\n"
     );
 }
 
@@ -747,7 +747,7 @@ fn eop_signal_sampler_samples_before_impulse_reset() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EOPSignalSampler:absolute,trade_signed_quantity\n100,1,7.000000\n"
+        "timestamp,EOPSignalSampler:absolute,trade_signed_quantity\n100,1,7\n"
     );
 }
 
@@ -771,7 +771,7 @@ fn eop_signal_sampler_relative_mode_uses_last_fired_value() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EOPSignalSampler:relative,trade_signed_quantity\n100,1,7.000000\n102,1,-10.000000\n"
+        "timestamp,EOPSignalSampler:relative,trade_signed_quantity\n100,1,7\n102,1,-10\n"
     );
 }
 
@@ -912,7 +912,7 @@ fn time_clock_drives_signals_on_clock_rows() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,ClockSampler:1s,TimeClock:1s,EMA:clocked\n1000000000,1,1.000000,10.000000\n2000000000,1,1.000000,10.000000\n"
+        "timestamp,ClockSampler:1s,TimeClock:1s,EMA:clocked\n1000000000,1,1,10\n2000000000,1,1,10\n"
     );
 }
 
@@ -961,7 +961,7 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,ClockSampler:500ms,TimeClock:1s,Accumulator:clock_count\n500000000,1,0.000000,0.000000\n1000000000,1,1.000000,1.000000\n1500000000,1,0.000000,1.000000\n2000000000,1,1.000000,2.000000\n2500000000,1,0.000000,2.000000\n"
+        "timestamp,ClockSampler:500ms,TimeClock:1s,Accumulator:clock_count\n500000000,1,0,0\n1000000000,1,1,1\n1500000000,1,0,1\n2000000000,1,1,2\n2500000000,1,0,2\n"
     );
 }
 
@@ -1114,6 +1114,6 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10.000000,1000\n"
+        "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10,1000\n"
     );
 }

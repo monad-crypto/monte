@@ -102,9 +102,7 @@ holds that hour's statistics. Each statistic is an `Aggregate` Signal:
   the job deletes once it is read.
 - Each depth spread needs enough displayed notional on both sides. Invalid
   samples are left out of the average; an hour with no valid samples is NULL.
-- Spreads are averaged in basis points. Signal sampling writes six decimals,
-  which for a spread as a fraction would round it to 0.01 bps before
-  averaging.
+- Spreads are averaged in basis points.
 - The default spread sampling interval is 60 seconds; change it with
   `--sample-interval-ms`.
 - With `--fetch`, the job fetches each date's files once, from the warmup

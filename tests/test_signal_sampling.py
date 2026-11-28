@@ -1906,12 +1906,12 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             clock_rows = 0
             last_nonzero_trade_price: str | None = None
             for row in rows:
-                if row["trade_price"] != "0.000000":
+                if row["trade_price"] != "0":
                     last_nonzero_trade_price = row["trade_price"]
                     self.assertEqual(row[last_trade_price.id], row["trade_price"])
                 if row[clock.id] == "1":
                     clock_rows += 1
-                    self.assertEqual(row["trade_price"], "0.000000")
+                    self.assertEqual(row["trade_price"], "0")
                     self.assertIsNotNone(last_nonzero_trade_price)
                     self.assertEqual(row[last_trade_price.id], last_nonzero_trade_price)
             self.assertGreater(clock_rows, 0)

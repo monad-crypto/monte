@@ -71,9 +71,9 @@ fn time_lookaheads_survive_draining_and_out_of_range_cells_do_not_block() {
     let csv = String::from_utf8(output).unwrap();
     assert_eq!(csv.lines().count(), 10);
     for line in csv.lines().skip(1).take(8) {
-        assert!(line.ends_with(",42.000000,42.000000"), "{line}");
+        assert!(line.ends_with(",42,42"), "{line}");
     }
-    assert!(csv.lines().last().unwrap().ends_with(",42.000000,"));
+    assert!(csv.lines().last().unwrap().ends_with(",42,"));
 }
 
 #[test]
