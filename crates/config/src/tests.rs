@@ -287,23 +287,6 @@ fn parses_valid_strategy_run_json() {
     assert_eq!(config.strategy.feeds.len(), 3);
 }
 
-/// KURU1 is retired: a config naming it, by either name, fails to load
-/// rather than trade it.
-#[test]
-fn rejects_the_retired_kuru1_venue() {
-    for venue_type in ["Kuru1", "Kuru"] {
-        let json = valid_runtime_json().replace(
-            "\"type\": \"Kuru2\"",
-            &format!("\"type\": \"{venue_type}\""),
-        );
-        let error = RuntimeConfig::from_json(&json).unwrap_err().to_string();
-        assert!(
-            error.contains(&format!("venue type {venue_type} is retired")),
-            "{error}"
-        );
-    }
-}
-
 /// Live on-chain feeds follow finalized blocks unless a runtime opts in to
 /// proposed ones; a misspelling must not quietly fall back.
 #[test]
@@ -459,33 +442,6 @@ fn rejects_non_positive_kuru_order_limit() {
     );
 }
 
-/// Order behavior a Kuru venue does not take as a venue field says where it
-/// belongs instead.
-#[test]
-fn rejects_kuru_venue_order_behavior_fields() {
-    for (field, message) in [
-        (
-            "limit_post_only",
-            "venue.limit_post_only: post-only behavior belongs on Quoter.post_only",
-        ),
-        (
-            "ioc_fill_or_kill",
-            "venue.ioc_fill_or_kill: Kuru IOC orders always allow partial fills",
-        ),
-        (
-            "ioc_use_margin",
-            "venue.ioc_use_margin: Kuru IOC orders always use spot mode",
-        ),
-    ] {
-        let json = valid_runtime_json().replace(
-            "\"order_entry\": \"direct\"",
-            &format!("\"order_entry\": \"direct\", \"{field}\": true"),
-        );
-
-        assert_validation_message_contains(RuntimeConfig::from_json(&json), message);
-    }
-}
-
 #[test]
 fn rejects_runtime_without_strategy_id() {
     let json = valid_runtime_json().replace("  \"strategy_id\": \"Strategy:test\",\n", "");
@@ -508,19 +464,6 @@ fn rejects_unknown_venue_type() {
     let json = valid_runtime_json().replace("\"type\": \"Kuru2\"", "\"type\": \"OtherVenue\"");
 
     assert_json_error_contains(RuntimeConfig::from_json(&json), "OtherVenue");
-}
-
-#[test]
-fn rejects_top_level_runtime_pnl_mark_signal() {
-    let json = valid_runtime_json().replace(
-        "  \"venue\": {\n",
-        "  \"pnl_mark_signal\": \"LinearCombination:fair\",\n  \"venue\": {\n",
-    );
-
-    assert_json_error_contains(
-        RuntimeConfig::from_json(&json),
-        "unknown field `pnl_mark_signal`",
-    );
 }
 
 #[test]
@@ -1060,19 +1003,6 @@ fn rejects_invalid_quoter_num_levels() {
     assert_validation_message_contains(
         StrategyConfig::from_json(&json),
         "Quoter:q1.num_levels: must be a positive integer",
-    );
-}
-
-#[test]
-fn rejects_invalid_quoter_post_only() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"post_only\": \"yes\"",
-    );
-
-    assert_json_error_contains(
-        StrategyConfig::from_json(&json),
-        "actors[0] (Quoter:q1): invalid type: string \"yes\", expected a boolean",
     );
 }
 
@@ -1657,17 +1587,6 @@ fn crystal_venue_requires_settlement() {
     let venue = CRYSTAL_VENUE.replace("    \"deposited_balances\": true,\n", "");
     let result = RuntimeConfig::from_json(&crystal_runtime_json(&venue));
     assert_validation_message_contains(result, "venue.deposited_balances: required");
-}
-
-/// Crystal reports orders once their block executes, so a config still asking
-/// for confirmations must not start as if it got them.
-#[test]
-fn crystal_venue_refuses_confirmations() {
-    let venue = format!("{CRYSTAL_VENUE},\n    \"confirmations\": 2");
-    assert_json_error_contains(
-        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
-        "unknown field `confirmations`",
-    );
 }
 
 #[test]

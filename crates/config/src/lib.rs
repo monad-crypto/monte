@@ -135,10 +135,6 @@ impl<'de> Deserialize<'de> for VenueConfig {
             .as_str()
             .ok_or_else(|| de::Error::custom("venue.type: must be a string"))?;
         match venue_type {
-            // "Kuru" is the type's name before the venue became KURU1.
-            "Kuru1" | "Kuru" => Err(de::Error::custom(format!(
-                "venue type {venue_type} is retired: KURU1 is no longer traded"
-            ))),
             "Kuru2" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;

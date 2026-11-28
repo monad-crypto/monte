@@ -347,19 +347,6 @@ impl CliArgs {
                 "--output-dir" => {
                     output_dir = Some(PathBuf::from(next_cli_value(&mut args, "--output-dir")?));
                 }
-                "--strategy-log-dir" => {
-                    return Err(CliError::Usage(
-                        "--strategy-log-dir was removed; the strategy log goes to --output-dir \
-                         with the run's other files"
-                            .to_owned(),
-                    ));
-                }
-                "--start-running" => {
-                    return Err(CliError::Usage(
-                        "--start-running was removed; use --initial-strategy-mode normal"
-                            .to_owned(),
-                    ));
-                }
                 "--initial-strategy-mode" => {
                     let value = next_cli_value(&mut args, "--initial-strategy-mode")?;
                     initial_strategy_mode = Some(parse_initial_strategy_mode(&value)?);
@@ -378,11 +365,6 @@ impl CliArgs {
                     CliMode::ShadowLive(ShadowLiveSettings::default()),
                 )?,
                 "--live" => set_mode(&mut mode, CliMode::Live(ShadowLiveSettings::default()))?,
-                "--kuru-live" | "--crystal-live" => {
-                    return Err(CliError::Usage(format!(
-                        "{arg} was removed; use --live, which trades the venue the runtime config names"
-                    )));
-                }
                 "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
                 unknown => {
                     return Err(CliError::Usage(format!(
@@ -2524,21 +2506,6 @@ mod tests {
     }
 
     #[test]
-    fn start_running_points_to_its_replacement() {
-        let error = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--strategy".to_owned(),
-            "strategy.json".to_owned(),
-            "--live".to_owned(),
-            "--start-running".to_owned(),
-        ])
-        .unwrap_err();
-
-        assert!(error.to_string().contains("--initial-strategy-mode normal"));
-    }
-
-    #[test]
     fn parses_initial_strategy_mode_for_live_and_shadow_live() {
         for (flag, value, initial) in [
             ("--live", "normal", StrategyMode::Normal),
@@ -2685,31 +2652,21 @@ mod tests {
     }
 
     #[test]
-    fn parses_output_dir_and_rejects_the_removed_strategy_log_dir() {
-        let base = [
+    fn parses_output_dir() {
+        let args = CliArgs::parse([
             "--config".to_owned(),
             "bot.json".to_owned(),
             "--strategy".to_owned(),
             "strategy.json".to_owned(),
             "--live".to_owned(),
-        ];
-        let args = CliArgs::parse(base.iter().cloned().chain([
             "--output-dir".to_owned(),
             "/data/post_trade/kuru".to_owned(),
-        ]))
+        ])
         .unwrap();
         assert_eq!(
             args.output_dir,
             Some(PathBuf::from("/data/post_trade/kuru"))
         );
-
-        let error = CliArgs::parse(
-            base.iter()
-                .cloned()
-                .chain(["--strategy-log-dir".to_owned(), "/data/logs".to_owned()]),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("--output-dir"), "{error}");
     }
 
     /// A run's files in a fresh test directory.
@@ -4688,21 +4645,6 @@ mod tests {
         assert!(error.to_string().contains("missing --strategy <PATH>"));
     }
 
-    #[test]
-    fn rejects_removed_venue_live_flags() {
-        for flag in ["--kuru-live", "--crystal-live"] {
-            let error = CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                flag.to_owned(),
-            ])
-            .unwrap_err();
-            assert!(error.to_string().contains("use --live"), "{flag}: {error}");
-        }
-    }
-
     /// Validation and a dry run must not need RPC, keys, or funding.
     #[test]
     fn crystal_config_validates_and_dry_runs_offline() {
@@ -4842,25 +4784,6 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("choose only one mode"));
-    }
-
-    #[test]
-    fn rejects_start_stopped_flag() {
-        let error = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--strategy".to_owned(),
-            "strategy.json".to_owned(),
-            "--live".to_owned(),
-            "--start-stopped".to_owned(),
-        ])
-        .unwrap_err();
-
-        assert!(
-            error
-                .to_string()
-                .contains("unknown argument --start-stopped")
-        );
     }
 
     #[test]

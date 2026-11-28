@@ -1257,24 +1257,6 @@ fn validate_kuru2_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationErro
 }
 
 fn validate_kuru_order_params(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
-    if venue.params.contains_key("limit_post_only") {
-        errors.push(ValidationError::new(
-            "venue.limit_post_only",
-            "post-only behavior belongs on Quoter.post_only",
-        ));
-    }
-    if venue.params.contains_key("ioc_fill_or_kill") {
-        errors.push(ValidationError::new(
-            "venue.ioc_fill_or_kill",
-            "Kuru IOC orders always allow partial fills",
-        ));
-    }
-    if venue.params.contains_key("ioc_use_margin") {
-        errors.push(ValidationError::new(
-            "venue.ioc_use_margin",
-            "Kuru IOC orders always use spot mode",
-        ));
-    }
     if venue.params.contains_key("max_order_quantity") {
         validate_positive_param(&venue.params, "venue", "max_order_quantity", errors);
     }
