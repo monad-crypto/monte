@@ -1117,3 +1117,25 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
         "timestamp,EndSampler:end,Aggregate:volume,Now:now\n1000,1,10,1000\n"
     );
 }
+
+#[test]
+fn numbers_keep_fifteen_significant_digits_without_arithmetic_noise() {
+    use crate::formatting::format_signal_value;
+    use algo_mm_signals::SignalValue;
+    let cases = [
+        (1582.2599999999998, "1582.26"),
+        (0.1 + 0.2, "0.3"),
+        (0.026281519089251755, "0.0262815190892518"),
+        (0.009123456789, "0.009123456789"),
+        (1_234_567_890.123456, "1234567890.12346"),
+        (277.0, "277"),
+        (1e-9, "0.000000001"),
+        (-0.002502932825735304, "-0.0025029328257353"),
+        (0.0, "0"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "inf"),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(format_signal_value(&SignalValue::Number(value)), expected, "{value:?}");
+    }
+}

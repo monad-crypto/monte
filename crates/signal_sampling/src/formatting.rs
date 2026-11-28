@@ -148,16 +148,33 @@ pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
 
 /// Formats a sampled value for the output CSV.
 ///
-/// Numbers use the shortest decimal that parses back to the same `f64`, so a
-/// reader gets the exact value whatever its magnitude. A fixed number of
-/// decimal places would round prices of low-priced assets to a coarse
-/// relative step (six places is about 1 bp at 0.01).
+/// Numbers keep 15 significant digits, then drop trailing zeros. A fixed
+/// number of decimal places would round prices of low-priced assets to a
+/// coarse relative step (six places is about 1 bp at 0.01). Fifteen digits is
+/// as many as an `f64` reliably holds, so it keeps the value while dropping
+/// last-bit arithmetic noise: an average of trades at 1582.26 is written as
+/// `1582.26`, not `1582.2599999999998`.
 pub(crate) fn format_signal_value(value: &SignalValue) -> String {
     match value {
-        SignalValue::Number(value) => value.to_string(),
+        SignalValue::Number(value) => format_number(*value),
         SignalValue::Integer(value) => value.to_string(),
         SignalValue::Text(value) => value.clone(),
     }
+}
+
+const SIGNIFICANT_DIGITS: usize = 15;
+
+fn format_number(value: f64) -> String {
+    if !value.is_finite() {
+        return value.to_string();
+    }
+    // Round to the significant digits in scientific notation, then print the
+    // rounded value as its shortest plain decimal.
+    let rounded = format!("{value:.precision$e}", precision = SIGNIFICANT_DIGITS - 1);
+    rounded
+        .parse::<f64>()
+        .expect("Rust parses its own float formatting")
+        .to_string()
 }
 
 pub(crate) fn formatted_signal_snapshot(engine: &MarketDataEngine, id: &SignalId) -> String {
