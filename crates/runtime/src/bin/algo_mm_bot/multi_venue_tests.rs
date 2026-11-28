@@ -169,6 +169,47 @@ fn a_refused_batch_still_sends_the_other_venues_requests() {
     assert_eq!(perpl.state().batches, vec![ids(&["p1"])]);
 }
 
+/// A cycle on one instrument reaches its venue as it came, and the other
+/// venue is sent nothing, not an empty batch. A failure passes through with
+/// the venue's own account of what went out.
+#[test]
+fn a_one_instrument_cycle_reaches_only_its_venue() {
+    let (kuru2, perpl) = (FakeVenue::default(), FakeVenue::default());
+    let mut venue = two_venues(&kuru2, &perpl);
+
+    venue
+        .send_batch(&[submit(PERPL, "p1"), submit(PERPL, "p2")])
+        .unwrap();
+    venue.send_batch(&[]).unwrap();
+
+    assert_eq!(perpl.state().batches, vec![ids(&["p1", "p2"])]);
+    assert!(kuru2.state().batches.is_empty());
+
+    perpl.state().refuse_batches = true;
+    let error = venue.send_batch(&[submit(PERPL, "p3")]).unwrap_err();
+    assert_eq!(error.error.message(), "rpc down");
+    assert!(error.sent_internal_order_ids.is_empty());
+}
+
+/// When the second venue refuses its part of a mixed cycle, the first
+/// venue's requests are still named as sent.
+#[test]
+fn a_later_venues_failure_names_the_earlier_venues_requests_as_sent() {
+    let (kuru2, perpl) = (FakeVenue::default(), FakeVenue::default());
+    perpl.state().refuse_batches = true;
+    let mut venue = two_venues(&kuru2, &perpl);
+
+    let error = venue
+        .send_batch(&[
+            submit(PERPL, "p1"),
+            submit(KURU2, "k1"),
+            submit(KURU2, "k2"),
+        ])
+        .unwrap_err();
+
+    assert_eq!(error.sent_internal_order_ids, ids(&["k1", "k2"]));
+}
+
 /// A request for an instrument no venue trades is refused, not guessed at.
 #[test]
 fn a_request_for_an_untraded_instrument_is_refused() {

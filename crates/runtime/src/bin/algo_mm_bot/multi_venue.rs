@@ -230,6 +230,9 @@ impl ExecutionVenue for MultiLiveVenue {
     /// time: KURU2 releases a held fill, which has no time, right behind the
     /// acceptance that names its order, and it must stay there.
     fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
+        if let [venue] = self.venues.as_mut_slice() {
+            return venue.slot.venue().poll_with_timing();
+        }
         self.venues_mut()
             .flat_map(|slot| slot.venue().poll_with_timing())
             .collect()
@@ -243,6 +246,9 @@ impl ExecutionVenue for MultiLiveVenue {
     }
 
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        if let [venue] = self.venues.as_mut_slice() {
+            return venue.slot.venue().poll_action_lifecycle_timestamps();
+        }
         self.venues_mut()
             .flat_map(|slot| slot.venue().poll_action_lifecycle_timestamps())
             .collect()
@@ -283,35 +289,54 @@ impl ExecutionVenue for MultiLiveVenue {
         {
             return venue.slot.venue().send_batch(requests);
         }
+        let refused = |error| BatchSendError {
+            error,
+            sent_internal_order_ids: Vec::new(),
+        };
+        // Most cycles touch one instrument: hand that venue the batch as it
+        // came, without copying it.
+        let Some(first) = requests.first() else {
+            return Ok(());
+        };
+        let first_index = self.index_of(first.instrument()).map_err(refused)?;
+        let mut one_venue = true;
+        for request in &requests[1..] {
+            if self.index_of(request.instrument()).map_err(refused)? != first_index {
+                one_venue = false;
+            }
+        }
+        if one_venue {
+            let shutting_down = self.shutting_down;
+            let venue = &mut self.venues[first_index];
+            if venue.failed.is_some() {
+                // Its orders stay resting; the shutdown summary counts them.
+                return Ok(());
+            }
+            return match venue.slot.venue().send_batch(requests) {
+                Err(error) if shutting_down => {
+                    Self::set_aside(venue, &error.error);
+                    Ok(())
+                }
+                result => result,
+            };
+        }
         let mut batches: Vec<Vec<OrderRequest>> = vec![Vec::new(); self.venues.len()];
         for request in requests {
-            let index = self
-                .index_of(request.instrument())
-                .map_err(|error| BatchSendError {
-                    error,
-                    sent_internal_order_ids: Vec::new(),
-                })?;
+            let index = self.index_of(request.instrument()).map_err(refused)?;
             batches[index].push(request.clone());
         }
         let shutting_down = self.shutting_down;
-        let mut sent = Vec::new();
+        let mut sent_by_failed = Vec::new();
+        let mut succeeded = Vec::new();
         let mut first_error = None;
-        for (venue, batch) in self.venues.iter_mut().zip(batches) {
-            if batch.is_empty() {
+        for (index, (venue, batch)) in self.venues.iter_mut().zip(&batches).enumerate() {
+            if batch.is_empty() || venue.failed.is_some() {
                 continue;
             }
-            if venue.failed.is_some() {
-                // Its orders stay resting; the shutdown summary counts them.
-                continue;
-            }
-            match venue.slot.venue().send_batch(&batch) {
-                Ok(()) => sent.extend(
-                    batch
-                        .iter()
-                        .map(|request| request.internal_order_id().clone()),
-                ),
+            match venue.slot.venue().send_batch(batch) {
+                Ok(()) => succeeded.push(index),
                 Err(error) => {
-                    sent.extend(error.sent_internal_order_ids);
+                    sent_by_failed.extend(error.sent_internal_order_ids);
                     if shutting_down {
                         Self::set_aside(venue, &error.error);
                     } else if first_error.is_none() {
@@ -320,13 +345,21 @@ impl ExecutionVenue for MultiLiveVenue {
                 }
             }
         }
-        match first_error {
-            None => Ok(()),
-            Some(error) => Err(BatchSendError {
-                error,
-                sent_internal_order_ids: sent,
-            }),
-        }
+        let Some(error) = first_error else {
+            return Ok(());
+        };
+        // Only a failure needs the requests that did go out, so only then are
+        // their ids collected.
+        let mut sent_internal_order_ids: Vec<InternalOrderId> = succeeded
+            .into_iter()
+            .flat_map(|index| &batches[index])
+            .map(|request| request.internal_order_id().clone())
+            .collect();
+        sent_internal_order_ids.extend(sent_by_failed);
+        Err(BatchSendError {
+            error,
+            sent_internal_order_ids,
+        })
     }
 }
 
