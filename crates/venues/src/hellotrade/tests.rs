@@ -4,11 +4,11 @@ use super::live::{
     HelloTradeLiveConfig, RecoveryLimits, RestingHelloTradeOrders, spawn_live_venue,
     spawn_live_venue_with,
 };
-use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
+use super::orders::{CancelAction, HelloTradeOrders};
 use super::signing::{HelloTradeSigner, OrderFields};
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionVenue, FeeBps, FillLiquidity, OrderEvent, SubmitOrderRequest,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -16,6 +16,12 @@ use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// HelloTrade's tier 0: free to make, 2 bps to take.
+const HELLOTRADE_TIER_0: FeeBps = FeeBps {
+    maker: 0.0,
+    taker: 2.0,
+};
 
 /// Reference signatures for this key come from eth_account, an independent
 /// EIP-712 and EIP-191 implementation.
@@ -48,13 +54,7 @@ fn instrument() -> InstrumentId {
 }
 
 fn orders() -> HelloTradeOrders {
-    HelloTradeOrders::new(
-        instrument(),
-        btc_units(),
-        signer(),
-        HelloTradeFeeRates::default(),
-        NOW,
-    )
+    HelloTradeOrders::new(instrument(), btc_units(), signer(), HELLOTRADE_TIER_0, NOW)
 }
 
 fn submit(id: &str, side: Side, price: f64, quantity: f64) -> SubmitOrderRequest {
@@ -819,7 +819,7 @@ fn live_config(url: &str, rest: &RestMock) -> HelloTradeLiveConfig {
         api_url: rest.url.clone(),
         vault_domain: HelloTradeNetwork::Mainnet.vault_domain(),
         private_key_hex: KEY.to_owned(),
-        fees: HelloTradeFeeRates::default(),
+        fees: HELLOTRADE_TIER_0,
         leverage: 5,
     }
 }
@@ -1133,7 +1133,7 @@ fn live_deployment_accepts_our_authentication_signature() {
         instrument(),
         btc_units(),
         signer,
-        HelloTradeFeeRates::default(),
+        HELLOTRADE_TIER_0,
         crate::worker::now_timestamp_ns(),
     );
     let mut authenticate = orders
@@ -1226,7 +1226,7 @@ fn live_deployment_takes_our_signed_orders_and_cancels() {
             InstrumentId::from("HELLOTRADE.BTCUSDCP"),
             units,
             signer.clone(),
-            HelloTradeFeeRates::default(),
+            HELLOTRADE_TIER_0,
             now_timestamp_ns(),
         );
         let mut socket = connect(network.trading_url()).await.unwrap();

@@ -22,7 +22,7 @@
 mod recovery;
 
 use super::instrument::{Instrument, OrderUnits};
-use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
+use super::orders::{CancelAction, HelloTradeOrders};
 use super::signing::HelloTradeSigner;
 use crate::evm::eip712::Eip712Domain;
 pub(crate) use crate::live_session::RecoveryLimits;
@@ -33,7 +33,7 @@ use crate::live_session::{
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
 use algo_mm_core::InstrumentId;
-use algo_mm_execution::ExecutionError;
+use algo_mm_execution::{ExecutionError, FeeBps};
 use futures_util::{SinkExt, StreamExt};
 use recovery::Rest;
 use serde_json::{Value, json};
@@ -68,7 +68,7 @@ pub struct HelloTradeLiveConfig {
     pub api_url: String,
     pub vault_domain: Eip712Domain,
     pub private_key_hex: String,
-    pub fees: HelloTradeFeeRates,
+    pub fees: FeeBps,
     /// Cross-margin leverage for the instrument, e.g. 5 for 5x. Startup sets
     /// it on the account, so every order is margined at it.
     pub leverage: u32,

@@ -4,6 +4,7 @@ use crate::{
     LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig,
     PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
+use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -1022,14 +1023,13 @@ fn validate_hellotrade_venue(venue: &HelloTradeVenueConfig, errors: &mut Vec<Val
         ));
     }
     for (value, path) in [
-        (venue.maker_fee_rate, "venue.maker_fee_rate"),
-        (venue.taker_fee_rate, "venue.taker_fee_rate"),
+        (venue.maker_fee_bps, "venue.maker_fee_bps"),
+        (venue.taker_fee_bps, "venue.taker_fee_bps"),
     ] {
-        // A rate in bps instead of a fraction would charge 10,000 times over.
-        if value.is_some_and(|rate| !rate.is_finite() || rate.abs() >= 0.01) {
+        if value.is_some_and(|bps| !valid_fee_bps(bps)) {
             errors.push(ValidationError::new(
                 path,
-                "must be a fraction of notional below 0.01 (0.0002 is 2 bps)",
+                format!("must be in bps, below {MAX_FEE_BPS} in magnitude (2 is 0.02%)"),
             ));
         }
     }

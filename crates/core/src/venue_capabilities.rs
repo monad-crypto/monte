@@ -60,6 +60,10 @@ pub struct VenueCapabilities {
     /// Whether the venue refuses resting orders that could take liquidity, so
     /// a Quoter must be post-only.
     pub requires_post_only: bool,
+    /// Whether each fill reports the fee it paid. Where it does not
+    /// (HelloTrade), the adapter charges each fill configured fees, and only
+    /// there may a live config set them.
+    pub fills_report_fees: bool,
 }
 
 impl VenueCapabilities {
@@ -95,6 +99,7 @@ const NO_ADAPTER: VenueCapabilities = VenueCapabilities {
     rejected_modify_keeps_parent: true,
     modify_pipelining: ModifyPipelining::None,
     requires_post_only: false,
+    fills_report_fees: true,
 };
 
 /// The rules of `venue`, a venue ID as instrument IDs spell it (`KURU2`,
@@ -135,8 +140,10 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             ..NO_ADAPTER
         },
         // The trader order ID is assigned before sending; no modify.
+        // Execution reports carry no fee.
         "HELLOTRADE" => VenueCapabilities {
             modify: ModifySupport::Unsupported,
+            fills_report_fees: false,
             ..NO_ADAPTER
         },
         // Orders are named by client order ID (cloid), assigned before
@@ -178,6 +185,7 @@ mod tests {
                 true,
                 ModifyPipelining::None,
                 false,
+                true,
             ),
             (
                 "KURU2",
@@ -186,6 +194,7 @@ mod tests {
                 false,
                 ModifyPipelining::None,
                 false,
+                true,
             ),
             (
                 "CRYSTAL",
@@ -193,6 +202,7 @@ mod tests {
                 ModifySupport::Supported,
                 true,
                 ModifyPipelining::None,
+                true,
                 true,
             ),
             (
@@ -202,6 +212,7 @@ mod tests {
                 true,
                 ModifyPipelining::None,
                 true,
+                true,
             ),
             (
                 "HELLOTRADE",
@@ -209,6 +220,7 @@ mod tests {
                 ModifySupport::Unsupported,
                 true,
                 ModifyPipelining::None,
+                false,
                 false,
             ),
             (
@@ -218,6 +230,7 @@ mod tests {
                 false,
                 ModifyPipelining::Unordered,
                 false,
+                true,
             ),
             (
                 "BINANCE",
@@ -226,9 +239,12 @@ mod tests {
                 true,
                 ModifyPipelining::None,
                 false,
+                true,
             ),
         ];
-        for (venue, client_order_ids, modify, keeps_parent, pipelining, post_only) in table {
+        for (venue, client_order_ids, modify, keeps_parent, pipelining, post_only, reports_fees) in
+            table
+        {
             assert_eq!(
                 venue_capabilities(venue),
                 VenueCapabilities {
@@ -237,6 +253,7 @@ mod tests {
                     rejected_modify_keeps_parent: keeps_parent,
                     modify_pipelining: pipelining,
                     requires_post_only: post_only,
+                    fills_report_fees: reports_fees,
                 },
                 "{venue}"
             );

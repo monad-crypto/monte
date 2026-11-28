@@ -10,8 +10,11 @@
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{HelloTradeNetworkConfig, HelloTradeVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_core::InstrumentId;
+use algo_mm_execution::FeeBps;
+use algo_mm_venues::fees::default_fee_bps;
 use algo_mm_venues::hellotrade::{
-    HelloTradeFeeRates, HelloTradeLiveConfig, HelloTradeNetwork, connect_hellotrade_live_venue,
+    HelloTradeLiveConfig, HelloTradeNetwork, connect_hellotrade_live_venue,
 };
 use algo_mm_venues::strategy_key;
 use std::time::Duration;
@@ -39,6 +42,34 @@ pub fn hellotrade_shutdown_grace(venue: &HelloTradeVenueConfig) -> Duration {
 /// Connect to HelloTrade and start the venue. Startup cancels the orders the
 /// account already rests on the instrument, reads the instrument, sets its
 /// leverage, and opens an authenticated session; it places no order.
+/// The venue's fees, each side from config if it sets it, else the
+/// instrument's default.
+fn hellotrade_fees(
+    venue: &HelloTradeVenueConfig,
+    instrument: &InstrumentId,
+) -> Result<FeeBps, RuntimeBuildError> {
+    let default = default_fee_bps(instrument.as_str());
+    let side = |given: Option<f64>, default: Option<f64>, field: &str| {
+        given.or(default).ok_or_else(|| {
+            venue_error(format!(
+                "{instrument} has no default fees; set venue.{field}"
+            ))
+        })
+    };
+    Ok(FeeBps {
+        maker: side(
+            venue.maker_fee_bps,
+            default.map(|fees| fees.maker),
+            "maker_fee_bps",
+        )?,
+        taker: side(
+            venue.taker_fee_bps,
+            default.map(|fees| fees.taker),
+            "taker_fee_bps",
+        )?,
+    })
+}
+
 pub fn build_hellotrade_live_venue(
     config: &RuntimeConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
@@ -62,11 +93,12 @@ pub fn build_hellotrade_live_venue(
         HelloTradeNetworkConfig::Mainnet => HelloTradeNetwork::Mainnet,
         HelloTradeNetworkConfig::Testnet => HelloTradeNetwork::Testnet,
     };
+    // Fills do not report their fee, so each is charged these.
+    let fees = hellotrade_fees(venue, &instrument)?;
     let private_key_hex = strategy_key::from_env().map_err(venue_error)?;
     let address = strategy_key::address(&private_key_hex).map_err(venue_error)?;
     crate::wallet_lock::claim(&address)?;
 
-    let default_fees = HelloTradeFeeRates::default();
     let live = connect_hellotrade_live_venue(HelloTradeLiveConfig {
         instrument,
         native_id,
@@ -76,10 +108,7 @@ pub fn build_hellotrade_live_venue(
         api_url: network.api_url().to_owned(),
         vault_domain: network.vault_domain(),
         private_key_hex,
-        fees: HelloTradeFeeRates {
-            maker: venue.maker_fee_rate.unwrap_or(default_fees.maker),
-            taker: venue.taker_fee_rate.unwrap_or(default_fees.taker),
-        },
+        fees,
         leverage,
     })
     .map_err(|error| venue_error(error.to_string()))?;

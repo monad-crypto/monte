@@ -64,12 +64,14 @@ Comparison with other venues: [Live Venues](README.md).
   startup. `tick_size` must land on that price grid. A price or size with more
   decimals than allowed, or off the increment, is rejected, never rounded.
 - **Optional**: `network` (`mainnet`, the default, or `testnet`, HelloTrade's
-  staging), `maker_fee_rate` (0), `taker_fee_rate` (0.0002), and
+  staging), `maker_fee_bps` (0), `taker_fee_bps` (2), and
   `shutdown_grace_secs` (10). Unknown fields are rejected.
-- **Fee rates** are fractions of notional. Execution reports carry no fee, so
-  each fill's `fee_quote` is computed from them. The defaults are tier 0,
-  charged at execution; higher tiers are rebated the next day and do not show
-  in post-trade.
+- **Fees** are in bps of notional. Execution reports carry no fee, so each
+  fill's `fee_quote` is computed from them. The defaults are tier 0
+  (`default_fee_bps` in `crates/venues/src/fees.rs`), charged at execution;
+  higher tiers are rebated the next day and do not show in post-trade. The
+  old `maker_fee_rate` and `taker_fee_rate`, fractions of notional, are
+  refused: rename them and multiply by 10,000.
 - **`post_only` Quoters** send HelloTrade post-only orders. One that would
   cross is canceled by HelloTrade and reported as a rejection, which counts
   toward the

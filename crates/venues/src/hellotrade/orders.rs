@@ -26,7 +26,8 @@ use super::instrument::OrderUnits;
 use super::signing::{HelloTradeSigner, NonceClock, OrderFields};
 use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionError, FeeBps, FillLiquidity, OrderEvent, RejectReason,
+    SubmitOrderRequest,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -50,25 +51,6 @@ const MAX_TRADER_ORDER_ID: u64 = (1 << 36) - 1;
 
 /// The venue's code for a cancel or replace whose order already left the book.
 const ORDER_NOT_FOUND: i64 = 4041;
-
-/// Fees charged at execution, as a fraction of notional. Fills do not report
-/// their fee, so the venue applies these.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HelloTradeFeeRates {
-    pub maker: f64,
-    pub taker: f64,
-}
-
-impl Default for HelloTradeFeeRates {
-    /// HelloTrade's tier 0, which every fill pays at execution; higher tiers
-    /// are rebated the next day.
-    fn default() -> Self {
-        Self {
-            maker: 0.0,
-            taker: 0.0002,
-        }
-    }
-}
 
 #[derive(Debug)]
 enum CancelState {
@@ -113,7 +95,7 @@ pub(crate) struct HelloTradeOrders {
     instrument: InstrumentId,
     units: OrderUnits,
     signer: HelloTradeSigner,
-    fees: HelloTradeFeeRates,
+    fees: FeeBps,
     nonces: NonceClock,
     /// Orders still open, by trader order ID.
     orders: HashMap<u64, Order>,
@@ -132,7 +114,7 @@ impl HelloTradeOrders {
         instrument: InstrumentId,
         units: OrderUnits,
         signer: HelloTradeSigner,
-        fees: HelloTradeFeeRates,
+        fees: FeeBps,
         now: Timestamp,
     ) -> Self {
         let first = trader_order_id_floor(now);
@@ -676,7 +658,7 @@ impl HelloTradeOrders {
 }
 
 fn fill_event(
-    fees: HelloTradeFeeRates,
+    fees: FeeBps,
     order: &Order,
     report: &Value,
     timestamp: Timestamp,
@@ -697,10 +679,10 @@ fn fill_event(
     };
     let price = decimal(report, "lastFilledPrice")?;
     let quantity = decimal(report, "lastFilledQuantity")?;
-    let (liquidity, rate) = match report["makerTaker"].as_str() {
-        Some("Maker") => (FillLiquidity::Passive, fees.maker),
-        Some("Taker") => (FillLiquidity::Aggressive, fees.taker),
-        _ => (FillLiquidity::Unknown, fees.taker),
+    let liquidity = match report["makerTaker"].as_str() {
+        Some("Maker") => FillLiquidity::Passive,
+        Some("Taker") => FillLiquidity::Aggressive,
+        _ => FillLiquidity::Unknown,
     };
     Ok(OrderEvent::Filled {
         timestamp,
@@ -710,7 +692,7 @@ fn fill_event(
         side,
         price,
         quantity,
-        fee_quote: price * quantity * rate,
+        fee_quote: fees.fee_quote(liquidity, price * quantity),
         transaction_hash: None,
         left_book: false,
     })

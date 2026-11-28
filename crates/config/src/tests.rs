@@ -1481,18 +1481,33 @@ fn parses_hellotrade_venue() {
     );
 }
 
-/// A fee written in bps would charge 10,000 times the real fee.
+/// HelloTrade's fees are bps. A fraction would charge 10,000 times too
+/// little, so the old fraction fields are refused by name, and a fraction-like
+/// guard on bps would be no guard: anything of 1% or more is refused.
 #[test]
-fn hellotrade_fee_rates_are_fractions() {
-    let venue = format!("{HELLOTRADE_VENUE},\n    \"taker_fee_rate\": 2");
+fn hellotrade_fees_are_bps() {
+    let venue = format!("{HELLOTRADE_VENUE},\n    \"taker_fee_bps\": 200");
     assert_validation_message_contains(
         RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
-        "venue.taker_fee_rate: must be a fraction of notional",
+        "venue.taker_fee_bps: must be in bps, below 100 in magnitude",
     );
-    let venue = format!(
-        "{HELLOTRADE_VENUE},\n    \"maker_fee_rate\": -0.0001,\n    \"taker_fee_rate\": 0.0002"
+    let venue =
+        format!("{HELLOTRADE_VENUE},\n    \"maker_fee_bps\": -1,\n    \"taker_fee_bps\": 2");
+    let config = RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).unwrap();
+    let VenueConfig::HelloTrade(venue) = &config.venue else {
+        panic!("not HelloTrade");
+    };
+    assert_eq!(
+        (venue.maker_fee_bps, venue.taker_fee_bps),
+        (Some(-1.0), Some(2.0))
     );
-    assert!(RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).is_ok());
+    for field in ["maker_fee_rate", "taker_fee_rate"] {
+        let venue = format!("{HELLOTRADE_VENUE},\n    \"{field}\": 0.0002");
+        assert_json_error_contains(
+            RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
+            "_fee_bps, in bps (0.0002 is 2)",
+        );
+    }
 }
 
 /// The valid runtime JSON trading Hyperliquid instead of Kuru, with `venue`
@@ -1570,11 +1585,32 @@ fn hyperliquid_venue_trades_one_main_dex_perp() {
             expected,
         );
     }
-    let venue = format!("{HYPERLIQUID_VENUE},\n    \"maker_fee_rate\": 0");
+    let venue = format!("{HYPERLIQUID_VENUE},\n    \"maker_fee_bps\": 0");
     assert_json_error_contains(
         RuntimeConfig::from_json(&hyperliquid_runtime_json(&venue)),
-        "unknown field `maker_fee_rate`",
+        "venue.maker_fee_bps: Hyperliquid fills report their own fee, so it is not configurable",
     );
+}
+
+/// Fees are configurable only where fills do not report them: elsewhere a
+/// fee setting would change nothing, and whoever set it would think it did.
+#[test]
+fn venues_whose_fills_report_fees_refuse_fee_settings() {
+    for (runtime_json, venue_type) in [
+        (
+            hyperliquid_runtime_json(&format!("{HYPERLIQUID_VENUE},\n    \"taker_fee_bps\": 4.5")),
+            "Hyperliquid",
+        ),
+        (
+            kuru2_runtime_json(&format!("{KURU2_VENUE},\n    \"maker_fee_bps\": 0")),
+            "Kuru2",
+        ),
+    ] {
+        assert_json_error_contains(
+            RuntimeConfig::from_json(&runtime_json),
+            &format!("{venue_type} fills report their own fee, so it is not configurable"),
+        );
+    }
 }
 
 /// The valid runtime JSON trading KURU2, with `venue` as the venue body.

@@ -1,3 +1,4 @@
+use algo_mm_core::venue_capabilities::venue_capabilities;
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::{Map, Value};
@@ -134,6 +135,7 @@ impl<'de> Deserialize<'de> for VenueConfig {
         let venue_type = venue_type
             .as_str()
             .ok_or_else(|| de::Error::custom("venue.type: must be a string"))?;
+        reject_fee_fields(venue_type, object).map_err(de::Error::custom)?;
         match venue_type {
             "Kuru2" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
@@ -162,6 +164,38 @@ impl<'de> Deserialize<'de> for VenueConfig {
             }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
+    }
+}
+
+/// Fee settings a venue config may not hold. A live config sets fees only
+/// on a venue whose fills do not report them (`fills_report_fees` in
+/// `algo_mm_core::venue_capabilities`); elsewhere a fee setting would change
+/// nothing, and whoever set it would think it did. HelloTrade's fees were
+/// once fractions of notional and are now bps, so an old name is refused
+/// rather than read 10,000 times too small.
+fn reject_fee_fields(venue_type: &str, venue: &Map<String, Value>) -> Result<(), String> {
+    let set = [
+        "maker_fee_bps",
+        "taker_fee_bps",
+        "maker_fee_rate",
+        "taker_fee_rate",
+    ]
+    .into_iter()
+    .find(|field| venue.contains_key(*field));
+    let Some(field) = set else {
+        return Ok(());
+    };
+    // A venue type is its venue ID in another case: `Kuru2` trades `KURU2`.
+    if venue_capabilities(&venue_type.to_ascii_uppercase()).fills_report_fees {
+        return Err(format!(
+            "venue.{field}: {venue_type} fills report their own fee, so it is not configurable"
+        ));
+    }
+    match field.strip_suffix("_rate") {
+        Some(side) => Err(format!(
+            "venue.{field}: renamed {side}_bps, in bps (0.0002 is 2)"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -321,12 +355,14 @@ pub struct HelloTradeVenueConfig {
     /// Defaults to mainnet (production); testnet is HelloTrade's staging.
     #[serde(default)]
     pub network: Option<HelloTradeNetworkConfig>,
-    /// Fees as a fraction of notional (0.0002 is 2 bps). Fills do not report
-    /// their fee; these default to HelloTrade's tier 0, charged at execution.
+    /// Fees in bps of notional (2 is 0.02%). Fills do not report their fee,
+    /// so each one is charged these; a side left out takes the instrument's
+    /// default (`algo_mm_venues::fees::default_fee_bps`), HelloTrade's tier
+    /// 0, which every fill pays at execution.
     #[serde(default)]
-    pub maker_fee_rate: Option<f64>,
+    pub maker_fee_bps: Option<f64>,
     #[serde(default)]
-    pub taker_fee_rate: Option<f64>,
+    pub taker_fee_bps: Option<f64>,
     /// How long graceful shutdown waits for cancels to be confirmed.
     #[serde(default)]
     pub shutdown_grace_secs: Option<u64>,

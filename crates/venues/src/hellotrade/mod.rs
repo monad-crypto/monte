@@ -15,7 +15,6 @@ mod tests;
 
 pub use instrument::Instrument;
 pub use live::{HelloTradeLiveConfig, connect_hellotrade_live_venue};
-pub use orders::HelloTradeFeeRates;
 
 use crate::evm::eip712::Eip712Domain;
 use crate::evm::hex::parse_address;

@@ -73,7 +73,7 @@ Comparison with other venues: [Live Venues](README.md).
 - **Optional**: `network` (`mainnet`, the default, or `testnet`) and
   `shutdown_grace_secs` (10). Unknown fields are rejected.
 - **Fees** come from each fill's `fee`, negative for a maker rebate, so
-  there is no fee config.
+  there is no fee config: `maker_fee_bps` or `taker_fee_bps` is refused.
 - **`post_only` Quoters** send `Alo` orders. One that would cross is
   rejected by Hyperliquid, which counts toward the
   [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects).
