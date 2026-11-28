@@ -21,7 +21,9 @@ from algo_trading.signal_sampling.signal_viewer import (
     copy_signal_viewer_trace_index,
     serve_signal_viewer_trace,
 )
-from algo_trading.signal_sampling.signal_viewer._simulation import _sibling_fills_csv
+from algo_trading.signal_sampling.signal_viewer._simulation import (
+    _simulation_response_paths,
+)
 from algo_trading.fitting import load_signal
 from algo_trading.signals import Signal
 from algo_trading._hashing import canonical_json_digest, file_sha256
@@ -138,6 +140,7 @@ class SimulationViewerRequest:
     traded_book_depth: int
     binary_path: Path | str | Sequence[Path | str] | None
     additional_traded_instruments: tuple[str, ...] = ()
+    responses_csv: Path | None = None
 
     @property
     def traded_instruments(self) -> tuple[str, ...]:
@@ -230,6 +233,12 @@ def build_simulation_viewer_request(
             prefer_base=False,
         )
     )
+    resolved_responses_csv = _optional_resolved_path(
+        output.get("responses_csv"),
+        base_dir=run_dir,
+        repo_root=repo,
+        prefer_base=False,
+    )
     # Fills are in `fills_csv`; a run from before simulations wrote one has
     # them as `fill` rows in `responses_csv`.
     resolved_fills_csv = (
@@ -268,6 +277,7 @@ def build_simulation_viewer_request(
         init=request_init,
         market_data_root=resolved_market_data_root,
         actions_csv=resolved_actions_csv,
+        responses_csv=resolved_responses_csv,
         fills_csv=resolved_fills_csv,
         book_depth=book_depth,
         reference_book_depth=reference_book_depth,
@@ -353,6 +363,7 @@ def serve_simulation_viewer(
             traded_book_depth=request.traded_book_depth,
             traded_instruments=request.traded_instruments,
             actions_csv=request.actions_csv,
+            responses_csv=request.responses_csv,
             fills_csv=request.fills_csv,
             strategy_source=request.strategy_path,
             source_from_cloud=source_from_cloud,
@@ -440,6 +451,7 @@ def simulation_trace_cache_path(
         "simulation": _file_hash(request.simulation_path),
         "strategy": _file_hash(request.strategy_path),
         "actions": _file_hash(request.actions_csv),
+        "responses": _file_hash(request.responses_csv),
         "fills": _file_hash(request.fills_csv),
         "signal_id": request.signal.id,
         "viewer_instruments": list(request.viewer_instruments),
@@ -475,6 +487,9 @@ def request_summary(request: SimulationViewerRequest) -> JsonObject:
         if request.market_data_root is not None
         else None,
         "actions_csv": str(request.actions_csv) if request.actions_csv is not None else None,
+        "responses_csv": str(request.responses_csv)
+        if request.responses_csv is not None
+        else None,
         "fills_csv": str(request.fills_csv) if request.fills_csv is not None else None,
         "book_depth": request.book_depth,
         "reference_book_depth": request.reference_book_depth,
@@ -795,11 +810,10 @@ def _fill_timestamp_ns(request: SimulationViewerRequest, fill_id: str) -> int:
 
 
 def _fills_csv_for_request(request: SimulationViewerRequest) -> Path | None:
-    if request.fills_csv is not None:
-        return request.fills_csv
-    if request.actions_csv is not None:
-        return _sibling_fills_csv(request.actions_csv)
-    return None
+    _, fills_csv = _simulation_response_paths(
+        request.responses_csv, request.fills_csv, request.actions_csv
+    )
+    return fills_csv
 
 
 def _simulation_csv_rows(

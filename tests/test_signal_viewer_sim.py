@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -216,6 +217,40 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(focused.start, 1_782_658_894_000_000_000)
         self.assertEqual(focused.end, 1_782_658_895_250_000_000)
         self.assertEqual(focused.init, request.start)
+
+    def _copied_run(self, root: Path, csvs: tuple[str, ...]) -> Path:
+        """A copy of the fixture run, with every CSV on disk but a spec that
+        names only ``csvs``, like a rerun into the directory of an earlier
+        run that wrote more."""
+        run = root / "run"
+        shutil.copytree(self.SIM_RUN, run)
+        spec_path = run / "simulation.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        spec["output"] = {f"{name}_csv": str(run / f"{name}.csv") for name in csvs}
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        return run
+
+    def test_request_reads_only_the_csvs_the_run_names(self) -> None:
+        with TemporaryDirectory() as root:
+            run = self._copied_run(Path(root), ("actions", "fills"))
+            request = build_simulation_viewer_request(
+                run, repo_root=self.REPO_ROOT, prefer_prebuilt_binary=False
+            )
+            # The responses.csv beside the actions is not this run's.
+            self.assertIsNone(request.responses_csv)
+            self.assertEqual(request.fills_csv, run / "fills.csv")
+            self.assertIsNone(request_summary(request)["responses_csv"])
+
+        with TemporaryDirectory() as root:
+            run = self._copied_run(Path(root), ("responses", "fills"))
+            request = build_simulation_viewer_request(
+                run, repo_root=self.REPO_ROOT, prefer_prebuilt_binary=False
+            )
+            # Without actions, responses still come from the file it names.
+            self.assertIsNone(request.actions_csv)
+            self.assertEqual(request.responses_csv, run / "responses.csv")
+            self.assertEqual(request.fills_csv, run / "fills.csv")
+            self.assertTrue(simulation_fill_rows(request))
 
     def test_focus_window_accepts_iso_timestamp(self) -> None:
         request = build_simulation_viewer_request(

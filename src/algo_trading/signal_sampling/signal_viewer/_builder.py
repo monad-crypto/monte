@@ -21,7 +21,7 @@ from algo_trading.signals import Signal
 
 from ._prefetch import _prefetch_viewer_market_data
 from ._server import SignalViewerServer, _viewer_timestamp
-from ._simulation import _annotate_viewer_trace, _sibling_fills_csv
+from ._simulation import _annotate_viewer_trace, _simulation_response_paths
 
 DEFAULT_REFERENCE_BOOK_DEPTH = 8
 DEFAULT_TRADED_BOOK_DEPTH = 20
@@ -40,6 +40,7 @@ def build_signal_viewer(
     traded_book_depth: int = DEFAULT_TRADED_BOOK_DEPTH,
     traded_instruments: Sequence[str] | None = None,
     actions_csv: str | Path | None = None,
+    responses_csv: str | Path | None = None,
     fills_csv: str | Path | None = None,
     strategy_source: str | Path | None = None,
     source_from_cloud: bool = False,
@@ -71,6 +72,7 @@ def build_signal_viewer(
     traded_viewer_instruments = _viewer_traded_instruments(
         viewer_instruments,
         actions_csv=actions_csv,
+        responses_csv=responses_csv,
         fills_csv=fills_csv,
         traded_instruments=traded_instruments,
     )
@@ -165,6 +167,7 @@ def build_signal_viewer(
             trace_path,
             signals,
             actions_csv=actions_csv,
+            responses_csv=responses_csv,
             fills_csv=fills_csv,
             traded_instruments=traded_viewer_instruments,
             signal_specs=spec_payload.get("signals", []),
@@ -220,6 +223,7 @@ def _viewer_traded_instruments(
     viewer_instruments: Sequence[str],
     *,
     actions_csv: str | Path | None,
+    responses_csv: str | Path | None,
     fills_csv: str | Path | None,
     traded_instruments: Sequence[str] | None,
 ) -> list[str]:
@@ -232,7 +236,7 @@ def _viewer_traded_instruments(
         ]
         return list(dict.fromkeys(traded))
 
-    inferred = _simulation_instruments(actions_csv, fills_csv)
+    inferred = _simulation_instruments(actions_csv, responses_csv, fills_csv)
     traded = [instrument for instrument in viewer_instruments if instrument in inferred]
     if traded:
         return traded
@@ -261,17 +265,18 @@ def _viewer_book_depths(
 
 def _simulation_instruments(
     actions_csv: str | Path | None,
+    responses_csv: str | Path | None,
     fills_csv: str | Path | None,
 ) -> set[str]:
-    paths: list[Path] = []
-    if actions_csv is not None:
-        action_path = Path(actions_csv)
-        paths.append(action_path)
-        sibling = _sibling_fills_csv(action_path) if fills_csv is None else None
-        if sibling is not None:
-            paths.append(sibling)
-    if fills_csv is not None:
-        paths.append(Path(fills_csv))
+    action_path = Path(actions_csv) if actions_csv is not None else None
+    paths = [
+        path
+        for path in (
+            action_path,
+            *_simulation_response_paths(responses_csv, fills_csv, action_path),
+        )
+        if path is not None
+    ]
 
     instruments: set[str] = set()
     for path in paths:

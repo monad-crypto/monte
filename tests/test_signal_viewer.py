@@ -1213,14 +1213,24 @@ class SignalViewerTests(unittest.TestCase):
             fills = root_path / "fills.csv"
             for path in (actions, responses):
                 path.write_text("timestamp\n", encoding="utf-8")
-            self.assertEqual(_simulation_response_paths(None, actions), (responses, responses))
+            paths = _simulation_response_paths
+            # Nothing named: both are found beside the actions.
+            self.assertEqual(paths(None, None, actions), (responses, responses))
             fills.write_text("timestamp\n", encoding="utf-8")
-            self.assertEqual(_simulation_response_paths(None, actions), (responses, fills))
-            self.assertEqual(_simulation_response_paths(fills, None), (fills, fills))
-            self.assertEqual(_simulation_response_paths(fills, actions), (responses, fills))
+            self.assertEqual(paths(None, None, actions), (responses, fills))
+            # Named files are the only ones read: a responses.csv beside the
+            # actions that the run did not name may be stale.
+            self.assertEqual(paths(None, fills, actions), (fills, fills))
+            self.assertEqual(paths(None, fills, None), (fills, fills))
+            self.assertEqual(paths(responses, fills, actions), (responses, fills))
+            # A named responses file is read without actions.
+            self.assertEqual(paths(responses, fills, None), (responses, fills))
+            self.assertEqual(paths(responses, None, actions), (responses, None))
+            # An older run's responses.csv, named as both.
+            self.assertEqual(paths(responses, responses, None), (responses, responses))
             responses.unlink()
-            self.assertEqual(_simulation_response_paths(None, actions), (None, fills))
-            self.assertEqual(_simulation_response_paths(None, None), (None, None))
+            self.assertEqual(paths(None, None, actions), (None, fills))
+            self.assertEqual(paths(None, None, None), (None, None))
 
     def test_build_signal_viewer_loads_simulation_actions_from_fixture(self) -> None:
         with TemporaryDirectory() as root:

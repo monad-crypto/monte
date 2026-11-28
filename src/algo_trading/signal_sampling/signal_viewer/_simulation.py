@@ -55,6 +55,7 @@ def _annotate_viewer_trace(
     signals: Sequence[Signal],
     *,
     actions_csv: str | Path | None = None,
+    responses_csv: str | Path | None = None,
     fills_csv: str | Path | None = None,
     traded_instruments: Sequence[str] = (),
     signal_specs: Sequence[Mapping[str, Any]] = (),
@@ -86,7 +87,9 @@ def _annotate_viewer_trace(
         _attach_simulation_records_to_trace(trace, actions)
         trace["simulation_actions_source"] = str(action_path)
         trace["simulation_actions"] = actions
-    responses_path, fills_path = _simulation_response_paths(fills_csv, action_path)
+    responses_path, fills_path = _simulation_response_paths(
+        responses_csv, fills_csv, action_path
+    )
     if responses_path is not None:
         responses = _simulation_responses_from_csv(responses_path)
         _attach_simulation_records_to_trace(trace, responses)
@@ -301,6 +304,7 @@ def _strategy_path_from_simulation_config(simulation_path: Path) -> Path | None:
 
 
 def _simulation_response_paths(
+    responses_csv: str | Path | None,
     fills_csv: str | Path | None,
     actions_csv: Path | None,
 ) -> tuple[Path | None, Path | None]:
@@ -308,19 +312,24 @@ def _simulation_response_paths(
 
     A simulation writes fills to ``fills.csv`` and every other response to
     ``responses.csv``; one from before it did has both in ``responses.csv``.
-    Responses come from the ``responses.csv`` beside ``actions_csv``, else
-    from ``fills_csv`` itself, which then has to be such an older file.
+    Files named here are the only ones read, so a file a run did not ask for,
+    perhaps a stale one from an earlier run in the same directory, is not
+    mistaken for its own. Responses come from ``responses_csv``, else from
+    ``fills_csv`` in case it is such an older file (a ``fills.csv`` holds
+    none). Only when neither is named are both found beside ``actions_csv``.
     """
-    responses_sibling = (
-        actions_csv.with_name("responses.csv") if actions_csv is not None else None
-    )
-    if responses_sibling is not None and not responses_sibling.is_file():
-        responses_sibling = None
-    if fills_csv is not None:
-        return responses_sibling or Path(fills_csv), Path(fills_csv)
+    fills = Path(fills_csv) if fills_csv is not None else None
+    if responses_csv is not None:
+        return Path(responses_csv), fills
+    if fills is not None:
+        return fills, fills
     if actions_csv is None:
         return None, None
-    return responses_sibling, _sibling_fills_csv(actions_csv)
+    responses_sibling = actions_csv.with_name("responses.csv")
+    return (
+        responses_sibling if responses_sibling.is_file() else None,
+        _sibling_fills_csv(actions_csv),
+    )
 
 
 def _sibling_fills_csv(actions_csv: Path) -> Path | None:
