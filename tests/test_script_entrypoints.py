@@ -43,35 +43,26 @@ class ScriptEntrypointTests(unittest.TestCase):
             ["COINBASE/MONUSD/default/2026-06-20"],
         )
 
-    def test_hourly_volume_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/market_data/hourly_volume.py", "--help"])
+    def test_help_entrypoints_prefer_src_module(self) -> None:
+        # (script wrapper, text its --help prints)
+        cases = [
+            ("scripts/market_data/hourly_volume.py", "Compute hourly trade volume"),
+            ("scripts/market_data/hourly_spread.py", "Compute hourly average lot-size spread"),
+            ("scripts/market_data/hourly_market_stats.py", "Compute hourly market statistics"),
+            ("scripts/market_data/hourly_market_stats_db.py", "Load hourly market stats CSVs"),
+            ("scripts/market_data/metadata_db.py", "Load market-data segment metadata"),
+            (
+                "scripts/signal_sampling/signal_viewer_sim.py",
+                "Serve signal_viewer for a strategy simulation run",
+            ),
+        ]
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Compute hourly trade volume", result.stdout)
+        for script, help_text in cases:
+            with self.subTest(script=script):
+                result = self._run([script, "--help"])
 
-    def test_hourly_spread_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/market_data/hourly_spread.py", "--help"])
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Compute hourly average lot-size spread", result.stdout)
-
-    def test_hourly_market_stats_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/market_data/hourly_market_stats.py", "--help"])
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Compute hourly market statistics", result.stdout)
-
-    def test_hourly_market_stats_db_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/market_data/hourly_market_stats_db.py", "--help"])
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Load hourly market stats CSVs", result.stdout)
-
-    def test_market_data_metadata_db_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/market_data/metadata_db.py", "--help"])
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Load market-data segment metadata", result.stdout)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(help_text, result.stdout)
 
     def test_market_data_backfill_entrypoint_prefers_src_module(self) -> None:
         result = self._run(
@@ -121,12 +112,6 @@ class ScriptEntrypointTests(unittest.TestCase):
         self.assertEqual(payload["recipe"], "fixture")
         self.assertEqual(payload["exchange"], "kuru")
         self.assertLess(payload["write_start_ns"], payload["requested_start_ns"])
-
-    def test_signal_viewer_sim_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/signal_sampling/signal_viewer_sim.py", "--help"])
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Serve signal_viewer for a strategy simulation run", result.stdout)
 
     @staticmethod
     def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:

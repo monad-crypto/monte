@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import os
+from functools import partial
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -304,141 +305,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             ),
         )
 
-    def test_price_for_size_metric_is_validated(self) -> None:
-        self.assertEqual(PriceForSize("COINBASE.MONUSD", 1000, metric="bid").metric, "bid")
-        self.assertEqual(PriceForSize("COINBASE.MONUSD", 1000, metric="ask").metric, "ask")
-        self.assertEqual(PriceForSize("COINBASE.MONUSD", 1000).metric, "mean")
-        self.assertTrue(PriceForSize("COINBASE.MONUSD", 1000).invalid_if_out_of_size)
-        self.assertFalse(
-            PriceForSize(
-                "COINBASE.MONUSD",
-                1000,
-                invalid_if_out_of_size=False,
-            ).invalid_if_out_of_size
-        )
-        with self.assertRaisesRegex(ValueError, "metric"):
-            PriceForSize("COINBASE.MONUSD", 1000, metric="mid")
-        with self.assertRaisesRegex(ValueError, "invalid_if_out_of_size"):
-            PriceForSize(  # type: ignore[arg-type]
-                "COINBASE.MONUSD",
-                1000,
-                invalid_if_out_of_size="false",
-            )
-
-    def test_price_for_notional_serializes_metric_and_target_notional(self) -> None:
-        signal = PriceForNotional(
-            instrument="COINBASE.MONUSD",
-            target_notional=1000,
-            metric="bid",
-        )
-
-        payload = signal.to_json()
-
-        self.assertEqual(payload["id"], signal.id)
-        self.assertTrue(payload["id"].startswith("PriceForNotional:"))
-        self.assertEqual(payload["type"], "PriceForNotional")
-        self.assertEqual(payload["instrument"], "COINBASE.MONUSD")
-        self.assertEqual(payload["target_notional"], 1000)
-        self.assertEqual(payload["metric"], "bid")
-        self.assertEqual(payload["invalid_if_out_of_size"], True)
-        self.assertEqual(signal.required_instruments, {"COINBASE.MONUSD"})
-        self.assertEqual(PriceForNotional("COINBASE.MONUSD", 1000).metric, "mean")
-        self.assertFalse(
-            PriceForNotional(
-                "COINBASE.MONUSD",
-                1000,
-                invalid_if_out_of_size=False,
-            ).invalid_if_out_of_size
-        )
-        with self.assertRaisesRegex(ValueError, "metric"):
-            PriceForNotional("COINBASE.MONUSD", 1000, metric="mid")
-        with self.assertRaisesRegex(ValueError, "invalid_if_out_of_size"):
-            PriceForNotional(  # type: ignore[arg-type]
-                "COINBASE.MONUSD",
-                1000,
-                invalid_if_out_of_size="false",
-            )
-
-    def test_price_for_resting_quantity_serializes_metric_and_levels(self) -> None:
-        signal = PriceForRestingQuantity(
-            instrument="COINBASE.MONUSD",
-            max_depth_bps=25,
-            metric="ask",
-            levels=3,
-            max_size=1000,
-        )
-
-        payload = signal.to_json()
-
-        self.assertEqual(payload["id"], signal.id)
-        self.assertTrue(payload["id"].startswith("PriceForRestingQuantity:"))
-        self.assertEqual(payload["type"], "PriceForRestingQuantity")
-        self.assertEqual(payload["instrument"], "COINBASE.MONUSD")
-        self.assertEqual(payload["metric"], "ask")
-        self.assertEqual(payload["levels"], 3)
-        self.assertEqual(payload["max_depth_bps"], 25)
-        self.assertEqual(payload["max_size"], 1000)
-        self.assertEqual(signal.required_instruments, {"COINBASE.MONUSD"})
-        defaulted = PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25)
-        self.assertEqual(defaulted.metric, "mean")
-        self.assertEqual(defaulted.levels, 1)
-        self.assertIsNone(defaulted.max_size)
-        with self.assertRaisesRegex(ValueError, "metric"):
-            PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, metric="mid")
-        with self.assertRaisesRegex(ValueError, "levels"):
-            PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, levels=0)
-        with self.assertRaisesRegex(ValueError, "levels"):
-            PriceForRestingQuantity(  # type: ignore[arg-type]
-                "COINBASE.MONUSD",
-                max_depth_bps=25,
-                levels="1",
-            )
-        with self.assertRaisesRegex(ValueError, "max_depth_bps"):
-            PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=-1)
-        with self.assertRaisesRegex(ValueError, "max_size"):
-            PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, max_size=0)
-
-    def test_market_data_counter_serializes_mode_and_instrument(self) -> None:
-        signal = MarketDataCounter("KURU1.MONUSDC", "packets")
-
-        payload = signal.to_json()
-
-        self.assertEqual(payload["id"], signal.id)
-        self.assertTrue(payload["id"].startswith("MarketDataCounter:"))
-        self.assertEqual(payload["type"], "MarketDataCounter")
-        self.assertEqual(payload["instrument"], "KURU1.MONUSDC")
-        self.assertEqual(payload["mode"], "packets")
-        self.assertEqual(signal.required_instruments, {"KURU1.MONUSDC"})
-        self.assertEqual(MarketDataCounter("KURU1.MONUSDC", "updates").mode, "updates")
-        with self.assertRaisesRegex(ValueError, "mode"):
-            MarketDataCounter("KURU1.MONUSDC", "events")
-
-    def test_trade_packet_accumulator_impulse_serializes_attr_and_instrument(self) -> None:
-        signal = TradePacketAccumulatorImpulse("KURU1.MONUSDC", "signed_quantity")
-
-        payload = signal.to_json()
-
-        self.assertEqual(payload["id"], signal.id)
-        self.assertTrue(payload["id"].startswith("TradePacketAccumulatorImpulse:"))
-        self.assertEqual(payload["type"], "TradePacketAccumulatorImpulse")
-        self.assertEqual(payload["instrument"], "KURU1.MONUSDC")
-        self.assertEqual(payload["attr"], "signed_quantity")
-        self.assertEqual(signal.required_instruments, {"KURU1.MONUSDC"})
-        self.assertEqual(
-            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "count").attr,
-            "count",
-        )
-        self.assertEqual(
-            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "quantity").attr,
-            "quantity",
-        )
-        self.assertEqual(
-            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "average_price").attr,
-            "average_price",
-        )
-        with self.assertRaisesRegex(ValueError, "attr"):
-            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "price")
-
     def test_signals_serialize_their_inputs_by_id(self) -> None:
         trade_price = TradeAttrImpulse("KURU1.MONUSDC", "price")
         trade_quantity = TradeAttrImpulse("KURU1.MONUSDC", "quantity")
@@ -450,6 +316,9 @@ class SignalSamplingSpecTests(unittest.TestCase):
         three = Constant(3.0)
         traded = Expression("s0 != 0", [coinbase_quantity])
         half_life = Constant(1000.0)
+        signed_qty = TradePacketAccumulatorImpulse("KURU1.MONUSDC", "signed_quantity")
+        zero = Constant(0)
+        clock, twenty, two = TimeClock(1), Constant(20.0), Constant(2.0)
         # (signal, type, params naming inputs by id or holding a value,
         # dependencies, required instruments)
         cases = [
@@ -508,10 +377,86 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [coinbase_price, coinbase_quantity, half_life],
                 {"COINBASE.MONUSD"},
             ),
+            (
+                PriceForNotional(instrument="COINBASE.MONUSD", target_notional=1000, metric="bid"),
+                "PriceForNotional",
+                {
+                    "instrument": "COINBASE.MONUSD",
+                    "target_notional": 1000,
+                    "metric": "bid",
+                    "invalid_if_out_of_size": True,
+                },
+                [],
+                {"COINBASE.MONUSD"},
+            ),
+            (
+                PriceForRestingQuantity(
+                    "COINBASE.MONUSD", max_depth_bps=25, metric="ask", levels=3, max_size=1000
+                ),
+                "PriceForRestingQuantity",
+                {
+                    "instrument": "COINBASE.MONUSD",
+                    "metric": "ask",
+                    "levels": 3,
+                    "max_depth_bps": 25,
+                    "max_size": 1000,
+                },
+                [],
+                {"COINBASE.MONUSD"},
+            ),
+            (
+                MarketDataCounter("KURU1.MONUSDC", "packets"),
+                "MarketDataCounter",
+                {"instrument": "KURU1.MONUSDC", "mode": "packets"},
+                [],
+                {"KURU1.MONUSDC"},
+            ),
+            (
+                signed_qty,
+                "TradePacketAccumulatorImpulse",
+                {"instrument": "KURU1.MONUSDC", "attr": "signed_quantity"},
+                [],
+                {"KURU1.MONUSDC"},
+            ),
+            (
+                Accumulator(signed_qty, signed_qty),
+                "Accumulator",
+                {
+                    "input_signal": signed_qty.id,
+                    "snap_signal": signed_qty.id,
+                    "reset_signal": None,
+                },
+                [signed_qty],
+                {"KURU1.MONUSDC"},
+            ),
+            (
+                Accumulator(signed_qty, signed_qty, zero),
+                "Accumulator",
+                {
+                    "input_signal": signed_qty.id,
+                    "snap_signal": signed_qty.id,
+                    "reset_signal": zero.id,
+                },
+                [signed_qty, zero],
+                {"KURU1.MONUSDC"},
+            ),
+            (
+                BollingerBand(midpoint, clock, twenty, two, "percent_b"),
+                "BollingerBand",
+                {
+                    "input": midpoint.id,
+                    "clock": clock.id,
+                    "length": twenty.id,
+                    "num_std": two.id,
+                    "output": "percent_b",
+                },
+                [midpoint, clock, twenty, two],
+                {"COINBASE.MONUSD"},
+            ),
         ]
 
         for signal, signal_type, params, dependencies, instruments in cases:
-            with self.subTest(signal_type=signal_type):
+            with self.subTest(signal_type=signal_type, params=params):
                 payload = signal.to_json()
                 self.assertEqual(payload["id"], signal.id)
                 self.assertTrue(payload["id"].startswith(f"{signal_type}:"))
@@ -521,24 +466,82 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 self.assertEqual(signal.dependencies(), dependencies)
                 self.assertEqual(signal.required_instruments, instruments)
 
-    def test_accumulator_serializes_signal_refs_and_optional_reset(self) -> None:
-        input_signal = TradePacketAccumulatorImpulse("KURU1.MONUSDC", "signed_quantity")
-        accumulator = Accumulator(input_signal, input_signal)
+    def test_signals_accept_and_default_optional_params(self) -> None:
+        cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"
+        # (signal constructor, attribute, expected value)
+        cases = [
+            (partial(PriceForSize, cb, 1000, metric="bid"), "metric", "bid"),
+            (partial(PriceForSize, cb, 1000, metric="ask"), "metric", "ask"),
+            (partial(PriceForSize, cb, 1000), "metric", "mean"),
+            (partial(PriceForSize, cb, 1000), "invalid_if_out_of_size", True),
+            (
+                partial(PriceForSize, cb, 1000, invalid_if_out_of_size=False),
+                "invalid_if_out_of_size",
+                False,
+            ),
+            (partial(PriceForNotional, cb, 1000), "metric", "mean"),
+            (
+                partial(PriceForNotional, cb, 1000, invalid_if_out_of_size=False),
+                "invalid_if_out_of_size",
+                False,
+            ),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25), "metric", "mean"),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25), "levels", 1),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25), "max_size", None),
+            (partial(MarketDataCounter, kuru, "updates"), "mode", "updates"),
+            (partial(TradePacketAccumulatorImpulse, kuru, "count"), "attr", "count"),
+            (partial(TradePacketAccumulatorImpulse, kuru, "quantity"), "attr", "quantity"),
+            (
+                partial(TradePacketAccumulatorImpulse, kuru, "average_price"),
+                "attr",
+                "average_price",
+            ),
+        ]
 
-        payload = accumulator.to_json()
+        for construct, attr, expected in cases:
+            with self.subTest(signal=construct, attr=attr):
+                actual = getattr(construct(), attr)
+                if expected is None or isinstance(expected, bool):
+                    self.assertIs(actual, expected)
+                else:
+                    self.assertEqual(actual, expected)
 
-        self.assertTrue(payload["id"].startswith("Accumulator:"))
-        self.assertEqual(payload["type"], "Accumulator")
-        self.assertEqual(payload["input_signal"], input_signal.id)
-        self.assertEqual(payload["snap_signal"], input_signal.id)
-        self.assertIsNone(payload["reset_signal"])
-        self.assertEqual(accumulator.dependencies(), [input_signal])
-        self.assertEqual(accumulator.required_instruments, {"KURU1.MONUSDC"})
+    def test_signals_reject_invalid_params(self) -> None:
+        cb, kuru = "COINBASE.MONUSD", "KURU1.MONUSDC"
+        band_inputs = (Midpoint(cb), TimeClock(1), Constant(20.0), Constant(2.0))
+        # (signal constructor, expected ValueError message pattern)
+        cases = [
+            (partial(PriceForSize, cb, 1000, metric="mid"), "metric"),
+            (
+                partial(PriceForSize, cb, 1000, invalid_if_out_of_size="false"),
+                "invalid_if_out_of_size",
+            ),
+            (partial(PriceForNotional, cb, 1000, metric="mid"), "metric"),
+            (
+                partial(PriceForNotional, cb, 1000, invalid_if_out_of_size="false"),
+                "invalid_if_out_of_size",
+            ),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25, metric="mid"), "metric"),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25, levels=0), "levels"),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25, levels="1"), "levels"),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=-1), "max_depth_bps"),
+            (partial(PriceForRestingQuantity, cb, max_depth_bps=25, max_size=0), "max_size"),
+            (partial(MarketDataCounter, kuru, "events"), "mode"),
+            (partial(TradePacketAccumulatorImpulse, kuru, "price"), "attr"),
+            (partial(BollingerBand, *band_inputs, "width"), "output must be"),
+        ]
 
-        reset_signal = Constant(0)
-        with_reset = Accumulator(input_signal, input_signal, reset_signal)
-        self.assertEqual(with_reset.to_json()["reset_signal"], reset_signal.id)
-        self.assertEqual(with_reset.dependencies(), [input_signal, reset_signal])
+        for construct, message in cases:
+            with self.subTest(signal=construct):
+                with self.assertRaisesRegex(ValueError, message):
+                    construct()
+
+    def test_bollinger_band_id_depends_on_output(self) -> None:
+        inputs = (Midpoint("COINBASE.MONUSD"), TimeClock(1), Constant(20.0), Constant(2.0))
+
+        self.assertNotEqual(
+            BollingerBand(*inputs, "percent_b").id, BollingerBand(*inputs, "upper").id
+        )
 
     def test_signal_id_is_deterministic_for_same_params(self) -> None:
         first = Signal(
@@ -603,29 +606,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             ).required_instruments,
             {"COINBASE.MONUSD"},
         )
-
-    def test_bollinger_band_signal_serializes_dependencies(self) -> None:
-        input_signal = Midpoint("COINBASE.MONUSD")
-        clock = TimeClock(1)
-        length = Constant(20.0)
-        num_std = Constant(2.0)
-        band = BollingerBand(input_signal, clock, length, num_std, "percent_b")
-
-        payload = band.to_json()
-
-        self.assertEqual(payload["type"], "BollingerBand")
-        self.assertEqual(payload["input"], input_signal.id)
-        self.assertEqual(payload["clock"], clock.id)
-        self.assertEqual(payload["length"], length.id)
-        self.assertEqual(payload["num_std"], num_std.id)
-        self.assertEqual(payload["output"], "percent_b")
-        self.assertEqual(band.dependencies(), [input_signal, clock, length, num_std])
-        self.assertEqual(band.required_instruments, {"COINBASE.MONUSD"})
-        self.assertNotEqual(
-            band.id, BollingerBand(input_signal, clock, length, num_std, "upper").id
-        )
-        with self.assertRaisesRegex(ValueError, "output must be"):
-            BollingerBand(input_signal, clock, length, num_std, "width")
 
     def test_eop_signal_sampler_serializes_signal_refs_and_dependencies(self) -> None:
         input_signal = Midpoint("COINBASE.MONUSD")
