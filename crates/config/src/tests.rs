@@ -85,30 +85,183 @@ fn parses_valid_strategy_json() {
     );
 }
 
+/// Strategy configs each guard rejects: a label (the test the row replaced),
+/// the config, and the error it must report.
 #[test]
-fn rejects_a_negative_max_book_depth_bps() {
-    let json = VALID_STRATEGY.replace(
-        "      \"pnl_monitor_params\": {",
-        "      \"feed_settings\": {\"COINBASE.MONUSD\": {\"max_book_depth_bps\": -1}},\n      \"pnl_monitor_params\": {",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "feed_settings.COINBASE.MONUSD.max_book_depth_bps: must be a non-negative number",
-    );
-}
-
-#[test]
-fn rejects_a_feed_setting_for_an_instrument_with_no_feed() {
-    let json = VALID_STRATEGY.replace(
-        "      \"pnl_monitor_params\": {",
-        "      \"feed_settings\": {\"BINANCE.NOPE\": {\"max_book_depth_bps\": 200}},\n      \"pnl_monitor_params\": {",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "feed_settings.BINANCE.NOPE: names an instrument with no feed",
-    );
+fn rejects_invalid_strategy_configs() {
+    use Rejected::{Json, Validation};
+    let before_pnl_monitor = |field: &str| {
+        VALID_STRATEGY.replace(
+            "      \"pnl_monitor_params\": {",
+            &format!("      {field},\n      \"pnl_monitor_params\": {{"),
+        )
+    };
+    let quoter_with = |fields: &str| {
+        VALID_STRATEGY.replace(
+            "\"prop_maintain\": 0.3",
+            &format!("\"prop_maintain\": 0.3, {fields}"),
+        )
+    };
+    for (case, json, expected) in [
+        (
+            "rejects_a_negative_max_book_depth_bps",
+            before_pnl_monitor(
+                r#""feed_settings": {"COINBASE.MONUSD": {"max_book_depth_bps": -1}}"#,
+            ),
+            Validation(
+                "feed_settings.COINBASE.MONUSD.max_book_depth_bps: must be a non-negative number",
+            ),
+        ),
+        (
+            "rejects_a_feed_setting_for_an_instrument_with_no_feed",
+            before_pnl_monitor(r#""feed_settings": {"BINANCE.NOPE": {"max_book_depth_bps": 200}}"#),
+            Validation("feed_settings.BINANCE.NOPE: names an instrument with no feed"),
+        ),
+        (
+            "rejects_actor_global_position_params_without_projector",
+            VALID_STRATEGY.replace(
+                "\"prop_maintain\": 0.3",
+                r#""prop_maintain": 0.3,
+          "global_iterations_widen": 0.5,
+          "global_iterations_max": 1,
+          "prop_skew_global_entry_widen": 0,
+          "prop_skew_global_entry": 1,
+          "prop_skew_global_exit": 1,
+          "global_position_projector_output_index": 0"#,
+            ),
+            Validation("global position params require global_position_projector"),
+        ),
+        (
+            "rejects_linear_projector_with_mismatched_weights",
+            VALID_STRATEGY.replacen(
+                "      \"signals\": [",
+                r#"      "global_position_projectors": [
+        {
+          "id": "LinearProjector:bad",
+          "type": "LinearProjector",
+          "instruments": ["KURU2.MONUSDC", "EXCH.BIGMONUSD"],
+          "weights": [1]
+        }
+      ],
+      "signals": ["#,
+                1,
+            ),
+            Validation("instruments and weights must have the same length"),
+        ),
+        (
+            "rejects_unknown_strategy_pnl_mark_signal",
+            before_pnl_monitor(r#""pnl_mark_signal": "Midpoint:missing""#),
+            Validation("unknown PnL mark signal Midpoint:missing"),
+        ),
+        (
+            "rejects_duplicate_signal_ids",
+            VALID_STRATEGY.replace("Midpoint:okx", "PriceForSize:coinbase"),
+            Validation("duplicate signal id PriceForSize:coinbase"),
+        ),
+        (
+            "rejects_unknown_signal_dependency",
+            VALID_STRATEGY.replace(
+                "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:okx\"]",
+                "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:missing\"]",
+            ),
+            Validation("unknown signal dependency Midpoint:missing"),
+        ),
+        (
+            "rejects_actor_with_unknown_valuation_signal",
+            VALID_STRATEGY.replace(
+                "\"valuation\": \"LinearCombination:fair\"",
+                "\"valuation\": \"LinearCombination:missing\"",
+            ),
+            Validation("unknown valuation signal LinearCombination:missing"),
+        ),
+        (
+            "rejects_quoter_side_valuation_with_unknown_signal",
+            VALID_STRATEGY.replacen(
+                "\"valuation\": \"LinearCombination:fair\",",
+                "\"valuation\": \"LinearCombination:fair\", \"ask_valuation\": \"Midpoint:missing\",",
+                1,
+            ),
+            Validation("unknown valuation signal Midpoint:missing"),
+        ),
+        (
+            "rejects_side_valuations_on_an_aggressor",
+            VALID_STRATEGY.replace(
+                "\"type\": \"Aggressor\",",
+                "\"type\": \"Aggressor\", \"bid_valuation\": \"Midpoint:okx\",",
+            ),
+            Validation("only a Quoter takes bid_valuation"),
+        ),
+        (
+            "rejects_invalid_drawdown_ordering",
+            VALID_STRATEGY.replace("\"drawdown_reduce\": 500", "\"drawdown_reduce\": 2000"),
+            Validation("drawdown_reduce must be less than or equal to drawdown_shutdown"),
+        ),
+        (
+            "rejects_negative_pnl_mark_resume_delay_seconds",
+            VALID_STRATEGY.replace(
+                "\"drawdown_shutdown\": 1500",
+                "\"drawdown_shutdown\": 1500,\n        \"pnl_mark_resume_delay_seconds\": -1",
+            ),
+            Validation("pnl_monitor_params.pnl_mark_resume_delay_seconds: must be non-negative"),
+        ),
+        (
+            "a_removed_starting_position_other_than_zero_is_rejected (starting_position)",
+            strategy_with(r#""starting_position": -500"#),
+            Validation("starting_position: was removed from the strategy config"),
+        ),
+        (
+            "a_removed_starting_position_other_than_zero_is_rejected (starting_positions)",
+            strategy_with(r#""starting_positions": {"KURU2.MONUSDC": 0, "OKX.MONUSDT": 2}"#),
+            Validation("starting_positions.OKX.MONUSDT: was removed from the strategy config"),
+        ),
+        (
+            "rejects_negative_max_short_position",
+            VALID_STRATEGY.replace(
+                "\"max_short_position\": 500000",
+                "\"max_short_position\": -1",
+            ),
+            Validation("max_short_position: must be non-negative"),
+        ),
+        (
+            "rejects_quoter_without_prop_maintain",
+            VALID_STRATEGY.replace("\"prop_maintain\": 0.3", "\"post_only\": true"),
+            Json("actors[0] (Quoter:q1): missing field `prop_maintain`"),
+        ),
+        (
+            "rejects_negative_quoter_prop_improve",
+            quoter_with("\"prop_improve\": -0.1"),
+            Validation("Quoter:q1.prop_improve: must be non-negative"),
+        ),
+        (
+            "rejects_invalid_quoter_price_change_mode",
+            quoter_with("\"price_change_mode\": \"cancelish\""),
+            Json(
+                "actors[0] (Quoter:q1): unknown variant `cancelish`, expected one of `cancel_then_submit`, `cancel_and_submit`, `submit-then-cancel`, `submit_then_cancel`, `modify`",
+            ),
+        ),
+        (
+            "rejects_quoter_levels_without_level_spacing",
+            quoter_with("\"num_levels\": 3"),
+            Validation("Quoter:q1.level_spacing: is required when num_levels is greater than 1"),
+        ),
+        (
+            "rejects_quoter_levels_with_modify",
+            quoter_with(
+                "\"num_levels\": 3, \"level_spacing\": 0.02, \"price_change_mode\": \"modify\"",
+            ),
+            Validation(
+                "Quoter:q1.price_change_mode: modify is not supported when num_levels is greater than 1",
+            ),
+        ),
+        (
+            "rejects_invalid_quoter_num_levels",
+            quoter_with("\"num_levels\": 0"),
+            Validation("Quoter:q1.num_levels: must be a positive integer"),
+        ),
+    ] {
+        assert_ne!(json, VALID_STRATEGY, "{case}: the edit matched nothing");
+        assert_rejected(case, StrategyConfig::from_json(&json), expected);
+    }
 }
 
 #[test]
@@ -206,60 +359,6 @@ fn parses_global_position_projectors() {
     assert_eq!(
         config.actors[0].fields().global_position_projector,
         Some("LinearProjector:mon_bigmon")
-    );
-}
-
-#[test]
-fn rejects_actor_global_position_params_without_projector() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        r#""prop_maintain": 0.3,
-          "global_iterations_widen": 0.5,
-          "global_iterations_max": 1,
-          "prop_skew_global_entry_widen": 0,
-          "prop_skew_global_entry": 1,
-          "prop_skew_global_exit": 1,
-          "global_position_projector_output_index": 0"#,
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "global position params require global_position_projector",
-    );
-}
-
-#[test]
-fn rejects_linear_projector_with_mismatched_weights() {
-    let json = VALID_STRATEGY.replacen(
-        "      \"signals\": [",
-        r#"      "global_position_projectors": [
-        {
-          "id": "LinearProjector:bad",
-          "type": "LinearProjector",
-          "instruments": ["KURU2.MONUSDC", "EXCH.BIGMONUSD"],
-          "weights": [1]
-        }
-      ],
-      "signals": ["#,
-        1,
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "instruments and weights must have the same length",
-    );
-}
-
-#[test]
-fn rejects_unknown_strategy_pnl_mark_signal() {
-    let json = VALID_STRATEGY.replace(
-        "      \"pnl_monitor_params\": {",
-        "      \"pnl_mark_signal\": \"Midpoint:missing\",\n      \"pnl_monitor_params\": {",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "unknown PnL mark signal Midpoint:missing",
     );
 }
 
@@ -416,92 +515,143 @@ fn parses_kuru_order_limits() {
     );
 }
 
+/// Runtime configs each venue or runtime guard rejects: a label (the test the
+/// row replaced), the config, and the error it must report.
 #[test]
-fn rejects_non_positive_kuru_order_limit() {
-    let json = valid_runtime_json().replace(
-        r#"  "venue": {
-    "type": "Kuru2",
-    "instrument": "KURU2.MONUSDC",
-    "tick_size": 0.01,
-    "market_address": "0xmarket",
-    "order_entry": "direct"
-  },"#,
-        r#"  "venue": {
-    "type": "Kuru2",
-    "instrument": "KURU2.MONUSDC",
-    "tick_size": 0.01,
-    "market_address": "0xmarket",
-    "order_entry": "direct",
-    "max_order_quantity": 0
-  },"#,
-    );
-
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "venue.max_order_quantity: must be positive",
-    );
-}
-
-#[test]
-fn rejects_runtime_without_strategy_id() {
-    let json = valid_runtime_json().replace("  \"strategy_id\": \"Strategy:test\",\n", "");
-
-    assert_validation_message_contains(RuntimeConfig::from_json(&json), "strategy_id");
-}
-
-#[test]
-fn rejects_runtime_without_venue_tick_size() {
-    let json = valid_runtime_json().replace("    \"tick_size\": 0.01,\n", "");
-
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "venue.tick_size: missing numeric field",
-    );
-}
-
-#[test]
-fn rejects_unknown_venue_type() {
-    let json = valid_runtime_json().replace("\"type\": \"Kuru2\"", "\"type\": \"OtherVenue\"");
-
-    assert_json_error_contains(RuntimeConfig::from_json(&json), "OtherVenue");
-}
-
-#[test]
-fn rejects_runtime_actor_instrument_that_does_not_match_single_venue() {
-    let strategy = VALID_STRATEGY.replacen(
-        "\"instrument\": \"KURU2.MONUSDC\",\n          \"quantity\": 1000",
-        "\"instrument\": \"KURU2.OTHER\",\n          \"quantity\": 1000",
-        1,
-    );
-    let json = valid_runtime_json_with_strategy(&strategy);
-
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "actor instrument KURU2.OTHER does not match venue instrument KURU2.MONUSDC",
-    );
-}
-
-#[test]
-fn rejects_duplicate_signal_ids() {
-    let json = VALID_STRATEGY.replace("Midpoint:okx", "PriceForSize:coinbase");
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "duplicate signal id PriceForSize:coinbase",
-    );
-}
-
-#[test]
-fn rejects_unknown_signal_dependency() {
-    let json = VALID_STRATEGY.replace(
-        "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:okx\"]",
-        "\"signals\": [\"PriceForSize:coinbase\", \"Midpoint:missing\"]",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "unknown signal dependency Midpoint:missing",
-    );
+fn rejects_invalid_runtime_and_venue_configs() {
+    use Rejected::{Json, Validation};
+    let crystal = crystal_runtime_json(CRYSTAL_VENUE);
+    assert_eq!(crystal.matches("\"post_only\": true").count(), 1);
+    for (case, json, expected) in [
+        (
+            "rejects_non_positive_kuru_order_limit",
+            valid_runtime_json().replace(
+                DEFAULT_VENUE,
+                &DEFAULT_VENUE.replace("\"direct\"", "\"direct\",\n    \"max_order_quantity\": 0"),
+            ),
+            Validation("venue.max_order_quantity: must be positive"),
+        ),
+        (
+            "rejects_runtime_without_strategy_id",
+            valid_runtime_json().replace("  \"strategy_id\": \"Strategy:test\",\n", ""),
+            Validation("strategy_id"),
+        ),
+        (
+            "rejects_runtime_without_venue_tick_size",
+            valid_runtime_json().replace("    \"tick_size\": 0.01,\n", ""),
+            Validation("venue.tick_size: missing numeric field"),
+        ),
+        (
+            "rejects_unknown_venue_type",
+            valid_runtime_json().replace("\"type\": \"Kuru2\"", "\"type\": \"OtherVenue\""),
+            Json("OtherVenue"),
+        ),
+        (
+            "rejects_runtime_actor_instrument_that_does_not_match_single_venue",
+            valid_runtime_json_with_strategy(&VALID_STRATEGY.replacen(
+                "\"instrument\": \"KURU2.MONUSDC\",\n          \"quantity\": 1000",
+                "\"instrument\": \"KURU2.OTHER\",\n          \"quantity\": 1000",
+                1,
+            )),
+            Validation(
+                "actor instrument KURU2.OTHER does not match venue instrument KURU2.MONUSDC",
+            ),
+        ),
+        // Settlement mode has no safe default, so it must be set.
+        (
+            "crystal_venue_requires_settlement",
+            crystal_runtime_json(&CRYSTAL_VENUE.replace("    \"deposited_balances\": true,\n", "")),
+            Validation("venue.deposited_balances: required"),
+        ),
+        (
+            "crystal_venue_rejects_foreign_instruments",
+            crystal_runtime_json(&CRYSTAL_VENUE.replace("CRYSTAL.MONUSDC", "OTHER.MONUSDC")),
+            Validation("venue.instrument: Crystal instruments start with CRYSTAL."),
+        ),
+        (
+            "crystal_quoters_must_be_post_only",
+            crystal.replace("\"post_only\": true", "\"post_only\": false"),
+            Validation("actors[0].post_only: CRYSTAL only accepts post-only resting orders"),
+        ),
+        // A misspelt safety parameter must fail loudly, not fall back to a
+        // default.
+        (
+            "crystal_venue_rejects_unknown_fields",
+            crystal_runtime_json(&format!("{CRYSTAL_VENUE},\n    \"max_order_qty\": 1")),
+            Json("unknown field `max_order_qty`"),
+        ),
+        // Leverage sets the collateral each order locks, and the exchange
+        // reads zero as its maximum, so it has no safe default.
+        (
+            "perpl_venue_requires_leverage",
+            perpl_runtime_json(&PERPL_VENUE.replace("    \"leverage\": 5,\n", "")),
+            Validation("venue.leverage: missing numeric field"),
+        ),
+        (
+            "perpl_venue_rejects_foreign_instruments",
+            perpl_runtime_json(&PERPL_VENUE.replace("PERPL.MONAUSDP", "HYPERLIQUID.MONUSDC")),
+            Validation("venue.instrument: Perpl instruments start with PERPL."),
+        ),
+        (
+            "perpl_quoters_must_be_post_only",
+            perpl_runtime_json(PERPL_VENUE).replace("\"post_only\": true", "\"post_only\": false"),
+            Validation("actors[0].post_only: PERPL only accepts post-only resting orders"),
+        ),
+        (
+            "perpl_venue_rejects_unknown_fields",
+            perpl_runtime_json(&format!("{PERPL_VENUE},\n    \"native_id\": 10")),
+            Json("unknown field `native_id`"),
+        ),
+        (
+            "hellotrade_venue_requires_its_native_id_and_instruments (native_id)",
+            hellotrade_runtime_json(&HELLOTRADE_VENUE.replace("    \"native_id\": \"BTC\",\n", "")),
+            Validation("venue.native_id: missing string field"),
+        ),
+        (
+            "hellotrade_venue_requires_its_native_id_and_instruments (instrument)",
+            hellotrade_runtime_json(
+                &HELLOTRADE_VENUE.replace("HELLOTRADE.BTCUSDCP", "OTHER.BTCUSDCP"),
+            ),
+            Validation("venue.instrument: HelloTrade instruments start with HELLOTRADE."),
+        ),
+        (
+            "hellotrade_venue_rejects_unknown_fields_and_networks (field)",
+            hellotrade_runtime_json(&format!("{HELLOTRADE_VENUE},\n    \"symbol\": \"BTC\"")),
+            Json("unknown field `symbol`"),
+        ),
+        (
+            "hellotrade_venue_rejects_unknown_fields_and_networks (network)",
+            hellotrade_runtime_json(&format!("{HELLOTRADE_VENUE},\n    \"network\": \"devnet\"")),
+            Json("unknown variant `devnet`"),
+        ),
+        (
+            "kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields (instrument)",
+            kuru2_runtime_json(&KURU2_VENUE.replace("KURU2.MONUSDC", "OTHER.MONUSDC")),
+            Validation("venue.instrument: Kuru2 instruments start with KURU2."),
+        ),
+        (
+            "kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields (account)",
+            kuru2_runtime_json(
+                &KURU2_VENUE.replace("\"account_id\": 42", "\"account_id\": 1099511627776"),
+            ),
+            Validation("venue.account_id: must be a positive integer below 2^40"),
+        ),
+        (
+            "kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields (feeds)",
+            kuru2_runtime_json(KURU2_VENUE).replace(
+                "{\n          \"instrument\": \"KURU2.MONUSDC\"\n        },",
+                "",
+            ),
+            Validation("strategy.feeds: must include the Kuru2 venue instrument KURU2.MONUSDC"),
+        ),
+        (
+            "kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields (field)",
+            kuru2_runtime_json(&format!("{KURU2_VENUE},\n    \"max_order_qty\": 1")),
+            Validation("venue.max_order_qty: unknown Kuru2 field"),
+        ),
+    ] {
+        assert_rejected(case, RuntimeConfig::from_json(&json), expected);
+    }
 }
 
 #[test]
@@ -550,19 +700,6 @@ fn rejects_signal_dependency_cycles() {
 }
 
 #[test]
-fn rejects_actor_with_unknown_valuation_signal() {
-    let json = VALID_STRATEGY.replace(
-        "\"valuation\": \"LinearCombination:fair\"",
-        "\"valuation\": \"LinearCombination:missing\"",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "unknown valuation signal LinearCombination:missing",
-    );
-}
-
-#[test]
 fn parses_quoter_side_valuations() {
     let json = VALID_STRATEGY.replacen(
         "\"valuation\": \"LinearCombination:fair\",",
@@ -580,56 +717,6 @@ fn parses_quoter_side_valuations() {
         Some(&SignalId::from("PriceForSize:coinbase"))
     );
     assert_eq!(config.actors[1].fields().bid_valuation, None);
-}
-
-#[test]
-fn rejects_quoter_side_valuation_with_unknown_signal() {
-    let json = VALID_STRATEGY.replacen(
-        "\"valuation\": \"LinearCombination:fair\",",
-        "\"valuation\": \"LinearCombination:fair\", \"ask_valuation\": \"Midpoint:missing\",",
-        1,
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "unknown valuation signal Midpoint:missing",
-    );
-}
-
-#[test]
-fn rejects_side_valuations_on_an_aggressor() {
-    let json = VALID_STRATEGY.replace(
-        "\"type\": \"Aggressor\",",
-        "\"type\": \"Aggressor\", \"bid_valuation\": \"Midpoint:okx\",",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "only a Quoter takes bid_valuation",
-    );
-}
-
-#[test]
-fn rejects_invalid_drawdown_ordering() {
-    let json = VALID_STRATEGY.replace("\"drawdown_reduce\": 500", "\"drawdown_reduce\": 2000");
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "drawdown_reduce must be less than or equal to drawdown_shutdown",
-    );
-}
-
-#[test]
-fn rejects_negative_pnl_mark_resume_delay_seconds() {
-    let json = VALID_STRATEGY.replace(
-        "\"drawdown_shutdown\": 1500",
-        "\"drawdown_shutdown\": 1500,\n        \"pnl_mark_resume_delay_seconds\": -1",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "pnl_monitor_params.pnl_mark_resume_delay_seconds: must be non-negative",
-    );
 }
 
 #[test]
@@ -656,43 +743,6 @@ fn a_removed_starting_position_of_zero_still_loads() {
         let config = StrategyConfig::from_json(&strategy_with(field)).unwrap();
         assert!(config.names_removed_starting_position(), "{field}");
     }
-}
-
-#[test]
-fn a_removed_starting_position_other_than_zero_is_rejected() {
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&strategy_with(r#""starting_position": -500"#)),
-        "starting_position: was removed from the strategy config",
-    );
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&strategy_with(
-            r#""starting_positions": {"KURU2.MONUSDC": 0, "OKX.MONUSDT": 2}"#,
-        )),
-        "starting_positions.OKX.MONUSDT: was removed from the strategy config",
-    );
-}
-
-#[test]
-fn rejects_negative_max_short_position() {
-    let json = VALID_STRATEGY.replace(
-        "\"max_short_position\": 500000",
-        "\"max_short_position\": -1",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "max_short_position: must be non-negative",
-    );
-}
-
-#[test]
-fn rejects_quoter_without_prop_maintain() {
-    let json = VALID_STRATEGY.replace("\"prop_maintain\": 0.3", "\"post_only\": true");
-
-    assert_json_error_contains(
-        StrategyConfig::from_json(&json),
-        "actors[0] (Quoter:q1): missing field `prop_maintain`",
-    );
 }
 
 /// Every section of a strategy config rejects a key it does not take,
@@ -942,71 +992,6 @@ fn validates_iteration_params() {
 }
 
 #[test]
-fn rejects_negative_quoter_prop_improve() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"prop_improve\": -0.1",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "Quoter:q1.prop_improve: must be non-negative",
-    );
-}
-
-#[test]
-fn rejects_invalid_quoter_price_change_mode() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"price_change_mode\": \"cancelish\"",
-    );
-
-    assert_json_error_contains(
-        StrategyConfig::from_json(&json),
-        "actors[0] (Quoter:q1): unknown variant `cancelish`, expected one of `cancel_then_submit`, `cancel_and_submit`, `submit-then-cancel`, `submit_then_cancel`, `modify`",
-    );
-}
-
-#[test]
-fn rejects_quoter_levels_without_level_spacing() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"num_levels\": 3",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "Quoter:q1.level_spacing: is required when num_levels is greater than 1",
-    );
-}
-
-#[test]
-fn rejects_quoter_levels_with_modify() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"num_levels\": 3, \"level_spacing\": 0.02, \"price_change_mode\": \"modify\"",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "Quoter:q1.price_change_mode: modify is not supported when num_levels is greater than 1",
-    );
-}
-
-#[test]
-fn rejects_invalid_quoter_num_levels() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"num_levels\": 0",
-    );
-
-    assert_validation_message_contains(
-        StrategyConfig::from_json(&json),
-        "Quoter:q1.num_levels: must be a positive integer",
-    );
-}
-
-#[test]
 fn parses_valid_signal_sampling_json() {
     let json = r#"
         {
@@ -1190,347 +1175,159 @@ fn parses_valid_signal_sampling_lookahead_json() {
     );
 }
 
-#[test]
-fn rejects_event_clock_lookahead_without_instrument() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "id": "ClockSampler:1s",
-              "type": "ClockSampler",
-              "interval_ms": 1000
-            }
-          ],
-          "signals": [
-            {
-              "id": "Midpoint:coinbase",
-              "type": "Midpoint",
-              "instrument": "COINBASE.MONUSD"
-            }
-          ],
-          "lookaheads": [
-            {
-              "id": "TradeCountLookahead:mid_5",
-              "type": "TradeCountLookahead",
-              "signal": "Midpoint:coinbase",
-              "length": 5
-            }
-          ],
-          "output_signals": ["Midpoint:coinbase"],
-          "feeds": [
-            {
-              "instrument": "COINBASE.MONUSD"
-            }
-          ]
+/// A signal sampling config with nothing in it, with each top-level key in
+/// `overrides` set, or removed where it is null.
+fn sampling_json(overrides: Value) -> String {
+    let mut config = serde_json::json!({
+        "samplers": [],
+        "signals": [],
+        "output_signals": [],
+        "feeds": []
+    });
+    for (key, value) in overrides.as_object().unwrap() {
+        if value.is_null() {
+            config.as_object_mut().unwrap().remove(key);
+        } else {
+            config[key] = value.clone();
         }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "lookaheads[0].instrument: missing string field",
-    );
+    }
+    config.to_string()
 }
 
+/// Signal sampling configs each guard rejects: a label (the test the row
+/// replaced), the config, and the error it must report.
 #[test]
-fn rejects_invalid_eop_signal_sampler_mode() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "EOPSignalSampler",
-              "input_signal": "Midpoint:coinbase",
-              "threshold": "Constant:threshold",
-              "mode": "delta"
-            }
-          ],
-          "signals": [
-            {
-              "id": "Midpoint:coinbase",
-              "type": "Midpoint",
-              "instrument": "COINBASE.MONUSD"
-            },
-            {
-              "id": "Constant:threshold",
-              "type": "Constant",
-              "value": 0.01
-            }
-          ],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].mode: must be absolute or relative, got delta",
-    );
-}
-
-#[test]
-fn rejects_unknown_eop_signal_sampler_signal_refs() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "EOPSignalSampler",
-              "input_signal": "Midpoint:missing",
-              "threshold": "Constant:threshold",
-              "mode": "absolute"
-            }
-          ],
-          "signals": [
-            {
-              "id": "Constant:threshold",
-              "type": "Constant",
-              "value": 0.01
-            }
-          ],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].input_signal: unknown signal Midpoint:missing",
-    );
-}
-
-#[test]
-fn rejects_unknown_impulse_sampler_signal_ref() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "ImpulseSampler",
-              "input_signal": "TradeAttrImpulse:missing"
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].input_signal: unknown signal TradeAttrImpulse:missing",
-    );
-}
-
-#[test]
-fn rejects_unknown_signal_sampling_output_format() {
-    let json = r#"
-        {
-          "samplers": [],
-          "signals": [],
-          "output_signals": [],
-          "feeds": [],
-          "output_format": "parquet"
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "unknown output format parquet",
-    );
-}
-
-#[test]
-fn rejects_missing_signal_sampling_signal_outputs() {
-    let json = r#"
-        {
-          "samplers": [],
-          "signals": [],
-          "feeds": []
-        }
-        "#;
-
-    let Err(ConfigError::Json(error)) = SignalSamplingConfig::from_json(json) else {
-        panic!("expected JSON parse error");
-    };
-    assert!(error.to_string().contains("missing field `output_signals`"));
-}
-
-#[test]
-fn rejects_unknown_signal_sampling_signal_output() {
-    let json = r#"
-        {
-          "samplers": [],
-          "signals": [],
-          "feeds": [],
-          "output_signals": ["Midpoint:missing"]
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "output_signals[0]: unknown output signal Midpoint:missing",
-    );
-}
-
-#[test]
-fn rejects_invalid_clock_sampler_interval() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "ClockSampler",
-              "interval_ms": 0
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].interval_ms: must be positive",
-    );
-}
-
-#[test]
-fn rejects_legacy_trade_sampler_end_of_packet() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "TradeSampler",
-              "instrument": "COINBASE.MONUSD",
-              "end_of_packet": "true"
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].end_of_packet: use intra_packet",
-    );
-}
-
-#[test]
-fn rejects_invalid_trade_sampler_intra_packet() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "TradeSampler",
-              "instrument": "COINBASE.MONUSD",
-              "intra_packet": "true"
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].intra_packet: must be a boolean",
-    );
-}
-
-#[test]
-fn rejects_invalid_book_sampler_intra_packet() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "type": "BookSampler",
-              "instrument": "COINBASE.MONUSD",
-              "intra_packet": "true"
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].intra_packet: must be a boolean",
-    );
-}
-
-#[test]
-fn rejects_legacy_book_sampler_bbo_only_param() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "id": "BookSampler:legacy",
-              "type": "BookSampler",
-              "instrument": "COINBASE.MONUSD",
-              "bbo_only": true
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[0].bbo_only: use bbo_price_only or bbo_quantity_only",
-    );
-}
-
-#[test]
-fn rejects_duplicate_sampler_ids() {
-    let json = r#"
-        {
-          "samplers": [
-            {
-              "id": "BookSampler:duplicate",
-              "type": "BookSampler",
-              "instrument": "COINBASE.MONUSD"
-            },
-            {
-              "id": "BookSampler:duplicate",
-              "type": "BookSampler",
-              "instrument": "OKX.MONUSDT"
-            }
-          ],
-          "signals": [],
-          "output_signals": [],
-          "feeds": []
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "samplers[1].id: duplicate sampler id BookSampler:duplicate",
-    );
-}
-
-#[test]
-fn rejects_feed_without_instrument() {
-    let json = r#"
-        {
-          "samplers": [],
-          "signals": [],
-          "output_signals": [],
-          "feeds": [
-            {
-              "exchange": "COINBASE"
-            }
-          ]
-        }
-        "#;
-
-    assert_validation_message_contains(
-        SignalSamplingConfig::from_json(json),
-        "feeds[0].instrument: missing string field",
-    );
+fn rejects_invalid_signal_sampling_configs() {
+    use Rejected::{Json, Validation};
+    use serde_json::json;
+    let midpoint =
+        json!({"id": "Midpoint:coinbase", "type": "Midpoint", "instrument": "COINBASE.MONUSD"});
+    let threshold = json!({"id": "Constant:threshold", "type": "Constant", "value": 0.01});
+    for (case, overrides, expected) in [
+        (
+            "rejects_event_clock_lookahead_without_instrument",
+            json!({
+                "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],
+                "signals": [midpoint],
+                "lookaheads": [{
+                    "id": "TradeCountLookahead:mid_5",
+                    "type": "TradeCountLookahead",
+                    "signal": "Midpoint:coinbase",
+                    "length": 5
+                }],
+                "output_signals": ["Midpoint:coinbase"],
+                "feeds": [{"instrument": "COINBASE.MONUSD"}]
+            }),
+            Validation("lookaheads[0].instrument: missing string field"),
+        ),
+        (
+            "rejects_invalid_eop_signal_sampler_mode",
+            json!({
+                "samplers": [{
+                    "type": "EOPSignalSampler",
+                    "input_signal": "Midpoint:coinbase",
+                    "threshold": "Constant:threshold",
+                    "mode": "delta"
+                }],
+                "signals": [midpoint, threshold]
+            }),
+            Validation("samplers[0].mode: must be absolute or relative, got delta"),
+        ),
+        (
+            "rejects_unknown_eop_signal_sampler_signal_refs",
+            json!({
+                "samplers": [{
+                    "type": "EOPSignalSampler",
+                    "input_signal": "Midpoint:missing",
+                    "threshold": "Constant:threshold",
+                    "mode": "absolute"
+                }],
+                "signals": [threshold]
+            }),
+            Validation("samplers[0].input_signal: unknown signal Midpoint:missing"),
+        ),
+        (
+            "rejects_unknown_impulse_sampler_signal_ref",
+            json!({"samplers": [{"type": "ImpulseSampler", "input_signal": "TradeAttrImpulse:missing"}]}),
+            Validation("samplers[0].input_signal: unknown signal TradeAttrImpulse:missing"),
+        ),
+        (
+            "rejects_unknown_signal_sampling_output_format",
+            json!({"output_format": "parquet"}),
+            Validation("unknown output format parquet"),
+        ),
+        (
+            "rejects_missing_signal_sampling_signal_outputs",
+            json!({"output_signals": null}),
+            Json("missing field `output_signals`"),
+        ),
+        (
+            "rejects_unknown_signal_sampling_signal_output",
+            json!({"output_signals": ["Midpoint:missing"]}),
+            Validation("output_signals[0]: unknown output signal Midpoint:missing"),
+        ),
+        (
+            "rejects_invalid_clock_sampler_interval",
+            json!({"samplers": [{"type": "ClockSampler", "interval_ms": 0}]}),
+            Validation("samplers[0].interval_ms: must be positive"),
+        ),
+        (
+            "rejects_legacy_trade_sampler_end_of_packet",
+            json!({"samplers": [{
+                "type": "TradeSampler",
+                "instrument": "COINBASE.MONUSD",
+                "end_of_packet": "true"
+            }]}),
+            Validation("samplers[0].end_of_packet: use intra_packet"),
+        ),
+        (
+            "rejects_invalid_trade_sampler_intra_packet",
+            json!({"samplers": [{
+                "type": "TradeSampler",
+                "instrument": "COINBASE.MONUSD",
+                "intra_packet": "true"
+            }]}),
+            Validation("samplers[0].intra_packet: must be a boolean"),
+        ),
+        (
+            "rejects_invalid_book_sampler_intra_packet",
+            json!({"samplers": [{
+                "type": "BookSampler",
+                "instrument": "COINBASE.MONUSD",
+                "intra_packet": "true"
+            }]}),
+            Validation("samplers[0].intra_packet: must be a boolean"),
+        ),
+        (
+            "rejects_legacy_book_sampler_bbo_only_param",
+            json!({"samplers": [{
+                "id": "BookSampler:legacy",
+                "type": "BookSampler",
+                "instrument": "COINBASE.MONUSD",
+                "bbo_only": true
+            }]}),
+            Validation("samplers[0].bbo_only: use bbo_price_only or bbo_quantity_only"),
+        ),
+        (
+            "rejects_duplicate_sampler_ids",
+            json!({"samplers": [
+                {"id": "BookSampler:duplicate", "type": "BookSampler", "instrument": "COINBASE.MONUSD"},
+                {"id": "BookSampler:duplicate", "type": "BookSampler", "instrument": "OKX.MONUSDT"}
+            ]}),
+            Validation("samplers[1].id: duplicate sampler id BookSampler:duplicate"),
+        ),
+        (
+            "rejects_feed_without_instrument",
+            json!({"feeds": [{"exchange": "COINBASE"}]}),
+            Validation("feeds[0].instrument: missing string field"),
+        ),
+    ] {
+        assert_rejected(
+            case,
+            SignalSamplingConfig::from_json(&sampling_json(overrides)),
+            expected,
+        );
+    }
 }
 
 const DEFAULT_VENUE: &str = r#""venue": {
@@ -1581,44 +1378,6 @@ fn parses_crystal_venue() {
     assert_eq!(venue.router_address, None);
 }
 
-/// Settlement mode has no safe default, so it must be set.
-#[test]
-fn crystal_venue_requires_settlement() {
-    let venue = CRYSTAL_VENUE.replace("    \"deposited_balances\": true,\n", "");
-    let result = RuntimeConfig::from_json(&crystal_runtime_json(&venue));
-    assert_validation_message_contains(result, "venue.deposited_balances: required");
-}
-
-#[test]
-fn crystal_venue_rejects_foreign_instruments() {
-    let venue = CRYSTAL_VENUE.replace("CRYSTAL.MONUSDC", "OTHER.MONUSDC");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
-        "venue.instrument: Crystal instruments start with CRYSTAL.",
-    );
-}
-
-#[test]
-fn crystal_quoters_must_be_post_only() {
-    let json = crystal_runtime_json(CRYSTAL_VENUE);
-    assert_eq!(json.matches("\"post_only\": true").count(), 1);
-    let json = json.replace("\"post_only\": true", "\"post_only\": false");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "actors[0].post_only: CRYSTAL only accepts post-only resting orders",
-    );
-}
-
-/// A misspelt safety parameter must fail loudly, not fall back to a default.
-#[test]
-fn crystal_venue_rejects_unknown_fields() {
-    let venue = format!("{CRYSTAL_VENUE},\n    \"max_order_qty\": 1");
-    assert_json_error_contains(
-        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
-        "unknown field `max_order_qty`",
-    );
-}
-
 /// The valid runtime JSON trading Perpl instead of Kuru, with `venue` as the
 /// body of the venue object.
 fn perpl_runtime_json(venue: &str) -> String {
@@ -1657,17 +1416,6 @@ fn parses_perpl_venue() {
     assert_eq!(venue.max_order_quantity, Some(10000.0));
 }
 
-/// Leverage sets the collateral each order locks, and the exchange reads
-/// zero as its maximum, so it has no safe default.
-#[test]
-fn perpl_venue_requires_leverage() {
-    let venue = PERPL_VENUE.replace("    \"leverage\": 5,\n", "");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
-        "venue.leverage: missing numeric field",
-    );
-}
-
 #[test]
 fn perpl_leverage_is_whole_hundredths() {
     let venue = PERPL_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.505");
@@ -1677,34 +1425,6 @@ fn perpl_leverage_is_whole_hundredths() {
     );
     let venue = PERPL_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.5");
     assert!(RuntimeConfig::from_json(&perpl_runtime_json(&venue)).is_ok());
-}
-
-#[test]
-fn perpl_venue_rejects_foreign_instruments() {
-    let venue = PERPL_VENUE.replace("PERPL.MONAUSDP", "HYPERLIQUID.MONUSDC");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
-        "venue.instrument: Perpl instruments start with PERPL.",
-    );
-}
-
-#[test]
-fn perpl_quoters_must_be_post_only() {
-    let json =
-        perpl_runtime_json(PERPL_VENUE).replace("\"post_only\": true", "\"post_only\": false");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "actors[0].post_only: PERPL only accepts post-only resting orders",
-    );
-}
-
-#[test]
-fn perpl_venue_rejects_unknown_fields() {
-    let venue = format!("{PERPL_VENUE},\n    \"native_id\": 10");
-    assert_json_error_contains(
-        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
-        "unknown field `native_id`",
-    );
 }
 
 /// The valid runtime JSON trading HelloTrade instead of Kuru, with `venue` as
@@ -1748,20 +1468,6 @@ fn parses_hellotrade_venue() {
     );
 }
 
-#[test]
-fn hellotrade_venue_requires_its_native_id_and_instruments() {
-    let venue = HELLOTRADE_VENUE.replace("    \"native_id\": \"BTC\",\n", "");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
-        "venue.native_id: missing string field",
-    );
-    let venue = HELLOTRADE_VENUE.replace("HELLOTRADE.BTCUSDCP", "OTHER.BTCUSDCP");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
-        "venue.instrument: HelloTrade instruments start with HELLOTRADE.",
-    );
-}
-
 /// A fee written in bps would charge 10,000 times the real fee.
 #[test]
 fn hellotrade_fee_rates_are_fractions() {
@@ -1774,20 +1480,6 @@ fn hellotrade_fee_rates_are_fractions() {
         "{HELLOTRADE_VENUE},\n    \"maker_fee_rate\": -0.0001,\n    \"taker_fee_rate\": 0.0002"
     );
     assert!(RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).is_ok());
-}
-
-#[test]
-fn hellotrade_venue_rejects_unknown_fields_and_networks() {
-    let venue = format!("{HELLOTRADE_VENUE},\n    \"symbol\": \"BTC\"");
-    assert_json_error_contains(
-        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
-        "unknown field `symbol`",
-    );
-    let venue = format!("{HELLOTRADE_VENUE},\n    \"network\": \"devnet\"");
-    assert_json_error_contains(
-        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
-        "unknown variant `devnet`",
-    );
 }
 
 /// The valid runtime JSON trading Hyperliquid instead of Kuru, with `venue`
@@ -1922,33 +1614,6 @@ fn spot_venues_take_a_non_negative_target_base_quantity() {
     );
 }
 
-#[test]
-fn kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields() {
-    let venue = KURU2_VENUE.replace("KURU2.MONUSDC", "OTHER.MONUSDC");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
-        "venue.instrument: Kuru2 instruments start with KURU2.",
-    );
-    let venue = KURU2_VENUE.replace("\"account_id\": 42", "\"account_id\": 1099511627776");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
-        "venue.account_id: must be a positive integer below 2^40",
-    );
-    let json = kuru2_runtime_json(KURU2_VENUE).replace(
-        "{\n          \"instrument\": \"KURU2.MONUSDC\"\n        },",
-        "",
-    );
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "strategy.feeds: must include the Kuru2 venue instrument KURU2.MONUSDC",
-    );
-    let venue = format!("{KURU2_VENUE},\n    \"max_order_qty\": 1");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
-        "venue.max_order_qty: unknown Kuru2 field",
-    );
-}
-
 /// Only a venue with a native modify takes a Quoter in `modify` mode; on the
 /// others a modify of an order that just filled stacks a new order. KURU2
 /// takes one when the Quoter is post-only.
@@ -2020,6 +1685,38 @@ fn strategy_validation_applies_each_actors_venue_rules() {
         "actors[0].post_only: PERPL only accepts post-only resting orders",
     );
     StrategyConfig::from_json(&on("PERPL.MONAUSDP", ", \"post_only\": true")).unwrap();
+}
+
+/// The error a rejected config must report: which path (validation or JSON
+/// parsing) and a substring of its message.
+#[derive(Debug)]
+enum Rejected {
+    Validation(&'static str),
+    Json(&'static str),
+}
+
+/// `assert_validation_message_contains` or `assert_json_error_contains`, by
+/// `expected`'s kind, naming the table row `case` on failure.
+fn assert_rejected<T>(case: &str, result: Result<T, ConfigError>, expected: Rejected) {
+    let (message, substring) = match (result, &expected) {
+        (Err(ConfigError::Validation(errors)), Rejected::Validation(substring)) => (
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            *substring,
+        ),
+        (Err(ConfigError::Json(error)), Rejected::Json(substring)) => {
+            (error.to_string(), *substring)
+        }
+        (Err(error), _) => panic!("{case}: expected {expected:?}, got {error:?}"),
+        (Ok(_), _) => panic!("{case}: expected {expected:?}, got Ok"),
+    };
+    assert!(
+        message.contains(substring),
+        "{case}: expected error to contain {substring:?}, got:\n{message}"
+    );
 }
 
 fn assert_validation_message_contains<T>(result: Result<T, ConfigError>, expected: &str) {
