@@ -2,11 +2,12 @@
 
 The bands are the textbook setup on one-second bars: the midpoint sampled by
 `TimeClock(1)`, `length=20`, `num_std=2`. The input is the midpoint in ticks
-of 0.00001, since sample tables print six decimals and the bands on a $0.02
-instrument are only a few ticks wide; `percent_b` does not depend on scale. Rows come from a two-second
-`ClockSampler`, which coincides with every other band update, from trades, and
-from every packet whose midpoint sits outside the band at the last sample (a
-breakout). Set ``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
+of 0.00001, since the bands on a $0.02 instrument are only a few ticks wide
+and read more easily in ticks; `percent_b` does not depend on scale. Rows
+come from a two-second `ClockSampler`, which coincides with every other band
+update, from trades, and from every packet whose midpoint sits outside the
+band at the last sample (a breakout). Set
+``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
 """
 import csv
 import math
