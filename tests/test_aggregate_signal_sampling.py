@@ -7,11 +7,8 @@ Replay warms up from 09:00, a minute before the 09:01-09:05 window, and every
 packets stay out. Rows come from four samplers: every trade, every trade
 packet, every 10-second `TimeClock` tick the spread averages sample on, and
 the single `EndSampler` row at 09:05 that holds the window's totals.
-
-Set ``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
 """
 import csv
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -28,6 +25,7 @@ from algo_trading.signals import (
     TradeAttrImpulse,
     TradePacketAccumulatorImpulse,
 )
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -126,9 +124,7 @@ class AggregateSignalSamplingTests(unittest.TestCase):
                 env={"MARKET_DATA_ROOT": FIXTURES / "market_data"},
             )
             expected = FIXTURES / f"{STEM}.csv"
-            if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-                expected.write_text(output.read_text())
-            self.assertEqual(output.read_text(), expected.read_text())
+            assert_matches_fixture(self, output.read_text(), expected)
 
     def test_end_row_matches_the_trades_and_ticks_it_summarizes(self):
         rows = load_rows()

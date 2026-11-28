@@ -6,12 +6,10 @@ of 0.00001, since the bands on a $0.02 instrument are only a few ticks wide
 and read more easily in ticks; `percent_b` does not depend on scale. Rows
 come from a two-second `ClockSampler`, which coincides with every other band
 update, from trades, and from every packet whose midpoint sits outside the
-band at the last sample (a breakout). Set
-``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
+band at the last sample (a breakout).
 """
 import csv
 import math
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +20,7 @@ from algo_trading.signal_sampling import (
 from algo_trading.signals import (
     BollingerBand, BookField, Constant, EMA, Expression, Midpoint, TimeClock, TradeAttrImpulse,
 )
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -82,9 +81,7 @@ class BollingerBandSignalSamplingTests(unittest.TestCase):
                 env={"MARKET_DATA_ROOT": FIXTURES / "market_data"},
             )
             expected = FIXTURES / f"{STEM}.csv"
-            if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-                expected.write_text(output.read_text())
-            self.assertEqual(output.read_text(), expected.read_text())
+            assert_matches_fixture(self, output.read_text(), expected)
 
     def test_fixture_bands_are_consistent(self):
         with (FIXTURES / f"{STEM}.csv").open() as handle:

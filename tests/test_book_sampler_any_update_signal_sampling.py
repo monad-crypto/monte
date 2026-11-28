@@ -10,7 +10,6 @@ in a packet without a book update of its own.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import csv
-import os
 import unittest
 
 from algo_trading.signal_sampling import (
@@ -20,9 +19,9 @@ from algo_trading.signal_sampling import (
     TradeSampler,
 )
 from algo_trading.signals import BookField, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'
-UPDATE_ENV = 'UPDATE_BOOK_SAMPLER_ANY_UPDATE_FIXTURES'
 
 # (fixture stem, instrument, init, start, end)
 CASES = [
@@ -65,10 +64,7 @@ class BookSamplerAnyUpdateSamplingTests(unittest.TestCase):
                 with output.open() as handle:
                     self.assertGreaterEqual(len(list(csv.DictReader(handle))), 200)
                 expected = FIXTURES / f'{stem}.csv'
-                if os.environ.get(UPDATE_ENV) == '1':
-                    expected.write_text(output.read_text())
-                    continue
-                self.assertEqual(output.read_text(), expected.read_text())
+                assert_matches_fixture(self, output.read_text(), expected)
 
 
 if __name__ == '__main__':

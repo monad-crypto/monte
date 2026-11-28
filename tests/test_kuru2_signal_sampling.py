@@ -2,7 +2,7 @@
 
 The archive is the writer's own output for the 14:45 window, from a backfill
 that started at the markets' deployment; its last snapshot matched the chain's
-`getL2Book` exactly. Set ``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
+`getL2Book` exactly.
 """
 import csv
 import os
@@ -14,6 +14,7 @@ from algo_trading.signal_sampling import (
     BookSampler, SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler,
 )
 from algo_trading.signals import BookField, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -59,9 +60,7 @@ class Kuru2SignalSamplingTests(unittest.TestCase):
                 },
             )
             expected = FIXTURES / f"{STEM}.csv"
-            if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-                expected.write_text(output.read_text())
-            self.assertEqual(output.read_text(), expected.read_text())
+            assert_matches_fixture(self, output.read_text(), expected)
 
     def test_book_and_trade_invariants(self):
         with (FIXTURES / f"{STEM}.csv").open() as handle:

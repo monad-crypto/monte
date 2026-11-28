@@ -4,7 +4,7 @@ two-second grid, and the half-second `ClockSampler` ticks themselves.
 
 Every row's `Now` equals its `timestamp`. One value holds from a packet's first
 update through its tail, and a sampler tick advances `now_ns` before the row is
-sampled. Set ``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
+sampled.
 """
 import csv
 import os
@@ -16,6 +16,7 @@ from algo_trading.signal_sampling import (
     BookSampler, ClockSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from algo_trading.signals import BookField, Expression, Now, TimeClock, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -66,9 +67,7 @@ class NowSignalSamplingTests(unittest.TestCase):
                 },
             )
             expected = FIXTURES / f"{STEM}.csv"
-            if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-                expected.write_text(output.read_text())
-            self.assertEqual(output.read_text(), expected.read_text())
+            assert_matches_fixture(self, output.read_text(), expected)
 
     def test_now_is_the_row_timestamp(self):
         with (FIXTURES / f"{STEM}.csv").open() as handle:

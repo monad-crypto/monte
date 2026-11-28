@@ -38,8 +38,8 @@ PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_signal_sampling
 
 The test builds `hellotrade_recorder` and `signal_sampling` in debug mode itself.
 
-Set `UPDATE_HELLOTRADE_FIXTURE=1` to regenerate the CSV. Review every changed row
-against `messages.jsonl` before accepting a new fixture.
+The test rewrites the CSV when its output changes, and fails. Review every
+changed row against `messages.jsonl` before committing it.
 
 ## Cancellation coverage
 

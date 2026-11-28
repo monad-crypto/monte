@@ -11,6 +11,7 @@ from algo_trading.signal_sampling import (
     BookSampler, SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler,
 )
 from algo_trading.signals import BookField, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -54,7 +55,7 @@ class CrystalSignalSamplingTests(unittest.TestCase):
                     "MARKET_DATA_ROOT": FIXTURES / "market_data",
                 },
             )
-            self.assertEqual(output.read_text(), (FIXTURES / f"{STEM}.csv").read_text())
+            assert_matches_fixture(self, output.read_text(), (FIXTURES / f"{STEM}.csv"))
 
     def test_expected_book_changes(self):
         with (FIXTURES / f"{STEM}.csv").open() as handle:

@@ -52,23 +52,15 @@ from algo_trading.signals import (
     VolumeClockedEMA,
     WeightedEMA,
 )
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 
 class SignalSamplingSpecTests(unittest.TestCase):
     FIXTURES = Path(__file__).parent / "fixtures"
 
     def assert_matches_fixture(self, produced: str, fixture_stem: str) -> None:
-        """Compare a sampling against its fixture.
-
-        Set ``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to overwrite the fixture instead,
-        then read the diff: every changed row should be explained by the change
-        in hand.
-        """
-        fixture = self.FIXTURES / f"{fixture_stem}.csv"
-        if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-            fixture.write_text(produced)
-            return
-        self.assertEqual(produced, fixture.read_text(), f"{fixture_stem} changed")
+        """Write a sampling to its fixture, and fail if that changed it."""
+        assert_matches_fixture(self, produced, self.FIXTURES / f"{fixture_stem}.csv")
 
     def assert_book_uncrossed(self, produced: str, min_rows: int) -> None:
         """Every sampled row has a two-sided book with its bid below its ask.

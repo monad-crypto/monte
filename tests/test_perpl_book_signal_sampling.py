@@ -9,6 +9,7 @@ import unittest
 
 from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 from tests.perpl_rpc_fixture import FIRST_BLOCK, LAST_OFFSET, MARKET_ID, START, rpc_server
 
 REPO = Path(__file__).resolve().parents[1]
@@ -78,11 +79,7 @@ class PerplBookSamplingTests(unittest.TestCase):
             samples = sample_table(root)
             self.assertGreaterEqual(len(list(csv.DictReader(samples.splitlines()))),200)
             expected = FIXTURE/'book.csv'
-            # Explicit regeneration only; normal runs never rewrite baselines.
-            if os.environ.get('REGENERATE_PERPL_SIGNAL_SAMPLING') == '1':
-                expected.parent.mkdir(parents=True, exist_ok=True)
-                expected.write_text(samples)
-            self.assertEqual(samples.splitlines(), expected.read_text().splitlines())
+            assert_matches_fixture(self, samples, expected)
 
     def test_request_size_does_not_change_samples(self):
         # Samples must not depend on how many blocks each eth_getLogs covers.

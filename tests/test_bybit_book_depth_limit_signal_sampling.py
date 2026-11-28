@@ -8,11 +8,11 @@ of the limit on a book with no far-away levels is visible.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import csv
-import os
 import unittest
 
 from algo_trading.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, PriceForNotional, PriceForSize, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 EXPECTED = FIXTURES / 'bybit_monusdtp_book_depth_limit_2026-06-28_145100_152100.csv'
@@ -63,10 +63,7 @@ class BybitBookDepthLimitSamplingTests(unittest.TestCase):
             sample_book_depth_limit(output, book_depth_limit_signals())
             with output.open() as handle:
                 self.assertGreaterEqual(len(list(csv.DictReader(handle))), 200)
-            if os.environ.get('UPDATE_BYBIT_BOOK_DEPTH_LIMIT_FIXTURE') == '1':
-                EXPECTED.write_text(output.read_text())
-                return
-            self.assertEqual(output.read_text(), EXPECTED.read_text())
+            assert_matches_fixture(self, output.read_text(), EXPECTED)
 
 
 if __name__ == '__main__':

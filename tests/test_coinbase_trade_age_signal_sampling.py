@@ -8,8 +8,7 @@ receive time, and both were recorded on one host, so the age reads one clock.
 The window, 2026-10-29 20:44-20:46 UTC, is a MON burst: about 1,900 OKX spot
 trades against 118 on Coinbase. The OKX recorder restarted at 20:43:40, so its
 book is seeded from that subscribe snapshot. The Coinbase data, cut from
-20:43:00, holds no snapshot; only its trades are read. Set
-``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
+20:43:00, holds no snapshot; only its trades are read.
 """
 import csv
 import math
@@ -20,6 +19,7 @@ import unittest
 
 from algo_trading.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, Expression, Hold, Now, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -65,9 +65,7 @@ class CoinbaseTradeAgeSignalSamplingTests(unittest.TestCase):
                 env={"MARKET_DATA_ROOT": FIXTURES / "market_data"},
             )
             expected = FIXTURES / f"{STEM}.csv"
-            if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-                expected.write_text(output.read_text())
-            self.assertEqual(output.read_text(), expected.read_text())
+            assert_matches_fixture(self, output.read_text(), expected)
 
     def test_age_is_now_minus_last_coinbase_trade(self):
         with (FIXTURES / f"{STEM}.csv").open() as handle:

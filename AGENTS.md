@@ -185,6 +185,10 @@
 
 ## Signal Sampling Test Diffs
 
+- Signal sampling tests rewrite any fixture whose output changed and then
+  fail; there is no variable to set. Review the rewritten fixtures with
+  `git diff tests/fixtures`, and compare new tests' output with
+  `assert_matches_fixture` from `tests/signal_sampling_fixture.py`.
 - When changing or regenerating signal sampling tests, review the fixture diffs
   from the perspective of an independent reviewer.
 - Confirm that every changed row, column, timestamp, and value is explained by

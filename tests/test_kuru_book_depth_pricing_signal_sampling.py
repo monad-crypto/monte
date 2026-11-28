@@ -8,11 +8,11 @@ average price and halves the mean. The max_depth_bps variants ignore that bid.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import csv
-import os
 import unittest
 
 from algo_trading.signal_sampling import BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, PriceForNotional, PriceForSize, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 EXPECTED = FIXTURES / 'kuru_xaut0usdc_book_depth_pricing_2026-09-16_131630_132430.csv'
@@ -69,9 +69,7 @@ class KuruBookDepthPricingSamplingTests(unittest.TestCase):
             sample_book_depth_pricing(output, book_depth_signals())
             with output.open() as handle:
                 self.assertGreaterEqual(len(list(csv.DictReader(handle))), 200)
-            if os.environ.get('UPDATE_KURU_BOOK_DEPTH_FIXTURE') == '1':
-                EXPECTED.write_text(output.read_text())
-            self.assertEqual(output.read_text(), EXPECTED.read_text())
+            assert_matches_fixture(self, output.read_text(), EXPECTED)
 
 
 if __name__ == '__main__':

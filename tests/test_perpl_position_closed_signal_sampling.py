@@ -7,6 +7,7 @@ import unittest
 
 from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).parent / 'fixtures' / 'perpl_position_closed'
 CASES = {
@@ -39,7 +40,7 @@ class PerplPositionClosedSamplingTests(unittest.TestCase):
                 with output.open() as handle:
                     rows = list(csv.DictReader(handle))
                 self.assertGreaterEqual(len(rows), 200)
-                self.assertEqual(output.read_text(), (ROOT / f'{name}.csv').read_text())
+                assert_matches_fixture(self, output.read_text(), (ROOT / f'{name}.csv'))
 
 
 if __name__ == '__main__':

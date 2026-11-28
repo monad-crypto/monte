@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / 'fixtures' / 'hellotrade' / 'messages.jsonl'
@@ -113,8 +114,7 @@ class HelloTradeSamplingTests(unittest.TestCase):
         self.assertTrue(any(float(r['trade_signed_quantity'])<0 for r in rows))
         output=io.StringIO();writer=csv.DictWriter(output,fieldnames=list(rows[0]),lineterminator="\n");writer.writeheader();writer.writerows(rows)
         expected=FIXTURE.parent/'signals.csv'
-        if os.environ.get('UPDATE_HELLOTRADE_FIXTURE')=='1': expected.write_text(output.getvalue())
-        self.assertEqual(output.getvalue().splitlines(),expected.read_text().splitlines())
+        assert_matches_fixture(self, output.getvalue(), expected)
 
     def test_archived_cancellations_preserve_observed_recording(self):
         import copy
@@ -163,9 +163,11 @@ class HelloTradeSamplingTests(unittest.TestCase):
             self.assertTrue(any('original trades remain in replay' in log for log in diagnostics))
         import csv
         self.assertGreaterEqual(len(rows), 200)
-        if os.environ.get('UPDATE_HELLOTRADE_FIXTURE') != '1':
-            expected = list(csv.DictReader((FIXTURE.parent / 'signals.csv').read_text().splitlines()))
-            self.assertEqual(rows, expected)
+        # Compare to the fixture without rewriting it: the cancellations must
+        # leave the sampling exactly as the plain recording samples it, which
+        # test_wire_to_avro_to_signal_sampling pins.
+        expected = list(csv.DictReader((FIXTURE.parent / 'signals.csv').read_text().splitlines()))
+        self.assertTrue(rows == expected, 'sampling differs from tests/fixtures/hellotrade/signals.csv')
 
     def test_a_recording_catalogs_from_its_segment_headers(self):
         # The recorder writes each market's definition into its segments, so

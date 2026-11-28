@@ -7,6 +7,7 @@ import unittest
 
 from algo_trading.signal_sampling import SignalSampling, SignalSamplingSpec
 from tests.test_crystal_signal_sampling import sampling_spec
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures'
@@ -32,7 +33,7 @@ class CrystalEventSamplingTests(unittest.TestCase):
                     'MARKET_DATA_ROOT': FIXTURES / 'market_data',
                 },
             )
-            self.assertEqual(output.read_text(), (FIXTURES / f'{STEM}.csv').read_text())
+            assert_matches_fixture(self, output.read_text(), (FIXTURES / f'{STEM}.csv'))
 
     def test_book_and_trade_invariants(self):
         with (FIXTURES / f'{STEM}.csv').open() as handle:

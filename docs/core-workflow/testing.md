@@ -9,8 +9,9 @@
 - **Never edit a fixture by hand, or regenerate one just to pass.**
   Regenerate it, then explain every changed row, column, and value;
   unexplained churn blocks the commit.
-- **There is no single regenerate switch.** Each signal sampling test file
-  reads its own environment variable; simulation fixtures use
+- **Signal sampling tests always rewrite their fixtures.** A run writes each
+  output over its fixture and fails if that changed it, so the change is in
+  the working tree for review. Simulation fixtures are regenerated with
   `REGENERATE_SIMULATION_FIXTURES=1`.
 - **Before changing a signal or venue parser,** make sure a signal sampling
   test shows the current behavior, adding one in an earlier commit if not.
@@ -98,29 +99,20 @@ has the equivalent for a new feed.
 
 ### Regenerating
 
-There is no single switch: each file reads its own environment variable.
-A new signal sampling test should read
-`REGENERATE_SIGNAL_SAMPLING_FIXTURES=1` and join its row below.
+Every signal sampling test compares its output through
+`assert_matches_fixture` in `tests/signal_sampling_fixture.py`. Each run
+writes the output over the fixture, then fails if that changed it, naming the
+fixture and its first differing line. There is no variable to set:
 
-| Variable | Test files |
-| --- | --- |
-| `REGENERATE_SIGNAL_SAMPLING_FIXTURES=1` | `test_signal_sampling`, `test_coinbase_trade_age_signal_sampling`, `test_now_signal_sampling`, `test_kuru2_signal_sampling`, `test_aggregate_signal_sampling`, `test_book_imbalance_signal_sampling` |
-| `UPDATE_BOOK_SAMPLER_ANY_UPDATE_FIXTURES=1` | `test_book_sampler_any_update_signal_sampling` |
-| `UPDATE_BBO_CHANGE_LOOKAHEAD_FIXTURES=1` | `test_bbo_change_lookahead_signal_sampling` |
-| `UPDATE_LEVEL_BOOK_FIXTURES=1` | `test_level_book_signal_sampling` |
-| `UPDATE_BYBIT_BOOK_DEPTH_LIMIT_FIXTURE=1` | `test_bybit_book_depth_limit_signal_sampling` |
-| `UPDATE_KURU_BOOK_DEPTH_FIXTURE=1` | `test_kuru_book_depth_pricing_signal_sampling` |
-| `UPDATE_RELATIVE_PRICE_FIXTURE=1` | `test_relative_price_signal_sampling` |
-| `UPDATE_HELLOTRADE_FIXTURE=1` | `test_hellotrade_signal_sampling` |
-| `REGENERATE_PERPL_SIGNAL_SAMPLING=1` | `test_perpl_book_signal_sampling` |
-| None: update the CSV from the test's output | `test_crystal_signal_sampling`, `test_crystal_event_signal_sampling`, `test_kuru_stale_orders_signal_sampling`, `test_perpl_position_closed_signal_sampling` |
+1. Run the tests. Each changed fixture fails its test and is left rewritten.
+2. Review `git diff tests/fixtures`. Every changed row, column, and value
+   must be explained by the change in hand.
+3. Commit the fixtures with the change, and rerun; the tests pass.
 
-For example:
-
-```bash
-REGENERATE_SIGNAL_SAMPLING_FIXTURES=1 PYTHONPATH=src \
-  python3 -m unittest tests.test_kuru2_signal_sampling
-```
+In CI the checkout holds the committed fixtures, so an output change that was
+not committed fails the build. A new signal sampling test should compare its
+output with `assert_matches_fixture`, which also writes a fixture that does not
+exist yet.
 
 ## Simulation Tests
 

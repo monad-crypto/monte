@@ -22,7 +22,7 @@ Run:
 PYTHONPATH=src python3 -m unittest tests.test_perpl_book_signal_sampling
 ```
 
-Regenerate deliberately with `REGENERATE_PERPL_SIGNAL_SAMPLING=1`; review every CSV diff
+The test rewrites the CSV when its output changes, and fails; review every CSV diff
 before committing. The test compiles `perpl_recorder` and `signal_sampling` in debug
 mode and isolates their environment so it never uses production publishers.
 

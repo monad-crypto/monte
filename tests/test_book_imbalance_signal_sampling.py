@@ -6,11 +6,9 @@ averages trade side weighted by quantity, bias-corrected, with a half-life of
 50,000 MON of traded volume. Prices print in ticks of 0.00001, since sample tables print six
 decimals and the microprice on a $0.02 instrument moves by fractions of a tick.
 Rows come from every trade, and from every packet where the imbalance has moved
-by at least 0.5 since the last such row. Set
-``REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`` to rewrite the CSV.
+by at least 0.5 since the last such row.
 """
 import csv
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -24,6 +22,7 @@ from algo_trading.signal_sampling import (
     EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
 from algo_trading.signals import BookField, Expression, Midpoint, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures"
@@ -78,9 +77,7 @@ class BookImbalanceSignalSamplingTests(unittest.TestCase):
                 env={"MARKET_DATA_ROOT": FIXTURES / "market_data"},
             )
             expected = FIXTURES / f"{STEM}.csv"
-            if os.environ.get("REGENERATE_SIGNAL_SAMPLING_FIXTURES") == "1":
-                expected.write_text(output.read_text())
-            self.assertEqual(output.read_text(), expected.read_text())
+            assert_matches_fixture(self, output.read_text(), expected)
 
     def test_fixture_values_match_their_definitions(self):
         with (FIXTURES / f"{STEM}.csv").open() as handle:

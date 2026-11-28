@@ -327,8 +327,9 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
   `tests/test_now_signal_sampling.py`:
   - run with `env={"MARKET_DATA_ROOT": FIXTURES / "market_data"}` over a
     window already checked in there.
-  - regenerate with `REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`, and add the file
-    to that row in [Testing](testing.md#regenerating).
+  - compare the output with `assert_matches_fixture` from
+    `tests/signal_sampling_fixture.py`, which writes the fixture; see
+    [Testing](testing.md#regenerating).
   - at least 200 rows, sampled at interesting points in time; assert
     `len(rows) >= 200`.
   - `TradeSampler(instrument, intra_packet=True)` to inspect individual

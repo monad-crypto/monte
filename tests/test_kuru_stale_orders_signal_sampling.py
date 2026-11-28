@@ -6,6 +6,7 @@ import unittest
 
 from algo_trading.signal_sampling import BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, TradeAttrImpulse
+from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 EXPECTED = FIXTURES / 'kuru_monusdc_stale_bid_2026-08-06_132000_132900.csv'
@@ -39,4 +40,4 @@ class KuruStaleOrdersSamplingTests(unittest.TestCase):
             sample_stale_bid(output)
             with output.open() as handle:
                 self.assertGreaterEqual(len(list(csv.DictReader(handle))), 200)
-            self.assertEqual(output.read_text(), EXPECTED.read_text())
+            assert_matches_fixture(self, output.read_text(), EXPECTED)
