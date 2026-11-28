@@ -106,7 +106,8 @@ next to the requested outputs, and runs the `strategy_simulation` binary from
 - The executable instrument (`SimulatorConfig`) with its
   [latency parameters](../concepts/execution-and-simulator-semantics.md#latency-parameters),
   and tick sizes.
-- Output paths for the action, response, and state CSVs.
+- Which of the action, response, fill, and state CSVs to write, and where;
+  a run writes only the ones it names (see [Outputs](#outputs)).
 
 The example below replays the checked-in `KURU2.MONUSDC` fixture window, which
 holds no reference feed, so its valuation is the traded instrument's own
@@ -234,6 +235,7 @@ for edge_bps in [1, 2, 4, 8]:
         SimulationCase(
             name=name,
             strategy=strategy,
+            # Summary only; pass CSV names to write rows too.
             output=SimulationOutput(repo / "target/sim_batch" / name),
         )
     )
@@ -282,6 +284,11 @@ the file's path, or `None` when the run did not write it.
 
 Read the paths with `csv.DictReader`, pandas, DuckDB, or any CSV reader. Row
 contents are described in [Post-Trade Analysis](post-trade-analysis.md).
+
+To follow every response in order, concatenate `responses_csv` and
+`fills_csv` (they share columns) and sort by `timestamp`. Order IDs in every
+file are numbered the same whichever CSVs a run writes, so
+`internal_order_id` joins rows across files.
 
 ## Validation
 
