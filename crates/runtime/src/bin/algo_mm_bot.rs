@@ -2363,94 +2363,203 @@ mod tests {
     use algo_mm_runtime::Kuru2PassiveFill;
     use algo_mm_venues::kuru::KuruMarket;
 
-    #[test]
-    fn parses_validate_only_args() {
-        assert_eq!(
-            CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                "--validate-only".to_owned()
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                output_dir: None,
-                mode: CliMode::ValidateOnly,
-                prod_strategy_id: 0,
-            }
-        );
+    /// `--config bot.json --strategy strategy.json`, then `rest`.
+    fn cli_args(rest: &[&str]) -> Vec<String> {
+        ["--config", "bot.json", "--strategy", "strategy.json"]
+            .iter()
+            .chain(rest)
+            .map(|arg| (*arg).to_owned())
+            .collect()
+    }
+
+    /// The settings `--live` and `--shadow-live` get from no further flags.
+    fn default_live_settings() -> ShadowLiveSettings {
+        ShadowLiveSettings {
+            nats_label: "nats://127.0.0.1:4222".to_owned(),
+            nats_addr: "127.0.0.1:4222".to_owned(),
+            subjects: Vec::new(),
+            max_messages: None,
+            status_every_messages: 1_000,
+            strategy_status_subject: None,
+            strategy_control_subject: None,
+            initial_strategy_mode: Some(StrategyMode::Stopped),
+            busy_poll: false,
+            pin_cpu: None,
+        }
     }
 
     #[test]
-    fn parses_prod_strategy_id() {
-        assert_eq!(
-            CliArgs::parse([
-                "--dry-run".to_owned(),
-                "--prod-strategy-id".to_owned(),
-                "42".to_owned(),
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                output_dir: None,
-                mode: CliMode::DryRun,
-                prod_strategy_id: 42,
-            }
-        );
+    fn parses_cli_args() {
+        let base = || CliArgs {
+            config_path: PathBuf::from("bot.json"),
+            strategy_path: PathBuf::from("strategy.json"),
+            secrets_env_path: None,
+            output_dir: None,
+            mode: CliMode::ValidateOnly,
+            prod_strategy_id: 0,
+        };
+        let cases: Vec<(&str, Vec<String>, CliArgs)> = vec![
+            ("validate only", cli_args(&["--validate-only"]), base()),
+            (
+                "prod strategy id",
+                [
+                    "--dry-run",
+                    "--prod-strategy-id",
+                    "42",
+                    "--config",
+                    "bot.json",
+                    "--strategy",
+                    "strategy.json",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                CliArgs {
+                    mode: CliMode::DryRun,
+                    prod_strategy_id: 42,
+                    ..base()
+                },
+            ),
+            (
+                "shadow live args after the mode flag",
+                cli_args(&[
+                    "--shadow-live",
+                    "--nats-url",
+                    "nats://localhost:4223",
+                    "--subject",
+                    "md.kuru2.xaut0usdc.default",
+                    "--max-messages",
+                    "10",
+                    "--status-every-messages",
+                    "5",
+                    "--busy-poll",
+                    "--pin-cpu",
+                    "7",
+                ]),
+                CliArgs {
+                    mode: CliMode::ShadowLive(ShadowLiveSettings {
+                        nats_label: "nats://localhost:4223".to_owned(),
+                        nats_addr: "localhost:4223".to_owned(),
+                        subjects: vec!["md.kuru2.xaut0usdc.default".to_owned()],
+                        max_messages: Some(10),
+                        status_every_messages: 5,
+                        busy_poll: true,
+                        pin_cpu: Some(7),
+                        ..default_live_settings()
+                    }),
+                    ..base()
+                },
+            ),
+            (
+                "live args after the mode flag",
+                cli_args(&[
+                    "--live",
+                    "--nats-url",
+                    "nats://localhost:4223",
+                    "--max-messages",
+                    "10",
+                ]),
+                CliArgs {
+                    mode: CliMode::Live(ShadowLiveSettings {
+                        nats_label: "nats://localhost:4223".to_owned(),
+                        nats_addr: "localhost:4223".to_owned(),
+                        max_messages: Some(10),
+                        ..default_live_settings()
+                    }),
+                    ..base()
+                },
+            ),
+            (
+                "live initial strategy mode",
+                cli_args(&["--live", "--initial-strategy-mode", "normal"]),
+                CliArgs {
+                    mode: CliMode::Live(ShadowLiveSettings {
+                        initial_strategy_mode: Some(StrategyMode::Normal),
+                        ..default_live_settings()
+                    }),
+                    ..base()
+                },
+            ),
+            (
+                "shadow live initial strategy mode",
+                cli_args(&["--shadow-live", "--initial-strategy-mode", "ReducePosition"]),
+                CliArgs {
+                    mode: CliMode::ShadowLive(ShadowLiveSettings {
+                        initial_strategy_mode: Some(StrategyMode::ReducePosition),
+                        ..default_live_settings()
+                    }),
+                    ..base()
+                },
+            ),
+            (
+                "strategy secrets env path",
+                cli_args(&[
+                    "--secrets-env",
+                    "/data/runtime/example/secrets.env",
+                    "--live",
+                ]),
+                CliArgs {
+                    secrets_env_path: Some(PathBuf::from("/data/runtime/example/secrets.env")),
+                    mode: CliMode::Live(default_live_settings()),
+                    ..base()
+                },
+            ),
+            (
+                "output dir",
+                cli_args(&["--live", "--output-dir", "/data/post_trade/kuru"]),
+                CliArgs {
+                    output_dir: Some(PathBuf::from("/data/post_trade/kuru")),
+                    mode: CliMode::Live(default_live_settings()),
+                    ..base()
+                },
+            ),
+        ];
+        for (label, args, expected) in cases {
+            let parsed = CliArgs::parse(args.clone())
+                .unwrap_or_else(|error| panic!("{label}: {args:?}: {error}"));
+            assert_eq!(parsed, expected, "{label}: {args:?}");
+        }
     }
 
     #[test]
-    fn parses_shadow_live_args_after_mode_flag() {
-        assert_eq!(
-            CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                "--shadow-live".to_owned(),
-                "--nats-url".to_owned(),
-                "nats://localhost:4223".to_owned(),
-                "--subject".to_owned(),
-                "md.kuru2.xaut0usdc.default".to_owned(),
-                "--max-messages".to_owned(),
-                "10".to_owned(),
-                "--status-every-messages".to_owned(),
-                "5".to_owned(),
-                "--busy-poll".to_owned(),
-                "--pin-cpu".to_owned(),
-                "7".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                output_dir: None,
-                mode: CliMode::ShadowLive(ShadowLiveSettings {
-                    nats_label: "nats://localhost:4223".to_owned(),
-                    nats_addr: "localhost:4223".to_owned(),
-                    subjects: vec!["md.kuru2.xaut0usdc.default".to_owned()],
-                    max_messages: Some(10),
-                    status_every_messages: 5,
-                    strategy_status_subject: None,
-                    strategy_control_subject: None,
-                    initial_strategy_mode: Some(StrategyMode::Stopped),
-                    busy_poll: true,
-                    pin_cpu: Some(7),
-                }),
-                prod_strategy_id: 0,
-            }
-        );
+    fn rejects_invalid_cli_args() {
+        for (label, args, message) in [
+            ("missing mode", cli_args(&[]), "choose exactly one mode"),
+            (
+                "missing strategy path",
+                ["--config", "bot.json", "--validate-only"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                "missing --strategy <PATH>",
+            ),
+            (
+                "conflicting modes",
+                ["--config", "bot.json", "--validate-only", "--dry-run"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                "choose only one mode",
+            ),
+            (
+                "invalid prod strategy id",
+                [
+                    "--config",
+                    "bot.json",
+                    "--dry-run",
+                    "--prod-strategy-id",
+                    "prod",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                "--prod-strategy-id requires an unsigned integer",
+            ),
+        ] {
+            let error = CliArgs::parse(args.clone())
+                .expect_err(&format!("{label}: {args:?} should not parse"))
+                .to_string();
+            assert!(
+                error.contains(message),
+                "{label}: {args:?}: expected {message:?} in {error:?}"
+            );
+        }
     }
 
     /// The settings hold the address with its credentials, for `CONNECT`;
@@ -2466,128 +2575,6 @@ mod tests {
         assert_eq!(settings.nats_label, "nats://bot:***@127.0.0.1:4222");
         let debug = format!("{settings:?}");
         assert!(!debug.contains("s3cret"), "{debug}");
-    }
-
-    #[test]
-    fn parses_live_args_after_mode_flag() {
-        assert_eq!(
-            CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                "--live".to_owned(),
-                "--nats-url".to_owned(),
-                "nats://localhost:4223".to_owned(),
-                "--max-messages".to_owned(),
-                "10".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                output_dir: None,
-                mode: CliMode::Live(ShadowLiveSettings {
-                    nats_label: "nats://localhost:4223".to_owned(),
-                    nats_addr: "localhost:4223".to_owned(),
-                    subjects: Vec::new(),
-                    max_messages: Some(10),
-                    status_every_messages: 1_000,
-                    strategy_status_subject: None,
-                    strategy_control_subject: None,
-                    initial_strategy_mode: Some(StrategyMode::Stopped),
-                    busy_poll: false,
-                    pin_cpu: None,
-                }),
-                prod_strategy_id: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn parses_initial_strategy_mode_for_live_and_shadow_live() {
-        for (flag, value, initial) in [
-            ("--live", "normal", StrategyMode::Normal),
-            (
-                "--shadow-live",
-                "ReducePosition",
-                StrategyMode::ReducePosition,
-            ),
-        ] {
-            let settings = ShadowLiveSettings {
-                nats_label: "nats://127.0.0.1:4222".to_owned(),
-                nats_addr: "127.0.0.1:4222".to_owned(),
-                subjects: Vec::new(),
-                max_messages: None,
-                status_every_messages: 1_000,
-                strategy_status_subject: None,
-                strategy_control_subject: None,
-                initial_strategy_mode: Some(initial),
-                busy_poll: false,
-                pin_cpu: None,
-            };
-            assert_eq!(
-                CliArgs::parse([
-                    "--config".to_owned(),
-                    "bot.json".to_owned(),
-                    "--strategy".to_owned(),
-                    "strategy.json".to_owned(),
-                    flag.to_owned(),
-                    "--initial-strategy-mode".to_owned(),
-                    value.to_owned(),
-                ])
-                .unwrap(),
-                CliArgs {
-                    config_path: PathBuf::from("bot.json"),
-                    strategy_path: PathBuf::from("strategy.json"),
-                    secrets_env_path: None,
-                    output_dir: None,
-                    mode: if flag == "--live" {
-                        CliMode::Live(settings)
-                    } else {
-                        CliMode::ShadowLive(settings)
-                    },
-                    prod_strategy_id: 0,
-                },
-                "{flag} {value}"
-            );
-        }
-    }
-
-    #[test]
-    fn parses_strategy_secrets_env_path() {
-        assert_eq!(
-            CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                "--secrets-env".to_owned(),
-                "/data/runtime/example/secrets.env".to_owned(),
-                "--live".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: Some(PathBuf::from("/data/runtime/example/secrets.env")),
-                output_dir: None,
-                mode: CliMode::Live(ShadowLiveSettings {
-                    nats_label: "nats://127.0.0.1:4222".to_owned(),
-                    nats_addr: "127.0.0.1:4222".to_owned(),
-                    subjects: Vec::new(),
-                    max_messages: None,
-                    status_every_messages: 1_000,
-                    strategy_status_subject: None,
-                    strategy_control_subject: None,
-                    initial_strategy_mode: Some(StrategyMode::Stopped),
-                    busy_poll: false,
-                    pin_cpu: None,
-                }),
-                prod_strategy_id: 0,
-            }
-        );
     }
 
     #[test]
@@ -2649,24 +2636,6 @@ mod tests {
 
         let output = run_output(&config, Some(Path::new("/tmp/kuru"))).unwrap();
         assert_eq!(output.dir, PathBuf::from("/tmp/kuru"));
-    }
-
-    #[test]
-    fn parses_output_dir() {
-        let args = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--strategy".to_owned(),
-            "strategy.json".to_owned(),
-            "--live".to_owned(),
-            "--output-dir".to_owned(),
-            "/data/post_trade/kuru".to_owned(),
-        ])
-        .unwrap();
-        assert_eq!(
-            args.output_dir,
-            Some(PathBuf::from("/data/post_trade/kuru"))
-        );
     }
 
     /// A run's files in a fresh test directory.
@@ -4620,31 +4589,6 @@ mod tests {
         assert_eq!(diagnostics.cancel_rejects, 1);
     }
 
-    #[test]
-    fn rejects_missing_mode() {
-        let error = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--strategy".to_owned(),
-            "strategy.json".to_owned(),
-        ])
-        .unwrap_err();
-
-        assert!(error.to_string().contains("choose exactly one mode"));
-    }
-
-    #[test]
-    fn rejects_missing_strategy_path() {
-        let error = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--validate-only".to_owned(),
-        ])
-        .unwrap_err();
-
-        assert!(error.to_string().contains("missing --strategy <PATH>"));
-    }
-
     /// Validation and a dry run must not need RPC, keys, or funding.
     #[test]
     fn crystal_config_validates_and_dry_runs_offline() {
@@ -4771,37 +4715,6 @@ mod tests {
                 "\"price_change_mode\": \"cancel_and_submit\"",
                 "\"price_change_mode\": \"cancel_and_submit\",\n              \"post_only\": true",
             )
-    }
-
-    #[test]
-    fn rejects_conflicting_modes() {
-        let error = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--validate-only".to_owned(),
-            "--dry-run".to_owned(),
-        ])
-        .unwrap_err();
-
-        assert!(error.to_string().contains("choose only one mode"));
-    }
-
-    #[test]
-    fn rejects_invalid_prod_strategy_id() {
-        let error = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--dry-run".to_owned(),
-            "--prod-strategy-id".to_owned(),
-            "prod".to_owned(),
-        ])
-        .unwrap_err();
-
-        assert!(
-            error
-                .to_string()
-                .contains("--prod-strategy-id requires an unsigned integer")
-        );
     }
 
     fn cancel_request(
