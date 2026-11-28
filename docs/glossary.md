@@ -331,8 +331,8 @@ telemetry, and accepting control commands, but not trading.
   (`ReplaceOrderRequest`): it cancels the **parent** order and submits a new
   order that names it (`parent_internal_order_id`). The new order has its own
   internal order ID. Only a venue with a **native modify**, which sends both as
-  one request that happens whole or not at all, takes modifies
-  (`VenueConfig::supports_native_modify`).
+  one request, takes modifies; the venue capability table
+  (`algo_mm_core::venue_capabilities`) says which.
   - Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
     `ModifyRejected`.
 - **Fill**: an execution of one of our orders. **Trade**: a market trade print,

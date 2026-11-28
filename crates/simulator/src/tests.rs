@@ -1,5 +1,6 @@
 use super::*;
 use crate::util::opposite_side;
+use algo_mm_core::venue_capabilities::{ModifySupport, VenueCapabilities, venue_capabilities};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp,
     VenueOrderId,
@@ -2089,4 +2090,210 @@ fn a_book_crossing_itself_fills_nothing() {
     simulator.poll_events();
     hellotrade_image(&mut simulator, 3, &[(100.0, 5.0)], &[(99.5, 1.0)]);
     assert!(filled_quantities(&simulator.poll_events()).is_empty());
+}
+
+/// A simulator for `instrument` with a resting bid `local-1` for 10 at 99,
+/// on a book of a bid at 100 and an ask at 101 where it is a level venue.
+/// Hyperliquid answers as its venue would once its adapter takes modifies.
+fn resting_bid_on(instrument: &str, modify_latency_to_md_ms: u64) -> OrderBookExchangeSimulator {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        instrument,
+        OrderBookExchangeSimulatorConfig::new(0, 1)
+            .with_modify_latency_to_md_ms(modify_latency_to_md_ms),
+    );
+    if instrument.starts_with("HYPERLIQUID.") {
+        simulator = simulator.with_venue_capabilities(VenueCapabilities {
+            modify: ModifySupport::Supported,
+            ..venue_capabilities("HYPERLIQUID")
+        });
+    }
+    simulator.on_market_data_update(&MarketDataUpdate::book_snapshot(BookSnapshot::new(
+        MS,
+        instrument,
+        vec![FeedBookLevel::aggregate(100.0, 5.0)],
+        vec![FeedBookLevel::aggregate(101.0, 1.0)],
+    )));
+    simulator
+        .submit_order(MS, GenericOrder::new("local-1", Side::Buy, 99.0, 10.0))
+        .unwrap();
+    simulator.advance_to(MS);
+    simulator.poll_events();
+    simulator
+}
+
+/// Replace `parent` with `child` at `price` for 10.
+fn replace_on(
+    instrument: &str,
+    timestamp: Timestamp,
+    parent: &str,
+    child: &str,
+    price: f64,
+) -> ReplaceOrderRequest {
+    ReplaceOrderRequest {
+        cancel: CancelOrderRequest {
+            timestamp,
+            internal_order_id: InternalOrderId::from(parent),
+            venue_order_id: None,
+            actor_id: ActorId::from("Actor:test"),
+            instrument: InstrumentId::from(instrument),
+            side: Side::Buy,
+        },
+        submit: SubmitOrderRequest {
+            timestamp,
+            internal_order_id: InternalOrderId::from(child),
+            price,
+            quantity: 10.0,
+            post_only: true,
+            ..submit_request(child, instrument, Side::Buy)
+        },
+    }
+}
+
+fn canceled(internal_order_id: &str, timestamp: Timestamp) -> OrderEvent {
+    OrderEvent::CancelAccepted {
+        timestamp,
+        internal_order_id: InternalOrderId::from(internal_order_id),
+        transaction_hash: None,
+    }
+}
+
+/// Hyperliquid's venue cancels the order a modify replaces even when the
+/// post-only replacement would cross and does not rest (measured on testnet).
+#[test]
+fn a_hyperliquid_replace_that_would_cross_cancels_the_parent() {
+    let instrument = "HYPERLIQUID.MONUSDCP";
+    let mut simulator = resting_bid_on(instrument, 0);
+    simulator
+        .replace(replace_on(instrument, 2 * MS, "local-1", "local-2", 101.0))
+        .unwrap();
+    simulator.advance_to(2 * MS);
+
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![
+            canceled("local-1", 2 * MS),
+            OrderEvent::Rejected {
+                timestamp: 2 * MS,
+                internal_order_id: InternalOrderId::from("local-2"),
+                reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
+                transaction_hash: None,
+            },
+        ]
+    );
+    assert!(
+        simulator
+            .live_order(&InternalOrderId::from("local-1"))
+            .is_none()
+    );
+}
+
+/// On Hyperliquid a modify can name the new order of a modify still on its
+/// way; both reach the book in the order sent.
+#[test]
+fn a_hyperliquid_replace_can_name_the_new_order_of_a_pending_replace() {
+    let instrument = "HYPERLIQUID.MONUSDCP";
+    let mut simulator = resting_bid_on(instrument, 5);
+    simulator
+        .replace(replace_on(instrument, 10 * MS, "local-1", "local-2", 99.5))
+        .unwrap();
+    simulator
+        .replace(replace_on(instrument, 11 * MS, "local-2", "local-3", 99.4))
+        .unwrap();
+    simulator.advance_to(20 * MS);
+
+    let events = simulator.poll_order_events();
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|event| match event {
+            OrderEvent::CancelAccepted {
+                internal_order_id, ..
+            } => format!("canceled {internal_order_id}"),
+            OrderEvent::Accepted {
+                internal_order_id, ..
+            } => format!("accepted {internal_order_id}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "canceled local-1",
+            "accepted local-2",
+            "canceled local-2",
+            "accepted local-3"
+        ]
+    );
+    assert_eq!(
+        simulator
+            .live_order(&InternalOrderId::from("local-3"))
+            .unwrap()
+            .price,
+        99.4
+    );
+    assert!(
+        simulator
+            .live_order(&InternalOrderId::from("local-2"))
+            .is_none()
+    );
+}
+
+/// Elsewhere the order a modify names must be on the book when it is sent.
+#[test]
+fn a_replace_of_a_pending_replace_is_refused_where_the_venue_does_not_pipeline() {
+    let instrument = "CRYSTAL.MONUSDC";
+    let mut simulator = resting_bid_on(instrument, 5);
+    simulator
+        .replace(replace_on(instrument, 10 * MS, "local-1", "local-2", 99.5))
+        .unwrap();
+    simulator
+        .replace(replace_on(instrument, 11 * MS, "local-2", "local-3", 99.4))
+        .unwrap();
+
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![OrderEvent::Rejected {
+            timestamp: 11 * MS,
+            internal_order_id: InternalOrderId::from("local-3"),
+            reason: algo_mm_execution::RejectReason::ReplacedOrderGone,
+            transaction_hash: None,
+        }]
+    );
+}
+
+/// A cancel of the last new order in a chain of pending modifies cancels the
+/// chain: none of them reaches the book, and the resting order goes too.
+#[test]
+fn a_cancel_of_a_pending_replace_chain_cancels_every_order_in_it() {
+    let instrument = "HYPERLIQUID.MONUSDCP";
+    let mut simulator = resting_bid_on(instrument, 5);
+    simulator
+        .replace(replace_on(instrument, 10 * MS, "local-1", "local-2", 99.5))
+        .unwrap();
+    simulator
+        .replace(replace_on(instrument, 11 * MS, "local-2", "local-3", 99.4))
+        .unwrap();
+    simulator
+        .cancel_order(
+            12 * MS,
+            GenericCancel::new(InternalOrderId::from("local-3"), None),
+        )
+        .unwrap();
+    simulator.advance_to(20 * MS);
+
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![
+            canceled("local-1", 13 * MS),
+            canceled("local-2", 13 * MS),
+            canceled("local-3", 13 * MS),
+        ]
+    );
+    for order in ["local-1", "local-2", "local-3"] {
+        assert!(
+            simulator
+                .live_order(&InternalOrderId::from(order))
+                .is_none(),
+            "{order}"
+        );
+    }
 }

@@ -1515,7 +1515,7 @@ class SignalViewerTests(unittest.TestCase):
         fixture = (
             self.FIXTURES
             / "simulations"
-            / "kuru_perpl_coinbase_global_2026-06-29_010000_010100"
+            / "kuru_perpl_coinbase_global_post_only_2026-06-29_010000_011457"
         )
         with TemporaryDirectory() as root:
             root_path = Path(root)

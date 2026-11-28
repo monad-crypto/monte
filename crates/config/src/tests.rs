@@ -1605,7 +1605,7 @@ fn crystal_quoters_must_be_post_only() {
     let json = json.replace("\"post_only\": true", "\"post_only\": false");
     assert_validation_message_contains(
         RuntimeConfig::from_json(&json),
-        "strategy.actors[0].post_only: Crystal only accepts post-only resting orders",
+        "actors[0].post_only: CRYSTAL only accepts post-only resting orders",
     );
 }
 
@@ -1694,7 +1694,7 @@ fn perpl_quoters_must_be_post_only() {
         perpl_runtime_json(PERPL_VENUE).replace("\"post_only\": true", "\"post_only\": false");
     assert_validation_message_contains(
         RuntimeConfig::from_json(&json),
-        "strategy.actors[0].post_only: Perpl only accepts post-only resting orders",
+        "actors[0].post_only: PERPL only accepts post-only resting orders",
     );
 }
 
@@ -1965,43 +1965,70 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
         crystal_runtime_json(CRYSTAL_VENUE),
         perpl_runtime_json(PERPL_VENUE),
     ] {
-        let config = RuntimeConfig::from_json(&with_modify(json)).unwrap();
-        assert!(config.venue.supports_native_modify());
+        RuntimeConfig::from_json(&with_modify(json)).unwrap();
     }
-    for (json, venue_type) in [
-        (hellotrade_runtime_json(HELLOTRADE_VENUE), "HelloTrade"),
-        (hyperliquid_runtime_json(HYPERLIQUID_VENUE), "Hyperliquid"),
+    for (json, venue) in [
+        (hellotrade_runtime_json(HELLOTRADE_VENUE), "HELLOTRADE"),
+        (hyperliquid_runtime_json(HYPERLIQUID_VENUE), "HYPERLIQUID"),
     ] {
-        assert!(
-            !RuntimeConfig::from_json(&json)
-                .unwrap()
-                .venue
-                .supports_native_modify()
-        );
+        RuntimeConfig::from_json(&json).unwrap();
         assert_validation_message_contains(
             RuntimeConfig::from_json(&with_modify(json)),
-            &format!("strategy.actors[0].price_change_mode: {venue_type} has no native modify"),
+            &format!("actors[0].price_change_mode: {venue} has no native modify"),
         );
     }
 
     // KURU2 replaces a post-only order in place, in one transaction, so it
     // takes a post-only modify Quoter and refuses any other.
     let kuru2 = kuru2_runtime_json(KURU2_VENUE);
-    assert!(
-        !RuntimeConfig::from_json(&kuru2)
-            .unwrap()
-            .venue
-            .supports_native_modify()
-    );
     assert_validation_message_contains(
         RuntimeConfig::from_json(&with_modify(kuru2.clone())),
-        "strategy.actors[0].price_change_mode: Kuru2 sends a modify as one in-place replace only for a post-only Quoter",
+        "actors[0].price_change_mode: KURU2 sends a modify as one in-place replace only for a post-only Quoter",
     );
     let post_only = with_modify(kuru2).replace(
         "\"price_change_mode\": \"modify\"",
         "\"price_change_mode\": \"modify\", \"post_only\": true",
     );
     RuntimeConfig::from_json(&post_only).unwrap();
+}
+
+/// The venue rules are strategy rules, read off each actor's instrument, so a
+/// strategy file is refused for them without a runtime config, as strategy
+/// simulation runs it.
+#[test]
+fn strategy_validation_applies_each_actors_venue_rules() {
+    let on = |instrument: &str, extra: &str| {
+        VALID_STRATEGY
+            .replacen(
+                "\"instrument\": \"KURU2.MONUSDC\"",
+                &format!("\"instrument\": \"{instrument}\""),
+                1,
+            )
+            .replace(
+                "\"prop_maintain\": 0.3",
+                &format!("\"prop_maintain\": 0.3{extra}"),
+            )
+    };
+    let modify = ", \"price_change_mode\": \"modify\"";
+    // Hyperliquid's adapter has no modify yet, so simulation refuses one too.
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&on("HYPERLIQUID.MONUSDCP", modify)),
+        "actors[0].price_change_mode: HYPERLIQUID has no native modify",
+    );
+    StrategyConfig::from_json(&on("BINANCE.MONUSDTP", modify)).unwrap();
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&on("HELLOTRADE.BTCUSDCP", modify)),
+        "actors[0].price_change_mode: HELLOTRADE has no native modify",
+    );
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&on("KURU1.MONUSDC", modify)),
+        "actors[0].price_change_mode: KURU1 has no native modify",
+    );
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&on("PERPL.MONAUSDP", "")),
+        "actors[0].post_only: PERPL only accepts post-only resting orders",
+    );
+    StrategyConfig::from_json(&on("PERPL.MONAUSDP", ", \"post_only\": true")).unwrap();
 }
 
 fn assert_validation_message_contains<T>(result: Result<T, ConfigError>, expected: &str) {

@@ -1,5 +1,6 @@
 use super::*;
 use algo_mm_actors::{ActorOrderStatus, InFlightIoc, OrderIntent, RestingOrder};
+use algo_mm_core::venue_capabilities::{ModifySupport, VenueCapabilities, venue_capabilities};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
@@ -387,6 +388,165 @@ fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].internal_order_id(), &child);
     assert_eq!(status(&manager, &child), OrderStatus::PendingCancel);
+}
+
+fn live_bid_on(instrument: &str) -> OrderManager {
+    let mut manager = OrderManager::new("Strategy:test");
+    let requests = manager
+        .apply_intents([submit_bid_on(instrument)], 100)
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 110,
+            internal_order_id: requests[0].internal_order_id().clone(),
+            venue_order_id: VenueOrderId::from("venue-1"),
+            transaction_hash: None,
+        })
+        .unwrap();
+    manager
+}
+
+fn submit_bid_on(instrument: &str) -> OrderIntent {
+    OrderIntent::SubmitLimit {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from(instrument),
+        side: Side::Buy,
+        price: 99.5,
+        quantity: 10.0,
+        post_only: true,
+    }
+}
+
+fn modify_bid_on(instrument: &str, price: f64) -> OrderIntent {
+    OrderIntent::ModifyLimit {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from(instrument),
+        side: Side::Buy,
+        price,
+        quantity: 10.0,
+    }
+}
+
+/// Hyperliquid's venue as its adapter would trade it once it takes modifies.
+fn hyperliquid_with_modify() -> VenueCapabilities {
+    VenueCapabilities {
+        modify: ModifySupport::Supported,
+        ..venue_capabilities("HYPERLIQUID")
+    }
+}
+
+/// Hyperliquid applies a modify to whichever order holds the client order ID
+/// when it arrives, so the new order of an unanswered modify can be modified
+/// again; the chain resolves to the last one.
+#[test]
+fn pipelined_modifies_chain_on_a_venue_that_allows_them() {
+    let instrument = "HYPERLIQUID.MONUSDCP";
+    let mut manager = live_bid_on(instrument)
+        .with_venue_capabilities_for_instrument(instrument, hyperliquid_with_modify());
+    let [parent, first, second, third] =
+        [1, 2, 3, 4].map(|n| InternalOrderId::from(format!("Strategy:test|Quoter:q1|buy|{n}")));
+
+    manager
+        .apply_intents([modify_bid_on(instrument, 99.4)], 120)
+        .unwrap();
+    let requests = manager
+        .apply_intents([modify_bid_on(instrument, 99.3)], 121)
+        .unwrap();
+    let [OrderRequest::Replace(replace)] = requests.as_slice() else {
+        panic!("expected one replace, got {requests:?}");
+    };
+    assert_eq!(replace.cancel.internal_order_id, first);
+    assert_eq!(replace.cancel.venue_order_id, None);
+    assert_eq!(replace.submit.internal_order_id, second);
+    assert_eq!(
+        status(&manager, &first),
+        OrderStatus::PendingSubmitAndCancel
+    );
+
+    let venue = || VenueOrderId::from("venue-1");
+    for event in (Replacement {
+        parent: parent.clone(),
+        child: first.clone(),
+    })
+    .accepted(130, venue(), None)
+    {
+        manager.apply_order_event(event).unwrap();
+    }
+    assert_eq!(status(&manager, &first), OrderStatus::PendingCancel);
+    for event in (Replacement {
+        parent: first.clone(),
+        child: second.clone(),
+    })
+    .accepted(131, venue(), None)
+    {
+        manager.apply_order_event(event).unwrap();
+    }
+    assert_eq!(status(&manager, &parent), OrderStatus::Canceled);
+    assert_eq!(status(&manager, &first), OrderStatus::Canceled);
+    assert_eq!(status(&manager, &second), OrderStatus::Resting);
+
+    // A replacement that would cross cancels the order it replaces.
+    manager
+        .apply_intents([modify_bid_on(instrument, 99.6)], 140)
+        .unwrap();
+    for event in (Replacement {
+        parent: second.clone(),
+        child: third.clone(),
+    })
+    .canceled_without_child(
+        150,
+        RejectReason::PostOnlyWouldCross("crosses".to_owned()),
+        None,
+    ) {
+        manager.apply_order_event(event).unwrap();
+    }
+    assert_eq!(status(&manager, &second), OrderStatus::Canceled);
+    assert_eq!(status(&manager, &third), OrderStatus::Rejected);
+    assert!(
+        manager
+            .resting_orders_for(&ActorId::from("Quoter:q1"), &InstrumentId::from(instrument))
+            .is_empty()
+    );
+}
+
+/// Elsewhere a modify waits for its answer, even where a pending order could
+/// be cancelled (and on Hyperliquid, whose adapter has no modify yet), and
+/// nowhere does a modify name a fresh unacknowledged submit.
+#[test]
+fn modifies_wait_for_their_answer_unless_the_venue_pipelines_them() {
+    let mut crystal = live_bid_on("CRYSTAL.MONUSDC");
+    crystal
+        .apply_intents([modify_bid_on("CRYSTAL.MONUSDC", 99.4)], 120)
+        .unwrap();
+    assert!(
+        crystal
+            .apply_intents([modify_bid_on("CRYSTAL.MONUSDC", 99.3)], 121)
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut table_hyperliquid = live_bid_on("HYPERLIQUID.MONUSDCP");
+    table_hyperliquid
+        .apply_intents([modify_bid_on("HYPERLIQUID.MONUSDCP", 99.4)], 120)
+        .unwrap();
+    assert!(
+        table_hyperliquid
+            .apply_intents([modify_bid_on("HYPERLIQUID.MONUSDCP", 99.3)], 121)
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut hyperliquid = OrderManager::new("Strategy:test")
+        .with_venue_capabilities_for_instrument("HYPERLIQUID.MONUSDCP", hyperliquid_with_modify());
+    hyperliquid
+        .apply_intents([submit_bid_on("HYPERLIQUID.MONUSDCP")], 100)
+        .unwrap();
+    assert!(
+        hyperliquid
+            .apply_intents([modify_bid_on("HYPERLIQUID.MONUSDCP", 99.4)], 101)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// A fill can arrive before the ack. Until the ack brings the venue order ID,

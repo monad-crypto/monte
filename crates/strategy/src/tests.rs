@@ -1713,7 +1713,8 @@ fn quoter_config_json(id: &str, instrument: &str) -> String {
           "baseline_edge_bps": 2,
           "prop_skew_entry": 0.5,
           "prop_skew_exit": 0.25,
-          "prop_maintain": 0.3
+          "prop_maintain": 0.3,
+          "post_only": true
         }}"#
     )
 }
@@ -2268,6 +2269,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
               "type": "Quoter",
               "valuation": "Midpoint:coinbase_mon",
               "instrument": "PERPL.MONAUSDP",
+              "post_only": true,
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2520,6 +2522,7 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
               "type": "Quoter",
               "valuation": "Midpoint:perpl",
               "instrument": "PERPL.MONAUSDP",
+              "post_only": true,
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -4039,11 +4042,14 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
 /// acknowledged, and then they are.
 #[test]
 fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
-    let mut runner = runner_with_quotes(
+    // KURU2 takes a post-only modify Quoter and cancels by an ID only the ack
+    // provides.
+    let mut runner = runner_with_quotes_on(
+        "KURU2.MONUSDC",
         RuntimeBuildOptions::new(0.01)
             .with_strategy_id("Strategy:runner")
             .with_cancel_identifier_for_instrument(
-                "KURU1.MONUSDC",
+                "KURU2.MONUSDC",
                 CancelOrderIdentifier::VenueOrderId,
             ),
         r#""price_change_mode": "modify", "post_only": true,"#,
@@ -4109,6 +4115,66 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
     );
 }
 
+/// A modify Quoter waits for its last modify's answer before repricing again,
+/// where no venue pipelines modifies; the order manager's own tests cover a
+/// venue that does.
+#[test]
+fn a_modify_quoter_waits_for_its_last_modify_before_repricing_again() {
+    let instrument = "CRYSTAL.MONUSDC";
+    let mut runner = runner_with_quotes_on(
+        instrument,
+        RuntimeBuildOptions::new(0.01)
+            .with_strategy_id("Strategy:runner")
+            .with_cancel_identifier_for_instrument(
+                instrument,
+                cancel_identifier_for_instrument(&InstrumentId::from(instrument)),
+            ),
+        r#""price_change_mode": "modify", "post_only": true,"#,
+    );
+    let quotes = runner
+        .venue
+        .requests()
+        .iter()
+        .map(|request| request.internal_order_id().clone())
+        .collect::<Vec<_>>();
+    for (index, quote) in quotes.iter().enumerate() {
+        runner.venue.push_event(OrderEvent::Accepted {
+            timestamp: 6,
+            internal_order_id: quote.clone(),
+            venue_order_id: VenueOrderId::from(format!("venue-{index}")),
+            transaction_hash: None,
+        });
+    }
+    runner.poll_venue().unwrap();
+
+    let first = runner
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Buy, 100.2, 100.0, 10_000.0),
+        )
+        .unwrap();
+    assert_eq!(
+        first
+            .order_requests
+            .iter()
+            .filter(|request| matches!(request, OrderRequest::Replace(_)))
+            .count(),
+        2
+    );
+    // Fair moves on before the venue answers.
+    let second = runner
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(8, Side::Buy, 100.6, 100.2, 10_000.0),
+        )
+        .unwrap();
+    assert!(
+        second.order_requests.is_empty(),
+        "{:?}",
+        second.order_requests
+    );
+}
+
 fn runner_with_two_pending_quotes(
     options: RuntimeBuildOptions,
 ) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
@@ -4118,6 +4184,11 @@ fn runner_with_two_pending_quotes(
 /// A Quoter on KURU1.MONUSDC valued off a reference feed the Quoter does not
 /// quote. `quoter_fields` adds JSON fields to the Quoter's config.
 fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
+    quoter_on_with_reference_feed_config("KURU1.MONUSDC", quoter_fields)
+}
+
+/// [`quoter_with_reference_feed_config`] with the Quoter on `instrument`.
+fn quoter_on_with_reference_feed_config(instrument: &str, quoter_fields: &str) -> StrategyConfig {
     StrategyConfig::from_json(&format!(
         r#"
         {{
@@ -4126,7 +4197,7 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
               "id": "Quoter:runner",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU1.MONUSDC",
+              "instrument": "{instrument}",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -4146,7 +4217,7 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
           ],
           "feeds": [
             {{
-              "instrument": "KURU1.MONUSDC"
+              "instrument": "{instrument}"
             }},
             {{
               "instrument": "REF.MONUSDC"
@@ -4168,7 +4239,16 @@ fn runner_with_quotes(
     options: RuntimeBuildOptions,
     quoter_fields: &str,
 ) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
-    let config = quoter_with_reference_feed_config(quoter_fields);
+    runner_with_quotes_on("KURU1.MONUSDC", options, quoter_fields)
+}
+
+/// [`runner_with_quotes`] with the Quoter on `instrument`.
+fn runner_with_quotes_on(
+    instrument: &str,
+    options: RuntimeBuildOptions,
+    quoter_fields: &str,
+) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
+    let config = quoter_on_with_reference_feed_config(instrument, quoter_fields);
     let engine =
         StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins()).unwrap();
     let mut runner = StrategyRunner::new(
@@ -4192,13 +4272,13 @@ fn runner_with_quotes(
         .unwrap();
     runner
         .on_book_update(
-            "KURU1.MONUSDC",
+            instrument,
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
     runner
         .on_book_update(
-            "KURU1.MONUSDC",
+            instrument,
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();

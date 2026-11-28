@@ -13,6 +13,7 @@ use crate::{
         trade_price_crosses_order, validate_positive_finite,
     },
 };
+use algo_mm_core::venue_capabilities::{VenueCapabilities, venue_capabilities_for_instrument};
 use algo_mm_core::{
     InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
 };
@@ -156,6 +157,9 @@ enum CrossedRealLiquidity {
 pub struct OrderBookExchangeSimulator {
     instrument: InstrumentId,
     config: OrderBookExchangeSimulatorConfig,
+    /// What the instrument's venue does with modifies, from the venue
+    /// capability table, so a simulated venue answers as the live one does.
+    capabilities: VenueCapabilities,
     queue_model: QueueModel,
     /// The venue's levels, on a level venue. Empty otherwise.
     level_book: LevelBook,
@@ -196,6 +200,7 @@ impl OrderBookExchangeSimulator {
         let queue_model =
             QueueModel::for_instrument(&instrument).unwrap_or(QueueModel::OrderByOrder);
         Self {
+            capabilities: venue_capabilities_for_instrument(&instrument),
             removes_stale_orders: SourceExchange::from_instrument(&instrument).is_order_by_order(),
             queue_model,
             level_book: LevelBook::new(match queue_model {
@@ -225,6 +230,14 @@ impl OrderBookExchangeSimulator {
             order_log: Vec::new(),
             fill_log: Vec::new(),
         }
+    }
+
+    /// Answer as a venue with `capabilities` instead of the instrument's entry
+    /// in the venue capability table, for a harness that exercises a
+    /// capability no venue's adapter has yet.
+    pub fn with_venue_capabilities(mut self, capabilities: VenueCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
     }
 
     /// Whether the simulator can place an order of ours in this
@@ -380,9 +393,10 @@ impl OrderBookExchangeSimulator {
         Ok(request)
     }
 
-    /// Replace the parent with a new order at the modify latency. The venue
-    /// does both or neither: if the parent is gone by then, the new order is
-    /// rejected, and a post-only order that would cross leaves the parent.
+    /// Replace the parent with a new order at the modify latency. If the parent
+    /// is gone by then, the new order is rejected. A post-only order that would
+    /// cross leaves the parent where the venue does both or neither, and
+    /// cancels it where the venue cancels it anyway (Hyperliquid).
     pub fn replace_generic(
         &mut self,
         timestamp: Timestamp,
@@ -412,9 +426,17 @@ impl OrderBookExchangeSimulator {
                     &replace,
                 ));
         }
-        if self
-            .live_orders
-            .contains_key(&replace.parent.local_order_id)
+        // On a venue that pipelines modifies, the parent can be the new order
+        // of a modify that has not reached the book yet: it is there by the
+        // time this one arrives, sent after it at the same latency.
+        let parent_pending = self.capabilities.pipelines_modifies()
+            && self.pending_replaces.iter().any(|pending| {
+                pending.replace.order.local_order_id == replace.parent.local_order_id
+            });
+        if parent_pending
+            || self
+                .live_orders
+                .contains_key(&replace.parent.local_order_id)
         {
             let sequence = self.next_sequence();
             self.pending_replaces.push(PendingReplace {
@@ -1542,11 +1564,28 @@ impl OrderBookExchangeSimulator {
                         reject_reason,
                     ));
             }
-            self.events.extend(replacement.rejected(
-                timestamp,
-                reject_reason.execution_reason(),
-                None,
-            ));
+            if self.capabilities.rejected_modify_keeps_parent {
+                self.events.extend(replacement.rejected(
+                    timestamp,
+                    reject_reason.execution_reason(),
+                    None,
+                ));
+            } else {
+                let parent = self.live_orders.remove(&replace.parent.local_order_id);
+                if self.retain_logs {
+                    self.order_log
+                        .push(SimulatedOrderLogRecord::cancel_accepted(
+                            timestamp,
+                            replacement.parent.clone(),
+                            parent.as_ref(),
+                        ));
+                }
+                self.events.extend(replacement.canceled_without_child(
+                    timestamp,
+                    reject_reason.execution_reason(),
+                    None,
+                ));
+            }
             return;
         }
 
@@ -1593,7 +1632,13 @@ impl OrderBookExchangeSimulator {
     /// canceled too, since the strategy already let it go.
     fn cancel_pending_replace(&mut self, timestamp: Timestamp, pending: PendingReplace) {
         let replacement = pending.replace.replacement();
-        if let Some(parent) = self.live_orders.remove(&replacement.parent) {
+        // A pipelined modify's parent can itself be a modify still on its way:
+        // that one never reaches the book either.
+        if !self.live_orders.contains_key(&replacement.parent)
+            && let Some(parent_replace) = self.remove_pending_replace_for(&replacement.parent)
+        {
+            self.cancel_pending_replace(timestamp, parent_replace);
+        } else if let Some(parent) = self.live_orders.remove(&replacement.parent) {
             if self.retain_logs {
                 self.order_log
                     .push(SimulatedOrderLogRecord::cancel_accepted(

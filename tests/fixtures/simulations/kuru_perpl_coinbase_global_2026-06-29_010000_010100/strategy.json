@@ -38,7 +38,8 @@
       "global_position_projector": "LinearProjector:884b5c37e4ad8c4c",
       "global_position_projector_output_index": 1,
       "prop_maintain": 0.1,
-      "price_change_mode": "cancel_and_submit"
+      "price_change_mode": "cancel_and_submit",
+      "post_only": true
     }
   ],
   "signals": [

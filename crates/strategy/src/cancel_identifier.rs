@@ -1,38 +1,45 @@
 use algo_mm_core::InstrumentId;
+use algo_mm_core::venue_capabilities::{venue_capabilities, venue_capabilities_for_instrument};
 use algo_mm_engine::SourceExchange;
 use algo_mm_execution::CancelOrderIdentifier;
 
-/// How a venue's orders are cancelled. The live runtime and strategy
-/// simulation both read this one table, so a simulated order waits for its
-/// ack exactly when a live order on its venue does.
+/// How a venue's orders are cancelled, from the venue capability table
+/// (`algo_mm_core::venue_capabilities`). The live runtime and strategy
+/// simulation both read it, so a simulated order waits for its ack exactly
+/// when a live order on its venue does: Kuru, KURU2, and Perpl cancel by an ID
+/// only the ack provides; Crystal, HelloTrade, and Hyperliquid by one the
+/// adapter assigns before sending.
 pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderIdentifier {
-    match exchange {
-        // Kuru and KURU2 cancel by the book's order ID and Perpl by the
-        // exchange's, which only an accepted order has.
-        SourceExchange::Kuru | SourceExchange::Kuru2 | SourceExchange::Perpl => {
-            CancelOrderIdentifier::VenueOrderId
-        }
-        // Their adapters give each order its venue ID before sending it: the
-        // Crystal cloid, the HelloTrade trader order ID, the Hyperliquid
-        // cloid. So even an unacknowledged order can be cancelled.
-        SourceExchange::Crystal | SourceExchange::HelloTrade | SourceExchange::Hyperliquid => {
-            CancelOrderIdentifier::InternalOrderId
-        }
-        // No order adapter trades on these venues.
-        SourceExchange::Binance
-        | SourceExchange::Bybit
-        | SourceExchange::Coinbase
-        | SourceExchange::Kraken
-        | SourceExchange::Lighter
-        | SourceExchange::Okx
-        | SourceExchange::Drake
-        | SourceExchange::Other(_) => CancelOrderIdentifier::InternalOrderId,
+    let venue = match exchange {
+        SourceExchange::Binance => "BINANCE",
+        SourceExchange::Bybit => "BYBIT",
+        SourceExchange::Coinbase => "COINBASE",
+        SourceExchange::Hyperliquid => "HYPERLIQUID",
+        SourceExchange::Kraken => "KRAKEN",
+        SourceExchange::Kuru => "KURU1",
+        SourceExchange::Kuru2 => "KURU2",
+        SourceExchange::Lighter => "LIGHTER",
+        SourceExchange::Okx => "OKX",
+        SourceExchange::Perpl => "PERPL",
+        SourceExchange::Drake => "DRAKE",
+        SourceExchange::Crystal => "CRYSTAL",
+        SourceExchange::HelloTrade => "HELLOTRADE",
+        SourceExchange::Other(venue) => venue.as_str(),
+    };
+    cancel_identifier(venue_capabilities(venue).cancels_before_ack())
+}
+
+fn cancel_identifier(cancels_before_ack: bool) -> CancelOrderIdentifier {
+    if cancels_before_ack {
+        CancelOrderIdentifier::InternalOrderId
+    } else {
+        CancelOrderIdentifier::VenueOrderId
     }
 }
 
 /// [`cancel_identifier_for_exchange`] for the venue of an instrument.
 pub fn cancel_identifier_for_instrument(instrument: &InstrumentId) -> CancelOrderIdentifier {
-    cancel_identifier_for_exchange(&SourceExchange::from_instrument(instrument))
+    cancel_identifier(venue_capabilities_for_instrument(instrument).cancels_before_ack())
 }
 
 #[cfg(test)]
@@ -51,6 +58,7 @@ mod tests {
         for instrument in [
             "CRYSTAL.MONUSDC",
             "HELLOTRADE.BTCUSD",
+            "HYPERLIQUID.MONUSDCP",
             "BINANCE.MONUSDTP",
             "MONUSDC",
         ] {

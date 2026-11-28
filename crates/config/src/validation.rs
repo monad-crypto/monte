@@ -4,6 +4,7 @@ use crate::{
     LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig,
     PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
+use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -430,7 +431,57 @@ pub(crate) fn validate_actors(
                 errors,
             );
             validate_quoter_levels(quoter, &owner, errors);
+            validate_quoter_venue_rules(quoter, actor.instrument(), &path, errors);
         }
+    }
+}
+
+/// What the actor's venue lets a Quoter do, from the venue capability table,
+/// so live validation and strategy simulation refuse the same strategies.
+///
+/// - A `modify` Quoter needs a venue with a native modify. Sent as a cancel
+///   and a separate submit, a modify of an order that has just filled still
+///   rests the new order while the strategy sees the filled one as resting;
+///   each requote then stacks another order. KURU2 sends a post-only Quoter's
+///   modify as one in-place `replaceBySlotPacked` (both legs or neither), so
+///   it takes a post-only `modify` Quoter only.
+/// - Crystal and Perpl refuse resting orders that could take liquidity, so a
+///   Quoter left at the default `post_only: false` would have every order
+///   rejected.
+fn validate_quoter_venue_rules(
+    quoter: &QuoterConfig,
+    instrument: &InstrumentId,
+    path: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    let venue = instrument
+        .as_str()
+        .split_once('.')
+        .map_or(instrument.as_str(), |(venue, _)| venue);
+    let capabilities = venue_capabilities(venue);
+    if quoter.price_change_mode == PriceChangeMode::Modify
+        && !capabilities.allows_modify(quoter.post_only)
+    {
+        let message = if capabilities.modify == ModifySupport::PostOnlyOnly {
+            format!(
+                "{venue} sends a modify as one in-place replace only for a post-only Quoter; set \
+                 post_only: true, or use cancel_then_submit, cancel_and_submit, or submit_then_cancel"
+            )
+        } else {
+            format!(
+                "{venue} has no native modify; use cancel_then_submit, cancel_and_submit, or submit_then_cancel"
+            )
+        };
+        errors.push(ValidationError::new(
+            format!("{path}.price_change_mode"),
+            message,
+        ));
+    }
+    if capabilities.requires_post_only && !quoter.post_only {
+        errors.push(ValidationError::new(
+            format!("{path}.post_only"),
+            format!("{venue} only accepts post-only resting orders; set post_only to true"),
+        ));
     }
 }
 
@@ -1310,7 +1361,6 @@ pub(crate) fn validate_strategy_venue_compatibility(
     venue: &VenueConfig,
     errors: &mut Vec<ValidationError>,
 ) {
-    validate_modify_support(strategy, venue, errors);
     let Some(venue_instrument) = venue.instrument() else {
         return;
     };
@@ -1336,63 +1386,6 @@ pub(crate) fn validate_strategy_venue_compatibility(
                 ),
             ));
         }
-        // Crystal and Perpl refuse resting orders that could take liquidity,
-        // so a Quoter left at the default post_only=false would have every
-        // order rejected.
-        if matches!(venue, VenueConfig::Crystal(_) | VenueConfig::Perpl(_))
-            && actor.as_quoter().is_some_and(|quoter| !quoter.post_only)
-        {
-            errors.push(ValidationError::new(
-                format!("strategy.actors[{index}].post_only"),
-                format!(
-                    "{} only accepts post-only resting orders; set post_only to true",
-                    venue.venue_type()
-                ),
-            ));
-        }
-    }
-}
-
-/// A Quoter in `modify` mode needs a venue with a native modify. Sent as a
-/// cancel and a separate submit, a modify of an order that has just filled
-/// still rests the new order, while the strategy sees the filled one as
-/// resting; each requote then stacks another order.
-///
-/// KURU2 has no modify call, but it sends a post-only Quoter's modify as one
-/// `replaceBySlotPacked` that cancels the old order and rests the new one in
-/// its slot, in one transaction: both happen or neither does. So KURU2 takes
-/// a `modify` Quoter that is post-only, and refuses one that is not, whose
-/// cancel and submit would go out as separate transactions.
-fn validate_modify_support(
-    strategy: &StrategyConfig,
-    venue: &VenueConfig,
-    errors: &mut Vec<ValidationError>,
-) {
-    if venue.supports_native_modify() {
-        return;
-    }
-    let kuru2 = matches!(venue, VenueConfig::Kuru2(_));
-    for (index, actor) in strategy.actors.iter().enumerate() {
-        let Some(quoter) = actor.as_quoter() else {
-            continue;
-        };
-        if quoter.price_change_mode != PriceChangeMode::Modify || (kuru2 && quoter.post_only) {
-            continue;
-        }
-        let message = if kuru2 {
-            "Kuru2 sends a modify as one in-place replace only for a post-only Quoter; set \
-             post_only: true, or use cancel_then_submit, cancel_and_submit, or submit_then_cancel"
-                .to_owned()
-        } else {
-            format!(
-                "{} has no native modify; use cancel_then_submit, cancel_and_submit, or submit_then_cancel",
-                venue.venue_type()
-            )
-        };
-        errors.push(ValidationError::new(
-            format!("strategy.actors[{index}].price_change_mode"),
-            message,
-        ));
     }
 }
 

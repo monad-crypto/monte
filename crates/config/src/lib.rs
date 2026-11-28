@@ -166,18 +166,6 @@ impl<'de> Deserialize<'de> for VenueConfig {
 }
 
 impl VenueConfig {
-    /// Whether the venue has a native modify: one request that moves a
-    /// resting order to its new price and size, or leaves it as it was
-    /// (Crystal's `replaceOrder`, Perpl's `Change`). Elsewhere a modify would
-    /// go out as a cancel and a separate submit, and the submit can rest even
-    /// when the cancel fails because the order already filled.
-    pub fn supports_native_modify(&self) -> bool {
-        match self {
-            Self::Crystal(_) | Self::Perpl(_) => true,
-            Self::Kuru2(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) => false,
-        }
-    }
-
     pub fn venue_type(&self) -> &'static str {
         match self {
             Self::Kuru2(_) => "Kuru2",

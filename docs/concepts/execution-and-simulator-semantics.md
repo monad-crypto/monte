@@ -150,16 +150,25 @@ Cancels:
   live is refused as `unknown_simulated_order`.
 
 Modifies (a new order with its own internal order ID and the old order's
-exchange order ID):
+exchange order ID) follow the instrument's venue, from the venue capability
+table (`algo_mm_core::venue_capabilities`):
 
 - At visibility time the old order leaves the book (`CancelAccepted`) and the
   new one rests at the back of its price level (`Accepted`). A crossing
   replacement can match immediately.
-- A post-only replacement that would cross is rejected and the old order stays
-  resting: `CancelRejected` with the batch rollback reason, then `Rejected`.
+- A post-only replacement that would cross is rejected. Where the venue does
+  both or neither (Crystal, Perpl, KURU2, and venues without an order adapter)
+  the old order stays resting: `CancelRejected` with the batch rollback reason,
+  then `Rejected`. Where the venue cancels the old order anyway
+  (`rejected_modify_keeps_parent: false`; Hyperliquid's venue, once its
+  adapter takes modifies): `CancelAccepted`, then `Rejected`.
 - If the old order is already gone (e.g. fully filled), only the new order is
   rejected, with `replaced order already left the book`.
-- A cancel of the new order that arrives before the modify cancels both.
+- On a venue that pipelines modifies (none today), a modify can name the new
+  order of a modify not yet visible; it applies once that one has. Elsewhere
+  the old order must be live when the modify is sent.
+- A cancel of the new order that arrives before the modify cancels both, and
+  where modifies pipeline, every order of a chain of pending modifies.
 
 Fills are driven by market data:
 

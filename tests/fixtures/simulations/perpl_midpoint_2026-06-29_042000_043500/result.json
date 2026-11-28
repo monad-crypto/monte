@@ -1,22 +1,22 @@
 {
-  "closed_usd": -0.21845999999999988,
+  "closed_usd": -0.19166000000000016,
   "instr_stats": {
     "PERPL.MONAUSDP": {
-      "aggr_volume": 100.0,
+      "aggr_volume": 0.0,
       "ending_mark_price": 0.018885,
       "ending_position": 8.0,
       "max_position": 208.0,
       "min_position": -392.0,
-      "num_cancel_attempts": 577,
-      "num_cancel_rejects": 1,
+      "num_cancel_attempts": 576,
+      "num_cancel_rejects": 0,
       "num_cancel_successes": 576,
       "num_fills": 21,
-      "num_submit_attempts": 598,
-      "num_submit_rejects": 0,
+      "num_submit_attempts": 599,
+      "num_submit_rejects": 1,
       "num_submit_successes": 598,
-      "pass_volume": 1908.0,
+      "pass_volume": 2008.0,
       "volume": 2008.0
     }
   },
-  "pnl": -0.06737999999999988
+  "pnl": -0.04058000000000017
 }
