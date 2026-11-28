@@ -54,6 +54,7 @@ struct RawSimulationCaseSpec {
     name: Option<String>,
     #[serde(default)]
     strategy_path: Option<PathBuf>,
+    #[serde(default)]
     output: OutputSpec,
     /// Replaces the spec's `starting_positions` for this case.
     #[serde(default)]
@@ -163,7 +164,15 @@ impl SimulationSpec {
             bail!("simulation requires at least one strategy case");
         }
         let mut case_names = BTreeSet::new();
+        let mut output_paths = BTreeSet::new();
         for case in &self.strategy_cases {
+            if let Some(path) = case.output.paths().find(|path| !output_paths.insert(*path)) {
+                bail!(
+                    "{}: output {} is written by another output of the run",
+                    case.name,
+                    path.display()
+                );
+            }
             if case.name.is_empty() {
                 bail!("simulation strategy case names cannot be empty");
             }
@@ -243,10 +252,7 @@ impl RawSimulationSpec {
 
     fn load_strategy_cases(&self, config_path: &Path) -> Result<Vec<SimulationStrategyCaseSpec>> {
         if self.strategy_cases.is_empty() {
-            let output = self
-                .output
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("simulation requires output"))?;
+            let output = self.output.clone().unwrap_or_default();
             let strategy = load_strategy_choice(config_path, &self.strategy_path, "simulation")?;
             return Ok(vec![SimulationStrategyCaseSpec {
                 name: "default".to_owned(),
@@ -330,25 +336,36 @@ pub(crate) struct SimulatorSpec {
     pub(crate) level_cancel_ahead_exponent: Option<f64>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+/// The CSVs a run writes: each one only when its path is given. The summary
+/// does not need any of them, and a long run's rows cost time and disk.
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OutputSpec {
-    pub(crate) actions_csv: PathBuf,
-    pub(crate) responses_csv: PathBuf,
+    /// Strategy submits, cancels, modifies, and IOC submits.
+    #[serde(default)]
+    pub(crate) actions_csv: Option<PathBuf>,
+    /// Every simulated response but fills: accepts, rejects, cancel
+    /// responses, and expirations.
+    #[serde(default)]
+    pub(crate) responses_csv: Option<PathBuf>,
+    /// Fills, with the same columns as `responses_csv`.
+    #[serde(default)]
+    pub(crate) fills_csv: Option<PathBuf>,
+    /// One row when the run is ready and one per Strategy mode change.
     #[serde(default)]
     pub(crate) states_csv: Option<PathBuf>,
-    /// Write `actions_csv`, `responses_csv` (which holds the fills), and
-    /// `states_csv`. Off by default: the summary does not need them, and a
-    /// long run's rows cost time and disk.
-    #[serde(default)]
-    pub(crate) write_csvs: bool,
 }
 
 impl OutputSpec {
-    pub(crate) fn states_csv_path(&self) -> PathBuf {
-        self.states_csv
-            .clone()
-            .unwrap_or_else(|| self.actions_csv.with_file_name("states.csv"))
+    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        [
+            &self.actions_csv,
+            &self.responses_csv,
+            &self.fills_csv,
+            &self.states_csv,
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 
@@ -481,19 +498,72 @@ mod tests {
         }
     }
 
-    /// The CSVs are written only when asked for, and a
-    /// misspelled output key is refused rather than silently writing nothing.
+    /// A run writes only the CSVs it names, and a misspelled output key is
+    /// refused rather than silently writing nothing.
     #[test]
-    fn csvs_are_off_unless_the_output_asks_for_them() {
-        let output = |extra: &str| {
-            serde_json::from_str::<OutputSpec>(&format!(
-                r#"{{"actions_csv": "actions.csv", "responses_csv": "responses.csv"{extra}}}"#
-            ))
+    fn an_output_names_only_the_csvs_it_wants() {
+        let output = |json: &str| serde_json::from_str::<OutputSpec>(json);
+        assert_eq!(output("{}").unwrap().paths().count(), 0);
+        let fills_and_states =
+            output(r#"{"fills_csv": "fills.csv", "states_csv": "states.csv"}"#).unwrap();
+        assert_eq!(
+            fills_and_states.paths().collect::<Vec<_>>(),
+            [&PathBuf::from("fills.csv"), &PathBuf::from("states.csv")]
+        );
+        let error = output(r#"{"fill_csv": "fills.csv"}"#).unwrap_err();
+        assert!(error.to_string().contains("fill_csv"), "{error}");
+    }
+
+    /// Two outputs at one path would write over each other.
+    #[test]
+    fn two_outputs_cannot_share_a_path() {
+        let dir = test_dir("shared-output-path");
+        std::fs::write(dir.join("strategy.json"), minimal_strategy_json()).unwrap();
+        let simulation_path = dir.join("simulation.json");
+        let spec = |cases: &str| {
+            std::fs::write(
+                &simulation_path,
+                format!(
+                    r#"{{
+                      "market_data_root": "/data/market_data",
+                      "instruments": ["KURU1.MONUSDC"],
+                      "start_ns": 1,
+                      "end_ns": 2,
+                      "default_tick_size": 0.000001,
+                      "simulator": {{"instrument": "KURU1.MONUSDC"}},
+                      "strategy_cases": [{cases}]
+                    }}"#
+                ),
+            )
+            .unwrap();
+            SimulationSpec::from_path(&simulation_path)
         };
-        assert!(!output("").unwrap().write_csvs);
-        assert!(output(r#", "write_csvs": true"#).unwrap().write_csvs);
-        let error = output(r#", "write_csv": true"#).unwrap_err();
-        assert!(error.to_string().contains("write_csv"), "{error}");
+        let case = |name: &str, output: &str| {
+            format!(r#"{{"name": "{name}", "strategy_path": "strategy.json", "output": {output}}}"#)
+        };
+
+        let within_a_case = spec(&case(
+            "a",
+            r#"{"fills_csv": "out.csv", "states_csv": "out.csv"}"#,
+        ))
+        .unwrap_err();
+        assert!(
+            format!("{within_a_case:#}").contains("out.csv"),
+            "{within_a_case:#}"
+        );
+        let across_cases = spec(&format!(
+            "{}, {}",
+            case("a", r#"{"fills_csv": "fills.csv"}"#),
+            case("b", r#"{"fills_csv": "fills.csv"}"#)
+        ))
+        .unwrap_err();
+        assert!(
+            format!("{across_cases:#}").contains("b: output fills.csv"),
+            "{across_cases:#}"
+        );
+        // Cases that write nothing share nothing.
+        spec(&format!("{}, {}", case("a", "{}"), case("b", "{}"))).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -563,10 +633,7 @@ mod tests {
                 {
                   "name": "edge_2bps",
                   "strategy_path": "strategy.json",
-                  "output": {
-                    "actions_csv": "edge_2bps/actions.csv",
-                    "responses_csv": "edge_2bps/responses.csv"
-                  }
+                  "output": {"fills_csv": "edge_2bps/fills.csv"}
                 }
               ]
             }"#,
@@ -578,9 +645,15 @@ mod tests {
         assert_eq!(spec.strategy_cases.len(), 2);
         assert_eq!(spec.strategy_cases[0].name, "edge_1bps");
         assert_eq!(spec.strategy_cases[1].name, "edge_2bps");
+        let output = &spec.strategy_cases[1].output;
+        assert_eq!(output.fills_csv, Some(PathBuf::from("edge_2bps/fills.csv")));
         assert_eq!(
-            spec.strategy_cases[1].output.states_csv_path(),
-            PathBuf::from("edge_2bps/states.csv")
+            (
+                &output.actions_csv,
+                &output.responses_csv,
+                &output.states_csv
+            ),
+            (&None, &None, &None)
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

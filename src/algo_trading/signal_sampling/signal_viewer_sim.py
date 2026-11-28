@@ -21,6 +21,7 @@ from algo_trading.signal_sampling.signal_viewer import (
     copy_signal_viewer_trace_index,
     serve_signal_viewer_trace,
 )
+from algo_trading.signal_sampling.signal_viewer._simulation import _sibling_fills_csv
 from algo_trading.fitting import load_signal
 from algo_trading.signals import Signal
 from algo_trading._hashing import canonical_json_digest, file_sha256
@@ -217,13 +218,11 @@ def build_simulation_viewer_request(
             prefer_base=False,
         )
     )
+    # Only the CSVs the run names: a file it did not ask for may be a stale
+    # one from an earlier run in the same directory.
     resolved_actions_csv = (
         Path(actions_csv)
         if actions_csv is not None
-        # A run that did not ask for its CSVs left none, or
-        # stale ones from an earlier run at the same path.
-        else None
-        if output.get("write_csvs") is False
         else _optional_resolved_path(
             output.get("actions_csv"),
             base_dir=run_dir,
@@ -231,7 +230,18 @@ def build_simulation_viewer_request(
             prefer_base=False,
         )
     )
-    resolved_fills_csv = Path(fills_csv) if fills_csv is not None else None
+    # Fills are in `fills_csv`; a run from before simulations wrote one has
+    # them as `fill` rows in `responses_csv`.
+    resolved_fills_csv = (
+        Path(fills_csv)
+        if fills_csv is not None
+        else _optional_resolved_path(
+            output.get("fills_csv", output.get("responses_csv")),
+            base_dir=run_dir,
+            repo_root=repo,
+            prefer_base=False,
+        )
+    )
 
     resolved_binary_path = _viewer_binary_path(
         binary_path,
@@ -788,9 +798,7 @@ def _fills_csv_for_request(request: SimulationViewerRequest) -> Path | None:
     if request.fills_csv is not None:
         return request.fills_csv
     if request.actions_csv is not None:
-        sibling = request.actions_csv.with_name("responses.csv")
-        if sibling.is_file():
-            return sibling
+        return _sibling_fills_csv(request.actions_csv)
     return None
 
 

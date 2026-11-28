@@ -9,9 +9,9 @@
   "market_data_root": "tests/fixtures/market_data",
   "output": {
     "actions_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/actions.csv",
+    "fills_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/fills.csv",
     "responses_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/responses.csv",
-    "states_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/states.csv",
-    "write_csvs": true
+    "states_csv": "tests/fixtures/simulations/kuru_perpl_coinbase_global_2026-06-29_010000_010100/states.csv"
   },
   "simulators": [
     {

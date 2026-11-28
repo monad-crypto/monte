@@ -185,10 +185,8 @@ Single-case simulation:
     "fill_delta_vs_md_ms": 0
   },
   "output": {
-    "actions_csv": "actions.csv",
-    "responses_csv": "responses.csv",
-    "states_csv": "states.csv",
-    "write_csvs": true
+    "fills_csv": "fills.csv",
+    "states_csv": "states.csv"
   }
 }
 ```
@@ -235,14 +233,17 @@ simulation rejects any other.
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 for how these fields interact with replay timestamps, fills, and response CSVs.
 
-Simulation outputs:
+Simulation outputs: each is optional, and a run writes a CSV only when
+`output` gives its path, so `output` can name any combination of them, or none
+(or be left out) to print only the summary. Two outputs of a run cannot share a
+path.
 
 | Field | Meaning |
 | --- | --- |
-| `actions_csv` | Strategy submit, cancel, modify, and IOC action decisions. Written only with `write_csvs`. |
-| `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, expirations, and fills; a modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. Written only with `write_csvs`. |
-| `states_csv` | Strategy mode changes: one row when the run is ready and one per mode change, with PnL, high-water mark, drawdown, fair value, and fair value validity. Optional path; defaults to `states.csv` next to `actions_csv`. Written only with `write_csvs`. |
-| `write_csvs` | Optional, default `false`. Write `actions_csv`, `responses_csv` (which holds the fills), and `states_csv`. The summary does not need them. |
+| `actions_csv` | Strategy submit, cancel, modify, and IOC action decisions. |
+| `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, and expirations: every response but fills. A modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. |
+| `fills_csv` | Simulated fills, with the same columns as `responses_csv`. |
+| `states_csv` | Strategy mode changes: one row when the run is ready and one per mode change, with PnL, high-water mark, drawdown, fair value, and fair value validity. |
 
 The summary JSON printed by the runner has top-level `pnl`, `closed_usd`, and
 `instr_stats`. Each traded instrument in `instr_stats` includes

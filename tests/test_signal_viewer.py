@@ -21,6 +21,7 @@ from algo_trading.signal_sampling.signal_viewer._server import (
     serve_signal_viewer_trace,
 )
 from algo_trading.signal_sampling.signal_viewer._simulation import (
+    _simulation_response_paths,
     _annotate_viewer_trace,
     _enrich_viewer_trace_signal_tree_from_strategy,
 )
@@ -1202,6 +1203,25 @@ class SignalViewerTests(unittest.TestCase):
         self.assertNotIn(">Traded<", result["tradedHtml"])
         self.assertNotIn(">Reference<", result["referenceHtml"])
 
+    def test_simulation_responses_and_fills_come_from_their_own_files(self) -> None:
+        """A simulation writes fills to fills.csv and every other response to
+        responses.csv; one from before it did has both in responses.csv."""
+        with TemporaryDirectory() as root:
+            root_path = Path(root)
+            actions = root_path / "actions.csv"
+            responses = root_path / "responses.csv"
+            fills = root_path / "fills.csv"
+            for path in (actions, responses):
+                path.write_text("timestamp\n", encoding="utf-8")
+            self.assertEqual(_simulation_response_paths(None, actions), (responses, responses))
+            fills.write_text("timestamp\n", encoding="utf-8")
+            self.assertEqual(_simulation_response_paths(None, actions), (responses, fills))
+            self.assertEqual(_simulation_response_paths(fills, None), (fills, fills))
+            self.assertEqual(_simulation_response_paths(fills, actions), (responses, fills))
+            responses.unlink()
+            self.assertEqual(_simulation_response_paths(None, actions), (None, fills))
+            self.assertEqual(_simulation_response_paths(None, None), (None, None))
+
     def test_build_signal_viewer_loads_simulation_actions_from_fixture(self) -> None:
         with TemporaryDirectory() as root:
             fake_signal_sampling = Path(root) / "fake_signal_sampling.py"
@@ -1233,7 +1253,7 @@ class SignalViewerTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     trace["simulation_fills_source"],
-                    str(actions_csv.with_name("responses.csv")),
+                    str(actions_csv.with_name("fills.csv")),
                 )
                 actions = trace["simulation_actions"]
                 responses = trace["simulation_responses"]

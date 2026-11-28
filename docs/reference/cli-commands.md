@@ -65,7 +65,7 @@ PYTHONPATH=src python3 -m unittest \
 
 Regenerate a simulation fixture on purpose. This writes to the output paths in
 the fixture's `simulation.json`; review the `actions.csv`, `responses.csv`,
-`states.csv`, and summary JSON diffs. Single-case fixtures store stdout in
+`fills.csv`, `states.csv`, and summary JSON diffs. Single-case fixtures store stdout in
 `result.json`; batch fixtures use `summary.json`.
 
 ```sh
@@ -136,11 +136,12 @@ cargo run -q \
   --profile
 ```
 
-Outputs (the CSVs only when the spec's `output` sets `write_csvs`):
+Outputs (each CSV only when the spec's `output` gives its path):
 
 - `actions.csv`: strategy submit, cancel, modify, and IOC decisions.
-- `responses.csv`: order acceptances, rejections, cancel responses,
-  expirations, and fills.
+- `responses.csv`: order acceptances, rejections, cancel responses, and
+  expirations.
+- `fills.csv`: fills, with the same columns as `responses.csv`.
 - `states.csv`: one row per strategy mode change, with PnL, drawdown, and
   fair value validity.
 - stdout JSON: single-case runs have top-level `pnl`, `closed_usd`, and

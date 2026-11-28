@@ -83,11 +83,7 @@ def build_batch(args: argparse.Namespace) -> StrategySimulationBatch:
             SimulationCase(
                 name=config.name,
                 strategy=build_strategy(config, valuation_path),
-                output=SimulationOutput(
-                    actions_csv=case_dir / "actions.csv",
-                    responses_csv=case_dir / "responses.csv",
-                    states_csv=case_dir / "states.csv",
-                ),
+                output=SimulationOutput(case_dir),
                 strategy_json=case_dir / "strategy.json",
             )
         )
@@ -112,7 +108,7 @@ def build_batch(args: argparse.Namespace) -> StrategySimulationBatch:
 
 def write_batch_inputs(batch: StrategySimulationBatch) -> None:
     for case in batch.cases:
-        case.output.actions_csv.parent.mkdir(parents=True, exist_ok=True)
+        case.output.directory.mkdir(parents=True, exist_ok=True)
         case.strategy_json_path.parent.mkdir(parents=True, exist_ok=True)
         case.strategy_json_path.write_text(case.strategy.to_json(), encoding="utf-8")
     config_path = batch.config_json_path

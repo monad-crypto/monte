@@ -151,12 +151,8 @@ strategy = Strategy(
     max_short_position=10_000,
 )
 
-output = SimulationOutput(
-    actions_csv=repo / "target/simulation/actions.csv",
-    responses_csv=repo / "target/simulation/responses.csv",
-    # Off by default; this example reads them below.
-    write_csvs=True,
-)
+# The run writes only the CSVs it names; this example reads fills and states.
+output = SimulationOutput(repo / "target/simulation", {"fills", "states"})
 
 simulation = StrategySimulation(
     strategy=strategy,
@@ -174,12 +170,12 @@ simulation = StrategySimulation(
 )
 
 result = simulation.run(repo)
-actions = list(csv.DictReader(result.actions_csv.open()))
-responses = list(csv.DictReader(result.responses_csv.open()))
+fills = list(csv.DictReader(result.fills_csv.open()))
+states = list(csv.DictReader(result.states_csv.open()))
 
 print(result.summary)
-print(actions[:3])
-print(responses[:3])
+print(fills[:3])
+print(states)
 ```
 
 ### What the simulator models
@@ -238,10 +234,7 @@ for edge_bps in [1, 2, 4, 8]:
         SimulationCase(
             name=name,
             strategy=strategy,
-            output=SimulationOutput(
-                actions_csv=repo / "target/sim_batch" / name / "actions.csv",
-                responses_csv=repo / "target/sim_batch" / name / "responses.csv",
-            ),
+            output=SimulationOutput(repo / "target/sim_batch" / name),
         )
     )
 
@@ -267,20 +260,25 @@ print(batch_result.summary["strategies"])
   per-instrument stats. Single-case top-level fields are `pnl`, `closed_usd`,
   and `instr_stats`; a batch summary maps each case name to its summary under `strategies`.
 
-The CSVs below are written only when the case's `SimulationOutput` sets
-`write_csvs=True`; otherwise the summary is the whole result.
+`SimulationOutput(directory, csvs)` names the directory for the run's
+`simulation.json` and `strategy.json`, and which CSVs to write there as
+`<name>.csv`: any of `"actions"`, `"responses"`, `"fills"`, and `"states"`
+(`SIMULATION_CSVS`). It writes none by default, leaving the summary as the
+whole result; `{"fills", "states"}` is a common choice. `result.actions_csv`,
+`result.responses_csv`, `result.fills_csv`, and `result.states_csv` are each
+the file's path, or `None` when the run did not write it.
 
 - `actions_csv`: Strategy submits, cancels, modifies, and IOC submits with
   decision context, including `position_instr`, the instrument position at the
   action.
 - `responses_csv`: simulated `accepted`, `rejected`, `cancel_accepted`,
-  `cancel_rejected`, `expired`, and `fill` rows, including
-  `position_instr_after_fill`.
-
+  `cancel_rejected`, and `expired` rows: every response but fills.
+- `fills_csv`: `fill` rows, with the same columns as `responses_csv`,
+  including `position_instr_after_fill`.
 - `states_csv`: one row when the run is ready and one per Strategy mode
   change (for example `normal` to `normal_paused`), with PnL, high-water mark,
   drawdown, fair value, and fair value validity at that moment. Positions are
-  per instrument, so they are in the action and response CSVs instead.
+  per instrument, so they are in the action and fill CSVs instead.
 
 Read the paths with `csv.DictReader`, pandas, DuckDB, or any CSV reader. Row
 contents are described in [Post-Trade Analysis](post-trade-analysis.md).

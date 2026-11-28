@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 
-const ACTIONS_CSV_HEADER: &[&str] = &[
+pub(crate) const ACTIONS_CSV_HEADER: &[&str] = &[
     "timestamp",
     "source_event_ts",
     "feed_receive_ts",
@@ -47,7 +47,7 @@ const ACTIONS_CSV_HEADER: &[&str] = &[
     "best_ask_quantity",
 ];
 
-const RESPONSES_CSV_HEADER: &[&str] = &[
+pub(crate) const RESPONSES_CSV_HEADER: &[&str] = &[
     "timestamp",
     "receipt_observed_ts",
     "chain_block_ts",
@@ -239,7 +239,6 @@ pub struct CsvPostTradeWriter<A, R> {
     actions_csv: CsvFile<A>,
     responses_csv: CsvFile<R>,
     context: PostTradeCsvContext,
-    flush_on_write: bool,
 }
 
 impl CsvPostTradeWriter<BufWriter<File>, BufWriter<File>> {
@@ -248,7 +247,6 @@ impl CsvPostTradeWriter<BufWriter<File>, BufWriter<File>> {
             actions_csv: CsvFile::create(actions_path, ACTIONS_CSV_HEADER)?,
             responses_csv: CsvFile::create(responses_path, RESPONSES_CSV_HEADER)?,
             context: PostTradeCsvContext::default(),
-            flush_on_write: true,
         })
     }
 
@@ -257,16 +255,6 @@ impl CsvPostTradeWriter<BufWriter<File>, BufWriter<File>> {
             actions_csv: CsvFile::append(actions_path, ACTIONS_CSV_HEADER)?,
             responses_csv: CsvFile::append(responses_path, RESPONSES_CSV_HEADER)?,
             context: PostTradeCsvContext::default(),
-            flush_on_write: true,
-        })
-    }
-
-    pub fn create_buffered(actions_path: &Path, responses_path: &Path) -> io::Result<Self> {
-        Ok(Self {
-            actions_csv: CsvFile::create(actions_path, ACTIONS_CSV_HEADER)?,
-            responses_csv: CsvFile::create(responses_path, RESPONSES_CSV_HEADER)?,
-            context: PostTradeCsvContext::default(),
-            flush_on_write: false,
         })
     }
 }
@@ -276,20 +264,14 @@ impl<A: Write, R: Write> CsvPostTradeWriter<A, R> {
         self.context.record_action(record);
         self.actions_csv
             .write_row(|row| write_action_csv_row(row, record, &self.context))?;
-        if self.flush_on_write {
-            self.actions_csv.flush()?;
-        }
-        Ok(())
+        self.actions_csv.flush()
     }
 
     pub fn write_response(&mut self, record: &PostTradeResponseRecord) -> io::Result<()> {
         self.responses_csv
             .write_row(|row| write_response_csv_row(row, record, &self.context))?;
         self.context.finish_response(record);
-        if self.flush_on_write {
-            self.responses_csv.flush()?;
-        }
-        Ok(())
+        self.responses_csv.flush()
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
@@ -449,7 +431,7 @@ pub fn write_post_trade_csv_logs(
 }
 
 #[derive(Default)]
-struct PostTradeCsvContext {
+pub(crate) struct PostTradeCsvContext {
     display_internal_order_ids: BTreeMap<String, usize>,
     next_display_internal_order_id: usize,
     submit_actions: BTreeMap<String, ActionRecord>,
@@ -471,7 +453,7 @@ impl PostTradeCsvContext {
         context
     }
 
-    fn record_action(&mut self, action: &ActionRecord) {
+    pub(crate) fn record_action(&mut self, action: &ActionRecord) {
         // A modify cancels its parent and submits a new order.
         match action.action_type {
             ActionType::Submit | ActionType::IocSubmit => self.submits += 1,
@@ -542,7 +524,7 @@ impl PostTradeCsvContext {
         self.cancel_actions.get(internal_order_id)
     }
 
-    fn finish_response(&mut self, record: &PostTradeResponseRecord) {
+    pub(crate) fn finish_response(&mut self, record: &PostTradeResponseRecord) {
         match record {
             PostTradeResponseRecord::Accepted {
                 internal_order_id: _,
@@ -581,7 +563,7 @@ impl PostTradeCsvContext {
     }
 }
 
-fn write_action_csv_row(
+pub(crate) fn write_action_csv_row(
     row: &mut CsvRow<'_, impl Write>,
     record: &ActionRecord,
     context: &PostTradeCsvContext,
@@ -643,7 +625,7 @@ fn write_response_lifecycle_timestamps(
     row.field_option_display(timestamps.latest_market_data_receive_ts_seen)
 }
 
-fn write_response_csv_row(
+pub(crate) fn write_response_csv_row(
     row: &mut CsvRow<'_, impl Write>,
     record: &PostTradeResponseRecord,
     context: &PostTradeCsvContext,
@@ -1212,7 +1194,6 @@ mod tests {
                 actions_csv,
                 responses_csv,
                 context: PostTradeCsvContext::default(),
-                flush_on_write: true,
             })
         }
 

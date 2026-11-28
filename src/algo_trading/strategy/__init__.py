@@ -3,6 +3,7 @@
 from .actors import Actor, Aggressor, Quoter
 from .projectors import GlobalPositionProjector, LinearProjector
 from .simulation import (
+    SIMULATION_CSVS,
     SimulationBatchResult,
     SimulationCase,
     SimulationOutput,
@@ -14,6 +15,7 @@ from .simulation import (
 from .strategies import Strategy, StrategyRun, TradingHours
 
 __all__ = [
+    "SIMULATION_CSVS",
     "Actor",
     "Aggressor",
     "GlobalPositionProjector",

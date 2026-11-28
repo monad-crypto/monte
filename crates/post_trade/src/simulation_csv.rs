@@ -1,0 +1,227 @@
+//! The CSVs a strategy simulation writes: actions, responses, and fills, each
+//! only when the run asks for it.
+
+use crate::ActionRecord;
+use crate::csv::{
+    ACTIONS_CSV_HEADER, PostTradeCsvContext, PostTradeResponseRecord, RESPONSES_CSV_HEADER,
+    write_action_csv_row, write_response_csv_row,
+};
+use crate::csv_writer::CsvFile;
+use std::{
+    fs::File,
+    io::{self, BufWriter, Write},
+    path::Path,
+};
+
+/// Writes a simulation's actions, responses, and fills to whichever of the
+/// three files it was given.
+///
+/// Fills go to the fills file, never the responses file: the responses file
+/// holds every other response (accepts, rejects, cancel responses,
+/// expirations). Both files have the same columns, so a reader of one reads
+/// the other. Rows refer to each other through display order ids, which
+/// every action and response advances whether or not its file is written, so
+/// a row reads the same whichever files a run asks for.
+pub struct SimulationCsvWriter<W> {
+    actions_csv: Option<CsvFile<W>>,
+    responses_csv: Option<CsvFile<W>>,
+    fills_csv: Option<CsvFile<W>>,
+    context: PostTradeCsvContext,
+}
+
+impl SimulationCsvWriter<BufWriter<File>> {
+    /// Creates each file it is given a path for, buffered: rows reach disk on
+    /// `flush` or when a buffer fills.
+    pub fn create(
+        actions_path: Option<&Path>,
+        responses_path: Option<&Path>,
+        fills_path: Option<&Path>,
+    ) -> io::Result<Self> {
+        let create = |path: Option<&Path>, header| {
+            path.map(|path| CsvFile::create(path, header)).transpose()
+        };
+        Ok(Self {
+            actions_csv: create(actions_path, ACTIONS_CSV_HEADER)?,
+            responses_csv: create(responses_path, RESPONSES_CSV_HEADER)?,
+            fills_csv: create(fills_path, RESPONSES_CSV_HEADER)?,
+            context: PostTradeCsvContext::default(),
+        })
+    }
+}
+
+impl<W: Write> SimulationCsvWriter<W> {
+    pub fn write_action(&mut self, record: &ActionRecord) -> io::Result<()> {
+        self.context.record_action(record);
+        if let Some(csv) = self.actions_csv.as_mut() {
+            csv.write_row(|row| write_action_csv_row(row, record, &self.context))?;
+        }
+        Ok(())
+    }
+
+    pub fn write_response(&mut self, record: &PostTradeResponseRecord) -> io::Result<()> {
+        let csv = if matches!(record, PostTradeResponseRecord::Fill(_)) {
+            self.fills_csv.as_mut()
+        } else {
+            self.responses_csv.as_mut()
+        };
+        if let Some(csv) = csv {
+            csv.write_row(|row| write_response_csv_row(row, record, &self.context))?;
+        }
+        self.context.finish_response(record);
+        Ok(())
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        for csv in [
+            self.actions_csv.as_mut(),
+            self.responses_csv.as_mut(),
+            self.fills_csv.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            csv.flush()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ActionTriggerType, ActionType, BboRecord, FillRecord, RecordStrategyMode};
+    use algo_mm_core::{
+        ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId, OrderType,
+        ResponseLifecycleTimestamps, Side, SignalId, StrategyId, TimeInForce,
+    };
+    use algo_mm_execution::FillLiquidity;
+
+    const ORDER_ID: &str = "Strategy:s|Quoter:q|buy|1";
+
+    impl SimulationCsvWriter<Vec<u8>> {
+        fn in_memory(actions: bool, responses: bool, fills: bool) -> Self {
+            let csv = |wanted: bool, header| {
+                wanted.then(|| CsvFile::with_header(Vec::new(), header).unwrap())
+            };
+            Self {
+                actions_csv: csv(actions, ACTIONS_CSV_HEADER),
+                responses_csv: csv(responses, RESPONSES_CSV_HEADER),
+                fills_csv: csv(fills, RESPONSES_CSV_HEADER),
+                context: PostTradeCsvContext::default(),
+            }
+        }
+
+        fn into_strings(self) -> [Option<String>; 3] {
+            [self.actions_csv, self.responses_csv, self.fills_csv]
+                .map(|csv| csv.map(|csv| String::from_utf8(csv.into_inner()).unwrap()))
+        }
+    }
+
+    fn no_bbo() -> BboRecord {
+        BboRecord {
+            best_bid_price: None,
+            best_bid_quantity: None,
+            best_ask_price: None,
+            best_ask_quantity: None,
+        }
+    }
+
+    fn action() -> ActionRecord {
+        ActionRecord {
+            timestamp: 100,
+            lifecycle_timestamps: ActionLifecycleTimestamps::default(),
+            strategy_id: StrategyId::from("Strategy:s"),
+            prod_strategy_id: 42,
+            actor_id: ActorId::from("Quoter:q"),
+            actor_type: "Quoter".to_owned(),
+            strategy_mode: RecordStrategyMode::Normal,
+            action_type: ActionType::Submit,
+            trigger_type: ActionTriggerType::MarketData,
+            internal_order_id: Some(InternalOrderId::from(ORDER_ID)),
+            venue_order_id: None,
+            parent_internal_order_id: None,
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            side: Side::Buy,
+            price: Some(99.98),
+            quantity: Some(1000.0),
+            order_type: Some(OrderType::Limit),
+            time_in_force: Some(TimeInForce::Gtc),
+            position_instr: 0.0,
+            fair_value_signal_id: SignalId::from("Midpoint:fair"),
+            fair_value: 100.0,
+            fair_value_is_valid: true,
+            bbo: no_bbo(),
+            top_level_signals: Vec::new(),
+        }
+    }
+
+    fn accepted() -> PostTradeResponseRecord {
+        PostTradeResponseRecord::Accepted {
+            timestamp: 101,
+            prod_strategy_id: 42,
+            internal_order_id: ORDER_ID.to_owned(),
+            venue_order_id: "venue-1".to_owned(),
+            transaction_hash: None,
+            bbo: None,
+            timing: ResponseLifecycleTimestamps::default(),
+        }
+    }
+
+    fn fill() -> PostTradeResponseRecord {
+        PostTradeResponseRecord::Fill(FillRecord {
+            timestamp: 102,
+            response_lifecycle_timestamps: ResponseLifecycleTimestamps::default(),
+            strategy_id: StrategyId::from("Strategy:s"),
+            prod_strategy_id: 42,
+            actor_id: ActorId::from("Quoter:q"),
+            actor_type: "Quoter".to_owned(),
+            internal_order_id: InternalOrderId::from(ORDER_ID),
+            fill_id: "fill-1".to_owned(),
+            transaction_hash: None,
+            liquidity: FillLiquidity::Passive,
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            side: Side::Buy,
+            price: 99.98,
+            quantity: 1000.0,
+            remaining_quantity: 0.0,
+            fee_quote: 0.0,
+            position_instr_after_fill: 1000.0,
+            fair_value_signal_id: SignalId::from("Midpoint:fair"),
+            fair_value: 100.0,
+            fair_value_is_valid: true,
+            fill_edge_bps: Some(2.0),
+            bbo: no_bbo(),
+            top_level_signals: Vec::new(),
+        })
+    }
+
+    fn run(actions: bool, responses: bool, fills: bool) -> [Option<String>; 3] {
+        let mut writer = SimulationCsvWriter::in_memory(actions, responses, fills);
+        writer.write_action(&action()).unwrap();
+        writer.write_response(&accepted()).unwrap();
+        writer.write_response(&fill()).unwrap();
+        writer.into_strings()
+    }
+
+    /// Fills go to the fills file and every other response to the responses
+    /// file, and a file the run did not ask for is never written.
+    #[test]
+    fn each_row_goes_to_its_own_file_when_asked_for() {
+        let [actions, responses, fills] = run(true, true, true);
+        let rows = |csv: Option<String>| -> Vec<String> {
+            csv.unwrap().lines().skip(1).map(str::to_owned).collect()
+        };
+        let fills = rows(fills);
+        assert_eq!(rows(actions).len(), 1);
+        let responses = rows(responses);
+        assert_eq!(responses.len(), 1);
+        assert!(responses[0].contains(",accepted,"), "{}", responses[0]);
+        assert_eq!(fills.len(), 1);
+        assert!(fills[0].contains(",fill,"), "{}", fills[0]);
+
+        // A fills file alone holds the same row.
+        let [no_actions, no_responses, only_fills] = run(false, false, true);
+        assert_eq!((no_actions, no_responses), (None, None));
+        assert_eq!(rows(only_fills), fills);
+    }
+}

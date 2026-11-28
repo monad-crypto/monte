@@ -15,9 +15,10 @@
   response and the new order's accept or reject.
 - **Fill edge is positive when the fill beat fair value,** with the same sign
   convention as order-generation edge.
-- **Simulation writes `actions.csv` and `responses.csv`** when its output
-  sets `write_csvs`, with fills as `fill` rows; live always writes them, and
-  a JSONL log.
+- **Simulation writes fills to their own `fills.csv`;** live writes them as
+  `fill` rows in `responses.csv`, and a JSONL log. A simulation writes each of
+  `actions.csv`, `responses.csv`, and `fills.csv` only when its output names
+  it.
 
 Simulation outputs: [Build A Strategy](build-a-strategy.md#outputs). Order
 states: [Order Management](../concepts/order-management.md).
@@ -34,7 +35,7 @@ states: [Order Management](../concepts/order-management.md).
 
 | Run | Records |
 | --- | --- |
-| Strategy simulation | `actions.csv` and `responses.csv` at the paths in the simulation output; fills are `fill` rows in `responses.csv`. See [Build A Strategy](build-a-strategy.md#outputs). |
+| Strategy simulation | Whichever of `actions.csv`, `responses.csv`, and `fills.csv` the simulation output names; fills are in `fills.csv`, with the same columns as `responses.csv`. See [Build A Strategy](build-a-strategy.md#outputs). |
 | Live | Per run, `<session_id>-post_trade.jsonl`, `<session_id>-actions.csv`, and `<session_id>-responses.csv` in the output dir, `/data/post_trade/<strategy name>` unless `--output-dir` says otherwise. See [Output Files](../operations/live-strategies.md#output-files). |
 
 ## Action Data

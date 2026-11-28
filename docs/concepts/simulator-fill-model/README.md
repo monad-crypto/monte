@@ -168,9 +168,11 @@ IOC orders use the same crossing model:
   - `actions.csv`: strategy actions, including `position_instr` at the action
     timestamp.
   - `responses.csv`: acceptances, rejections, cancel acceptances and
-    rejections, expirations, and fills. A modify is answered by the old
-    order's cancel response and the new order's accept or reject. Rejection
-    rows carry a `response_detail` ID.
+    rejections, and expirations. A modify is answered by the old order's
+    cancel response and the new order's accept or reject. Rejection rows
+    carry a `response_detail` ID.
+  - `fills.csv`: fills, with the same columns as `responses.csv`.
+  - Each is written only when the simulation output names it.
 - **Python:** `StrategySimulation` sets those paths and returns the parsed
   simulator summary JSON. Batch simulation gives each case its own simulator;
   see [Batch And Multi-Instrument Simulation](../execution-and-simulator-semantics.md#batch-and-multi-instrument-simulation).

@@ -21,9 +21,9 @@
       "name": "edge_3",
       "output": {
         "actions_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3/actions.csv",
+        "fills_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3/fills.csv",
         "responses_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3/responses.csv",
-        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3/states.csv",
-        "write_csvs": true
+        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3/states.csv"
       },
       "strategy_path": "edge_3/strategy.json"
     },
@@ -31,9 +31,9 @@
       "name": "edge_3_clone",
       "output": {
         "actions_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_clone/actions.csv",
+        "fills_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_clone/fills.csv",
         "responses_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_clone/responses.csv",
-        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_clone/states.csv",
-        "write_csvs": true
+        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_clone/states.csv"
       },
       "strategy_path": "edge_3_clone/strategy.json"
     },
@@ -41,9 +41,9 @@
       "name": "edge_3_prop_improve_0_2",
       "output": {
         "actions_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_prop_improve_0_2/actions.csv",
+        "fills_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_prop_improve_0_2/fills.csv",
         "responses_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_prop_improve_0_2/responses.csv",
-        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_prop_improve_0_2/states.csv",
-        "write_csvs": true
+        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_prop_improve_0_2/states.csv"
       },
       "strategy_path": "edge_3_prop_improve_0_2/strategy.json"
     },
@@ -51,9 +51,9 @@
       "name": "edge_3_submit_then_cancel",
       "output": {
         "actions_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_submit_then_cancel/actions.csv",
+        "fills_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_submit_then_cancel/fills.csv",
         "responses_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_submit_then_cancel/responses.csv",
-        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_submit_then_cancel/states.csv",
-        "write_csvs": true
+        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_3_submit_then_cancel/states.csv"
       },
       "strategy_path": "edge_3_submit_then_cancel/strategy.json"
     },
@@ -61,9 +61,9 @@
       "name": "edge_5",
       "output": {
         "actions_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_5/actions.csv",
+        "fills_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_5/fills.csv",
         "responses_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_5/responses.csv",
-        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_5/states.csv",
-        "write_csvs": true
+        "states_csv": "tests/fixtures/simulations/kuru_monusdc_20260628_multi_strategy/edge_5/states.csv"
       },
       "strategy_path": "edge_5/strategy.json"
     }

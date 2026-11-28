@@ -18,6 +18,7 @@ from algo_trading.strategy import (
     LinearProjector,
     Quoter,
     SimulationCase,
+    SIMULATION_CSVS,
     SimulationOutput,
     SimulatorConfig,
     Strategy,
@@ -59,6 +60,16 @@ class StrategySimulationTests(unittest.TestCase):
             expected_path.read_text(),
             f"{expected_path.parent.name}/{expected_path.name}",
         )
+
+    @staticmethod
+    def read_responses_and_fills(directory: Path) -> list[dict[str, str]]:
+        """A run's responses and fills, which it writes to separate files, in
+        timestamp order; at one timestamp, responses come before fills."""
+        rows: list[dict[str, str]] = []
+        for name in ("responses.csv", "fills.csv"):
+            with (directory / name).open() as handle:
+                rows.extend(csv.DictReader(handle))
+        return sorted(rows, key=lambda row: int(row["timestamp"]))
 
     @staticmethod
     def write_json_fixture(path: Path, produced: dict) -> None:
@@ -133,12 +144,7 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertAlmostEqual(summary["closed_usd"] + mark_value, summary["pnl"])
 
     def test_strategy_simulation_serializes_runtime_spec(self) -> None:
-        simulation = self._simulation(
-            SimulationOutput(
-                actions_csv=Path("/tmp/actions.csv"),
-                responses_csv=Path("/tmp/responses.csv"),
-            )
-        )
+        simulation = self._simulation(SimulationOutput(Path("/tmp"), {"fills", "states"}))
 
         payload = simulation.to_dict()
 
@@ -148,12 +154,7 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertNotIn("prod_strategy_id", simulation.strategy.to_dict())
         self.assertEqual(
             payload["output"],
-            {
-                "actions_csv": "/tmp/actions.csv",
-                "responses_csv": "/tmp/responses.csv",
-                "states_csv": "/tmp/states.csv",
-                "write_csvs": False,
-            },
+            {"fills_csv": "/tmp/fills.csv", "states_csv": "/tmp/states.csv"},
         )
         self.assertEqual(payload["instruments"], ["KURU1.MONUSDC", "COINBASE.MONUSD"])
         self.assertEqual(
@@ -185,10 +186,7 @@ class StrategySimulationTests(unittest.TestCase):
         )
 
     def test_simulation_starting_positions_belong_to_the_spec(self) -> None:
-        output = SimulationOutput(
-            actions_csv=Path("/tmp/actions.csv"),
-            responses_csv=Path("/tmp/responses.csv"),
-        )
+        output = SimulationOutput(Path("/tmp"))
         simulation = self._simulation(output)
         self.assertNotIn("starting_positions", simulation.to_dict())
         self.assertNotIn("size_steps", simulation.to_dict())
@@ -225,11 +223,7 @@ class StrategySimulationTests(unittest.TestCase):
             root = Path(tmp)
 
             def output(name: str) -> SimulationOutput:
-                return SimulationOutput(
-                    actions_csv=root / name / "actions.csv",
-                    responses_csv=root / name / "responses.csv",
-                    write_csvs=True,
-                )
+                return SimulationOutput(root / name, SIMULATION_CSVS)
 
             flat = self._simulation(output("flat"))
             batch = StrategySimulationBatch(
@@ -319,10 +313,7 @@ class StrategySimulationTests(unittest.TestCase):
             market_data_root=self.FIXTURES / "market_data",
             start_ns=self.START_NS,
             end_ns=self.END_NS,
-            output=SimulationOutput(
-                actions_csv=Path("/tmp/actions.csv"),
-                responses_csv=Path("/tmp/responses.csv"),
-            ),
+            output=SimulationOutput(Path("/tmp")),
             simulator=[
                 SimulatorConfig("KURU1.MONUSDC"),
                 SimulatorConfig("PERPL.MONAUSDP"),
@@ -408,7 +399,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -465,6 +456,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertAlmostEqual(expected_result["pnl"], 1.5959999999999184)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
 
             with (tmp_path / "actions.csv").open() as handle:
@@ -477,8 +469,7 @@ class StrategySimulationTests(unittest.TestCase):
                 {row["actor_type"] for row in action_rows},
                 {"Quoter"},
             )
-            with (tmp_path / "responses.csv").open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(tmp_path)
             fill_instruments = {
                 row["instrument"]
                 for row in response_rows
@@ -517,7 +508,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -562,9 +553,9 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
-            with (tmp_path / "responses.csv").open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(tmp_path)
             reject_details = [
                 row["response_detail"]
                 for row in response_rows
@@ -578,29 +569,49 @@ class StrategySimulationTests(unittest.TestCase):
                 {"post_only_would_cross_resting_liquidity": 4},
             )
 
+    def test_a_simulation_output_names_only_known_csvs(self) -> None:
+        output = SimulationOutput(Path("/runs/a"), ["fills", "states"])
+        self.assertEqual(output.fills_csv, Path("/runs/a/fills.csv"))
+        self.assertIsNone(output.actions_csv)
+        self.assertEqual(SimulationOutput.from_dict(output.to_dict()), output)
+        self.assertEqual(SimulationOutput(Path("/runs/a")).to_dict(), {})
+        with self.assertRaisesRegex(ValueError, "fill"):
+            SimulationOutput(Path("/runs/a"), ["fill"])
+        with self.assertRaisesRegex(ValueError, "one directory"):
+            SimulationOutput.from_dict(
+                {"fills_csv": "/runs/a/fills.csv", "states_csv": "/runs/b/states.csv"}
+            )
+
     def test_csvs_are_written_only_when_asked_for(self) -> None:
+        """A run writes exactly the CSVs it names, each the same whatever else
+        it writes, and its summary does not depend on them."""
         cargo = shutil.which("cargo")
         if cargo is None:
             self.skipTest("cargo is required to run the Rust simulation backend")
 
-        summaries = {}
-        for write in (False, True):
+        summaries = []
+        written: dict[str, list[str]] = {}
+        for csvs in [(), ("fills", "states"), SIMULATION_CSVS]:
             with TemporaryDirectory() as tmp:
-                output = SimulationOutput(
-                    actions_csv=Path(tmp) / "actions.csv",
-                    responses_csv=Path(tmp) / "responses.csv",
-                    write_csvs=write,
-                )
+                output = SimulationOutput(Path(tmp), csvs)
                 result = self._simulation(output).run(self.REPO_ROOT, cargo=cargo)
-                self.assertEqual(output.actions_csv.exists(), write)
-                self.assertEqual(output.responses_csv.exists(), write)
-                self.assertEqual(output.states_csv_path.exists(), write)
-                summaries[write] = result.summary
-        # The summary does not depend on the CSVs.
-        self.assertEqual(summaries[False], summaries[True])
-        self.assertGreater(
-            summaries[False]["instr_stats"]["KURU1.MONUSDC"]["num_submit_attempts"], 0
-        )
+                self.assertEqual(
+                    sorted(path.name for path in Path(tmp).glob("*.csv")),
+                    sorted(f"{name}.csv" for name in csvs),
+                )
+                summaries.append(result.summary)
+                for name in csvs:
+                    written.setdefault(name, []).append(
+                        output.csv_path(name).read_text()
+                    )
+        self.assertEqual(summaries[0], summaries[1])
+        self.assertEqual(summaries[0], summaries[2])
+        for name in ("fills", "states"):
+            self.assertEqual(written[name][0], written[name][1], name)
+        fills = written["fills"][0].splitlines()
+        self.assertGreater(len(fills), 1)
+        self.assertTrue(all(",fill," in row for row in fills[1:]))
+        self.assertNotIn(",fill,", written["responses"][0])
 
     def test_kuru_coinbase_quoter_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
@@ -609,11 +620,7 @@ class StrategySimulationTests(unittest.TestCase):
 
         expected_dir = self.FIXTURES / "simulations/kuru_coinbase_2026-06-29_010000_011457"
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             result = self._simulation(
                 output,
@@ -641,7 +648,8 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertAlmostEqual(result.summary["pnl"], 0.008952299170978506)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
-            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+            self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
+            self.assert_matches_path(output.states_csv, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
             # KURU cancels by venue order ID, so an order waiting for its ack
@@ -665,8 +673,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(cancel["order_type"], "limit")
             self.assertEqual(cancel["time_in_force"], "gtc")
 
-            with output.responses_csv.open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(output.directory)
             response_types = [row["response_type"] for row in response_rows]
             self.assertEqual(response_types.count("accepted"), 206)
             self.assertEqual(response_types.count("cancel_accepted"), 181)
@@ -681,7 +688,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertTrue(accepted["price"])
             self.assertTrue(accepted["quantity"])
             self.assertTrue(accepted["remaining_quantity"])
-            with output.states_csv_path.open() as handle:
+            with output.states_csv.open() as handle:
                 state_rows = list(csv.DictReader(handle))
             self.assertEqual(
                 [row["state"] for row in state_rows],
@@ -698,11 +705,7 @@ class StrategySimulationTests(unittest.TestCase):
         open_ns = self.START_NS + 3 * 60 * 1_000_000_000
         close_ns = self.START_NS + 8 * 60 * 1_000_000_000
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
             self._simulation(
                 output,
                 trading_hours=TradingHours("America/New_York", "21:03", "21:08"),
@@ -715,7 +718,7 @@ class StrategySimulationTests(unittest.TestCase):
             )
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
-            with output.states_csv_path.open() as handle:
+            with output.states_csv.open() as handle:
                 state_rows = list(csv.DictReader(handle))
 
         submits = [row for row in action_rows if row["action_type"] == "submit"]
@@ -748,11 +751,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.FIXTURES / "simulations/kuru_coinbase_modify_2026-06-29_010000_011457"
         )
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             result = self._modify_simulation(output).run(self.REPO_ROOT, cargo=cargo)
 
@@ -786,7 +785,8 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["ending_position"], -3_979.942348)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
-            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+            self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
+            self.assert_matches_path(output.states_csv, expected_dir / "states.csv")
 
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
@@ -811,8 +811,7 @@ class StrategySimulationTests(unittest.TestCase):
                 new_order_ids,
                 [str(index) for index in range(1, len(new_order_ids) + 1)],
             )
-            with output.responses_csv.open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(output.directory)
             reject_details = [
                 row["response_detail"]
                 for row in response_rows
@@ -858,11 +857,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.FIXTURES / "simulations/kuru_coinbase_levels_2026-06-29_010000_011457"
         )
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             simulation = self._levels_simulation(output)
             depth_id = simulation.strategy.actors[1].id
@@ -876,11 +871,11 @@ class StrategySimulationTests(unittest.TestCase):
             self.assert_summary_pnl_identity(result.summary)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
-            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+            self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
+            self.assert_matches_path(output.states_csv, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
-            with output.responses_csv.open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(output.directory)
 
         depth_actions = [row for row in action_rows if row["actor_id"] == depth_id]
         depth_submits = [row for row in depth_actions if row["action_type"] == "submit"]
@@ -965,11 +960,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.skipTest("cargo is required to run the Rust simulation backend")
 
         def outputs(directory: Path) -> SimulationOutput:
-            return SimulationOutput(
-                actions_csv=directory / "actions.csv",
-                responses_csv=directory / "responses.csv",
-                write_csvs=True,
-            )
+            return SimulationOutput(directory, SIMULATION_CSVS)
 
         def simulation(output: SimulationOutput, delay_seconds: float) -> StrategySimulation:
             return self._simulation(
@@ -981,7 +972,7 @@ class StrategySimulationTests(unittest.TestCase):
 
         def first_normal_ns(output: SimulationOutput) -> int:
             # States are written as they change, so this is the resume.
-            with output.states_csv_path.open() as handle:
+            with output.states_csv.open() as handle:
                 return next(
                     int(row["timestamp"])
                     for row in csv.DictReader(handle)
@@ -1023,7 +1014,8 @@ class StrategySimulationTests(unittest.TestCase):
             for produced, expected in [
                 (delayed.output.actions_csv, alone.actions_csv),
                 (delayed.output.responses_csv, alone.responses_csv),
-                (delayed.output.states_csv_path, alone.states_csv_path),
+                (delayed.output.fills_csv, alone.fills_csv),
+                (delayed.output.states_csv, alone.states_csv),
             ]:
                 self.assertEqual(produced.read_text(), expected.read_text(), produced.name)
 
@@ -1042,11 +1034,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.skipTest("cargo is required to run the Rust simulation backend")
 
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
             result = self._aggressor_simulation(
                 output, max_short_position=None, iterations_max_with_inflights=1e9
             ).run(self.REPO_ROOT, cargo=cargo)
@@ -1075,8 +1063,7 @@ class StrategySimulationTests(unittest.TestCase):
         """
         with output.actions_csv.open() as handle:
             actions = list(csv.DictReader(handle))
-        with output.responses_csv.open() as handle:
-            responses = list(csv.DictReader(handle))
+        responses = StrategySimulationTests.read_responses_and_fills(output.directory)
         if any(row["action_type"] == "modify" for row in actions):
             raise ValueError("short_exposure_path does not model modifies")
         events = sorted(
@@ -1122,11 +1109,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.skipTest("cargo is required to run the Rust simulation backend")
 
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
             result = self._aggressor_simulation(
                 output,
                 max_short_position=5_000,
@@ -1163,11 +1146,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.skipTest("cargo is required to run the Rust simulation backend")
 
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
             result = self._simulation(
                 output,
                 submit_latency_to_md_ms=400,
@@ -1202,11 +1181,7 @@ class StrategySimulationTests(unittest.TestCase):
             / "simulations/kuru_coinbase_aggressor_2026-06-29_010000_011457"
         )
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             result = self._aggressor_simulation(output).run(self.REPO_ROOT, cargo=cargo)
             expected_result = self.load_result_fixture(
@@ -1222,7 +1197,8 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertAlmostEqual(result.summary["pnl"], 0.04500000000004434)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
-            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+            self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
+            self.assert_matches_path(output.states_csv, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
             self.assertTrue(action_rows)
@@ -1242,8 +1218,7 @@ class StrategySimulationTests(unittest.TestCase):
                 row["internal_order_id"]: int(row["timestamp"]) for row in action_rows
             }
 
-            with output.responses_csv.open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(output.directory)
             response_types = [row["response_type"] for row in response_rows]
             self.assertEqual(response_types.count("accepted"), 38)
             self.assertEqual(response_types.count("fill"), 32)
@@ -1254,7 +1229,7 @@ class StrategySimulationTests(unittest.TestCase):
                 for row in response_rows
             }
             self.assertEqual(response_deltas_ns, {400_000_000})
-            with output.states_csv_path.open() as handle:
+            with output.states_csv.open() as handle:
                 state_rows = list(csv.DictReader(handle))
             self.assertEqual(
                 [row["state"] for row in state_rows],
@@ -1271,11 +1246,7 @@ class StrategySimulationTests(unittest.TestCase):
             / "simulations/perpl_midpoint_2026-06-29_042000_043500"
         )
         with TemporaryDirectory() as tmp:
-            output = SimulationOutput(
-                actions_csv=Path(tmp) / "actions.csv",
-                responses_csv=Path(tmp) / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             result = self._perpl_simulation(output).run(self.REPO_ROOT, cargo=cargo)
             expected_result = self.load_result_fixture(
@@ -1291,7 +1262,8 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertAlmostEqual(result.summary["pnl"], -0.06737999999999988)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
-            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+            self.assert_matches_path(output.fills_csv, expected_dir / "fills.csv")
+            self.assert_matches_path(output.states_csv, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
             self.assertEqual(len(action_rows), 1175)
@@ -1326,8 +1298,7 @@ class StrategySimulationTests(unittest.TestCase):
                 {"normal", "normal_paused"},
             )
 
-            with output.responses_csv.open() as handle:
-                response_rows = list(csv.DictReader(handle))
+            response_rows = self.read_responses_and_fills(output.directory)
             response_types = [row["response_type"] for row in response_rows]
             self.assertEqual(response_types.count("accepted"), 598)
             self.assertEqual(response_types.count("cancel_accepted"), 576)
@@ -1343,7 +1314,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertTrue(accepted["price"])
             self.assertTrue(accepted["quantity"])
             self.assertTrue(accepted["remaining_quantity"])
-            with output.states_csv_path.open() as handle:
+            with output.states_csv.open() as handle:
                 state_rows = list(csv.DictReader(handle))
             self.assertEqual(state_rows[0]["state"], "normal")
             self.assertEqual(state_rows[-1]["state"], "normal")
@@ -1381,7 +1352,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1412,6 +1383,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertAlmostEqual(expected_result["pnl"], -7.120466057433077)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
             with (tmp_path / "states.csv").open() as handle:
                 state_rows = list(csv.DictReader(handle))
@@ -1459,7 +1431,7 @@ class StrategySimulationTests(unittest.TestCase):
                     "actions_csv": str(tmp_path / case_name / "actions.csv"),
                     "responses_csv": str(tmp_path / case_name / "responses.csv"),
                     "states_csv": str(tmp_path / case_name / "states.csv"),
-                    "write_csvs": True,
+                    "fills_csv": str(tmp_path / case_name / "fills.csv"),
                 }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1531,7 +1503,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "edge_3_submit_then_cancel",
                 "edge_5",
             ]:
-                for filename in ["actions.csv", "responses.csv", "states.csv"]:
+                for filename in ["actions.csv", "responses.csv", "fills.csv", "states.csv"]:
                     self.assert_matches_path(
                         tmp_path / case_name / filename,
                         expected_dir / case_name / filename,
@@ -1540,10 +1512,12 @@ class StrategySimulationTests(unittest.TestCase):
                 (tmp_path / "edge_3" / "actions.csv").read_text(),
                 (tmp_path / "edge_3_clone" / "actions.csv").read_text(),
             )
-            self.assertEqual(
-                (tmp_path / "edge_3" / "responses.csv").read_text(),
-                (tmp_path / "edge_3_clone" / "responses.csv").read_text(),
-            )
+            for filename in ["responses.csv", "fills.csv"]:
+                self.assertEqual(
+                    (tmp_path / "edge_3" / filename).read_text(),
+                    (tmp_path / "edge_3_clone" / filename).read_text(),
+                    filename,
+                )
             self.assertNotEqual(
                 (tmp_path / "edge_3" / "actions.csv").read_text(),
                 (tmp_path / "edge_3_prop_improve_0_2" / "actions.csv").read_text(),
@@ -1595,7 +1569,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1624,9 +1598,9 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["aggr_volume"], 0.0)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
-            with (tmp_path / "responses.csv").open() as handle:
-                responses = list(csv.DictReader(handle))
+            responses = self.read_responses_and_fills(tmp_path)
             rejects = [row for row in responses if row["response_type"] == "rejected"]
             self.assertEqual(
                 {row["response_detail"] for row in rejects},
@@ -1690,7 +1664,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1719,9 +1693,9 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_submit_rejects"], 4)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
-            with (tmp_path / "responses.csv").open() as handle:
-                responses = list(csv.DictReader(handle))
+            responses = self.read_responses_and_fills(tmp_path)
             accepted = {
                 row["internal_order_id"]: row
                 for row in responses
@@ -1787,7 +1761,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1816,9 +1790,9 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_submit_rejects"], 10)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
-            with (tmp_path / "responses.csv").open() as handle:
-                responses = list(csv.DictReader(handle))
+            responses = self.read_responses_and_fills(tmp_path)
             accepted = {
                 row["internal_order_id"]: row
                 for row in responses
@@ -1884,7 +1858,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(
@@ -1908,9 +1882,9 @@ class StrategySimulationTests(unittest.TestCase):
             self.assert_summary_pnl_identity(expected_result)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
-            with (tmp_path / "responses.csv").open() as handle:
-                responses = list(csv.DictReader(handle))
+            responses = self.read_responses_and_fills(tmp_path)
 
         stats = expected_result["instr_stats"][instrument]
         self.assertEqual(stats["aggr_volume"], 0.0)
@@ -2074,7 +2048,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "actions_csv": str(tmp_path / "actions.csv"),
                 "responses_csv": str(tmp_path / "responses.csv"),
                 "states_csv": str(tmp_path / "states.csv"),
-                "write_csvs": True,
+                "fills_csv": str(tmp_path / "fills.csv"),
             }
             config_path = tmp_path / "simulation.json"
             config_path.write_text(

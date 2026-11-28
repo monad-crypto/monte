@@ -29,6 +29,7 @@ from algo_trading.market_data.sync import (
     ObjectStore,
 )
 from algo_trading.strategy import (
+    SIMULATION_CSVS,
     SimulationBatchResult,
     SimulationOutput,
     SimulationResult,
@@ -427,13 +428,12 @@ class RemoteHistoricalResearchClient:
     ) -> SimulationResult:
         runner = runner or _run_checked
         payload = simulation_spec_dict(simulation)
-        write_csvs = _writes_csvs(payload["output"])
-        local_actions_path, local_responses_path, local_states_path = (
-            _local_simulation_output_paths(payload)
+        local_output = (
+            simulation.output
+            if isinstance(simulation, StrategySimulation)
+            else _output_from_spec(payload.get("output"), "remote simulation")
         )
-        local_actions_path.parent.mkdir(parents=True, exist_ok=True)
-        local_responses_path.parent.mkdir(parents=True, exist_ok=True)
-        local_states_path.parent.mkdir(parents=True, exist_ok=True)
+        local_output.directory.mkdir(parents=True, exist_ok=True)
 
         instruments = _simulation_instruments(payload)
         start = payload.get("start_ns")
@@ -445,9 +445,6 @@ class RemoteHistoricalResearchClient:
         remote_dir = _posix_join(str(self.config.remote_output_root), job_id)
         remote_spec_path = _posix_join(remote_dir, "simulation.json")
         remote_strategy_path = _posix_join(remote_dir, "strategy.json")
-        remote_actions_path = _posix_join(remote_dir, "actions.csv")
-        remote_responses_path = _posix_join(remote_dir, "responses.csv")
-        remote_states_path = _posix_join(remote_dir, "states.csv")
         remote_summary_path = _posix_join(remote_dir, "summary.json")
         remote_archive_path = _posix_join(remote_dir, "results.tar.gz")
         strategy_payload = simulation_strategy_payload(simulation, payload)
@@ -455,12 +452,7 @@ class RemoteHistoricalResearchClient:
             payload["strategy_path"] = remote_strategy_path
             payload.pop("strategy", None)
         payload["market_data_root"] = str(self.config.market_data_root)
-        payload["output"] = {
-            **payload["output"],
-            "actions_csv": remote_actions_path,
-            "responses_csv": remote_responses_path,
-            "states_csv": remote_states_path,
-        }
+        payload["output"] = SimulationOutput(remote_dir, local_output.csvs).to_dict()
 
         with tempfile.TemporaryDirectory(prefix="algo-mm-remote-simulation-") as tmpdir:
             tmp_path = Path(tmpdir)
@@ -512,14 +504,7 @@ class RemoteHistoricalResearchClient:
                             _remote_tar_command(
                                 remote_dir,
                                 remote_archive_path,
-                                [
-                                    *(
-                                        ["actions.csv", "responses.csv", "states.csv"]
-                                        if write_csvs
-                                        else []
-                                    ),
-                                    "summary.json",
-                                ],
+                                [*_csv_names(local_output), "summary.json"],
                             ),
                         ],
                     )
@@ -537,27 +522,18 @@ class RemoteHistoricalResearchClient:
 
             copy_start = time.perf_counter()
             runner(self._scp_from_argv(remote_archive_path, archive_path))
-            _extract_remote_simulation_results(
-                archive_path,
-                actions_csv=local_actions_path,
-                responses_csv=local_responses_path,
-                states_csv=local_states_path,
-                write_csvs=write_csvs,
-            )
+            _extract_remote_simulation_results(archive_path, local_output)
             copy_elapsed = time.perf_counter() - copy_start
 
         print(
             "remote simulation copied back to "
-            f"{local_actions_path.parent} in {copy_elapsed:.3f}s",
+            f"{local_output.directory} in {copy_elapsed:.3f}s",
             flush=True,
         )
-        summary_path = local_actions_path.parent / "summary.json"
-        summary = _read_json(summary_path)
+        summary = _read_json(local_output.directory / "summary.json")
         return SimulationResult(
             summary=summary,
-            actions_csv=local_actions_path,
-            responses_csv=local_responses_path,
-            states_csv=local_states_path,
+            output=local_output,
             stdout=json.dumps(summary, separators=(",", ":")),
             stderr="",
         )
@@ -573,11 +549,13 @@ class RemoteHistoricalResearchClient:
     ) -> SimulationBatchResult:
         runner = runner or _run_checked
         payload = simulation_spec_dict(simulation)
-        local_outputs = _local_simulation_case_outputs(payload)
+        local_outputs = (
+            {case.name: case.output for case in simulation.cases}
+            if isinstance(simulation, StrategySimulationBatch)
+            else _local_simulation_case_outputs(payload)
+        )
         for output in local_outputs.values():
-            output.actions_csv.parent.mkdir(parents=True, exist_ok=True)
-            output.responses_csv.parent.mkdir(parents=True, exist_ok=True)
-            output.states_csv_path.parent.mkdir(parents=True, exist_ok=True)
+            output.directory.mkdir(parents=True, exist_ok=True)
 
         instruments = _simulation_instruments(payload)
         start = payload.get("start_ns")
@@ -600,12 +578,9 @@ class RemoteHistoricalResearchClient:
             if name in strategy_payloads:
                 case["strategy_path"] = _posix_join(remote_case_dir, "strategy.json")
                 case.pop("strategy", None)
-            case["output"] = {
-                **case["output"],
-                "actions_csv": _posix_join(remote_case_dir, "actions.csv"),
-                "responses_csv": _posix_join(remote_case_dir, "responses.csv"),
-                "states_csv": _posix_join(remote_case_dir, "states.csv"),
-            }
+            case["output"] = SimulationOutput(
+                remote_case_dir, local_outputs[name].csvs
+            ).to_dict()
 
         with tempfile.TemporaryDirectory(prefix="algo-mm-remote-simulation-batch-") as tmpdir:
             tmp_path = Path(tmpdir)
@@ -917,22 +892,19 @@ def _local_output_path(
     raise ValueError("remote sampling requires output_path or a spec with output_path")
 
 
-def _local_simulation_output_paths(payload: JsonObject) -> tuple[Path, Path, Path]:
-    output = payload.get("output")
-    if not isinstance(output, dict):
-        raise ValueError("remote simulation requires output paths")
-    actions_csv = output.get("actions_csv")
-    responses_csv = output.get("responses_csv")
-    states_csv = output.get("states_csv")
-    if not isinstance(actions_csv, str) or not isinstance(responses_csv, str):
-        raise ValueError("remote simulation requires actions_csv and responses_csv")
-    if not isinstance(states_csv, str):
-        states_csv = str(Path(actions_csv).with_name("states.csv"))
-    return Path(actions_csv), Path(responses_csv), Path(states_csv)
+def _output_from_spec(output: object, description: str) -> SimulationOutput:
+    """The local output of a JSON spec, which names where its CSVs go; a run
+    that writes none has nowhere to put its summary."""
+    if not isinstance(output, dict) or not output:
+        raise ValueError(
+            f"{description} of a JSON spec requires an output path, "
+            "to place its summary; pass a StrategySimulation to write no CSVs"
+        )
+    return SimulationOutput.from_dict(output)
 
 
-def _writes_csvs(output: object) -> bool:
-    return isinstance(output, dict) and output.get("write_csvs") is True
+def _csv_names(output: SimulationOutput) -> list[str]:
+    return [f"{name}.csv" for name in SIMULATION_CSVS if name in output.csvs]
 
 
 def _local_simulation_case_outputs(payload: JsonObject) -> dict[str, SimulationOutput]:
@@ -944,23 +916,8 @@ def _local_simulation_case_outputs(payload: JsonObject) -> dict[str, SimulationO
         if not isinstance(case, dict):
             raise ValueError("remote simulation batch strategy_cases must be objects")
         name = _simulation_case_name(case)
-        output = case.get("output")
-        if not isinstance(output, dict):
-            raise ValueError(f"remote simulation case {name} requires output paths")
-        actions_csv = output.get("actions_csv")
-        responses_csv = output.get("responses_csv")
-        states_csv = output.get("states_csv")
-        if not isinstance(actions_csv, str) or not isinstance(responses_csv, str):
-            raise ValueError(
-                f"remote simulation case {name} requires actions_csv and responses_csv"
-            )
-        if not isinstance(states_csv, str):
-            states_csv = str(Path(actions_csv).with_name("states.csv"))
-        outputs[name] = SimulationOutput(
-            actions_csv=Path(actions_csv),
-            responses_csv=Path(responses_csv),
-            states_csv=Path(states_csv),
-            write_csvs=_writes_csvs(output),
+        outputs[name] = _output_from_spec(
+            case.get("output"), f"remote simulation case {name}"
         )
     return outputs
 
@@ -970,7 +927,7 @@ def _local_simulation_batch_summary_path(
 ) -> Path:
     if not outputs:
         raise ValueError("remote simulation batch requires at least one output")
-    parents = [output.actions_csv.parent for output in outputs.values()]
+    parents = [output.directory for output in outputs.values()]
     common_parent = Path(os.path.commonpath([str(parent) for parent in parents]))
     return common_parent / "summary.json"
 
@@ -1181,30 +1138,20 @@ def _remote_tar_command(
     return " ".join(shlex.quote(str(arg)) for arg in args)
 
 
-def _extract_remote_simulation_results(
-    archive_path: Path,
-    *,
-    actions_csv: Path,
-    responses_csv: Path,
-    states_csv: Path,
-    write_csvs: bool,
-) -> None:
-    summary_path = actions_csv.parent / "summary.json"
-    actions_csv.parent.mkdir(parents=True, exist_ok=True)
-    responses_csv.parent.mkdir(parents=True, exist_ok=True)
-    states_csv.parent.mkdir(parents=True, exist_ok=True)
-    destinations = {"summary.json": summary_path}
-    if write_csvs:
-        destinations["actions.csv"] = actions_csv
-        destinations["responses.csv"] = responses_csv
-        destinations["states.csv"] = states_csv
+def _extract_remote_simulation_results(archive_path: Path, output: SimulationOutput) -> None:
+    output.directory.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive_path, "r:gz") as archive:
-        for name, destination in destinations.items():
-            source = archive.extractfile(name)
-            if source is None:
-                raise ValueError(f"remote simulation archive missing {name}")
-            with destination.open("wb") as target:
-                shutil.copyfileobj(source, target)
+        for name in [*_csv_names(output), "summary.json"]:
+            _extract_archive_file(archive, name, output.directory / name)
+
+
+def _extract_archive_file(archive: tarfile.TarFile, name: str, destination: Path) -> None:
+    source = archive.extractfile(name)
+    if source is None:
+        raise ValueError(f"remote simulation archive missing {name}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("wb") as target:
+        shutil.copyfileobj(source, target)
 
 
 def _extract_remote_simulation_batch_results(
@@ -1214,32 +1161,15 @@ def _extract_remote_simulation_batch_results(
     case_dirs: Mapping[str, str],
     summary_path: Path,
 ) -> None:
-    summary_path.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive_path, "r:gz") as archive:
-        summary_source = archive.extractfile("summary.json")
-        if summary_source is None:
-            raise ValueError("remote simulation archive missing summary.json")
-        with summary_path.open("wb") as target:
-            shutil.copyfileobj(summary_source, target)
-
+        _extract_archive_file(archive, "summary.json", summary_path)
         for name, output in outputs.items():
-            case_dir = case_dirs[name]
-            if not output.write_csvs:
-                continue
-            destinations = {
-                f"{case_dir}/actions.csv": output.actions_csv,
-                f"{case_dir}/responses.csv": output.responses_csv,
-                f"{case_dir}/states.csv": output.states_csv_path,
-            }
-            for source_name, destination in destinations.items():
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                source = archive.extractfile(source_name)
-                if source is None:
-                    raise ValueError(
-                        f"remote simulation archive missing {source_name}"
-                    )
-                with destination.open("wb") as target:
-                    shutil.copyfileobj(source, target)
+            for csv_name in _csv_names(output):
+                _extract_archive_file(
+                    archive,
+                    f"{case_dirs[name]}/{csv_name}",
+                    output.directory / csv_name,
+                )
 
 
 def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:

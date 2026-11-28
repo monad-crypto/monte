@@ -6,8 +6,8 @@ use crate::{
 use algo_mm_core::{BookEvent, InstrumentId};
 use algo_mm_execution::OrderEvent;
 use algo_mm_post_trade::{
-    ActionRecord, ActionType, BboRecord, CsvPostTradeWriter, FillRecord, PostTradeRecord,
-    PostTradeResponseRecord, PostTradeSink,
+    ActionRecord, ActionType, BboRecord, FillRecord, PostTradeRecord, PostTradeResponseRecord,
+    PostTradeSink, SimulationCsvWriter,
 };
 use algo_mm_strategy::StrategyEngine;
 use anyhow::{Context, Result};
@@ -16,8 +16,6 @@ use std::{
     fs::File,
     io::{self, BufWriter},
 };
-
-pub(crate) type SimulationCsvWriter = CsvPostTradeWriter<BufWriter<File>, BufWriter<File>>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SimulationOutputCounts {
@@ -30,8 +28,7 @@ pub(crate) struct SimulationOutputCounts {
 }
 
 pub(crate) struct SimulationPostTradeSink {
-    /// `None` unless the spec asks for `actions_csv` and `responses_csv`.
-    writer: Option<SimulationCsvWriter>,
+    writer: SimulationCsvWriter<BufWriter<File>>,
     summary: SimulationSummaryBuilder,
     counts: SimulationOutputCounts,
     instruments_by_internal_order_id: BTreeMap<String, InstrumentId>,
@@ -40,12 +37,11 @@ pub(crate) struct SimulationPostTradeSink {
 impl SimulationPostTradeSink {
     pub(crate) fn create(output: &OutputSpec, engine: &StrategyEngine) -> io::Result<Self> {
         Ok(Self {
-            writer: output
-                .write_csvs
-                .then(|| {
-                    CsvPostTradeWriter::create_buffered(&output.actions_csv, &output.responses_csv)
-                })
-                .transpose()?,
+            writer: SimulationCsvWriter::create(
+                output.actions_csv.as_deref(),
+                output.responses_csv.as_deref(),
+                output.fills_csv.as_deref(),
+            )?,
             summary: SimulationSummaryBuilder::from_engine(engine),
             counts: SimulationOutputCounts::default(),
             instruments_by_internal_order_id: BTreeMap::new(),
@@ -70,20 +66,15 @@ impl SimulationPostTradeSink {
         ) else {
             return Ok(());
         };
-        if let Some(writer) = self.writer.as_mut() {
-            writer
-                .write_response(&record)
-                .context("failed to write simulation response row")?;
-        }
+        self.writer
+            .write_response(&record)
+            .context("failed to write simulation response row")?;
         self.record_response(&record)?;
         Ok(())
     }
 
     pub(crate) fn flush(&mut self) -> io::Result<()> {
-        match self.writer.as_mut() {
-            Some(writer) => writer.flush(),
-            None => Ok(()),
-        }
+        self.writer.flush()
     }
 
     pub(crate) fn counts(&self) -> SimulationOutputCounts {
@@ -149,9 +140,7 @@ impl PostTradeSink for SimulationPostTradeSink {
         match record {
             PostTradeRecord::Action(record) => {
                 self.record_action(&record);
-                if let Some(writer) = self.writer.as_mut() {
-                    writer.write_action(&record)?;
-                }
+                self.writer.write_action(&record)?;
             }
             PostTradeRecord::Fill(record) => {
                 self.record_fill(&record);

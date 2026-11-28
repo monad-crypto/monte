@@ -21,7 +21,7 @@ from algo_trading.signals import Signal
 
 from ._prefetch import _prefetch_viewer_market_data
 from ._server import SignalViewerServer, _viewer_timestamp
-from ._simulation import _annotate_viewer_trace
+from ._simulation import _annotate_viewer_trace, _sibling_fills_csv
 
 DEFAULT_REFERENCE_BOOK_DEPTH = 8
 DEFAULT_TRADED_BOOK_DEPTH = 20
@@ -267,13 +267,9 @@ def _simulation_instruments(
     if actions_csv is not None:
         action_path = Path(actions_csv)
         paths.append(action_path)
-        if fills_csv is None:
-            responses_sibling = action_path.with_name("responses.csv")
-            fills_sibling = action_path.with_name("fills.csv")
-            if responses_sibling.is_file():
-                paths.append(responses_sibling)
-            elif fills_sibling.is_file():
-                paths.append(fills_sibling)
+        sibling = _sibling_fills_csv(action_path) if fills_csv is None else None
+        if sibling is not None:
+            paths.append(sibling)
     if fills_csv is not None:
         paths.append(Path(fills_csv))
 

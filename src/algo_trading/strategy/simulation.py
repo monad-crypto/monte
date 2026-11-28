@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from algo_trading.market_data.venue_names import canonicalize_payload
 from .strategies import Strategy
@@ -41,37 +41,109 @@ class SimulatorConfig:
 SimulatorConfigInput = SimulatorConfig | Sequence[SimulatorConfig]
 
 
+#: The CSVs a simulation can write, each as ``<name>.csv``:
+#:
+#: - ``actions``: Strategy submits, cancels, modifies, and IOC submits.
+#: - ``responses``: every simulated response but fills (accepts, rejects,
+#:   cancel responses, expirations).
+#: - ``fills``: fills, with the same columns as ``responses``.
+#: - ``states``: one row when the run is ready and one per Strategy mode change.
+SIMULATION_CSVS = ("actions", "responses", "fills", "states")
+
+
 @dataclass(frozen=True)
 class SimulationOutput:
-    actions_csv: Path
-    responses_csv: Path
-    states_csv: Path | None = None
-    #: Write ``actions_csv``, ``responses_csv`` (which holds the fills), and
-    #: ``states_csv``.
-    #: Off by default: the summary does not need them.
-    write_csvs: bool = False
+    """Where a simulation writes, and which of its CSVs.
+
+    ``directory`` holds the run's ``simulation.json``, ``strategy.json``, and
+    the CSVs named in ``csvs``, any of :data:`SIMULATION_CSVS`. A run writes
+    no CSVs unless asked: the summary does not need them.
+    """
+
+    directory: Path
+    csvs: Collection[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        csvs = frozenset([self.csvs] if isinstance(self.csvs, str) else self.csvs)
+        unknown = sorted(csvs - set(SIMULATION_CSVS))
+        if unknown:
+            raise ValueError(
+                f"unknown simulation CSVs {unknown}; choose from {list(SIMULATION_CSVS)}"
+            )
+        object.__setattr__(self, "directory", Path(self.directory))
+        object.__setattr__(self, "csvs", csvs)
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, object]) -> SimulationOutput:
+        """Reads a spec's ``output``, which must name its CSVs
+        ``<name>.csv`` in one directory."""
+        paths: dict[str, Path] = {}
+        for key, value in payload.items():
+            name = key.removesuffix("_csv")
+            if name == key or name not in SIMULATION_CSVS or not isinstance(value, str):
+                raise ValueError(f"unknown simulation output {key}: {value!r}")
+            paths[name] = Path(value)
+        directories = {path.parent for path in paths.values()}
+        misnamed = [str(path) for name, path in paths.items() if path.name != f"{name}.csv"]
+        if len(directories) != 1 or misnamed:
+            raise ValueError(
+                "simulation outputs must be <name>.csv in one directory, not "
+                f"{sorted(str(path) for path in paths.values())}"
+            )
+        return cls(directories.pop(), frozenset(paths))
+
+    def csv_path(self, name: str) -> Path | None:
+        """The path of CSV ``name``, or None when the run does not write it."""
+        if name not in SIMULATION_CSVS:
+            raise ValueError(f"unknown simulation CSV {name}")
+        return self.directory / f"{name}.csv" if name in self.csvs else None
 
     @property
-    def states_csv_path(self) -> Path:
-        return self.states_csv or self.actions_csv.with_name("states.csv")
+    def actions_csv(self) -> Path | None:
+        return self.csv_path("actions")
+
+    @property
+    def responses_csv(self) -> Path | None:
+        return self.csv_path("responses")
+
+    @property
+    def fills_csv(self) -> Path | None:
+        return self.csv_path("fills")
+
+    @property
+    def states_csv(self) -> Path | None:
+        return self.csv_path("states")
 
     def to_dict(self) -> JsonObject:
         return {
-            "actions_csv": str(self.actions_csv),
-            "responses_csv": str(self.responses_csv),
-            "states_csv": str(self.states_csv_path),
-            "write_csvs": self.write_csvs,
+            f"{name}_csv": str(self.directory / f"{name}.csv")
+            for name in SIMULATION_CSVS
+            if name in self.csvs
         }
 
 
 @dataclass(frozen=True)
 class SimulationResult:
     summary: JsonObject
-    actions_csv: Path
-    responses_csv: Path
-    states_csv: Path
+    output: SimulationOutput
     stdout: str
     stderr: str
+
+    @property
+    def actions_csv(self) -> Path | None:
+        return self.output.actions_csv
+
+    @property
+    def responses_csv(self) -> Path | None:
+        return self.output.responses_csv
+
+    @property
+    def fills_csv(self) -> Path | None:
+        return self.output.fills_csv
+
+    @property
+    def states_csv(self) -> Path | None:
+        return self.output.states_csv
 
 
 @dataclass(frozen=True)
@@ -85,7 +157,7 @@ class SimulationCase:
 
     @property
     def strategy_json_path(self) -> Path:
-        return self.strategy_json or self.output.actions_csv.with_name("strategy.json")
+        return self.strategy_json or self.output.directory / "strategy.json"
 
     def to_dict(self) -> JsonObject:
         payload: JsonObject = {
@@ -160,7 +232,7 @@ class StrategySimulationBatch:
             return self.config_json
         if not self.cases:
             raise ValueError("simulation batch requires at least one case")
-        return self.cases[0].output.actions_csv.parent / "simulation.json"
+        return self.cases[0].output.directory / "simulation.json"
 
     def run(
         self,
@@ -172,9 +244,7 @@ class StrategySimulationBatch:
         if not self.cases:
             raise ValueError("simulation batch requires at least one case")
         for case in self.cases:
-            case.output.actions_csv.parent.mkdir(parents=True, exist_ok=True)
-            case.output.responses_csv.parent.mkdir(parents=True, exist_ok=True)
-            case.output.states_csv_path.parent.mkdir(parents=True, exist_ok=True)
+            case.output.directory.mkdir(parents=True, exist_ok=True)
             case.strategy_json_path.parent.mkdir(parents=True, exist_ok=True)
             case.strategy_json_path.write_text(
                 case.strategy.to_json(),
@@ -262,14 +332,14 @@ class StrategySimulation:
 
     @property
     def strategy_json_path(self) -> Path:
-        return self.strategy_json or self.output.actions_csv.with_name("strategy.json")
+        return self.strategy_json or self.output.directory / "strategy.json"
 
     def _strategy_path_for_spec(self) -> str:
         path = self.strategy_json_path
         if path.is_absolute():
             return str(path)
         try:
-            return str(path.relative_to(self.output.actions_csv.parent))
+            return str(path.relative_to(self.output.directory))
         except ValueError:
             return str(path)
 
@@ -280,10 +350,8 @@ class StrategySimulation:
         cargo: str = "cargo",
         env: Mapping[str, str] | None = None,
     ) -> SimulationResult:
-        self.output.actions_csv.parent.mkdir(parents=True, exist_ok=True)
-        self.output.responses_csv.parent.mkdir(parents=True, exist_ok=True)
-        self.output.states_csv_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path = self.output.actions_csv.parent / "simulation.json"
+        self.output.directory.mkdir(parents=True, exist_ok=True)
+        config_path = self.output.directory / "simulation.json"
         self.strategy_json_path.parent.mkdir(parents=True, exist_ok=True)
         self.strategy_json_path.write_text(
             self.strategy.to_json(),
@@ -303,9 +371,7 @@ class StrategySimulation:
 
         return SimulationResult(
             summary=json.loads(completed.stdout),
-            actions_csv=self.output.actions_csv,
-            responses_csv=self.output.responses_csv,
-            states_csv=self.output.states_csv_path,
+            output=self.output,
             stdout=completed.stdout,
             stderr=completed.stderr,
         )

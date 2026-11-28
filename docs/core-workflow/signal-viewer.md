@@ -6,7 +6,7 @@
 - **It runs the real `signal_sampling` binary** with `--trace-json`, so it
   sees exactly what signal sampling and simulation see.
 - **Overlay a simulation** with `actions_csv` (fills load from a sibling
-  `responses.csv`) to see each submit, cancel, and fill beside the packet that
+  `fills.csv`) to see each submit, cancel, and fill beside the packet that
   produced it.
 - **Focus a trace around an action, fill, or timestamp** with
   `scripts/signal_sampling/signal_viewer_sim.py`. The simulation start stays
@@ -93,8 +93,8 @@ Options:
 | `market_data_root` | Override `MARKET_DATA_ROOT` for this run. |
 | `binary_path` | Use a prebuilt `signal_sampling` binary or command. |
 | `book_depth` | Book levels recorded for every book. If omitted, traded books get `traded_book_depth` (default 20) and the rest `reference_book_depth` (default 8). Traded books are those named by `traded_instruments`, else those in the simulation CSVs, else the first instrument. |
-| `actions_csv` | Overlay a strategy simulation's `actions.csv`. Fill rows load automatically from a sibling `responses.csv`, or failing that `fills.csv`. |
-| `fills_csv` | Overlay fills explicitly when they are not next to `actions_csv`; either a legacy `fills.csv` or a current `responses.csv`. |
+| `actions_csv` | Overlay a strategy simulation's `actions.csv`. Fill rows load automatically from a sibling `fills.csv`, or failing that `responses.csv` (from runs before simulations wrote fills separately). |
+| `fills_csv` | Overlay fills explicitly when they are not next to `actions_csv`; a `fills.csv`, or a `responses.csv` with `fill` rows. |
 | `source_from_cloud=True` | Fetch the required partitions from object storage first, using the same manifest and rclone-backed fetch path as the historical research tooling. |
 | `remote` | rclone remote, for example `hetzner:team-market-data`. Defaults to `MARKET_DATA_RCLONE_REMOTE`, else a temporary rclone S3 config built from `MARKET_DATA_S3_*`. |
 | `catalog_root` | Local cache for fetched partition manifests. Defaults to `MARKET_DATA_CATALOG_ROOT`, else a sibling `algo-mm-catalog` directory next to `MARKET_DATA_ROOT`. |
@@ -120,8 +120,8 @@ build_signal_viewer(
 ## Simulation Events
 
 To debug a simulated decision, run the simulation for the window with
-`write_csvs=True` on its `SimulationOutput`, then open the viewer on the
-strategy's top-level valuation Signal(s):
+`"actions"` and `"fills"` among its `SimulationOutput` CSVs, then open the
+viewer on the strategy's top-level valuation Signal(s):
 
 ```python
 result = simulation.run(repo)
@@ -173,8 +173,9 @@ PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc
   --around-fill 50 --before 1s --after 250ms --port 8765
 ```
 
-The viewer reads the simulation `actions.csv` and, when present, the matching
-`responses.csv`. Each event inside the trace window attaches to the nearest
+The viewer reads the simulation `actions.csv` and `fills.csv` that the run's
+`simulation.json` names (or, for a run from before simulations wrote fills
+separately, its `responses.csv`). Each event inside the trace window attaches to the nearest
 end-of-packet frame (events outside stay unmatched), so submits, cancels,
 fills, actor metadata, position, fair value, and book context appear beside
 the packet that produced them.

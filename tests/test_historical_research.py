@@ -23,6 +23,7 @@ from algo_trading.signals import Midpoint
 from algo_trading.strategy import (
     Quoter,
     SimulationCase,
+    SIMULATION_CSVS,
     SimulationOutput,
     SimulatorConfig,
     Strategy,
@@ -422,11 +423,7 @@ class HistoricalResearchTests(unittest.TestCase):
     def test_remote_simulation_runs_on_host_and_copies_archive_back(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            output = SimulationOutput(
-                actions_csv=root / "actions.csv",
-                responses_csv=root / "responses.csv",
-                write_csvs=True,
-            )
+            output = SimulationOutput(root, {"fills", "states"})
             valuation = Midpoint("COINBASE.MONUSD")
             quoter = Quoter(
                 valuation=valuation,
@@ -474,8 +471,7 @@ class HistoricalResearchTests(unittest.TestCase):
             def write_result_archive(path: Path) -> None:
                 with tarfile.open(path, "w:gz") as archive:
                     for name, text in {
-                        "actions.csv": "timestamp,action_type\n1,submit\n",
-                        "responses.csv": "timestamp,response_type,response_detail\n1,accepted,\n",
+                        "fills.csv": "timestamp,response_type,response_detail\n1,fill,\n",
                         "states.csv": "timestamp,state\n1,normal\n",
                         "summary.json": json.dumps(
                             {
@@ -524,17 +520,15 @@ class HistoricalResearchTests(unittest.TestCase):
                 1,
             )
             self.assertEqual(
-                output.actions_csv.read_text(),
-                "timestamp,action_type\n1,submit\n",
+                output.fills_csv.read_text(),
+                "timestamp,response_type,response_detail\n1,fill,\n",
             )
             self.assertEqual(
-                output.responses_csv.read_text(),
-                "timestamp,response_type,response_detail\n1,accepted,\n",
-            )
-            self.assertEqual(
-                output.states_csv_path.read_text(),
+                output.states_csv.read_text(),
                 "timestamp,state\n1,normal\n",
             )
+            self.assertFalse((root / "actions.csv").exists())
+            self.assertFalse((root / "responses.csv").exists())
             self.assertEqual(
                 (root / "summary.json").read_text(),
                 json.dumps(
@@ -580,22 +574,16 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertEqual(
                 uploaded_spec["output"],
                 {
-                    "actions_csv": (
+                    "fills_csv": (
                         "/data/historical_outputs/"
                         "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
-                        "actions.csv"
-                    ),
-                    "responses_csv": (
-                        "/data/historical_outputs/"
-                        "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
-                        "responses.csv"
+                        "fills.csv"
                     ),
                     "states_csv": (
                         "/data/historical_outputs/"
                         "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                         "states.csv"
                     ),
-                    "write_csvs": True,
                 },
             )
 
@@ -621,7 +609,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 remote_run,
             )
             self.assertIn("summary.json", remote_run)
-            self.assertIn("states.csv", remote_run)
+            self.assertIn("fills.csv states.csv summary.json", remote_run)
             self.assertIn("tar -czf", remote_run)
 
     def test_remote_simulation_batch_runs_on_host_and_copies_archive_back(self) -> None:
@@ -656,19 +644,12 @@ class HistoricalResearchTests(unittest.TestCase):
                     SimulationCase(
                         "edge_1",
                         strategy(1),
-                        SimulationOutput(
-                            actions_csv=root / "edge_1" / "actions.csv",
-                            responses_csv=root / "edge_1" / "responses.csv",
-                            write_csvs=True,
-                        ),
+                        SimulationOutput(root / "edge_1", SIMULATION_CSVS),
                     ),
                     SimulationCase(
                         "edge_2",
                         strategy(2),
-                        SimulationOutput(
-                            actions_csv=root / "edge_2" / "actions.csv",
-                            responses_csv=root / "edge_2" / "responses.csv",
-                        ),
+                        SimulationOutput(root / "edge_2"),
                     ),
                 ],
                 market_data_root=Path("/local/market_data"),
@@ -744,6 +725,9 @@ class HistoricalResearchTests(unittest.TestCase):
                         "edge_1/responses.csv": (
                             "timestamp,response_type,response_detail\n1,accepted,\n"
                         ),
+                        "edge_1/fills.csv": (
+                            "timestamp,response_type,response_detail\n1,fill,\n"
+                        ),
                         "edge_1/states.csv": "timestamp,state\n1,normal\n",
                         "summary.json": json.dumps(summary),
                     }
@@ -773,8 +757,12 @@ class HistoricalResearchTests(unittest.TestCase):
                 (root / "edge_1" / "actions.csv").read_text(),
                 "timestamp,action_type\n1,submit\n",
             )
+            self.assertEqual(
+                (root / "edge_1" / "fills.csv").read_text(),
+                "timestamp,response_type,response_detail\n1,fill,\n",
+            )
             # edge_2 did not ask for its CSVs.
-            for name in ("actions.csv", "responses.csv", "states.csv"):
+            for name in ("actions.csv", "responses.csv", "fills.csv", "states.csv"):
                 self.assertFalse((root / "edge_2" / name).exists(), name)
             self.assertEqual((root / "summary.json").read_text(), json.dumps(summary))
             progress = stdout.getvalue()
@@ -796,10 +784,11 @@ class HistoricalResearchTests(unittest.TestCase):
                 )
             )
             self.assertTrue(
-                uploaded_spec["strategy_cases"][1]["output"]["actions_csv"].endswith(
-                    "/edge_2/actions.csv"
+                uploaded_spec["strategy_cases"][0]["output"]["fills_csv"].endswith(
+                    "/edge_1/fills.csv"
                 )
             )
+            self.assertEqual(uploaded_spec["strategy_cases"][1]["output"], {})
             strategy_uploads = [
                 path for path in uploaded_files if path.endswith("/strategy.json")
             ]
