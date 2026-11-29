@@ -14,7 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from algo_trading.signal_sampling import SignalSampling, SignalSamplingSpec
 from algo_trading.signal_sampling.cloud_prefetch import (
@@ -495,7 +495,7 @@ class RemoteHistoricalResearchClient:
             payload["strategy_path"] = remote_strategy_path
             payload.pop("strategy", None)
         payload["market_data_root"] = str(self.config.market_data_root)
-        payload["output"] = SimulationOutput(remote_dir, local_output.csvs).to_dict()
+        payload["output"] = _remote_output_dict(remote_dir, local_output.csvs)
 
         with tempfile.TemporaryDirectory(prefix="algo-mm-remote-simulation-") as tmpdir:
             tmp_path = Path(tmpdir)
@@ -621,9 +621,7 @@ class RemoteHistoricalResearchClient:
             if name in strategy_payloads:
                 case["strategy_path"] = _posix_join(remote_case_dir, "strategy.json")
                 case.pop("strategy", None)
-            case["output"] = SimulationOutput(
-                remote_case_dir, local_outputs[name].csvs
-            ).to_dict()
+            case["output"] = _remote_output_dict(remote_case_dir, local_outputs[name].csvs)
 
         with tempfile.TemporaryDirectory(prefix="algo-mm-remote-simulation-batch-") as tmpdir:
             tmp_path = Path(tmpdir)
@@ -943,6 +941,16 @@ def _output_from_spec(output: object, description: str) -> SimulationOutput:
     return SimulationOutput.from_dict(output)
 
 
+def _remote_output_dict(directory: str, csvs: Collection[str]) -> JsonObject:
+    """A remote run's ``output``: its CSVs, but no ``summary_json``. The remote
+    command already sends the summary to ``summary.json`` through stdout, which
+    a second writer would corrupt, and a host whose binary predates
+    ``summary_json`` refuses the key."""
+    output = SimulationOutput(Path(directory), csvs).to_dict()
+    output.pop("summary_json", None)
+    return output
+
+
 def _csv_names(output: SimulationOutput) -> list[str]:
     return [f"{name}.csv" for name in SIMULATION_CSVS if name in output.csvs]
 
@@ -1203,6 +1211,16 @@ def _extract_remote_simulation_batch_results(
 ) -> None:
     with tarfile.open(archive_path, "r:gz") as archive:
         _extract_archive_file(archive, "summary.json", summary_path)
+        # Each case gets its own summary beside its CSVs, as a local batch
+        # writes it. A one-case batch prints that case's summary alone, at
+        # its own directory's summary.json.
+        strategies = _read_json(summary_path).get("strategies")
+        if isinstance(strategies, dict):
+            for name, output in outputs.items():
+                output.summary_json.parent.mkdir(parents=True, exist_ok=True)
+                output.summary_json.write_text(
+                    json.dumps(strategies[name], indent=2) + "\n", encoding="utf-8"
+                )
         for name, output in outputs.items():
             for csv_name in _csv_names(output):
                 _extract_archive_file(

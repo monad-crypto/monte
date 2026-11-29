@@ -50,15 +50,20 @@ SimulatorConfigInput = SimulatorConfig | Sequence[SimulatorConfig]
 #: - ``states``: one row when the run is ready and one per Strategy mode change.
 SIMULATION_CSVS = ("actions", "responses", "fills", "states")
 
+#: The file every run writes its summary to, in its output directory: the
+#: same summary ``SimulationResult.summary`` holds.
+SUMMARY_JSON = "summary.json"
+
 
 @dataclass(frozen=True)
 class SimulationOutput:
     """Where a simulation writes, and which of its CSVs.
 
-    ``directory`` holds the run's ``simulation.json``, ``strategy.json``, and
-    the CSVs named in ``csvs``, any of :data:`SIMULATION_CSVS`. A run writes
-    no CSVs unless asked: the summary does not need them. It first deletes
-    any simulation CSV already there (see :meth:`prepare`).
+    ``directory`` holds the run's ``simulation.json``, ``strategy.json``, its
+    summary (:data:`SUMMARY_JSON`), and the CSVs named in ``csvs``, any of
+    :data:`SIMULATION_CSVS`. A run writes no CSVs unless asked: the summary
+    does not need them. It first deletes any simulation CSV or summary
+    already there (see :meth:`prepare`).
     """
 
     directory: Path
@@ -77,19 +82,29 @@ class SimulationOutput:
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> SimulationOutput:
         """Reads a spec's ``output``, which must name its CSVs
-        ``<name>.csv`` in one directory."""
+        ``<name>.csv``, and any summary :data:`SUMMARY_JSON`, in one
+        directory."""
         paths: dict[str, Path] = {}
+        summary: Path | None = None
         for key, value in payload.items():
+            if key == "summary_json" and isinstance(value, str):
+                summary = Path(value)
+                continue
             name = key.removesuffix("_csv")
             if name == key or name not in SIMULATION_CSVS or not isinstance(value, str):
                 raise ValueError(f"unknown simulation output {key}: {value!r}")
             paths[name] = Path(value)
         directories = {path.parent for path in paths.values()}
         misnamed = [str(path) for name, path in paths.items() if path.name != f"{name}.csv"]
+        if summary is not None:
+            directories.add(summary.parent)
+            if summary.name != SUMMARY_JSON:
+                misnamed.append(str(summary))
         if len(directories) != 1 or misnamed:
+            named = [*paths.values(), *([summary] if summary is not None else [])]
             raise ValueError(
-                "simulation outputs must be <name>.csv in one directory, not "
-                f"{sorted(str(path) for path in paths.values())}"
+                f"simulation outputs must be <name>.csv and {SUMMARY_JSON} in one "
+                f"directory, not {sorted(str(path) for path in named)}"
             )
         return cls(directories.pop(), frozenset(paths))
 
@@ -100,13 +115,20 @@ class SimulationOutput:
         return self.directory / f"{name}.csv" if name in self.csvs else None
 
     def prepare(self) -> None:
-        """Creates ``directory`` and deletes every simulation CSV in it, so
-        after a run it holds only the CSVs this output names: a rerun that
-        asks for fewer leaves no file from the earlier run looking current.
+        """Creates ``directory`` and deletes every simulation CSV and summary
+        in it, so after a run it holds only the files this output names: a
+        rerun that asks for fewer, or fails, leaves no file from the earlier
+        run looking current.
         """
         self.directory.mkdir(parents=True, exist_ok=True)
         for name in SIMULATION_CSVS:
             (self.directory / f"{name}.csv").unlink(missing_ok=True)
+        self.summary_json.unlink(missing_ok=True)
+
+    @property
+    def summary_json(self) -> Path:
+        """Where the run writes its summary; every run writes one."""
+        return self.directory / SUMMARY_JSON
 
     @property
     def actions_csv(self) -> Path | None:
@@ -125,11 +147,13 @@ class SimulationOutput:
         return self.csv_path("states")
 
     def to_dict(self) -> JsonObject:
-        return {
+        payload: JsonObject = {
             f"{name}_csv": str(self.directory / f"{name}.csv")
             for name in SIMULATION_CSVS
             if name in self.csvs
         }
+        payload["summary_json"] = str(self.summary_json)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -154,6 +178,10 @@ class SimulationResult:
     @property
     def states_csv(self) -> Path | None:
         return self.output.states_csv
+
+    @property
+    def summary_json(self) -> Path:
+        return self.output.summary_json
 
 
 @dataclass(frozen=True)

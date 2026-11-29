@@ -267,17 +267,20 @@ print(batch_result.summary["strategies"])
 - `summary`: parsed summary JSON with aggregate counts, PnL, and
   per-instrument stats. Single-case top-level fields are `pnl`, `closed_usd`,
   and `instr_stats`; a batch summary maps each case name to its summary under `strategies`.
+- `summary_json`: the path of the same summary on disk, `summary.json` in the
+  run's directory. Every run writes it; a batch writes each case's own summary
+  in that case's directory.
 
 `SimulationOutput(directory, csvs)` names the directory for the run's
-`simulation.json` and `strategy.json`, and which CSVs to write there as
+`simulation.json`, `strategy.json`, and `summary.json`, and which CSVs to write there as
 `<name>.csv`: any of `"actions"`, `"responses"`, `"fills"`, and `"states"`
 (`SIMULATION_CSVS`). It writes none by default, leaving the summary as the
 whole result; `{"fills", "states"}` is a common choice. `result.actions_csv`,
 `result.responses_csv`, `result.fills_csv`, and `result.states_csv` are each
 the file's path, or `None` when the run did not write it. Before running, a
-simulation deletes any of those four CSVs already in the directory, so a
-rerun that asks for fewer leaves none from the earlier run behind; other files
-there are kept.
+simulation deletes any of those four CSVs and any `summary.json` already in
+the directory, so a rerun that asks for fewer, or fails, leaves none from the
+earlier run behind; other files there are kept.
 
 - `actions_csv`: Strategy submits, cancels, modifies, and IOC submits with
   decision context, including `position_instr`, the instrument position at the

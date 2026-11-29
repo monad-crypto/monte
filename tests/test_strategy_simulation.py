@@ -154,7 +154,11 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertNotIn("prod_strategy_id", simulation.strategy.to_dict())
         self.assertEqual(
             payload["output"],
-            {"fills_csv": "/tmp/fills.csv", "states_csv": "/tmp/states.csv"},
+            {
+                "fills_csv": "/tmp/fills.csv",
+                "states_csv": "/tmp/states.csv",
+                "summary_json": "/tmp/summary.json",
+            },
         )
         self.assertEqual(payload["instruments"], ["KURU1.MONUSDC", "COINBASE.MONUSD"])
         self.assertEqual(
@@ -296,6 +300,12 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertLess(min(position for _, position in long_submits), 3000)
             stats = result.summary["strategies"]["long"]["instr_stats"]["KURU1.MONUSDC"]
             self.assertLess(stats["min_position"], 3000)
+            # Each case writes its own summary beside its CSVs.
+            for name in ("flat", "long"):
+                self.assertEqual(
+                    json.loads((root / name / "summary.json").read_text(encoding="utf-8")),
+                    result.summary["strategies"][name],
+                )
 
     def test_kuru_perpl_global_position_simulation_serializes(self) -> None:
         valuation = Midpoint("COINBASE.MONUSD")
@@ -604,22 +614,34 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(output.fills_csv, Path("/runs/a/fills.csv"))
         self.assertIsNone(output.actions_csv)
         self.assertEqual(SimulationOutput.from_dict(output.to_dict()), output)
-        self.assertEqual(SimulationOutput(Path("/runs/a")).to_dict(), {})
+        self.assertEqual(
+            SimulationOutput(Path("/runs/a")).to_dict(),
+            {"summary_json": "/runs/a/summary.json"},
+        )
+        self.assertEqual(
+            SimulationOutput.from_dict({"summary_json": "/runs/a/summary.json"}),
+            SimulationOutput(Path("/runs/a")),
+        )
         with self.assertRaisesRegex(ValueError, "fill"):
             SimulationOutput(Path("/runs/a"), ["fill"])
         with self.assertRaisesRegex(ValueError, "one directory"):
             SimulationOutput.from_dict(
                 {"fills_csv": "/runs/a/fills.csv", "states_csv": "/runs/b/states.csv"}
             )
+        with self.assertRaisesRegex(ValueError, "one directory"):
+            SimulationOutput.from_dict(
+                {"fills_csv": "/runs/a/fills.csv", "summary_json": "/runs/a/result.json"}
+            )
 
     def test_preparing_an_output_deletes_an_earlier_runs_csvs(self) -> None:
-        """A rerun into a directory leaves only the CSVs it asks for, so none
-        from an earlier run looks like its own; other files stay."""
+        """A rerun into a directory leaves only the CSVs it asks for, and no
+        summary until it succeeds, so nothing from an earlier run looks like
+        its own; other files stay."""
         with TemporaryDirectory() as tmp:
             directory = Path(tmp) / "run"
             directory.mkdir()
             kept = ["strategy.json", "simulation.json", "notes.csv"]
-            for name in [*(f"{csv}.csv" for csv in SIMULATION_CSVS), *kept]:
+            for name in [*(f"{csv}.csv" for csv in SIMULATION_CSVS), "summary.json", *kept]:
                 (directory / name).write_text("earlier\n", encoding="utf-8")
             SimulationOutput(directory, {"fills"}).prepare()
             self.assertEqual(sorted(path.name for path in directory.iterdir()), sorted(kept))
@@ -645,6 +667,11 @@ class StrategySimulationTests(unittest.TestCase):
                     sorted(f"{name}.csv" for name in csvs),
                 )
                 summaries.append(result.summary)
+                # Every run writes its summary, whatever CSVs it asks for.
+                self.assertEqual(
+                    json.loads(result.summary_json.read_text(encoding="utf-8")),
+                    result.summary,
+                )
                 for name in csvs:
                     written.setdefault(name, []).append(
                         output.csv_path(name).read_text()

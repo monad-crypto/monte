@@ -406,8 +406,8 @@ pub(crate) struct SimulatorSpec {
     pub(crate) level_cancel_ahead_exponent: Option<f64>,
 }
 
-/// The CSVs a run writes: each one only when its path is given. The summary
-/// does not need any of them, and a long run's rows cost time and disk.
+/// The files a run writes: each one only when its path is given. The summary
+/// does not need any of the CSVs, and a long run's rows cost time and disk.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OutputSpec {
@@ -424,6 +424,10 @@ pub(crate) struct OutputSpec {
     /// One row when the run is ready and one per Strategy mode change.
     #[serde(default)]
     pub(crate) states_csv: Option<PathBuf>,
+    /// The case's summary, as the run prints it, written once the run
+    /// succeeds.
+    #[serde(default)]
+    pub(crate) summary_json: Option<PathBuf>,
 }
 
 impl OutputSpec {
@@ -433,6 +437,7 @@ impl OutputSpec {
             &self.responses_csv,
             &self.fills_csv,
             &self.states_csv,
+            &self.summary_json,
         ]
         .into_iter()
         .flatten()
@@ -615,6 +620,11 @@ mod tests {
         assert_eq!(
             fills_and_states.paths().collect::<Vec<_>>(),
             [&PathBuf::from("fills.csv"), &PathBuf::from("states.csv")]
+        );
+        let summary = output(r#"{"summary_json": "summary.json"}"#).unwrap();
+        assert_eq!(
+            summary.paths().collect::<Vec<_>>(),
+            [&PathBuf::from("summary.json")]
         );
         let error = output(r#"{"fill_csv": "fills.csv"}"#).unwrap_err();
         assert!(error.to_string().contains("fill_csv"), "{error}");

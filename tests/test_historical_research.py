@@ -770,6 +770,12 @@ class HistoricalResearchTests(unittest.TestCase):
             for name in ("actions.csv", "responses.csv", "fills.csv", "states.csv"):
                 self.assertFalse((root / "edge_2" / name).exists(), name)
             self.assertEqual((root / "summary.json").read_text(), json.dumps(summary))
+            # Each case also gets its own summary, as a local batch writes it.
+            for name in ("edge_1", "edge_2"):
+                self.assertEqual(
+                    json.loads((root / name / "summary.json").read_text()),
+                    summary["strategies"][name],
+                )
             progress = stdout.getvalue()
             self.assertIn("remote simulation batch completed at ", progress)
             self.assertIn("remote simulation batch copied back to ", progress)

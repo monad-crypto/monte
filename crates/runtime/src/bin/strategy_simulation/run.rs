@@ -43,16 +43,29 @@ pub(crate) fn run_simulation(
     profile_enabled: bool,
 ) -> Result<SimulationRunSummary> {
     if spec.strategy_cases.len() == 1 {
-        return Ok(SimulationRunSummary::Single(run_single_simulation(
-            &spec,
-            &spec.strategy_cases[0],
-            profile_enabled,
-        )?));
+        let case = &spec.strategy_cases[0];
+        let summary = run_single_simulation(&spec, case, profile_enabled)?;
+        write_summary_json(&case.output, &summary)?;
+        return Ok(SimulationRunSummary::Single(summary));
     }
 
-    Ok(SimulationRunSummary::Multi {
-        strategies: run_multi_simulation(&spec, profile_enabled)?,
-    })
+    let strategies = run_multi_simulation(&spec, profile_enabled)?;
+    for case in &spec.strategy_cases {
+        write_summary_json(&case.output, &strategies[&case.name])?;
+    }
+    Ok(SimulationRunSummary::Multi { strategies })
+}
+
+/// Writes a case's summary to its `summary_json`, if it names one: the same
+/// summary the run prints, so it outlives the process that ran it.
+fn write_summary_json(output: &crate::spec::OutputSpec, summary: &SimulationSummary) -> Result<()> {
+    let Some(path) = &output.summary_json else {
+        return Ok(());
+    };
+    let mut json = serde_json::to_string_pretty(summary)?;
+    json.push('\n');
+    std::fs::write(path, json)
+        .with_context(|| format!("failed to write simulation summary {}", path.display()))
 }
 
 fn run_single_simulation(

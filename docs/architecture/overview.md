@@ -62,7 +62,7 @@ models. The JSON is the contract between them; see
 | Recorder | Venue WebSocket, RPC, or market-data API | Segments (Avro) and the live stream on NATS |
 | Backfill | Historical API or chain logs | Segments for replay |
 | `signal_sampling` | Segments and a signal sampling spec | Sample table (`samples.csv`) or a Signal Viewer trace |
-| `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Summary JSON, plus whichever of the actions, responses, fills, and states CSVs it asks for |
+| `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Summary JSON (printed, and written to `summary_json` when its output names one), plus whichever of the actions, responses, fills, and states CSVs it asks for |
 | `algo_mm_bot` | Live stream, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
 | `live_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
 | Spool ingest (`algo-mm-spool-ingest`) | Segment spool | Segment index (Postgres) |
@@ -242,9 +242,10 @@ startup is in [Object Configuration](object-configuration.md#startup).
 - **Signal sampling:** a sample table (CSV) or a JSON Signal Viewer trace. A
   CSV cell is blank when its signal is invalid; there is no validity column.
   HDF5 output is not implemented.
-- **Strategy simulation:** summary JSON on stdout, plus the actions,
-  responses, fills, and states CSVs its `output` names (each optional). Python returns it in `SimulationResult.summary`;
-  save it yourself if you need a file.
+- **Strategy simulation:** summary JSON on stdout, plus the summary file and
+  the actions, responses, fills, and states CSVs its `output` names (each
+  optional). Python always names `summary.json` in the run's directory, and
+  returns the summary in `SimulationResult.summary`.
 - **Live:** JSONL, actions CSV, and responses CSV. The asynchronous writer
   counts dropped records and write errors.
 - **Checks:** [CLI commands](../reference/cli-commands.md). Fixture review:

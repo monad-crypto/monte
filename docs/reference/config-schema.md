@@ -200,7 +200,8 @@ Single-case simulation:
   },
   "output": {
     "fills_csv": "fills.csv",
-    "states_csv": "states.csv"
+    "states_csv": "states.csv",
+    "summary_json": "summary.json"
   }
 }
 ```
@@ -248,10 +249,10 @@ simulation rejects any other.
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 for how these fields interact with replay timestamps, fills, and response CSVs.
 
-Simulation outputs: each is optional, and a run writes a CSV only when
+Simulation outputs: each is optional, and a run writes a file only when
 `output` gives its path, so `output` can name any combination of them, or none
 (or be left out) to print only the summary. Two outputs of a run cannot share a
-path.
+path. The Python API always names `summary_json`.
 
 | Field | Meaning |
 | --- | --- |
@@ -259,6 +260,7 @@ path.
 | `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, and expirations: every response but fills. A modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. |
 | `fills_csv` | Simulated fills, with the same columns as `responses_csv`. |
 | `states_csv` | Strategy mode changes: one row when the run is ready and one per mode change, with PnL, high-water mark, drawdown, fair value, and fair value validity. |
+| `summary_json` | The case's summary, the same JSON the run prints (for a batch, that case's entry under `strategies`), written once the run succeeds. |
 
 The summary JSON printed by the runner has top-level `pnl`, `closed_usd`, and
 `instr_stats`. Each traded instrument in `instr_stats` includes
