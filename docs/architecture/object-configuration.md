@@ -75,7 +75,7 @@ dependency signal IDs:
 
 How a Rust process turns the JSON into running components:
 
-1. **Read the JSON files.** The bot takes runtime and strategy files
+1. **Read the JSON files.** The strategy process takes runtime and strategy files
    separately and inserts the strategy into `RuntimeConfig` before validation
    (see [Config schema](../reference/config-schema.md)).
 2. **Validate** object types, parameters, and references.

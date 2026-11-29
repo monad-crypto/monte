@@ -111,7 +111,7 @@ cloid.
 ## Fills
 
 Fills come from the venue's own log polling, filtered to this account. The
-runner does not derive fills from live stream trades as on Kuru, which would
+strategy process does not derive fills from live stream trades as on Kuru, which would
 count each fill twice.
 
 - **Chain order**: polling loads blocks in order and never past one a send
@@ -133,7 +133,7 @@ count each fill twice.
 - **Any send error the node returns**, including a nonce error, stops the
   strategy.
 - **A reorg after reporting is not undone**: polling detects it and fails.
-- **A failed poll is retried**; 20 consecutive failures stop the runner.
+- **A failed poll is retried**; 20 consecutive failures stop the order-entry worker with an execution error.
 - **Once unhealthy, the venue refuses every request**, including shutdown
   cancels, so a fatal error can leave orders resting. The next start cancels
   them; check the account if the strategy stays down.

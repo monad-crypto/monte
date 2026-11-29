@@ -187,7 +187,7 @@ block range.
   can cross the upgrade. Recorded mainnet logs of both formats and an offline
   RPC-to-Avro-to-replay recording cover this
   (`tests.test_perpl_book_signal_sampling`).
-- **Existing Avro files stay readable.** Legacy placement expiry is recovered
+- **Existing segments stay readable.** Legacy placement expiry is recovered
   from request context where available.
 - **Some losses need a rebuild from raw chain logs:** missing V2 events,
   previously discarded expired-order metadata, and exact expiry times in empty

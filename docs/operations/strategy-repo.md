@@ -88,7 +88,7 @@ renames, or materially changes a strategy.
   copies (see
   [Artifacts](../architecture/prod-strategy-architecture.md#artifacts)).
 - Put the prod strategy id into `runtime.json` too, in `strategy_id`
-  (`Strategy:perpl_solausdp_00001`). The bot writes the strategy's files to
+  (`Strategy:perpl_solausdp_00001`). The strategy process writes the strategy's files to
   `/data/post_trade/perpl_solausdp_00001/`, named after it, so records from
   different strategies never mix.
 - A strategy built by a script can keep the script beside the JSON. Commit the

@@ -97,7 +97,7 @@ md.okx.xauusdtp.default
 ```
 
 Overriding subjects must give each feed exactly one channel, matched by
-exactly one subject, or the bot refuses to start. An on-chain venue publishes
+exactly one subject, or the strategy process refuses to start. An on-chain venue publishes
 both `default` and `proposed`, so `md.>` or `md.kuru2.*.*` would deliver a
 KURU2 feed twice; name the channel instead, as in `md.kuru2.*.default`. NATS
 also delivers a message once per subject it matches, so overlapping subjects
@@ -450,12 +450,12 @@ Shadow and live runs write all their files to one directory, one set per run:
   `<strategy name>-<UTC start>-<pid>`, such as
   `kuru2_monusdc-20261123T153012Z-4242`, so a run's files sit together and
   sort by start time. A restart never writes into the last run's files.
-- The bot prints the output dir and session id at startup. A dry run writes
+- The strategy process prints the output dir and session id at startup. A dry run writes
   nothing.
-- The files are readable by the bot user's group, and the output dir by its
+- The files are readable by the strategy process's user group, and the output dir by its
   group too (group read, plus traverse on the dir), even under a unit's
   private `UMask=0077`, so operators in that group can analyze a run without
-  sudo. The bot only adds these bits; it never removes any. If it cannot add
+  sudo. The strategy process only adds these bits; it never removes any. If it cannot add
   them, it prints a warning and keeps trading.
 
 ## Strategy Log File

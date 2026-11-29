@@ -68,7 +68,7 @@ Production artifacts belong in the owning team's repo, not this one; see
 | `runtime.json` | Venue wiring (`venue`, or `venues` for several), strategy id, tick size, runtime limits and order guardrails, and `onchain_blocks`: whether on-chain feeds follow `finalized` blocks (the default) or `proposed` ones. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `algo_mm_bot --output-dir`, not here. |
 | `secrets.env` | `STRATEGY_PRIVATE_KEY`, RPC URL, chain settings, fee overrides. | Host-local, never in a repo. |
 
-The bot takes each separately, so the same strategy payload runs in simulation
+The strategy process takes each separately, so the same strategy payload runs in simulation
 and production while host paths, limits, and secrets stay in the runtime layer:
 
 ```sh

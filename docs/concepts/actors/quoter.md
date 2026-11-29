@@ -165,7 +165,7 @@ The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
 | --- | --- |
 | `cancel_then_submit` | Cancel the old order; submit the new one once the cancel is accepted. |
 | `cancel_and_submit` | Send the cancel and the new order together. |
-| `submit_then_cancel` | Submit the new order first. The old one stays live, and no other replacement is sent while the new one is pending. Once it is accepted, cancel stale same-side orders by internal order ID. |
+| `submit_then_cancel` | Submit the new order first. The old one stays resting, and no other replacement is sent while the new one is pending. Once it is accepted, cancel stale same-side orders by internal order ID. |
 | `modify` | One request cancels the old order and submits the new price and size as a new order. Until the venue answers, the old order cannot be canceled or modified again. |
 
 `modify` needs a venue with a native modify: Crystal, Perpl, and Hyperliquid.

@@ -83,7 +83,7 @@ names the key and the section, such as
 
 `RuntimeConfig` holds live or service runtime concerns such as venue and
 post-trade settings. For `algo_mm_bot`, the behavior-only `StrategyConfig` goes
-in a separate strategy JSON file passed with `--strategy`; the bot injects it in
+in a separate strategy JSON file passed with `--strategy`; the strategy process injects it in
 memory before schema validation and runner construction. Runtime JSON files
 must not contain `strategy` or `strategy_path`.
 

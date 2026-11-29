@@ -65,7 +65,7 @@ range:
   `MARKET_DATA_RECORDED_INSTRUMENTS` names.
 - **Source:** the historical API at `DATABENTO_HISTORICAL_URL` (default
   `https://hist.databento.com`).
-- **Output:** the same Avro event files as live recording.
+- **Output:** the same segments as live recording.
 
 ## Trade side
 

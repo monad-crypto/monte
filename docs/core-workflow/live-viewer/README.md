@@ -3,10 +3,10 @@
 - **It shows live ladders and every strategy's status from NATS,** keeping
   the same Feed state a strategy would. Its only writes are the strategy
   controls (mode, drawdown limits, high-water mark reset), sent over NATS to
-  the running bots.
+  the running strategy processes.
 - **It binds to `127.0.0.1:8787` by default; do not expose that port.** Reach
   it through an SSH tunnel, or put an authenticating proxy in front.
-- **It is not read-only: whoever can use it can control the live bots.**
+- **It is not read-only: whoever can use it can control the live strategy processes.**
   The viewer has no login, so who may use it is decided at the edge
   (loopback, SSH tunnel, authenticating proxy). It does reject cross-origin
   requests unless their origin is listed with `--allowed-origin`.
@@ -16,7 +16,7 @@
 - **A ladder shows a book only once it is open and a new snapshot arrives.**
   The viewer subscribes only to instruments with open ladders.
 - **It keeps only what it saw live,** the last 2000 log lines per strategy.
-  The bot's strategy log file is the complete record of a run.
+  The strategy log file is the complete record of a run.
 - **A strategy that stops publishing stays listed,** as Stale, then Offline.
 
 Changing the viewer or its UI: [LiveViewer Development](development.md). The
@@ -85,7 +85,7 @@ Then open `http://127.0.0.1:8787/`.
   Put an authenticating reverse proxy in front of the HTTP port before
   exposing it outside the host.
 - Backend changes, such as new strategy status fields or the `instruments`
-  `/events` parameter, need the bots and viewer backend rebuilt and
+  `/events` parameter, need the strategy processes and viewer backend rebuilt and
   restarted, then open tabs refreshed. A browser refresh alone is not enough.
 
 ## Market Ladders
@@ -154,8 +154,8 @@ refreshing the page resets all EMAs.
 ### Markouts
 
 **MO 1s** through **MO 16s** are the strategy's markouts at 1, 2, 4, 8, and
-16 seconds since the bot started: each fill marked to its instrument's
-`pnl_mark_signal` that long after the bot applied it, as
+16 seconds since the strategy process started: each fill marked to its instrument's
+`pnl_mark_signal` that long after the strategy process applied it, as
 `signed quantity × (mark − fill price)`, summed in the quote currency, less the
 fees of the fills in it. A fill counts toward a horizon only once that much time has
 passed, so a fill 3 seconds old is in **MO 1s** and **MO 2s** but not yet in
@@ -171,22 +171,22 @@ A column is therefore short of fills after an outage rather than wrong about
 them, and since a longer horizon waits longer, a fill can reach **MO 16s**
 without reaching **MO 1s**. Fills queue per instrument, so an instrument whose
 mark is invalid only ever costs its own fills; the others go on marking. The
-bot rounds each total to two decimals before publishing it.
+strategy process rounds each total to two decimals before publishing it.
 
-The columns and the chart are net of fees. The bot publishes each horizon's
+The columns and the chart are net of fees. The strategy process publishes each horizon's
 markout before fees (`markout_quote`) and the fees of the fills in it
 (`fee_quote`), each as the venue reported it, so a maker rebate counts
 negative and adds to the markout. A horizon counts a fill's fee when it marks
 the fill, so a horizon that has not reached a fill yet, or gave up on it, does
 not carry its fee either, and every column is net of the same fills it counts.
-A bot from before fees were counted sends no `fee_quote`, and its markouts
+A strategy process from before fees were counted sends no `fee_quote`, and its markouts
 show before fees. Gas is in neither.
 
-**MO fill** marks each fill to the mark in effect when the bot applied it: how
+**MO fill** marks each fill to the mark in effect when the strategy process applied it: how
 far on the wrong side of the mark fills already were, before the market moved.
-The bot looks the mark up as it records the fill rather than on the timer, so
+The strategy process looks the mark up as it records the fill rather than on the timer, so
 it is not a tick late; if the mark is invalid then, the fill waits for the
-timer like the other horizons. A bot built before this column shows it blank.
+timer like the other horizons. A strategy process built before this column shows it blank.
 
 ### Charts
 
@@ -202,7 +202,7 @@ cumulative markout at each horizon, over the run it is on. Press it again, or
   so a day-long run is at 20s. Detail between the kept points, such as a PnL
   dip shorter than the interval, is not shown.
 - It starts when the viewer server first sees the run, so a viewer restart
-  loses the earlier part of a run that is still going. The bot keeps no
+  loses the earlier part of a run that is still going. The strategy process keeps no
   history of its own.
 - Hover for every value at that time. Each horizon keeps its colour, and the
   legend prints each line's current value.
@@ -224,7 +224,7 @@ These are account balances, not funds allocated only to this strategy.
 
 - **Deposit value** (spot): base deposits times the instrument's current
   `pnl_mark_signal`, plus quote deposits. The label names the quote currency;
-  it does not assume USD. The bot calculates it for each status message.
+  it does not assume USD. The strategy process calculates it for each status message.
 - For perpetual venues the metric is collateral only; it does not add
   position notional or unrealized PnL.
 - The value is unavailable when the mark or feed is invalid, or the balance
@@ -234,17 +234,17 @@ These are account balances, not funds allocated only to this strategy.
   when it needs topping up for gas. It is not part of the deposit value.
   HelloTrade, Hyperliquid, and Lighter send no transactions and do not show
   it.
-- The bot reads balances in a separate thread, pausing 30 seconds between
+- The strategy process reads balances in a separate thread, pausing 30 seconds between
   reads. The view shows the last update time; failed reads and samples older
   than 90 seconds show as unavailable.
-- Bots without a signing key cannot report a wallet.
+- Strategy processes without a signing key cannot report a wallet.
 
 ### Strategy log
 
 - Each row's **Log** button switches the log viewer to that strategy;
   pressing it again on the strategy already showing collapses it. The
   selected log is kept in the `log` URL parameter.
-- The bot publishes `strategy_log` batches on `strategy.<id>.log`, rendered
+- The strategy process publishes `strategy_log` batches on `strategy.<id>.log`, rendered
   as:
 
   ```text
@@ -272,12 +272,12 @@ These are account balances, not funds allocated only to this strategy.
   or tracer error such as `out of gas`. If the trace fails, the reason stays
   `transaction reverted`.
 - The backend keeps the last 2000 lines per strategy and shows nothing
-  published before the viewer started. The bot's own
+  published before the viewer started. The strategy process's own
   [strategy log file](../../operations/live-strategies.md#strategy-log-file) is
   the complete record of a run.
 - `GET /strategy-log?strategy_id=...` returns the stored lines; the
   `strategy_log` server-sent event streams new ones.
-- The viewer notes skipped batch sequence numbers and bot restarts in the
+- The viewer notes skipped batch sequence numbers and strategy process restarts in the
   log.
 
 ## Options

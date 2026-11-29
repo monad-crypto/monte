@@ -47,7 +47,7 @@ corrections below.
 | Correction | [Adjust books for trades](#adjusting-books-for-trades) | [Remove stale orders](#removing-stale-orders-in-order-by-order-sources) |
 
 - **A level book arrives two ways:** a full image of the top of the book in
-  every message, or one image followed by level deltas.
+  every message, or one image followed by level updates.
 - **Hyperliquid is a variant.** Its `l2Book` is a per-block image of the top
   20 levels, not a throttled depth stream.
 - **Some venue trades never printed on the book,** such as zero-price

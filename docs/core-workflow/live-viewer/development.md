@@ -10,7 +10,7 @@ For changing the viewer's backend or UI. Using it: [LiveViewer](README.md).
   `--ui-from-source` against a forwarded production NATS: page changes show
   on the next refresh. Backend changes still need a rebuild.
 - **Always add `--read-only` against production NATS,** or the strategy
-  controls reach the running bots.
+  controls reach the running strategy processes.
 - **The Rust viewer's UI follows the MDS-2026 design specification** in native
   HTML and CSS; the static frontend in `apps/live-viewer` does not.
 
@@ -66,7 +66,7 @@ cargo run -p algo-mm-live-viewer --bin live_viewer -- \
   built from on every page load, so a CSS, JavaScript, or HTML edit shows on
   the next browser refresh. Backend changes still need a rebuild.
 - Keep `--read-only` whenever the viewer reads a production NATS. Strategy
-  controls are sent over NATS to the running bots; `--read-only` refuses them.
+  controls are sent over NATS to the running strategy processes; `--read-only` refuses them.
   Other NATS clients can still request data through the same tunnel.
 
 ## Private Vercel Frontend

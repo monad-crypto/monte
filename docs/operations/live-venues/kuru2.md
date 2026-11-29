@@ -7,7 +7,7 @@
   trading key.** The owner key funds the account and grants, off the trading
   host; the trading key holds no funds and only signs intents. The keys must
   differ, and every trading key must be onboarded before the first run.
-- **Funds live in AccountCore, deposited before the first run;** the bot
+- **Funds live in AccountCore, deposited before the first run;** the strategy process
   never deposits. Through Relay, `venue.account_id` must name the owner's
   root, or startup refuses.
 - **`feeds` must include the strategy's own `KURU2` instrument,** since maker
@@ -73,7 +73,7 @@ works inside: [KURU2 Order Entry Through Kuru Relay](../../architecture/kuru-rel
 
 ## Order Entry
 
-Set by `venue.order_entry`. The bot refuses to start while the old
+Set by `venue.order_entry`. The strategy process refuses to start while the old
 `KURU2_ORDER_ENTRY` environment variable is still set.
 
 - **`relay`** (default): each call is an EIP-712 intent a trading key signs as
@@ -159,7 +159,7 @@ keys and epochs work this way:
   would stop every strategy on it. Its own root also gives each strategy its
   own Relay rate limit.
 - **`venue.account_id` is the owner's root**; startup refuses Relay without
-  it. The bot logs in with it as `uid`, which gets the account's rate limit
+  it. The strategy process logs in with it as `uid`, which gets the account's rate limit
   (250 requests a second) instead of one a second per wallet.
 - **Startup locks the account** as well as the key
   (`kuru2-<chain>-account-<id>` under the wallet lock directory), so two
@@ -199,7 +199,7 @@ host:
 
 - **Funds live in AccountCore**
   (`0x264123a9B96Cc1193944cC25C188f1bD3dFa670e`), not the wallet.
-- **Deposit before the first run**; the bot never deposits.
+- **Deposit before the first run**; the strategy process never deposits.
 - **The signer must be authorized to trade the account**: AccountCore's
   `isAuthorizedAccountSignerById` with the trade permission.
 

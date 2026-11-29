@@ -133,7 +133,7 @@ Submits (GTC limit and IOC):
 
 Cancels:
 
-- For an order that is live or pending submission, scheduled at
+- For an order that is resting or pending submission, scheduled at
   `request.timestamp + cancel_latency_to_md_ms`.
 - Arriving before a pending submit is visible: the submit is removed and
   `CancelAccepted` is emitted.
@@ -148,7 +148,7 @@ Cancels:
 - An order that has fully filled is refused with the already-filled reason
   (`ORDER_ALREADY_FILLED_REASON`), as a live venue refuses it, so the order
   manager waits in `PendingFill` for the fill. Any other order that is not
-  live is refused as `unknown_simulated_order`.
+  resting is refused as `unknown_simulated_order`.
 
 Modifies (a new order with its own internal order ID and the old order's
 exchange order ID) follow the instrument's venue, from the venue capability
@@ -166,7 +166,7 @@ table (`algo_mm_core::venue_capabilities`):
   rejected, with `replaced order already left the book`.
 - On a venue that pipelines modifies (Hyperliquid), a modify can name the new
   order of a modify not yet visible; it applies once that one has. Elsewhere
-  the old order must be live when the modify is sent.
+  the old order must be resting when the modify is sent.
 - A cancel of the new order that arrives before the modify cancels both, and
   on Hyperliquid every order of a chain of pending modifies.
 

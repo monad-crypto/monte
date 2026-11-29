@@ -59,7 +59,7 @@ flowchart LR
     DB --> Upload
     Upload --> Store[Object storage]
     Store --> Research[Historical research]
-    DB --> Dashboard[Availability dashboard]
+    DB --> Dashboard[Data Dashboard]
 ```
 
 ## Live transport
@@ -172,7 +172,7 @@ Consumer behavior:
 ## Strategy lifecycle
 
 - A strategy process starts independently of recorders.
-- The bot derives subjects from `strategy.feeds` unless the operator supplies
+- The strategy process derives subjects from `strategy.feeds` unless the operator supplies
   subjects.
 - Live modes start stopped by default. A stopped process still receives data
   and publishes status.

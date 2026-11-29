@@ -82,7 +82,7 @@ reconstruction. There is no historical order-book backfill adapter.
 For deterministic fixtures, set `HELLOTRADE_INPUT_JSONL` to a recording with
 `received_ns` and `message` per line.
 
-- **Offline mode** disables live publication and resolves the recorded
+- **Offline mode** disables the live stream and resolves the recorded
   symbols from the instrument listing the recording opens with.
 - **Use an isolated data root** and no segment spool when generating test
   archives.

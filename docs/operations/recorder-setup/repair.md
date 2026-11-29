@@ -42,7 +42,7 @@ backfill staging root.
 
 ## Recorders still running
 
-Build a skip list of open Avro files and pass it to the finalizer:
+Build a skip list of open segments and pass it to the finalizer:
 
 ```sh
 lsof -Fn -c hyperliquid_recorder \

@@ -11,8 +11,8 @@
   or `sudo`). Operator accounts need no sudo to analyze.
 - **Secrets are the one thing the group never reads:** `secrets.env` is
   `0600`.
-- **Strategy units run with `UMask=0077`,** so anything the bot creates is
-  private unless the bot opens it up. It grants group read on its own
+- **Strategy units run with `UMask=0077`,** so anything the strategy process creates is
+  private unless the strategy process opens it up. It grants group read on its own
   [output files](live-strategies.md#output-files) and nothing else.
 
 Related: [Deployment](deployment.md) (what the helper creates),
@@ -52,14 +52,14 @@ files).
 | `/data/runtime/<strategy>/`, and each run directory under it | `algo:algo` | `0750` | Group can list and read the configs. |
 | `strategy.json`, `runtime.json`, and their dated backups | `algo:algo` | `0640` | Operators diff and review configs. They hold no secrets. |
 | `secrets.env` | `algo:algo` | `0600` | Private key and RPC URL. Never group-readable. |
-| `/data/post_trade/<strategy name>/` | `algo:algo` | `0750` | The bot adds group read and traverse when it opens a run. |
-| Post-trade and strategy log files in it | `algo:algo` | `0640` | The bot adds group read when it creates each file. |
+| `/data/post_trade/<strategy name>/` | `algo:algo` | `0750` | The strategy process adds group read and traverse when it opens a run. |
+| Post-trade and strategy log files in it | `algo:algo` | `0640` | The strategy process adds group read when it creates each file. |
 | `/etc/systemd/system/algo-mm-*.service` | `root:root` | `0644` | Units hold no secrets; operators read them to see how a strategy runs. |
 
 - A `runtime.json` must not hold secrets, which is what lets it be `0640`.
   Keys and RPC credentials go in `secrets.env` only; see
   [Secrets](live-strategies.md#secrets).
-- Files a bot built before group read was added left at `0600` stay that way.
+- Files a strategy process built before group read was added left at `0600` stay that way.
   Fix them once, as root or `algo`:
   `chmod g+r /data/post_trade/<strategy name>/*`.
 
@@ -97,14 +97,14 @@ WantedBy=multi-user.target
 - `User` and `Group` are the service user, so the strategy reads its
   `0600` secrets and writes its records as `algo`.
 - `UMask=0077` keeps anything else the process creates private. Do not loosen
-  it to make records readable; the bot already grants group read on its
+  it to make records readable; the strategy process already grants group read on its
   output files, and a looser umask would apply to everything it creates.
-- `systemctl stop` starts the bot's
+- `systemctl stop` starts the strategy process's
   [graceful shutdown](../architecture/prod-strategy-architecture.md#graceful-shutdown),
   which cancels open orders. SIGTERM would too; `KillSignal=SIGINT` just
   matches a Ctrl-C by hand.
 - Keep `TimeoutStopSec` well above the venue's shutdown grace, or systemd
-  kills the bot mid-cancel and leaves orders on the book. Grace is 5s on
+  kills the strategy process mid-cancel and leaves orders on the book. Grace is 5s on
   KURU2 and `shutdown_grace_secs` elsewhere (default 30s on Crystal and Perpl,
   10s on HelloTrade and Hyperliquid; see [Live Venues](live-venues/README.md)).
   `60` covers every default; raise it with `shutdown_grace_secs`.
@@ -118,7 +118,7 @@ WantedBy=multi-user.target
 ## Editing A Strategy's Files
 
 Edit as root, and write each file with the owner and mode in the table, so an
-edit never leaves a file the bot cannot read or the group cannot review:
+edit never leaves a file the strategy process cannot read or the group cannot review:
 
 ```sh
 dir=/data/runtime/<strategy>/<id>

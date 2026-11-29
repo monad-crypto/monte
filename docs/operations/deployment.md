@@ -248,7 +248,7 @@ Set `viewer_service.enabled` to generate `algo-mm-live-viewer.service`.
 
 - The viewer is not read-only. Anyone who can reach its HTTP port can send
   strategy controls (mode, drawdown limits, high-water mark reset) to the
-  running bots, so keep it on loopback or behind an authenticating proxy.
+  running strategy processes, so keep it on loopback or behind an authenticating proxy.
 - Behind a proxy, forward the browser's original `Host` header or list the
   proxy's origin in `viewer_service.allowed_origins`; otherwise the viewer
   answers 403 to requests that carry an `Origin`, including strategy
