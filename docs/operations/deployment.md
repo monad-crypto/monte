@@ -211,7 +211,8 @@ Each recorder entry lists the instruments that unit records under
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
   lists only instruments of its category; `validate` rejects an entry of the
   other one, and so does the recorder.
-- `validate` rejects IDs the config does not define. `generate` writes each
+- `validate` rejects malformed and duplicate entries; whether an ID exists
+  is the recorder's check at startup. `generate` writes each
   list to `etc/recorded-instruments/<name>.json` in the bundle, installed to
   `recorded_instruments_dir` (default `/etc/algo-mm/recorded-instruments`),
   and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path.

@@ -92,9 +92,10 @@ flowchart LR
 - Recorders can queue Avro appends on background threads before publication,
   so a successful live publish does not confirm a durable disk write.
   Rotation and clean shutdown wait for pending archive work.
-- The built-in NATS transport is plain TCP. Do not assume TLS or
-  authenticated connections; keep the bus and its monitoring endpoints on a
-  protected network.
+- The built-in NATS transport is plain TCP, with no TLS. Clients can
+  authenticate with credentials in the NATS URL, and the server can limit
+  each identity's subjects (see [NATS Server](../operations/nats-server.md));
+  keep the bus and its monitoring endpoints on a protected network.
 
 ## Envelope
 

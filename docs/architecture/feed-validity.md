@@ -187,7 +187,7 @@ coming; the silent-feed tests replay both.
   limit, or it holds the strategy while quiet.
 - The check runs only when no message is waiting, so a packet already
   received counts before its feed is judged silent.
-- Limits: `EXCHANGE_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
+- Limits: `OFFCHAIN_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
   in `algo_mm_bot/feed_silence.rs`.
 
 When a feed goes silent, the live runtime does what late data does: marks

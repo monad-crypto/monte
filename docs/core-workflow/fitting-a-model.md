@@ -216,7 +216,8 @@ valuation in simulation or live trading.
 1. Plug the valuation into a `Strategy` or strategy JSON.
 2. Run out-of-sample strategy simulations, asking for the CSVs you will read.
 3. Inspect `actions.csv`, `responses.csv`, `fills.csv`, `states.csv`, and
-   `result.json`.
+   the summary (`SimulationResult.summary`; a run prints it rather than
+   writing a file).
 4. Compare PnL, closed USD, ending inventory, fill counts, and max position.
 5. Open interesting fills in Signal Viewer and confirm the valuation looked
    sensible at the packet that caused the action.

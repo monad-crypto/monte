@@ -14,7 +14,7 @@ enabling a new one; the model itself is in [Level Venues](level-venues.md).
 ## Summary
 
 Each venue's book messages and book lead are set in
-`QueueModel::for_instrument` (`src/simulator/level_queue.rs`).
+`QueueModel::for_instrument` (`crates/simulator/src/simulator/level_queue.rs`).
 
 | Venue | Book messages | Order | Book lead |
 | --- | --- | --- | --- |

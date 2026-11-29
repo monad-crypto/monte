@@ -183,8 +183,8 @@ One Quoter per instrument, sharing a reference price and a
 [global position projector](../actors/global-position.md).
 
 - Simulate it with one `SimulatorConfig` per instrument.
-- Run it live with one runtime `venues` entry per instrument, each signing
-  with its own key; see
+- Run it live with one runtime `venues` entry per instrument. Venues share a
+  signing key only where their nonces cannot collide; see
   [Several Venues](../../operations/live-strategies.md#several-venues).
 
 ```python

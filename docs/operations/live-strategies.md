@@ -163,9 +163,9 @@ the same on every venue:
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
 | `STRATEGY_PRIVATE_KEY` | All | Yes, or each venue's `private_key_env` | |
-| `RPC_URL` | Kuru, Kuru2, Crystal, Perpl | Yes | |
-| `MAX_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
-| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
+| `RPC_URL` | Kuru2, Crystal, Perpl | Yes | |
+| `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
+| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 
 - An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a
   HelloTrade, Hyperliquid, or Lighter strategy only the key (on Lighter, the

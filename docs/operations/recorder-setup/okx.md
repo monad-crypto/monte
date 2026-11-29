@@ -50,3 +50,6 @@ perpetual swap.
 ```text
 MARKET_DATA_ROOT/okx/<category>/events/<inst_id>/YYYY/MM/DD/START_STOP.avro
 ```
+
+`<category>` is `spot` or `swap`: an `OKX_CATEGORY` of `perp` records under
+`swap`.

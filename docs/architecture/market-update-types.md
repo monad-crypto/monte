@@ -260,8 +260,8 @@ Every order-by-order recorder applies the same rule to the book it snapshots
 and checkpoints, so a book snapshot does not restore an order its consumers
 removed.
 
-- Each recorder's book implements `RecorderBook`
-  (`crates/market_data/src/stale_orders.rs`) and removes the orders an event's
+- Each recorder's book implements `OrderKeyedBook`
+  (`crates/feed/src/stale_orders.rs`) and removes the orders an event's
   own updates prove stale, using `MarketDataUpdate::crossing_evidence`, the
   helper the engine uses too.
 - It does this while catching up as well as recording, so a book rebuilt on

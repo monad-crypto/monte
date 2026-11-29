@@ -72,7 +72,8 @@ Each rotating writer:
   one-category recorder (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`:
   `spot` or `perp`; Databento's `DATABENTO_DATASET`, under the dataset's
   namespace directory) locks the venue shared and `<venue>/<category>`
-  exclusively, so spot and perp, or two datasets, run side by side.
+  exclusively (the perp directory is `usdm` on Binance, `linear` on Bybit,
+  and `swap` on OKX), so spot and perp, or two datasets, run side by side.
 - **Exits when the venue closes its websocket**, so the service manager
   restarts it. Binance, Bybit, and OKX run one unit per category, and
   Databento one per dataset.

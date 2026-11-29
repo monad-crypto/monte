@@ -62,7 +62,7 @@ models. The JSON is the contract between them; see
 | Recorder | Venue WebSocket, RPC, or market-data API | Segments (Avro) and the live stream on NATS |
 | Backfill | Historical API or chain logs | Segments for replay |
 | `signal_sampling` | Segments and a signal sampling spec | Sample table (`samples.csv`) or a Signal Viewer trace |
-| `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
+| `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Summary JSON, plus whichever of the actions, responses, fills, and states CSVs it asks for |
 | `algo_mm_bot` | Live stream, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
 | `live_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
 | Spool ingest (`algo-mm-spool-ingest`) | Segment spool | Segment index (Postgres) |
@@ -190,7 +190,7 @@ before `t`, then all packets at `t`, then clock events at exactly `t`. A
 | Signal sampling | Segments | `SignalSamplingProcess` | None | Advances lookaheads, writes rows, adds `ClockSampler` timer clocks |
 | Strategy simulation | Segments | `StrategyEngine` | Exchange simulator | Polls simulated order events, records actions and responses |
 | Shadow live | Core NATS | `StrategyEngine` | Local acknowledgements without fills | |
-| Live | Core NATS | `StrategyEngine` | Signed orders to the configured venue (KURU2, Crystal, Perpl, or HelloTrade; Kuru is retired) | Routes order requests through the live venue adapter |
+| Live | Core NATS | `StrategyEngine` | Signed orders to each configured venue (KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, or Lighter; Kuru is retired) | Routes order requests through each venue's live adapter |
 
 - **Simulation runs many cases at once.** Batch cases share data decoding and
   signal evaluation; each owns its order state and simulated liquidity.
@@ -242,8 +242,8 @@ startup is in [Object Configuration](object-configuration.md#startup).
 - **Signal sampling:** a sample table (CSV) or a JSON Signal Viewer trace. A
   CSV cell is blank when its signal is invalid; there is no validity column.
   HDF5 output is not implemented.
-- **Strategy simulation:** actions, responses, and states as CSV, plus
-  summary JSON on stdout. Python returns it in `SimulationResult.summary`;
+- **Strategy simulation:** summary JSON on stdout, plus the actions,
+  responses, fills, and states CSVs its `output` names (each optional). Python returns it in `SimulationResult.summary`;
   save it yourself if you need a file.
 - **Live:** JSONL, actions CSV, and responses CSV. The asynchronous writer
   counts dropped records and write errors.

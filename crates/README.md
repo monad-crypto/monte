@@ -81,9 +81,9 @@ small and dependency-light.
 
 JSON-facing configuration types and validation. Runtime configuration is exposed
 as `RuntimeConfig`; venue settings are typed as `VenueConfig` variants:
-`Kuru` and `Kuru2` (both `KuruVenueConfig`), `Crystal`
-(`CrystalVenueConfig`), `Perpl` (`PerplVenueConfig`), and `HelloTrade`
-(`HelloTradeVenueConfig`).
+`Kuru2` (`KuruVenueConfig`), `Crystal` (`CrystalVenueConfig`), `Perpl`
+(`PerplVenueConfig`), `HelloTrade` (`HelloTradeVenueConfig`), `Hyperliquid`
+(`HyperliquidVenueConfig`), and `Lighter` (`LighterVenueConfig`).
 
 ### `feed`
 
@@ -156,7 +156,8 @@ coupling fills across cases.
 
 Live/runtime assembly. It turns `RuntimeConfig` into a configured strategy
 runner, venue adapter, feed, and post-trade sink. Its binaries are
-`algo_mm_bot` (the strategy process) and `strategy_simulation`. Runtime should wire venue adapters,
+`algo_mm_bot` (the strategy process), `strategy_simulation`, and
+`kuru2_onboard`. Runtime should wire venue adapters,
 strategy runners, post-trade sinks, and `engine::VenueEventLoop`; it should not
 own packet ordering rules itself.
 
@@ -169,11 +170,13 @@ the workspace's normalized execution/feed traits and types. Kuru lives at
 `venues::kuru`, and KURU2 order entry at `venues::kuru::v2`, which reuses Kuru's
 transport. `venues::kuru2::packed` is the KURU2 packed-event codec, shared with
 the KURU2 venue parser in `market_data::kuru2`. Crystal lives at
-`venues::crystal`, Perpl at `venues::perpl`, and HelloTrade at
-`venues::hellotrade`. Crystal and Perpl share the on-chain transport
+`venues::crystal`, Perpl at `venues::perpl`, HelloTrade at
+`venues::hellotrade`, Hyperliquid at `venues::hyperliquid`, and Lighter at
+`venues::lighter`. Crystal and Perpl share the on-chain transport
 (`venues::evm::transport`) and the worker that runs it off the strategy thread
 (`venues::evm::live`).
-The bot JSON selects one of them through `venue.type`.
+A runtime config selects them by `type`: one under `venue`, or several under
+`venues`.
 Other live adapters should use modules in this crate.
 
 ### `market_data`

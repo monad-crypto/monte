@@ -131,9 +131,11 @@ Book seeding for order-by-order feeds:
   message holds the feed invalid instead (see
   [Gapped](feed-validity.md#gapped)). The exception is the first book
   snapshot after the feed's publisher session changes, which re-seeds it.
-- Venue snapshots are always applied (Binance, for one, sends every book update
-  as a venue snapshot). The live message marks a recorder's book snapshot with
-  `"recorder": true`.
+- Venue snapshots are applied on level feeds (Binance, for one, sends every
+  book update as a venue snapshot). On a seeded order-by-order feed a venue
+  snapshot is dropped and reported once per feed (see
+  [Not yet seeded](feed-validity.md#not-yet-seeded)). The live message marks a recorder's book
+  snapshot with `"recorder": true`.
 
 ## Threading Model
 
@@ -407,12 +409,16 @@ reject/resubmit loop:
 | --- | --- | --- |
 | 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s. |
 | 3 for one actor, instrument, and side | 10 s | That side is blocked for 30 s. |
-| 6 for one actor and instrument | 10 s | The strategy moves to `Stopped`. |
+| 6 for one actor and instrument, not counting expected rejects | 10 s | The strategy moves to `Stopped`. |
+| A run of one kind on one actor's side, with no submit on that side accepted since: 3 local check, 50 expected, 25 unexpected, or 10 unknown outcome | — | The strategy moves to `Stopped`. |
 
 - Submit rejects never end the process: after a stop it keeps running and
   cancels its orders until an operator sets a mode.
 - Counted: submit legs of a reverted packed call, and the new order of a
-  rejected modify. The same cooldowns also hold back a matching modify.
+  rejected modify. Expected rejects (such as `PostOnlyWouldCross` or
+  `BatchRolledBack`) count toward the cooldowns and their own run limit, not
+  the 6 in 10 s; see
+  [Rejects](../concepts/order-management.md#rejects). The same cooldowns also hold back a matching modify.
 - Not counted: a modify of an order that had already left the book
   (`replaced order already left the book`), and a venue's rate limit
   (`rate_limited`), which the [rate-limit backoff](#rate-limits) handles.
@@ -505,8 +511,11 @@ process without graceful shutdown.
 
 ## Post-Trade Records
 
-- Post-trade output is runtime data, not strategy definition: `runtime.json`
-  names the JSONL, actions CSV, responses CSV, and async queue capacity.
+- Post-trade output is runtime data, not strategy definition. The strategy
+  process writes `<session>-post_trade.jsonl`, `<session>-actions.csv`, and
+  `<session>-responses.csv` under `--output-dir` (default
+  `/data/post_trade/<name>`); `runtime.json` sets only the writer's
+  `async_queue_capacity`.
 - The writer is off-thread, so a slow or broken disk shows up in counters
   instead of stalling the strategy loop. The main status line includes
   `post_trade_enqueued`, `post_trade_dropped_full`,
@@ -550,13 +559,17 @@ process without graceful shutdown.
 
 ## Operational Assumptions
 
-- Security on strategy control subjects is not solved in this layer yet.
+- The strategy process does not authenticate control requests itself; who
+  may publish to a control subject is the NATS server's per-user permissions
+  (see [NATS Server](../operations/nats-server.md)).
 - The UI is an operator surface, not the source of truth. The strategy process
   owns mode, drawdown parameters, high-water mark, active orders, and telemetry
   sequence.
 - Status is stale if none has arrived within the UI's configured heartbeat
   window.
 - The recorders and NATS are external dependencies. If the live stream stops,
-  the strategy process stays alive but receives no packets.
+  the strategy process stays alive, and once a feed has been silent for 30 s
+  (90 s on chain) it is stale and every open order is cancelled (see
+  [Silent feeds](feed-validity.md#silent-feeds)).
 - Change strategy behavior by regenerating and redeploying `strategy.json`,
   not by editing live runtime state.

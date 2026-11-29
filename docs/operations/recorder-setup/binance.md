@@ -60,3 +60,5 @@ USD-M list the same symbols:
 ```text
 MARKET_DATA_ROOT/binance/<category>/events/<symbol>/YYYY/MM/DD/START_STOP.avro
 ```
+
+`<category>` is `spot` or `usdm`: a `perp` entry records under `usdm`.

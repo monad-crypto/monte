@@ -105,11 +105,9 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
 
 `venue` fields by `type`:
 
-- `Kuru` (retired, nothing trades it): fields such as `instrument`,
-  `tick_size`, `market_address`, and `symbol`.
-- `Kuru2`: the same fields with `symbol` optional, plus `order_entry`
-  (`relay`, the default, or `direct`) and the AccountCore `account_id`,
-  required for `relay`; rejects unknown fields. With `direct`, also the gas
+- `Kuru2`: `instrument`, `tick_size`, `market_address`, optional `symbol`,
+  `order_entry` (`relay`, the default, or `direct`), and the AccountCore
+  `account_id`, required for `relay`; rejects unknown fields. With `direct`, also the gas
   its own transactions pay: `gas` (`packed_base`, `packed_per_op`, `ioc`
   limits) and `max_fee_per_gas_gwei` / `max_priority_fee_per_gas_gwei`; see
   [Gas](../operations/live-venues/kuru2.md#gas).
@@ -224,11 +222,11 @@ Top-level simulation fields:
 | `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment`). |
 | `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
 | `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default (Drake) must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
-
-A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`), where its segments carry it.
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
 | `output` | yes for single-case specs | Output paths for single-case specs. |
+
+A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`), where its segments carry it.
 
 Simulator timing fields:
 

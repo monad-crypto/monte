@@ -210,16 +210,17 @@ cumulative markout at each horizon, over the run it is on. Press it again, or
 ### Risk and balances
 
 **Risk** shows drawdown limits, high-water mark reset, per-actor fair values,
-the strategy wallet (with a Monadscan link), and its funding balances. These
-are account balances, not funds allocated only to this strategy.
+and each venue's wallet (with a Monadscan link) and its funding balances.
+These are account balances, not funds allocated only to this strategy.
 
 | Venue | Balance shown |
 | --- | --- |
-| Kuru | Available deposits. No total deposit value for Kuru V1 available balances. |
 | KURU2 | Deposits including funds reserved for orders. |
 | Crystal | Deposits or wallet balances, as the strategy config selects. No total deposit value for wallet balances. |
 | Perpl | Deposited collateral, including margin held in open positions, and the signed base-asset position. |
 | HelloTrade | Deposited collateral, excluding unrealized PnL, and the signed base-asset position. |
+| Hyperliquid | Deposited collateral (account value less unrealized PnL) and the signed base-asset position. |
+| Lighter | USDC collateral and the signed base-asset position. |
 
 - **Deposit value** (spot): base deposits times the instrument's current
   `pnl_mark_signal`, plus quote deposits. The label names the quote currency;
@@ -231,7 +232,8 @@ are account balances, not funds allocated only to this strategy.
 - **MON balance (gas)**: the native MON held directly by the strategy wallet,
   read with `eth_getBalance` alongside the funding balances, so you can see
   when it needs topping up for gas. It is not part of the deposit value.
-  HelloTrade sends no transactions and does not show it.
+  HelloTrade, Hyperliquid, and Lighter send no transactions and do not show
+  it.
 - The bot reads balances in a separate thread, pausing 30 seconds between
   reads. The view shows the last update time; failed reads and samples older
   than 90 seconds show as unavailable.

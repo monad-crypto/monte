@@ -250,10 +250,12 @@ The NATS URL carries them in the standard forms:
   NATS traffic leaving the host: connect to a server on the same host, or
   through an SSH tunnel to one.
 - **A subject outside the user's permissions** (`-ERR 'Permissions
-  Violation for ...'`, naming the subject): the client reports it as a
-  permissions problem and, for now, treats the connection as failed, as it
-  does any server error. NATS itself keeps the connection; handling that
-  without turning a denial into silence is a follow-up.
+  Violation for ...'`, naming the subject): NATS keeps the connection, and
+  so does the client, which returns the denial to its caller. A recorder or
+  other long-lived publisher skips the denied subject and logs it (once per
+  subject, then on every power of two); a request reports the reason to
+  whoever asked; a strategy denied its market-data subscription exits, so
+  its service manager restarts or alerts.
 
 ## Restarting
 

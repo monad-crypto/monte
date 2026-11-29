@@ -47,7 +47,7 @@ spot and linear list the same symbols:
 
 `BYBIT_ORDERBOOK_DEPTHS` is a comma-separated list of the book depths to
 merge, any of `1`, `50`, `200`, and `1000`, merged into one book; see
-`src/bybit/merged_book.rs`.
+`crates/market_data/src/bybit/merged_book.rs`.
 
 ## Output
 

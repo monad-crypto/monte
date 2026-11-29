@@ -339,9 +339,9 @@ impl VenueConfig {
     }
 
     /// The environment variable holding the key this venue signs with:
-    /// `private_key_env`, or `STRATEGY_PRIVATE_KEY` when unset. A strategy
-    /// trading several venues gives each its own key, since two senders on one
-    /// key would race for its nonces.
+    /// `private_key_env`, or `STRATEGY_PRIVATE_KEY` when unset. Venues of one
+    /// strategy share a key only where their nonces cannot collide (see
+    /// [`KeyUse::can_share`]).
     pub fn private_key_env(&self) -> &str {
         self.configured_private_key_env()
             .unwrap_or(DEFAULT_PRIVATE_KEY_ENV)
@@ -469,8 +469,8 @@ pub struct KuruVenueConfig {
     #[serde(default)]
     pub target_base_quantity: Option<f64>,
     /// The environment variable holding this venue's signing key; defaults
-    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
-    /// strategy that trades several.
+    /// to `STRATEGY_PRIVATE_KEY`. Venues of one strategy share a key only
+    /// where their nonces cannot collide (see [`KeyUse::can_share`]).
     #[serde(default)]
     pub private_key_env: Option<String>,
     #[serde(flatten)]
@@ -515,8 +515,8 @@ pub struct CrystalVenueConfig {
     #[serde(default)]
     pub target_base_quantity: Option<f64>,
     /// The environment variable holding this venue's signing key; defaults
-    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
-    /// strategy that trades several.
+    /// to `STRATEGY_PRIVATE_KEY`. Venues of one strategy share a key only
+    /// where their nonces cannot collide (see [`KeyUse::can_share`]).
     #[serde(default)]
     pub private_key_env: Option<String>,
 }
@@ -559,8 +559,8 @@ pub struct HelloTradeVenueConfig {
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
     /// The environment variable holding this venue's signing key; defaults
-    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
-    /// strategy that trades several.
+    /// to `STRATEGY_PRIVATE_KEY`. Venues of one strategy share a key only
+    /// where their nonces cannot collide (see [`KeyUse::can_share`]).
     #[serde(default)]
     pub private_key_env: Option<String>,
 }
@@ -600,8 +600,8 @@ pub struct HyperliquidVenueConfig {
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
     /// The environment variable holding this venue's signing key; defaults
-    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
-    /// strategy that trades several.
+    /// to `STRATEGY_PRIVATE_KEY`. Venues of one strategy share a key only
+    /// where their nonces cannot collide (see [`KeyUse::can_share`]).
     #[serde(default)]
     pub private_key_env: Option<String>,
 }
@@ -647,8 +647,8 @@ pub struct LighterVenueConfig {
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
     /// The environment variable holding this venue's API private key;
-    /// defaults to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every
-    /// venue of a strategy that trades several.
+    /// defaults to `STRATEGY_PRIVATE_KEY`. Venues of one strategy share a key
+    /// only where their nonces cannot collide (see [`KeyUse::can_share`]).
     #[serde(default)]
     pub private_key_env: Option<String>,
 }
@@ -691,8 +691,9 @@ pub struct PerplVenueConfig {
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
     /// The environment variable holding this venue's signing key; defaults
-    /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
-    /// strategy that trades several. Not used with `order_entry` `forwarded`.
+    /// to `STRATEGY_PRIVATE_KEY`. Venues of one strategy share a key only
+    /// where their nonces cannot collide (see [`KeyUse::can_share`]). Not
+    /// used with `order_entry` `forwarded`.
     #[serde(default)]
     pub private_key_env: Option<String>,
     /// How orders reach the exchange: `direct` (the default) sends each as

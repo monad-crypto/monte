@@ -238,8 +238,8 @@ Name each activity by what it does, and qualify it with **replay** or
   fitting target.
 - **Strategy simulation**: replay through the Engine, signal graph, and actors,
   with orders filled by the **exchange simulator**
-  (`OrderBookExchangeSimulator`). Outputs actions, responses, states, and a
-  result.
+  (`OrderBookExchangeSimulator`). Outputs a summary, plus the actions,
+  responses, fills, and states CSVs a run asks for.
   - In code: the `strategy_simulation` binary.
   - Replaces: backtest, historical strategy replay,
     `strategy_simulation_replay`.
@@ -385,7 +385,7 @@ telemetry, and accepting control commands, but not trading.
 ## Tests
 
 - **Fixture**: a checked-in expected output that a test compares against: sample
-  tables, simulation actions/responses/states/results.
+  tables, simulation actions/responses/fills/states/results.
 - **Test data**: checked-in inputs a test reads, such as
   `tests/fixtures/market_data`. Not a fixture, even though it currently lives
   under `tests/fixtures/`.

@@ -100,7 +100,7 @@ dot. A rule must:
 | Sidecar reader | `replay::recorded_markets::LegacyMarket`, `src/algo_trading/market_data/legacy_market.py` |
 | Deployment shape check | `NATIVE_ID_RECORDERS` in `src/algo_trading/deployment/recorded_instruments.py` |
 
-Hyperliquid is the reference implementation: `crates/venues/src/hyperliquid.rs`
+Hyperliquid is the reference implementation: `crates/venues/src/hyperliquid/mod.rs`
 and `crates/market_data/src/hyperliquid.rs`.
 
 Venues that resolve their own markets, and the entry each lists:
@@ -191,19 +191,14 @@ A copy of the archive needs the sidecars too. Prefetch
 (`signal_sampling/cloud_prefetch.py`, through `market_data/sync.py`) fetches a
 market directory's sidecar with the segments it downloads.
 
-The script stays for two cases. Both read the retired configs from the
-revision before the commit that deleted them (`--config-rev`), and both
-should run with `--dry-run` first:
-
-- A local market-data root fetched before the migration has its segments but
-  no sidecars, and prefetch will not fetch them. Run the script over it with
-  `--market-data-root`.
-- A market directory that spool ingestion or the catalog build reports as
-  unresolved needs its sidecar written. The script reports such directories
-  under `unmapped`, and never overwrites a sidecar that differs (it reports
-  it under `conflicts` and exits 1). The uploader copies segments, not
-  sidecars, so copy a new sidecar to the bucket by hand with
-  `rclone copy --include '*/legacy-market.json' --ignore-existing`.
+The migration script was removed once it had written every sidecar
+(f0422ce0). A local market-data root fetched before the migration has
+segments but no sidecars, and prefetch will not fetch them; copy them from
+the bucket. A market
+directory that spool ingestion or the catalog build reports as unresolved
+needs its sidecar written by hand. The uploader copies segments, not
+sidecars, so copy a new sidecar to the bucket by hand with
+`rclone copy --include '*/legacy-market.json' --ignore-existing`.
 
 ## Quantity units
 

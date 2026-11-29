@@ -182,7 +182,9 @@ types:
 A reducing order is sized by the venue's size rules for the instrument
 (`OrderSizeRules`), which live trading reads from the venue at startup (KURU2
 and Perpl; Hyperliquid only its minimum value; Crystal and HelloTrade set none
-yet) and a simulation from the recording. `min(quantity, abs(position))` goes
+yet) and a simulation from the recording, the simulation spec's overrides,
+and, for a Hyperliquid main-dex perp, the 10 USDC minimum live order entry
+applies. `min(quantity, abs(position))` goes
 onto the venue's size grid: a position is a running sum of fills in floating
 point, so the size that takes it to flat carries residue such as
 `0.00009000000000000021`, which a venue refuses. Residue snaps to the grid

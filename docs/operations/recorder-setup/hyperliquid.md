@@ -24,7 +24,7 @@ The file lists coins as Hyperliquid spells them, and nothing else:
   `https://api.hyperliquid.xyz/info`) and refuses a coin the venue does not
   list.
 - **Instrument ID:** from the naming rule in
-  `crates/venues/src/hyperliquid.rs`, never from the host, so every
+  `crates/venues/src/hyperliquid/mod.rs`, never from the host, so every
   installation names a market the same way. The rule has no exceptions:
 
 | Market | Name | Example |
