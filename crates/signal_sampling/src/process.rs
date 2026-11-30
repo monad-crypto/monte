@@ -278,67 +278,64 @@ impl SampleBbo {
     }
 }
 
+/// Pending event-clock lookaheads, one FIFO queue per instrument and length.
+///
+/// An instance's target is the instrument's clock when it was pushed plus its
+/// length, and the clock never goes back, so each queue's targets are already
+/// in order: pushing appends and fulfilling pops from the front. A single
+/// sorted queue per instrument would instead shift every pending instance on
+/// each push and fulfillment, which dominated runs where a slow clock leaves
+/// many instances pending.
 #[derive(Default)]
 struct EventClockLookaheadState {
-    clock_by_instrument: BTreeMap<InstrumentId, u64>,
-    instances_by_instrument: BTreeMap<InstrumentId, Vec<LookaheadInstance>>,
+    instruments: BTreeMap<InstrumentId, EventClockQueues>,
+}
+
+#[derive(Default)]
+struct EventClockQueues {
+    clock: u64,
+    /// `(length, instances)`, one entry per distinct length.
+    by_length: Vec<(u64, VecDeque<LookaheadInstance>)>,
 }
 
 impl EventClockLookaheadState {
     pub(crate) fn push(&mut self, instrument: InstrumentId, mut instance: LookaheadInstance) {
-        let current = self
-            .clock_by_instrument
-            .get(&instrument)
-            .copied()
-            .unwrap_or(0);
-        instance.activate_event_clock(current);
-        let target = instance
+        let queues = self.instruments.entry(instrument).or_default();
+        let length = instance
             .event_clock_target()
             .expect("event-clock lookahead instance has target");
-        let instances = self.instances_by_instrument.entry(instrument).or_default();
-        let insert_at = instances
-            .binary_search_by_key(&target, |existing| {
-                existing
-                    .event_clock_target()
-                    .expect("event-clock queue contains event-clock instances")
-            })
-            .unwrap_or_else(|index| index);
-        instances.insert(insert_at, instance);
+        instance.activate_event_clock(queues.clock);
+        let queue = match queues
+            .by_length
+            .iter()
+            .position(|(existing, _)| *existing == length)
+        {
+            Some(index) => &mut queues.by_length[index].1,
+            None => {
+                queues.by_length.push((length, VecDeque::new()));
+                &mut queues.by_length.last_mut().expect("just pushed").1
+            }
+        };
+        debug_assert!(queue.back().is_none_or(|last| {
+            last.event_clock_target() <= instance.event_clock_target()
+        }));
+        queue.push_back(instance);
     }
 
     pub(crate) fn advance(&mut self, instrument: InstrumentId) -> Vec<LookaheadInstance> {
-        let current = self
-            .clock_by_instrument
-            .entry(instrument.clone())
-            .and_modify(|value| *value = value.saturating_add(1))
-            .or_insert(1);
-        let current = *current;
-        let Some(instances) = self.instances_by_instrument.get_mut(&instrument) else {
-            return Vec::new();
-        };
-        let (fulfilled, remove_instrument) = {
-            let Some(first) = instances.first() else {
-                return Vec::new();
-            };
-            if first
-                .event_clock_target()
-                .expect("event-clock queue contains event-clock instances")
-                > current
-            {
-                return Vec::new();
-            }
-            let fulfilled_count = instances.partition_point(|instance| {
+        let queues = self.instruments.entry(instrument).or_default();
+        queues.clock = queues.clock.saturating_add(1);
+        let current = queues.clock;
+        let mut fulfilled = Vec::new();
+        for (_, queue) in &mut queues.by_length {
+            while queue.front().is_some_and(|instance| {
                 instance
                     .event_clock_target()
                     .expect("event-clock queue contains event-clock instances")
                     <= current
-            });
-            let fulfilled = instances.drain(..fulfilled_count).collect::<Vec<_>>();
-            let remove_instrument = instances.is_empty();
-            (fulfilled, remove_instrument)
-        };
-        if remove_instrument {
-            self.instances_by_instrument.remove(&instrument);
+            }) {
+                fulfilled.push(queue.pop_front().expect("front exists"));
+            }
         }
         fulfilled
     }
