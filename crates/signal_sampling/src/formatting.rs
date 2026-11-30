@@ -5,6 +5,7 @@ use algo_mm_signals::{SignalSnapshot, SignalValue};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 pub(crate) fn signal_column(signal: &SignalConfig) -> String {
     if signal.signal_type.as_deref() == Some("BookField") {
@@ -155,36 +156,208 @@ pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
 /// last-bit arithmetic noise: an average of trades at 1582.26 is written as
 /// `1582.26`, not `1582.2599999999998`.
 pub(crate) fn format_signal_value(value: &SignalValue) -> String {
+    let mut out = String::new();
+    write_signal_value(&mut out, value);
+    out
+}
+
+/// Appends [`format_signal_value`]'s text for `value` to `out`.
+pub(crate) fn write_signal_value(out: &mut String, value: &SignalValue) {
     match value {
-        SignalValue::Number(value) => format_number(*value),
-        SignalValue::Integer(value) => value.to_string(),
-        SignalValue::Text(value) => value.clone(),
+        SignalValue::Number(value) => write_number(out, *value),
+        SignalValue::Integer(value) => {
+            write!(out, "{value}").expect("write to String");
+        }
+        SignalValue::Text(value) => out.push_str(value),
     }
 }
 
 const SIGNIFICANT_DIGITS: usize = 15;
 
-fn format_number(value: f64) -> String {
-    if !value.is_finite() {
-        return value.to_string();
+/// Writes `value` rounded to [`SIGNIFICANT_DIGITS`], as the shortest plain
+/// decimal of the rounded `f64`.
+///
+/// The digits come straight from one correctly rounded scientific format.
+/// Distinct decimals of at most 15 significant digits never map to the same
+/// normal `f64` (`f64::DIGITS` is 15), so the shortest decimal that reads back
+/// as the rounded value is those digits with trailing zeros dropped. Parsing
+/// them and printing the result, as [`write_number_reparsed`] does, gives the
+/// same text more slowly. Subnormals hold fewer digits, and rounding near
+/// `f64::MAX` can overflow, so those take that path.
+fn write_number(out: &mut String, value: f64) {
+    let magnitude = value.abs();
+    if !(magnitude == 0.0 || (f64::MIN_POSITIVE..=1e300).contains(&magnitude)) {
+        write_number_reparsed(out, value);
+        return;
     }
-    // Round to the significant digits in scientific notation, then print the
-    // rounded value as its shortest plain decimal.
+    let mut scientific = StackBuffer::new();
+    write!(scientific, "{value:.precision$e}", precision = SIGNIFICANT_DIGITS - 1)
+        .expect("15 significant digits fit the buffer");
+    let text = scientific.as_str();
+    let (mantissa, exponent) = text.split_once('e').expect("scientific format has an exponent");
+    let exponent: i32 = exponent.parse().expect("scientific exponent is an integer");
+    let (negative, mantissa) = match mantissa.strip_prefix('-') {
+        Some(mantissa) => (true, mantissa),
+        None => (false, mantissa),
+    };
+    let mut digits = [0u8; SIGNIFICANT_DIGITS];
+    let mut count = 0;
+    for byte in mantissa.bytes().filter(u8::is_ascii_digit) {
+        digits[count] = byte;
+        count += 1;
+    }
+    debug_assert_eq!(count, SIGNIFICANT_DIGITS);
+    while count > 1 && digits[count - 1] == b'0' {
+        count -= 1;
+    }
+    let digits = &digits[..count];
+    if negative {
+        out.push('-');
+    }
+    if digits == b"0" {
+        out.push('0');
+        return;
+    }
+    // The first digit is in the 10^exponent place.
+    if exponent < 0 {
+        out.push_str("0.");
+        for _ in 0..(-exponent - 1) {
+            out.push('0');
+        }
+        out.push_str(ascii(digits));
+    } else {
+        let integer_digits = exponent as usize + 1;
+        if digits.len() <= integer_digits {
+            out.push_str(ascii(digits));
+            for _ in digits.len()..integer_digits {
+                out.push('0');
+            }
+        } else {
+            out.push_str(ascii(&digits[..integer_digits]));
+            out.push('.');
+            out.push_str(ascii(&digits[integer_digits..]));
+        }
+    }
+}
+
+/// [`write_number`] by rounding through text and parsing it back: the
+/// reference behavior, used where the fast path's digit argument does not
+/// hold.
+fn write_number_reparsed(out: &mut String, value: f64) {
+    if !value.is_finite() {
+        write!(out, "{value}").expect("write to String");
+        return;
+    }
     let rounded = format!("{value:.precision$e}", precision = SIGNIFICANT_DIGITS - 1);
-    rounded
+    let rounded = rounded
         .parse::<f64>()
-        .expect("Rust parses its own float formatting")
-        .to_string()
+        .expect("Rust parses its own float formatting");
+    write!(out, "{rounded}").expect("write to String");
+}
+
+fn ascii(digits: &[u8]) -> &str {
+    std::str::from_utf8(digits).expect("ASCII digits")
+}
+
+/// A fixed buffer for one scientific-format number, so formatting a value
+/// does not allocate.
+struct StackBuffer {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl StackBuffer {
+    fn new() -> Self {
+        Self {
+            bytes: [0; 32],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).expect("formatted text is UTF-8")
+    }
+}
+
+impl std::fmt::Write for StackBuffer {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        let slot = self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?;
+        slot.copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
 }
 
 pub(crate) fn formatted_signal_snapshot(engine: &MarketDataEngine, id: &SignalId) -> String {
-    let snapshot = engine.signal_snapshot(id);
-    formatted_signal_snapshot_ref(snapshot.as_ref())
+    let mut out = String::new();
+    write_signal_snapshot(&mut out, engine.signal_snapshot(id).as_ref());
+    out
 }
 
-pub(crate) fn formatted_signal_snapshot_ref(snapshot: Option<&SignalSnapshot>) -> String {
-    snapshot
-        .filter(|snapshot| snapshot.is_valid)
-        .map(|snapshot| format_signal_value(&snapshot.value))
-        .unwrap_or_default()
+/// Appends a sampled cell for `snapshot` to `out`: its value, or nothing
+/// when it is missing or invalid.
+pub(crate) fn write_signal_snapshot(out: &mut String, snapshot: Option<&SignalSnapshot>) {
+    if let Some(snapshot) = snapshot.filter(|snapshot| snapshot.is_valid) {
+        write_signal_value(out, &snapshot.value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{write_number, write_number_reparsed};
+
+    fn fast(value: f64) -> String {
+        let mut out = String::new();
+        write_number(&mut out, value);
+        out
+    }
+
+    fn reparsed(value: f64) -> String {
+        let mut out = String::new();
+        write_number_reparsed(&mut out, value);
+        out
+    }
+
+    #[test]
+    fn digits_from_one_format_match_reparsing_the_rounded_value() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            // xorshift64*
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        };
+        let edges = [
+            0.0,
+            -0.0,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            -f64::MAX,
+            1e300,
+            9.999_999_999_999_999e299,
+            5e-324,
+            0.999_999_999_999_999_9,
+            9.999_999_999_999_995,
+            99_999_999_999_999.95,
+            1e15,
+            1e16,
+            123_456_789_012_345_680_000.0,
+        ];
+        for value in edges {
+            assert_eq!(fast(value), reparsed(value), "{value:?}");
+        }
+        for _ in 0..200_000 {
+            // Any bit pattern, so every exponent and sign.
+            let value = f64::from_bits(next());
+            assert_eq!(fast(value), reparsed(value), "{value:?}");
+            // Prices and quantities: a few digits, sometimes with noise.
+            let cents = (next() % 100_000_000) as f64 / 100.0;
+            let noisy = cents * (1.0 + (next() % 3) as f64 * f64::EPSILON);
+            assert_eq!(fast(noisy), reparsed(noisy), "{noisy:?}");
+            let ratio = (next() as f64 / u64::MAX as f64) * 10f64.powi((next() % 30) as i32 - 15);
+            assert_eq!(fast(ratio), reparsed(ratio), "{ratio:?}");
+        }
+    }
 }

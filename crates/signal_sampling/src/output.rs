@@ -79,10 +79,7 @@ impl SampleRow {
             writer.write_all(b",")?;
             writer.write_all(if *fired { b"1" } else { b"0" })?;
         }
-        for value in &self.signal_values {
-            writer.write_all(b",")?;
-            writer.write_all(value.as_bytes())?;
-        }
+        writer.write_all(self.signal_cells.as_bytes())?;
         for value in &self.lookahead_values {
             writer.write_all(b",")?;
             if let Some(value) = value {

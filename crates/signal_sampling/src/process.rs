@@ -1,7 +1,7 @@
 #[cfg(feature = "profiling")]
 use crate::profile::SignalSamplingProfile;
 use crate::{
-    formatting::{formatted_signal_snapshot, formatted_signal_snapshot_ref, signal_column},
+    formatting::{formatted_signal_snapshot, signal_column, write_signal_snapshot},
     lookaheads::{LookaheadInstance, LookaheadKind, LookaheadNode},
     samplers::SamplerNode,
 };
@@ -236,6 +236,8 @@ pub(crate) struct SignalSamplingProcess {
     packet_dirty_signals: BTreeSet<SignalId>,
     signal_ids: Vec<SignalId>,
     signal_indices: Option<Vec<usize>>,
+    /// The longest row's signal cells so far, to size the next row's string.
+    signal_cells_capacity: usize,
     columns: Vec<String>,
     rows: VecDeque<SampleRow>,
     // Lookahead instances use absolute row indices even after the queue drains.
@@ -248,7 +250,9 @@ pub(crate) struct SignalSamplingProcess {
 struct SampleRow {
     timestamp_ns: Timestamp,
     sampler_fired: Vec<bool>,
-    signal_values: Vec<String>,
+    /// The output Signals' cells, each preceded by its comma, so the row
+    /// holds one string rather than one per Signal.
+    signal_cells: String,
     lookahead_values: Vec<Option<String>>,
     pending_lookaheads: usize,
 }
@@ -424,6 +428,7 @@ impl SignalSamplingProcess {
             packet_dirty_signals: BTreeSet::new(),
             signal_ids,
             signal_indices: None,
+            signal_cells_capacity: 0,
             columns,
             rows: VecDeque::new(),
             first_row_index: 0,
@@ -914,13 +919,16 @@ impl SignalSamplingProcess {
             self.resolve_signal_indices(engine)
                 .expect("output signals are validated at startup");
         }
-        let signal_values = self
+        let signal_indices = self
             .signal_indices
             .as_ref()
-            .expect("output signal indices are resolved")
-            .iter()
-            .map(|index| formatted_signal_snapshot_ref(engine.signal_snapshot_by_index(*index)))
-            .collect();
+            .expect("output signal indices are resolved");
+        let mut signal_cells = String::with_capacity(self.signal_cells_capacity);
+        for index in signal_indices {
+            signal_cells.push(',');
+            write_signal_snapshot(&mut signal_cells, engine.signal_snapshot_by_index(*index));
+        }
+        self.signal_cells_capacity = self.signal_cells_capacity.max(signal_cells.len());
         #[cfg(feature = "profiling")]
         if let Some(signal_start) = signal_start {
             self.profile
@@ -930,7 +938,7 @@ impl SignalSamplingProcess {
         self.rows.push_back(SampleRow {
             timestamp_ns,
             sampler_fired,
-            signal_values,
+            signal_cells,
             lookahead_values: vec![None; self.lookaheads.len()],
             pending_lookaheads: 0,
         });
