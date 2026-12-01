@@ -39,6 +39,7 @@ Start with the simplest object that can express the idea:
 | --- | --- |
 | Best executable reference price | `Midpoint`, `PriceForNotional`, `PriceForSize`, or `PriceForRestingQuantity` |
 | One book field for diagnostics or formulas | `BookField` |
+| Resting depth near the touch, or imbalance across several levels | `BookDepth` |
 | Trade-time impulse or recent trade price | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `Hold`, `EMA`, `WeightedEMA`, or `VolumeClockedEMA` |
 | Fixed formula over existing values | `Expression` |
 | Linear fitted fair value | `LinearCombination` |
@@ -132,6 +133,11 @@ These build a nontrivial graph from lower-level Signals:
   less resting quantity, `(bid * ask_quantity + ask * bid_quantity) /
   (bid_quantity + ask_quantity)`. Invalid when the book is empty on a side or
   crossed, like `Midpoint`; a locked book gives the shared price.
+- `DepthImbalanceFitSignal`: `(bid_depth - ask_depth) / (bid_depth +
+  ask_depth)` from `BookDepth` within `max_depth_bps` (default 25) of each
+  side's best price, by quantity or by notional. Zero-centered. Wider depths
+  are much smoother than `TopOfBookImbalanceFitSignal`; pick depths of at
+  least a tick or two in bps for the instrument.
 - `TradeFlowImbalanceFitSignal`: net aggressor flow as a fraction of recent
   volume, in `[-1, 1]`: a bias-corrected `VolumeClockedEMA` of trade side
   weighted by quantity, so the first trades count only for their own volume.

@@ -5,6 +5,7 @@ import unittest
 from algo_trading.fit_signals import (
     AutoRatioRelativePriceFitSignal,
     CumulativeTradeVolumeFitSignal,
+    DepthImbalanceFitSignal,
     EventWeightedEMATradePriceFitSignal,
     FitSignal,
     MicropriceFitSignal,
@@ -18,6 +19,7 @@ from algo_trading.fit_signals import (
     VolumeClockedEMATradePriceFitSignal,
 )
 from algo_trading.signal_families.book import (
+    get_depth_imbalance_signals,
     get_midpoint_signal,
     get_pfn_signals,
     get_pfs_signals,
@@ -34,6 +36,7 @@ from algo_trading.signal_families.trade_price import (
 from algo_trading.signal_families.trade_volume import get_trade_flow_imbalance_signals
 from algo_trading.signals import (
     Accumulator,
+    BookDepth,
     BookField,
     Cond,
     Constant,
@@ -434,6 +437,77 @@ class SignalFamiliesTests(unittest.TestCase):
                 ),
             ),
         )
+
+    def test_get_depth_imbalance_signals_returns_one_book_depth_ratio_per_depth(
+        self,
+    ) -> None:
+        fit_signals = get_depth_imbalance_signals("OKX.MONUSDT")
+
+        self.assert_fit_signal_names(
+            fit_signals,
+            [
+                "depth_imbalance_d10_OKX.MONUSDT",
+                "depth_imbalance_d25_OKX.MONUSDT",
+                "depth_imbalance_d50_OKX.MONUSDT",
+            ],
+        )
+        self.assertEqual(fit_signals[1], DepthImbalanceFitSignal("OKX.MONUSDT"))
+        self.assertFalse(fit_signals[0].price_centered)
+        self.assertEqual(
+            self.concrete_signals(fit_signals),
+            [
+                Expression(
+                    "(s0 - s1) / (s0 + s1)",
+                    [
+                        BookDepth("OKX.MONUSDT", "bid", depth),
+                        BookDepth("OKX.MONUSDT", "ask", depth),
+                    ],
+                )
+                for depth in (10, 25, 50)
+            ],
+        )
+        notional = get_depth_imbalance_signals(
+            "OKX.MONUSDT", depths_bps=[0, 2.5], unit="notional"
+        )
+        self.assert_fit_signal_names(
+            notional,
+            [
+                "depth_imbalance_notional_d0_OKX.MONUSDT",
+                "depth_imbalance_notional_d2.5_OKX.MONUSDT",
+            ],
+        )
+        self.assertEqual(
+            notional[0].get_signal().params["signals"][0],
+            BookDepth("OKX.MONUSDT", "bid", 0, "notional"),
+        )
+        for bad in ([], [-1], [True]):
+            with self.assertRaisesRegex(ValueError, "depths_bps"):
+                get_depth_imbalance_signals("OKX.MONUSDT", depths_bps=bad)
+        with self.assertRaisesRegex(ValueError, "unit"):
+            get_depth_imbalance_signals("OKX.MONUSDT", unit="shares")
+        # Built directly, it fails before a name is formed from bad values.
+        with self.assertRaisesRegex(ValueError, "unit"):
+            DepthImbalanceFitSignal("OKX.MONUSDT", unit="shares")
+        with self.assertRaisesRegex(ValueError, "max_depth_bps"):
+            DepthImbalanceFitSignal("OKX.MONUSDT", max_depth_bps=-5)
+
+    def test_book_depth_validates_and_normalizes_its_params(self) -> None:
+        self.assertEqual(
+            BookDepth("OKX.MONUSDT", "bid", 25.0).id,
+            BookDepth("OKX.MONUSDT", "bid", 25).id,
+        )
+        self.assertEqual(
+            BookDepth("OKX.MONUSDT", "bid", 25).params["unit"], "quantity"
+        )
+        self.assertEqual(
+            BookDepth("OKX.MONUSDT", "ask", 25).required_instruments, {"OKX.MONUSDT"}
+        )
+        with self.assertRaisesRegex(ValueError, "side"):
+            BookDepth("OKX.MONUSDT", "mid", 25)
+        with self.assertRaisesRegex(ValueError, "max_depth_bps"):
+            BookDepth("OKX.MONUSDT", "bid", -1)
+        with self.assertRaisesRegex(ValueError, "unit"):
+            BookDepth("OKX.MONUSDT", "bid", 25, "shares")
 
     def test_get_trade_flow_imbalance_signals_returns_volume_clocked_side_average(
         self,

@@ -377,7 +377,13 @@ fn capped_price_for_size(
     let mut filled_qty = 0.0;
     let mut filled_notional = 0.0;
     for level in feed_levels {
-        if is_beyond_depth(side, level.price, fallback_price) {
+        // `fallback_price` comes from an average resting price, not the tick
+        // grid, so compare strictly rather than with the depth-limit slack.
+        let beyond_fallback = match side {
+            Side::Buy => level.price < fallback_price,
+            Side::Sell => level.price > fallback_price,
+        };
+        if beyond_fallback {
             break;
         }
         let remaining_qty = target_qty - filled_qty;
@@ -397,8 +403,15 @@ fn capped_price_for_size(
     Some(filled_notional / target_qty)
 }
 
+/// Relative slack on depth-limit comparisons. A level on the tick grid exactly
+/// at the limit can sit a rounding error outside the computed limit (best bid
+/// 0.02 at 25 bps gives 0.019950000000000002), which would drop it. The limit
+/// takes a few roundings to compute, so a few ulps absorb them; any real tick
+/// is far wider relative to price, so no level past the limit is let in.
+const DEPTH_LIMIT_TOLERANCE: f64 = 4.0 * f64::EPSILON;
+
 /// Worst price a walk may use: `max_depth_bps` away from the best level.
-fn depth_limit_price(
+pub(crate) fn depth_limit_price(
     feed_levels: &VecDeque<FeedBookLevel>,
     side: Side,
     max_depth_bps: Option<f64>,
@@ -411,10 +424,12 @@ fn depth_limit_price(
     })
 }
 
-fn is_beyond_depth(side: Side, price: f64, fallback_price: f64) -> bool {
+/// Whether `price` lies past `limit`. A level at the limit, within
+/// `DEPTH_LIMIT_TOLERANCE`, is inside.
+pub(crate) fn is_beyond_depth(side: Side, price: f64, limit: f64) -> bool {
     match side {
-        Side::Buy => price < fallback_price,
-        Side::Sell => price > fallback_price,
+        Side::Buy => price < limit * (1.0 - DEPTH_LIMIT_TOLERANCE),
+        Side::Sell => price > limit * (1.0 + DEPTH_LIMIT_TOLERANCE),
     }
 }
 

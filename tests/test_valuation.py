@@ -14,6 +14,7 @@ from algo_trading.fitting import (
 from algo_trading.signals import (
     Accumulator,
     BlockchainAttr,
+    BookDepth,
     BookField,
     Cond,
     Constant,
@@ -122,6 +123,7 @@ class SignalSerializationTests(unittest.TestCase):
         signals = [
             midpoint,
             BookField("COINBASE.MONUSD", "bid", "price", 0),
+            BookDepth("COINBASE.MONUSD", "ask", 25, "notional"),
             PriceForSize("COINBASE.MONUSD", target_qty=1000),
             PriceForNotional(
                 "COINBASE.MONUSD",

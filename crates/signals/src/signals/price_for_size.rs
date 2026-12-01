@@ -375,6 +375,36 @@ mod tests {
     }
 
     #[test]
+    fn price_for_size_max_depth_bps_counts_a_level_at_the_limit_despite_rounding() {
+        // 25 bps below a 0.02 best bid computes to 0.019950000000000002, just
+        // above the 0.01995 level that sits exactly at the limit.
+        let mut runtime = SignalGraph::from_configs(
+            &[signal_config(
+                "PriceForSize:bid",
+                "PriceForSize",
+                vec![
+                    ("instrument", Value::String("EX.A".to_owned())),
+                    ("target_qty", Value::from(2)),
+                    ("metric", Value::String("bid".to_owned())),
+                    ("max_depth_bps", Value::from(25)),
+                ],
+            )],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        apply_book_from_levels(
+            &mut runtime,
+            "EX.A",
+            vec![(0.02, 1.0), (0.01995, 1.0)],
+            vec![(0.02005, 1.0)],
+        );
+
+        assert!(runtime.is_valid(&SignalId::from("PriceForSize:bid")));
+        assert_signal_number_close(&runtime, "PriceForSize:bid", (0.02 + 0.01995) / 2.0);
+    }
+
+    #[test]
     fn price_for_size_rejects_negative_max_depth_bps() {
         let error = SignalGraph::from_configs(
             &[signal_config(

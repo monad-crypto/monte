@@ -2,6 +2,7 @@
 
 from .base import FitSignal
 from .book import (
+    DepthImbalanceFitSignal,
     MicropriceFitSignal,
     MidpointFitSignal,
     PriceForNotionalFitSignal,
@@ -23,6 +24,7 @@ from .trade_volume import CumulativeTradeVolumeFitSignal, TradeFlowImbalanceFitS
 __all__ = [
     "AutoRatioRelativePriceFitSignal",
     "CumulativeTradeVolumeFitSignal",
+    "DepthImbalanceFitSignal",
     "EventWeightedEMATradePriceFitSignal",
     "FitSignal",
     "MicropriceFitSignal",

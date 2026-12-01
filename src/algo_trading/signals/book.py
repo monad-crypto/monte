@@ -313,7 +313,60 @@ class PriceForRestingQuantity(Signal):
         return {self.instrument}
 
 
+@dataclass(frozen=True)
+class BookDepth(Signal):
+    """Resting quantity or notional on one side within a depth of its best price."""
+
+    def __init__(
+        self,
+        instrument: str,
+        side: str,
+        max_depth_bps: int | float,
+        unit: str = "quantity",
+    ) -> None:
+        if side not in {"bid", "ask"}:
+            raise ValueError("side must be 'bid' or 'ask'")
+        if unit not in {"quantity", "notional"}:
+            raise ValueError("unit must be 'quantity' or 'notional'")
+        super().__init__(
+            name="BookDepth",
+            params={
+                "instrument": instrument,
+                "side": side,
+                "max_depth_bps": _validated_depth_bps(max_depth_bps),
+                "unit": unit,
+            },
+        )
+
+    @property
+    def instrument(self) -> str:
+        return str(self.params["instrument"])
+
+    @property
+    def side(self) -> str:
+        return str(self.params["side"])
+
+    @property
+    def max_depth_bps(self) -> int | float:
+        return self.params["max_depth_bps"]
+
+    @property
+    def unit(self) -> str:
+        return str(self.params["unit"])
+
+    def _readable_str(self) -> str:
+        return (
+            f"BookDepth({self.instrument}, {self.side}, "
+            f"{self.max_depth_bps}bps, {self.unit})"
+        )
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return {self.instrument}
+
+
 __all__ = [
+    "BookDepth",
     "BookField",
     "Midpoint",
     "PriceForNotional",

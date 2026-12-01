@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from algo_trading.fit_signals.book import (
     BOOK_WALK_MAX_DEPTH_BPS,
+    DepthImbalanceFitSignal,
     MidpointFitSignal,
     PriceForNotionalFitSignal,
     PriceForRestingQuantityFitSignal,
@@ -87,4 +88,31 @@ def get_pfrq_signals(
             max_size=max_size,
         )
         for levels in range(1, max_levels + 1)
+    ]
+
+
+DEPTH_IMBALANCE_DEPTHS_BPS = (10, 25, 50)
+
+
+def get_depth_imbalance_signals(
+    instrument: str,
+    depths_bps: Sequence[int | float] = DEPTH_IMBALANCE_DEPTHS_BPS,
+    unit: str = "quantity",
+) -> list[DepthImbalanceFitSignal]:
+    """Return depth imbalance fit signals, one per depth in basis points.
+
+    A depth of 0 counts only the best level on each side, the same as
+    ``TopOfBookImbalanceFitSignal``. Pick depths of at least a tick or two in
+    bps for the instrument, or the wider ones just repeat the narrow ones.
+    """
+    if isinstance(depths_bps, str) or not depths_bps:
+        raise ValueError("depths_bps must be a non-empty sequence")
+    for depth in depths_bps:
+        if not isinstance(depth, int | float) or isinstance(depth, bool) or depth < 0:
+            raise ValueError("depths_bps must contain non-negative numbers")
+    if unit not in {"quantity", "notional"}:
+        raise ValueError("unit must be 'quantity' or 'notional'")
+    return [
+        DepthImbalanceFitSignal(instrument=instrument, max_depth_bps=depth, unit=unit)
+        for depth in depths_bps
     ]

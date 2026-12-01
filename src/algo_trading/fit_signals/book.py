@@ -5,6 +5,7 @@ from typing import ClassVar
 
 from algo_trading.fit_signals.base import FitSignal
 from algo_trading.signals import (
+    BookDepth,
     BookField,
     Cond,
     Expression,
@@ -237,3 +238,37 @@ class MicropriceFitSignal(FitSignal):
                 [book.bid, book.bid_quantity, book.ask_quantity, book.ask],
             )
         )
+
+
+@dataclass(frozen=True)
+class DepthImbalanceFitSignal(FitSignal):
+    """Fit signal for resting-depth imbalance within a depth, in [-1, 1].
+
+    Emits `(bid_depth - ask_depth) / (bid_depth + ask_depth)`, each side's
+    depth being its resting quantity (or notional) within `max_depth_bps` of
+    that side's best price (`BookDepth`). Unlike summing `BookField` levels,
+    it stays valid when a side has few levels. Invalid when either side is
+    empty.
+    """
+
+    instrument: str
+    max_depth_bps: int | float = BOOK_WALK_MAX_DEPTH_BPS
+    unit: str = "quantity"
+
+    price_centered: ClassVar[bool] = False
+
+    def __post_init__(self) -> None:
+        # `BookDepth` validates the depth and unit; fail here rather than at
+        # the first `get_signal()`, after a name was built from bad values.
+        self.get_signal()
+
+    @property
+    def name(self) -> str:
+        unit = "" if self.unit == "quantity" else f"_{self.unit}"
+        depth = _depth_suffix(self.max_depth_bps)
+        return f"depth_imbalance{unit}{depth}_{self.instrument}"
+
+    def get_signal(self) -> Expression:
+        bid = BookDepth(self.instrument, "bid", self.max_depth_bps, self.unit)
+        ask = BookDepth(self.instrument, "ask", self.max_depth_bps, self.unit)
+        return Expression("(s0 - s1) / (s0 + s1)", [bid, ask])

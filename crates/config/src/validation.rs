@@ -79,6 +79,7 @@ impl Default for ValidationRegistry {
                 "Hold",
                 "PreviousPacket",
                 "BookField",
+                "BookDepth",
                 "BlockchainAttr",
                 "TradeAttrImpulse",
                 "TradePacketAccumulatorImpulse",

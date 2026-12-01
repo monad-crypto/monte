@@ -80,6 +80,7 @@ deltas against the fit instrument midpoint before regression.
 | `VolumeClockedEMATradePriceFitSignal` | Trade-price EMA whose decay advances with observed volume. |
 | `MicropriceFitSignal` | Midpoint weighted toward the best-level side with less resting quantity. |
 | `TopOfBookImbalanceFitSignal` | Best-level bid/ask quantity imbalance in `[-1, 1]`. Zero-centered. |
+| `DepthImbalanceFitSignal` | Bid/ask resting-depth imbalance within a depth in bps of each side's best price, in `[-1, 1]`. Zero-centered. |
 | `TradeFlowImbalanceFitSignal` | Quantity-weighted net trade side over recent volume, in `[-1, 1]`. Zero-centered. |
 
 When no recipe fits, compose lower-level signals directly: see

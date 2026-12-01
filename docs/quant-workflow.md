@@ -9,7 +9,8 @@ sampling is the same signal a live actor reads.
 
 - Start from a hypothesis about market state: short-term momentum (an `EMA`
   over trades), cross-venue fair value (external midpoints), book imbalance
-  (`TopOfBookImbalanceFitSignal`, `MicropriceFitSignal`, or
+  (`TopOfBookImbalanceFitSignal`, `MicropriceFitSignal`,
+  `DepthImbalanceFitSignal`, or
   `PriceForNotional` bid vs ask), trade flow
   (`TradeFlowImbalanceFitSignal`), or a spread/liquidity regime
   (fixed-notional depth).

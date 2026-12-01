@@ -38,6 +38,8 @@ Price and depth Signals:
 - `PriceForRestingQuantity`: depth price based on opposite-side resting quantity.
 - `BookField`: price or quantity at a zero-indexed aggregate book level, or
   the ends of the curve range a level drawn from an AMM pool covers.
+- `BookDepth`: resting quantity or notional on one side within a depth of
+  that side's best price.
 
 Trade and metadata Signals:
 
@@ -107,6 +109,7 @@ This differs from `PriceForRestingQuantity`, which uses its resting-side referen
 | Type | Parameters | Valid values | Behavior |
 | --- | --- | --- | --- |
 | `BookField` | `instrument`<br>`side`<br>`field`<br>`level` | `side`: `bid`, `ask`<br>`field`: `price`, `quantity`, `near_price`, `far_price`<br>`level`: zero-based aggregate book level | Subscribes to book updates for `instrument` and emits the selected aggregate book field.<br>`near_price` and `far_price` are where a taker of the level starts and ends on an AMM pool's curve, before fees; `near_price` at level 0 is the pool's price. Only UNIV3 and UNIV4 levels carry them.<br>Invalid if the requested level is missing, or for `near_price` and `far_price` if it has no curve range. |
+| `BookDepth` | `instrument`<br>`side`<br>`max_depth_bps`<br>`unit` | `side`: `bid`, `ask`<br>`max_depth_bps` is required, finite, and non-negative<br>`unit`: `quantity`, `notional`<br>`unit` defaults to `quantity` in Python | Subscribes to book updates for `instrument` and emits the sum of aggregate quantity, or `price * quantity` for `notional`, over `side`'s levels priced within `max_depth_bps` of that side's best price. The best level always counts, as does a level exactly at the limit; `0` counts only the best level.<br>Measured from the side's own best price, not the midpoint, so the spread does not change how much of the book counts.<br>Invalid while `side` is empty. Unlike summing `BookField` levels, it stays valid when the side has few levels. |
 | `BlockchainAttr` | `instrument`<br>`attr` | `attr`: `BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash` | Subscribes to book updates for `instrument` and emits the selected blockchain attribute carried by the feed.<br>`TransactionHash` emits text.<br>The other attributes emit integers.<br>Invalid if the feed does not currently have that attribute.<br>`LogIndex` is the index of the log within the block. |
 | `TradeAttrImpulse` | `instrument`<br>`attr` | `attr`: `side`, `price`, `quantity`, `signed_quantity` | Subscribes to trade updates for `instrument`.<br>`side` emits `+1` for buys and `-1` for sells.<br>`signed_quantity` emits side sign times trade size.<br>Starts valid at `0.0`.<br>Resets to `0.0` during after-packet cleanup after downstream consumers can observe the trade value. |
 
@@ -184,8 +187,8 @@ invalid signal in the unselected branch does not make the expression invalid.
 Signals that read directly from market data explicitly subscribe to a feed:
 
 - book-update subscribers: `PriceForSize`, `PriceForNotional`,
-  `PriceForRestingQuantity`, `Midpoint`, `BookField`, `BlockchainAttr`,
-  `MarketDataCounter`
+  `PriceForRestingQuantity`, `Midpoint`, `BookField`, `BookDepth`,
+  `BlockchainAttr`, `MarketDataCounter`
 - trade-update subscribers: `TradeAttrImpulse`,
   `TradePacketAccumulatorImpulse`, `MarketDataCounter`
 
