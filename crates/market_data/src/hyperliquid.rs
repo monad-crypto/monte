@@ -1,8 +1,8 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeFields, LiveEnvelopeHeader,
-    LiveMarketDataUpdate, LiveSide, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, LiveMarketDataUpdate,
+    live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
@@ -11,7 +11,12 @@ use crate::recorder_common::{
     parse_segment_duration_env, rest_client, run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::connect_websocket;
+use crate::replay::hyperliquid::{
+    HyperliquidBookState, HyperliquidLevel as NormalizedLevel, HyperliquidRawEvent,
+    HyperliquidRawEventKind,
+};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
+use algo_mm_core::InstrumentId;
 use algo_mm_venues::hyperliquid::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
@@ -67,6 +72,8 @@ impl App {
                     market.coin.clone(),
                     MarketRuntime {
                         config: market.clone(),
+                        instrument: market.instrument(),
+                        book: HyperliquidBookState::default(),
                         publisher: publisher.clone(),
                         live_header: LiveEnvelopeHeader::for_market(
                             "HYPERLIQUID",
@@ -237,6 +244,8 @@ impl App {
             market.coin.clone(),
             MarketRuntime {
                 config: market.clone(),
+                instrument: market.instrument(),
+                book: HyperliquidBookState::default(),
                 publisher: self.publisher.clone(),
                 live_header: LiveEnvelopeHeader::for_market(
                     "HYPERLIQUID",
@@ -380,6 +389,11 @@ impl App {
 
 struct MarketRuntime {
     config: MarketConfig,
+    /// The instrument ID the live stream's updates name.
+    instrument: InstrumentId,
+    /// The book as replay builds it, so the live stream publishes every
+    /// change a replayed book shows, `bbo` corrections included.
+    book: HyperliquidBookState,
     publisher: BestEffortNatsPublisher,
     live_header: LiveEnvelopeHeader,
     writer: BackgroundAvroWriter,
@@ -400,34 +414,39 @@ impl MarketRuntime {
             .append_with(timestamp_ns, move || event.to_avro(sequence_number))
     }
 
-    fn publish_live_event(&self, event: &HyperliquidEvent, sequence_number: i64) {
+    /// Publishes `event`'s live updates. A message that changes nothing, such
+    /// as a `bbo` repeating the top, still goes out with no updates: it took a
+    /// publisher sequence number.
+    fn publish_live_event(&mut self, event: &HyperliquidEvent, sequence_number: i64) {
         let fields = LiveEnvelopeFields::new(
             sequence_number,
             event.timestamp_ns,
             event.received_timestamp_ns,
         );
-        let updates = match &event.payload {
-            HyperliquidPayload::L2Book { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                bids: bids.iter().map(HyperliquidLevel::live).collect(),
-                asks: asks.iter().map(HyperliquidLevel::live).collect(),
-            }],
-            HyperliquidPayload::Bbo { .. } => vec![LiveMarketDataUpdate::Status {
-                message: "bbo".to_string(),
-            }],
-            HyperliquidPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                ..
-            } => vec![LiveMarketDataUpdate::Trade {
-                side: side.live_side(),
-                price: *price,
-                quantity: *size,
-                trade_id: Some(trade_id.clone()),
-            }],
-        };
+        let updates = self.live_updates(event);
         self.publisher.publish(&self.live_header, fields, &updates);
+    }
+
+    /// The updates replay builds from `event`, through the same normalizer
+    /// and on the same clock (receive time), so a live book changes on every
+    /// `bbo` a replayed one does.
+    fn live_updates(&mut self, event: &HyperliquidEvent) -> Vec<LiveMarketDataUpdate> {
+        let normalized = HyperliquidRawEvent {
+            timestamp_ns: event.received_timestamp_ns,
+            kind: event.payload.normalized_kind(),
+        };
+        match self
+            .book
+            .apply_to_updates(normalized, self.instrument.clone())
+        {
+            Ok(updates) => live_updates_from_market_data_updates(updates),
+            Err(error) => {
+                eprintln!("{error:#}");
+                vec![LiveMarketDataUpdate::Status {
+                    message: format!("{error:#}"),
+                }]
+            }
+        }
     }
 }
 
@@ -508,6 +527,8 @@ fn recorded_coins() -> Result<Vec<String>> {
 struct MarketConfig {
     coin: String,
     symbol: String,
+    /// `HYPERLIQUID.<symbol>`, as the market's definition names it.
+    instrument: String,
     /// The market's definition, as each segment's `market_definition` header
     /// holds it.
     definition_json: String,
@@ -518,9 +539,14 @@ impl MarketConfig {
         Ok(Self {
             coin: definition.coin.clone(),
             symbol: definition.symbol().to_owned(),
+            instrument: definition.instrument.clone(),
             definition_json: serde_json::to_string(&definition)
                 .context("failed to encode a Hyperliquid market definition")?,
         })
+    }
+
+    fn instrument(&self) -> InstrumentId {
+        InstrumentId::from(self.instrument.as_str())
     }
 }
 
@@ -608,6 +634,29 @@ enum HyperliquidPayload {
     },
 }
 
+impl HyperliquidPayload {
+    /// The payload as replay reads it back from the archive.
+    fn normalized_kind(&self) -> HyperliquidRawEventKind {
+        match self {
+            Self::L2Book { bids, asks } => HyperliquidRawEventKind::L2Book {
+                bids: bids.iter().map(HyperliquidLevel::normalized).collect(),
+                asks: asks.iter().map(HyperliquidLevel::normalized).collect(),
+            },
+            Self::Bbo { bid, ask } => HyperliquidRawEventKind::Bbo {
+                bid: bid.as_ref().map(HyperliquidLevel::normalized),
+                ask: ask.as_ref().map(HyperliquidLevel::normalized),
+            },
+            Self::Trade {
+                side, price, size, ..
+            } => HyperliquidRawEventKind::Trade {
+                side: side.core(),
+                price: *price,
+                size: *size,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct HyperliquidLevel {
     price: f64,
@@ -624,9 +673,12 @@ impl HyperliquidLevel {
         })
     }
 
-    fn live(&self) -> LiveBookLevel {
-        LiveBookLevel::new(self.price, self.size)
-            .with_order_count(u32::try_from(self.num_orders).ok())
+    fn normalized(&self) -> NormalizedLevel {
+        NormalizedLevel {
+            price: self.price,
+            size: self.size,
+            num_orders: self.num_orders,
+        }
     }
 }
 
@@ -652,10 +704,10 @@ impl Side {
         }
     }
 
-    fn live_side(self) -> LiveSide {
+    fn core(self) -> algo_mm_core::Side {
         match self {
-            Self::Buy => LiveSide::Buy,
-            Self::Sell => LiveSide::Sell,
+            Self::Buy => algo_mm_core::Side::Buy,
+            Self::Sell => algo_mm_core::Side::Sell,
         }
     }
 }

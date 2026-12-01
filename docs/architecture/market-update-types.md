@@ -109,7 +109,7 @@ multi-level source update produces one callback, not one per level.
 | --- | --- |
 | Aggregate book snapshot | Replace the supplied book. |
 | Aggregate level batch | Apply all changes, then dispatch one batch callback. |
-| Hyperliquid BBO | In replay, correct the top of the current aggregate book. The live stream carries it as a status update with no book change. |
+| Hyperliquid BBO | Correct the top of the current aggregate book; live and replay both receive the corrected book as a snapshot. |
 | Kuru creation or cancellation | Apply a typed order update. |
 | Kuru trade | Apply a combined order and trade update. |
 | Perpl placement, change, cancellation, or expiry | Apply an order-level mutation with source metadata. |

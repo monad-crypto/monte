@@ -10,9 +10,8 @@
   segment, while `bbo` arrived about every 130 ms. Levels below the best bid
   and ask can be up to about 5.5 s old: use Hyperliquid for top of book and
   trades, not depth.
-- **Replay and the live stream disagree on `bbo`.** Replay applies each
-  `bbo` to the latest image; the live stream carries it as a status update
-  with no prices, so a live book changes only on `l2Book` and trades. See
+- **The top of book moves on every `bbo`,** live and in replay: both apply
+  each one to the latest image, through one normalizer. See
   [Book and Trades](#book-and-trades).
 - **The book leads its trades** by about a tenth of a millisecond, so the
   Engine does not apply trades to the book.
@@ -73,14 +72,20 @@ Book:
   counts about 4 book messages a second on ETH and 2 on MON (2026-10-24), and
   [Market Data](../../concepts/market-data.md#venue-feed-models) describes
   `l2Book` as a per-block image.
-- **Replay applies each `bbo` atomically** to the latest `l2Book` baseline: it
-  sets the reported best levels and removes stale levels better than them.
-  Top-of-book signals stay consistent between snapshots.
-- **The live stream does not.** The recorder publishes a `bbo` as a status
-  update with no prices, which consumers parse to no packet; it still takes
-  a publisher sequence number. A live feed's book therefore changes only on
-  `l2Book` images (and trades), while a replayed one also changes on every
-  `bbo`.
+- **Each `bbo` is applied atomically** to the latest `l2Book` baseline: it
+  sets the reported best levels and removes stale levels better than them,
+  and the whole book goes out as a `BookSnapshot`. Top-of-book signals stay
+  consistent between snapshots.
+- **Live and replay build the same updates.** The recorder runs each message
+  through the replay normalizer, on receive time, and publishes what it
+  builds. A `bbo` that repeats the top publishes an envelope with no updates,
+  which consumers parse to no packet; it still takes a publisher sequence
+  number.
+- **Before 2026-12-01 the live stream skipped `bbo`:** the recorder sent it as
+  a status update with no prices, so a live book moved only on `l2Book`
+  images, about every 5.4 s, while a replayed one moved on every `bbo`.
+  Simulations of a strategy that ran live then see a fresher Hyperliquid
+  book than the strategy did.
 - **No order-by-order depth.** The public feed exposes aggregate level size
   and order count, not order ids or per-order quantities.
 - **Every book message replays as a `BookSnapshot`,** so a feed is complete
@@ -123,10 +128,13 @@ Clock:
   venue sends a Close frame, so the service restarts it. A restart splits
   the window where data is missing.
 - **A restart recovers the book at once,** since every `l2Book` is a full
-  image; until the next one, the book is stale in depth as usual.
-- **Feed validity:** a feed goes stale after 30 s without data. `bbo`
-  envelopes count toward the publisher sequence even though they carry no
-  book change; see [Feed Validity](../../architecture/feed-validity.md).
+  image; until the next one, the book is stale in depth as usual. A live
+  recorder starts from an empty book, so a `bbo` before its first image
+  publishes only the top levels, where replay keeps the deeper levels it had
+  before the gap.
+- **Feed validity:** a feed goes stale after 30 s without data. A `bbo` that
+  changes nothing still takes a publisher sequence number and is published
+  with no updates; see [Feed Validity](../../architecture/feed-validity.md).
 
 ## Recording and Development
 
@@ -134,8 +142,8 @@ Clock:
   `algo-mm-recorder-hyperliquid.service`. Code:
   `crates/market_data/src/hyperliquid.rs` (recorder and live publishing,
   tests in `hyperliquid_tests.rs`) and
-  `crates/market_data/src/replay/hyperliquid.rs` (replay, including the
-  `bbo` application); naming and the market definition in
+  `crates/market_data/src/replay/hyperliquid.rs` (the normalizer replay and
+  live publishing share, including the `bbo` application); naming and the market definition in
   `crates/venues/src/hyperliquid/mod.rs`.
 - **Subscriptions:** `l2Book`, `bbo`, and `trades` for every recorded coin.
 - **Recorded instruments:** the file lists coins as Hyperliquid spells them,

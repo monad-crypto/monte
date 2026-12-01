@@ -10,7 +10,7 @@ mod coinbase;
 pub(crate) mod continuation;
 mod databento;
 pub(crate) mod hellotrade;
-mod hyperliquid;
+pub(crate) mod hyperliquid;
 mod kraken;
 mod kuru;
 mod level_archive;

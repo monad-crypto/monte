@@ -113,15 +113,17 @@ impl HyperliquidHistoricalSource {
     }
 }
 
+/// One recorded message, on the clock replay runs it on. The recorder builds
+/// these too, so its live stream carries exactly what replay builds.
 #[derive(Clone, Debug)]
-struct HyperliquidRawEvent {
-    timestamp_ns: i64,
-    kind: HyperliquidRawEventKind,
+pub(crate) struct HyperliquidRawEvent {
+    pub(crate) timestamp_ns: i64,
+    pub(crate) kind: HyperliquidRawEventKind,
 }
 
 /// The archived payload union, read by branch index in declaration order.
 #[derive(Clone, Debug, Deserialize)]
-enum HyperliquidRawEventKind {
+pub(crate) enum HyperliquidRawEventKind {
     L2Book {
         bids: Vec<HyperliquidLevel>,
         asks: Vec<HyperliquidLevel>,
@@ -139,21 +141,25 @@ enum HyperliquidRawEventKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-struct HyperliquidLevel {
-    price: f64,
-    size: f64,
+pub(crate) struct HyperliquidLevel {
+    pub(crate) price: f64,
+    pub(crate) size: f64,
     #[serde(rename = "numOrders")]
-    num_orders: i64,
+    pub(crate) num_orders: i64,
 }
 
+/// One market's book as Hyperliquid's messages build it: each `l2Book`
+/// replaces it, and each `bbo` corrects its top. Replay and the recorder's
+/// live stream both normalize through it, so a live book changes on every
+/// message a replayed one does.
 #[derive(Default)]
-struct HyperliquidBookState {
+pub(crate) struct HyperliquidBookState {
     bids: Vec<HyperliquidLevel>,
     asks: Vec<HyperliquidLevel>,
 }
 
 impl HyperliquidBookState {
-    fn apply_to_updates(
+    pub(crate) fn apply_to_updates(
         &mut self,
         event: HyperliquidRawEvent,
         instrument: InstrumentId,

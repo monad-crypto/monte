@@ -216,3 +216,136 @@ fn a_newly_listed_market_replays_from_its_segments() {
         },
     );
 }
+
+/// The live stream carries exactly the updates replay builds from the
+/// recording, `bbo` corrections included: a live book moves on every `bbo`
+/// that moves a replayed one, not only on the ~5 s `l2Book` images.
+#[test]
+fn live_updates_are_what_replay_builds_from_the_recording() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_recorder_env(&runtime, "hyperliquid_live_bbo", &["MON"], &[], |root| {
+        let config = runtime.block_on(Config::from_env()).unwrap();
+        let market = config.markets[0].clone();
+        let schema = Box::leak(Box::new(
+            Schema::parse_str(include_str!("../schemas/hyperliquid_market_event.avsc")).unwrap(),
+        ));
+        let mut recorder = MarketRuntime {
+            instrument: market.instrument(),
+            book: HyperliquidBookState::default(),
+            publisher: BestEffortNatsPublisher::disabled(),
+            live_header: LiveEnvelopeHeader::for_market(
+                "HYPERLIQUID",
+                &market.symbol,
+                None,
+                "test",
+            ),
+            writer: new_background(
+                schema,
+                Codec::Null,
+                config.data_dir.clone(),
+                &market,
+                0,
+                None,
+            )
+            .unwrap(),
+            config: market.clone(),
+            sequence_number: 0,
+        };
+
+        let level = |price: f64, size: f64| HyperliquidLevel {
+            price,
+            size,
+            num_orders: 1,
+        };
+        let start_ns = now_timestamp_ns().unwrap();
+        let event = |offset_ms: i64, payload| HyperliquidEvent {
+            timestamp_ns: start_ns,
+            received_timestamp_ns: start_ns + offset_ms * 1_000_000,
+            payload,
+        };
+        let events = [
+            event(
+                0,
+                HyperliquidPayload::L2Book {
+                    bids: vec![level(0.0094, 5000.0), level(0.009399, 7000.0)],
+                    asks: vec![level(0.009402, 4000.0), level(0.009403, 9000.0)],
+                },
+            ),
+            // The market moves up between images: the top bid and ask both
+            // change, and the old asks below the new top ask leave the book.
+            event(
+                130,
+                HyperliquidPayload::Bbo {
+                    bid: Some(level(0.009403, 2000.0)),
+                    ask: Some(level(0.009405, 3000.0)),
+                },
+            ),
+            // Repeats the top: no change, so no update, but still an envelope.
+            event(
+                260,
+                HyperliquidPayload::Bbo {
+                    bid: Some(level(0.009403, 2000.0)),
+                    ask: Some(level(0.009405, 3000.0)),
+                },
+            ),
+            event(
+                300,
+                HyperliquidPayload::Trade {
+                    side: Side::Buy,
+                    price: 0.009405,
+                    size: 1000.0,
+                    hash: "0x1".to_owned(),
+                    trade_id: "7".to_owned(),
+                    users: Vec::new(),
+                },
+            ),
+        ];
+
+        let mut live = Vec::new();
+        for event in events {
+            let updates = recorder.live_updates(&event);
+            live.push(
+                updates
+                    .into_iter()
+                    .map(|update| match update {
+                        LiveMarketDataUpdate::Update(update) => *update,
+                        other => panic!("not a normalized update: {other:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let sequence_number = recorder.sequence_number;
+            recorder.sequence_number += 1;
+            recorder
+                .writer
+                .append_with(event.received_timestamp_ns, move || {
+                    event.to_avro(sequence_number)
+                })
+                .unwrap();
+        }
+        recorder.writer.close().unwrap();
+
+        // The moving bbo reaches the live book; the repeat publishes nothing.
+        assert_eq!(live.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0, 1]);
+        let moved = live[1][0].as_book_snapshot().expect("a book snapshot");
+        let prices = |levels: &[algo_mm_feed::FeedBookLevel]| {
+            levels.iter().map(|level| level.price).collect::<Vec<_>>()
+        };
+        assert_eq!(prices(&moved.bids), [0.009403, 0.0094, 0.009399]);
+        // Both old asks are better than the new top ask, so both leave.
+        assert_eq!(prices(&moved.asks), [0.009405]);
+
+        let reader =
+            crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
+        let replayed: Vec<_> = reader
+            .load_packets(
+                &market.instrument(),
+                (start_ns - 1_000_000_000) as u64,
+                (start_ns + 1_000_000_000) as u64,
+            )
+            .unwrap()
+            .into_iter()
+            .flat_map(|packet| packet.into_updates())
+            .collect();
+        assert_eq!(live.concat(), replayed);
+    });
+}

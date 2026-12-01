@@ -291,7 +291,7 @@ What counts:
 
 - The sequence is counted per envelope, not per packet. An envelope whose
   updates normalize to nothing a strategy applies carries no packet (a
-  Hyperliquid `bbo` becomes a status update with no book change) but still
+  Hyperliquid `bbo` that repeats the top of book) but still
   consumed a sequence, so the runtime takes every envelope and the packet is
   only what it may apply afterwards.
 - So every recorder must publish each number it takes. A recorder that
