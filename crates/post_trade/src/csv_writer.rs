@@ -117,7 +117,10 @@ impl<W: Write> CsvRow<'_, W> {
         if value.is_finite() {
             let mut buf = ryu::Buffer::new();
             let s = buf.format_finite(value);
-            if !s.as_bytes().contains(&b'e') {
+            // ryu breaks a tie between two shortest decimals toward an even
+            // last digit, and Display away from zero. Ties are rare, so leave
+            // them to Display.
+            if !s.as_bytes().contains(&b'e') && !is_shortest_decimal_tie(value, s) {
                 let s = s.strip_suffix(".0").unwrap_or(s);
                 return self.file.write_all(s.as_bytes());
             }
@@ -128,19 +131,6 @@ impl<W: Write> CsvRow<'_, W> {
     pub fn field_option_f64(&mut self, value: Option<f64>) -> io::Result<()> {
         if let Some(value) = value {
             self.field_f64(value)
-        } else {
-            self.empty_field()
-        }
-    }
-
-    pub fn field_i64(&mut self, value: i64) -> io::Result<()> {
-        self.write_separator()?;
-        write_i64(self.file, value)
-    }
-
-    pub fn field_option_i64(&mut self, value: Option<i64>) -> io::Result<()> {
-        if let Some(value) = value {
-            self.field_i64(value)
         } else {
             self.empty_field()
         }
@@ -240,24 +230,30 @@ fn write_u64(file: &mut impl Write, mut value: u64) -> io::Result<()> {
     file.write_all(&buf[i..])
 }
 
-fn write_i64(file: &mut impl Write, value: i64) -> io::Result<()> {
-    let mut buf = [0u8; 24];
-    let mut i = buf.len();
-    let negative = value < 0;
-    let mut mag = value.unsigned_abs();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (mag % 10) as u8;
-        mag /= 10;
-        if mag == 0 {
-            break;
-        }
+/// Whether `value` lies exactly halfway between `shortest` (ryu's
+/// non-exponent output for it) and the next decimal of the same length.
+///
+/// A finite `f64` is `m * 2^e`. With `m`'s trailing zero bits removed and
+/// `e < 0`, its exact decimal has `-e` digits after the point, the last a 5.
+/// It is a tie exactly when that is one digit more than `shortest` has.
+fn is_shortest_decimal_tie(value: f64, shortest: &str) -> bool {
+    let Some(point) = shortest.find('.') else {
+        return false;
+    };
+    let shortest_digits = (shortest.len() - point - 1) as i32;
+    let bits = value.to_bits();
+    let biased_exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, exponent) = if biased_exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), biased_exponent - 1075)
+    };
+    if mantissa == 0 {
+        return false;
     }
-    if negative {
-        i -= 1;
-        buf[i] = b'-';
-    }
-    file.write_all(&buf[i..])
+    let exact_digits = -(exponent + mantissa.trailing_zeros() as i32);
+    exact_digits == shortest_digits + 1
 }
 
 #[cfg(test)]
@@ -297,6 +293,14 @@ mod tests {
             f64::MIN_POSITIVE,
             f64::EPSILON,
             5e-324,
+            // Ties between two shortest decimals, where ryu alone rounds the
+            // last digit to even and Display rounds it away from zero.
+            1690060720831323.25,
+            233115890514796.125,
+            -26829767983277.3125,
+            -80268389491067.125,
+            0.5,
+            2.5,
         ];
         for v in values {
             assert_eq!(
@@ -314,31 +318,36 @@ mod tests {
     }
 
     #[test]
-    fn field_i64_and_u64_match_display() {
-        for v in [
-            i64::MIN,
-            i64::MIN + 1,
-            -1_000_000_000,
-            -1,
-            0,
-            1,
-            1_000_000_000,
-            1_796_299_750_363_611_191,
-            i64::MAX,
-        ] {
+    fn field_f64_matches_display_on_random_values() {
+        // xorshift64, so every run checks the same values.
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..200_000 {
+            // Any bit pattern, then a value of the form n + k / 2^j, the
+            // kind that can tie.
+            let v = f64::from_bits(next());
             assert_eq!(
-                single_field(|row| row.field_i64(v)),
+                single_field(|row| row.field_f64(v)),
                 format!("{v}"),
-                "mismatch for i64 {v}"
+                "mismatch for f64 {v:?}"
             );
+            let j = (next() % 40) as i32 + 1;
+            let v = (next() >> 20) as f64 + ((next() % (1 << 20)) | 1) as f64 / 2f64.powi(j);
             assert_eq!(
-                single_field(|row| row.field_option_i64(Some(v))),
+                single_field(|row| row.field_f64(v)),
                 format!("{v}"),
-                "mismatch for Option<i64> Some({v})"
+                "mismatch for f64 {v:?}"
             );
         }
-        assert_eq!(single_field(|row| row.field_option_i64(None)), "");
+    }
 
+    #[test]
+    fn field_u64_matches_display() {
         for v in [0u64, 1, 42, 1_796_299_750_363_611_191, u64::MAX] {
             assert_eq!(
                 single_field(|row| row.field_u64(v)),
