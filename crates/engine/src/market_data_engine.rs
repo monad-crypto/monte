@@ -1281,6 +1281,18 @@ impl MarketDataEngine {
         self.signal_graph.set_own_resting_orders(instrument, orders)
     }
 
+    /// Updates this strategy's orders the venue's book shows on `instrument`
+    /// without notifying subscribers; see
+    /// `SignalGraph::set_own_resting_orders_without_notify`.
+    pub fn set_own_resting_orders_without_notify(
+        &mut self,
+        instrument: &InstrumentId,
+        orders: OwnRestingOrders,
+    ) -> bool {
+        self.signal_graph
+            .set_own_resting_orders_without_notify(instrument, orders)
+    }
+
     /// A tick scheduled at `timestamp_ns` on which the `TimeClock`s with
     /// `intervals_ns` fire; only those signals pulse. Live, `now_ns` reads
     /// when this process fired it, set through `set_live_now_ns`.

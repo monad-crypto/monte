@@ -313,7 +313,7 @@ impl StrategyEngine {
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
-        let own_order_notifications = self.sync_own_resting_orders();
+        let own_order_notifications = self.sync_own_resting_orders_for_packet(&packet);
         let signal_notifications = with_own_order_notifications(
             own_order_notifications,
             self.market_data.on_packet_signal_notifications(packet),
@@ -424,7 +424,7 @@ impl StrategyEngine {
         } else {
             let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let own_order_notifications = self.sync_own_resting_orders();
+            let own_order_notifications = self.sync_own_resting_orders_for_packet(&packet);
             let signal_notifications = with_own_order_notifications(
                 own_order_notifications,
                 self.market_data.on_packet_signal_notifications(packet),
@@ -1431,6 +1431,38 @@ impl StrategyEngine {
                     .map(|order| (order.side, order.price, order.remaining_quantity)),
             );
             notifications.extend(self.market_data.set_own_resting_orders(instrument, orders));
+        }
+        notifications
+    }
+
+    /// Hands the graph this strategy's own resting orders right before
+    /// applying `packet`. For any instrument whose book `packet` is about to
+    /// update, writes the orders into the signal context without notifying
+    /// subscribers so `Microprice` recomputes once against the updated book
+    /// (matching simulation); for instruments `packet` does not update the
+    /// book on, notifies immediately so their signals see the change now.
+    fn sync_own_resting_orders_for_packet(
+        &mut self,
+        packet: &MarketDataPacket,
+    ) -> Vec<SignalNotification> {
+        if self.own_resting_order_instruments.is_empty()
+            || !std::mem::take(&mut self.own_resting_orders_dirty)
+        {
+            return Vec::new();
+        }
+        let mut notifications = Vec::new();
+        for instrument in &self.own_resting_order_instruments {
+            let orders = OwnRestingOrders::from_orders(
+                self.order_manager
+                    .orders_on_venue_book(instrument)
+                    .map(|order| (order.side, order.price, order.remaining_quantity)),
+            );
+            if packet.updates_book_for(instrument) {
+                self.market_data
+                    .set_own_resting_orders_without_notify(instrument, orders);
+            } else {
+                notifications.extend(self.market_data.set_own_resting_orders(instrument, orders));
+            }
         }
         notifications
     }

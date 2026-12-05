@@ -551,6 +551,32 @@ impl SignalGraph {
         instruments
     }
 
+    /// Updates this strategy's orders the venue's book shows on `instrument`
+    /// in the signal context without notifying subscribers. Used right before
+    /// applying a market data packet that updates `instrument`'s book so book
+    /// signals recompute once against the new book instead of propagating
+    /// against the stale book and then a second time on the packet.
+    ///
+    /// Callers must only use this when a book update for `instrument` is about
+    /// to run; every signal subscribed to `instrument`'s own resting orders
+    /// must also subscribe to `instrument`'s book updates so it observes the
+    /// staged orders on that book update.
+    pub fn set_own_resting_orders_without_notify(
+        &mut self,
+        instrument: &InstrumentId,
+        orders: OwnRestingOrders,
+    ) -> bool {
+        debug_assert!(
+            self.own_resting_order_subscribers.iter().all(|index| {
+                let signal = &self.signals[*index];
+                !signal.own_resting_order_subscriptions().contains(instrument)
+                    || signal.book_update_subscriptions().contains(instrument)
+            }),
+            "set_own_resting_orders_without_notify requires every own_resting_order_subscriptions subscriber for {instrument} to also subscribe to book_update_subscriptions"
+        );
+        self.context.set_own_resting_orders(instrument, orders)
+    }
+
     /// Sets this strategy's orders the venue's book shows on `instrument`,
     /// and when they changed, calls the signals that read them. Only a live
     /// strategy calls this: the books signal sampling and simulation replay

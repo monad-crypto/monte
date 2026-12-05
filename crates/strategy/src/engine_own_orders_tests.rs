@@ -198,3 +198,136 @@ fn a_simulation_book_without_our_orders_is_priced_whole() {
     rest_our_bid_alone_at_the_best_bid(&mut engine);
     assert!((value(&engine, WITHOUT_OURS) - value(&engine, WHOLE)).abs() < 1e-12);
 }
+
+#[test]
+fn book_packet_with_dirty_own_orders_propagates_once_matching_simulation() {
+    // An EMA over Microprice(exclude_own_orders: true) distinguishes a single
+    // propagation against the updated book from two propagations (stale book +
+    // updated book).
+    let build = |feeds_show_own_orders: bool| {
+        let config = StrategyConfig::from_json(&format!(
+            r#"
+            {{
+              "actors": [
+                {{
+                  "id": "Quoter:test",
+                  "type": "Quoter",
+                  "valuation": "Midpoint:fair",
+                  "instrument": "{QUOTED}",
+                  "quantity": 1000,
+                  "iterations_widen": 50,
+                  "iterations_max": 100,
+                  "baseline_edge_bps": 2,
+                  "prop_skew_entry": 0.5,
+                  "prop_skew_exit": 0.25,
+                  "prop_maintain": 0.3
+                }}
+              ],
+              "signals": [
+                {{ "id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC" }},
+                {{
+                  "id": "{WITHOUT_OURS}",
+                  "type": "Microprice",
+                  "instrument": "{QUOTED}",
+                  "exclude_own_orders": true
+                }},
+                {{ "id": "Constant:one", "type": "Constant", "value": 1.0 }},
+                {{ "id": "Constant:len", "type": "Constant", "value": 3.0 }},
+                {{
+                  "id": "EMA:microprice",
+                  "type": "EMA",
+                  "input": "{WITHOUT_OURS}",
+                  "clock": "Constant:one",
+                  "length": "Constant:len"
+                }}
+              ],
+              "feeds": [
+                {{ "instrument": "{QUOTED}" }},
+                {{ "instrument": "REF.MONUSDC" }}
+              ],
+              "pnl_monitor_params": {{
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1500,
+                "pnl_mark_resume_delay_seconds": 0
+              }}
+            }}
+            "#
+        ))
+        .unwrap();
+        let mut engine = StrategyEngine::from_config(
+            &config,
+            &RuntimeBuildOptions::new(0.01)
+                .with_strategy_id("Strategy:own_orders_parity")
+                .with_feeds_show_own_orders(feeds_show_own_orders),
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        for instrument in [QUOTED, "REF.MONUSDC"] {
+            engine.market_data.on_book_snapshot(BookSnapshot::new(
+                0,
+                InstrumentId::from(instrument),
+                vec![FeedBookLevel::aggregate(99.0, 10_000.0)],
+                vec![FeedBookLevel::aggregate(101.0, 10_000.0)],
+            ));
+        }
+        engine
+    };
+
+    let mut live = build(true);
+    let mut sim = build(false);
+
+    // Live: place and accept our bid on QUOTED, then receive a book update on
+    // QUOTED that shows BOTH our bid at `bid_price` and a new market bid at
+    // 99.5 (while our bid shares 99.0 or leads at `bid_price`).
+    let bid_price = rest_our_bid_alone_at_the_best_bid(&mut live);
+    // Now cancel our bid (confirmed) and simultaneously receive the venue book
+    // update removing our bid and raising the market bid to 100.0.
+    let cancel_cycle = live.request_shutdown_cancels(4).unwrap();
+    let cancel = cancel_cycle
+        .order_requests
+        .iter()
+        .find_map(|request| match request {
+            OrderRequest::Cancel(cancel) if cancel.side == Side::Buy => Some(cancel.clone()),
+            _ => None,
+        })
+        .expect("bid is cancelled");
+    live.on_order_event(OrderEvent::CancelAccepted {
+        timestamp: 5,
+        internal_order_id: cancel.internal_order_id,
+        transaction_hash: None,
+    })
+    .unwrap();
+    assert!(live.own_resting_orders_dirty);
+
+    // Single book packet on QUOTED removes our bid and adds market bid 100 x 10,000.
+    let packet = MarketDataPacket::new(vec![
+        algo_mm_engine::MarketDataUpdate::book_update(
+            QUOTED,
+            BookUpdate::new(6, Side::Buy, bid_price, 1_000.0, 0.0),
+        ),
+        algo_mm_engine::MarketDataUpdate::book_update(
+            QUOTED,
+            BookUpdate::new(6, Side::Buy, 100.0, 0.0, 10_000.0),
+        ),
+    ]);
+    let live_cycle = live.on_market_data_packet(packet).unwrap();
+    // Simulation sees only the market bid 100 x 10,000.
+    sim.on_book_update(QUOTED, BookUpdate::new(6, Side::Buy, 100.0, 0.0, 10_000.0))
+        .unwrap();
+
+    // If live had propagated against the stale book before applying `packet`,
+    // EMA:microprice would have sampled the stale `WHOLE` value first and
+    // diverged from simulation!
+    let microprice_updates = live_cycle
+        .signal_notifications
+        .iter()
+        .filter(|n| n.id == SignalId::from(WITHOUT_OURS))
+        .count();
+    assert_eq!(microprice_updates, 1);
+    assert!(
+        (value(&live, "EMA:microprice") - value(&sim, "EMA:microprice")).abs() < 1e-12,
+        "live={} sim={}",
+        value(&live, "EMA:microprice"),
+        value(&sim, "EMA:microprice"),
+    );
+}

@@ -17,9 +17,12 @@
 //!   account, are the rest of the market to it.
 //! - Our orders are known only to a live strategy, which hands the graph the
 //!   ones the venue has on its book before each market data packet and clock
-//!   tick (`SignalGraph::set_own_resting_orders`). Signal sampling and
-//!   simulation replay recorded books, which never show this strategy's
-//!   orders, so there the two settings give the same value.
+//!   tick (`SignalGraph::set_own_resting_orders`, or
+//!   `SignalGraph::set_own_resting_orders_without_notify` before a packet that
+//!   updates `instrument`'s book so `Microprice` recomputes once against the
+//!   updated book). Signal sampling and simulation replay recorded books,
+//!   which never show this strategy's orders, so there the two settings give
+//!   the same value.
 //! - Invalid when either side is empty, a best price or quantity is not
 //!   positive, or the book is crossed. A locked book (bid == ask) gives the
 //!   shared price.

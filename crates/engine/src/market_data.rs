@@ -953,6 +953,17 @@ impl MarketDataUpdate {
         &self.header.instrument
     }
 
+    /// Whether applying this update dispatches a book update to the signal graph.
+    pub fn updates_book(&self) -> bool {
+        matches!(
+            self.payload,
+            MarketDataUpdatePayload::Snapshot(_)
+                | MarketDataUpdatePayload::Level(_)
+                | MarketDataUpdatePayload::Order(_)
+                | MarketDataUpdatePayload::TradeOrder(_)
+        )
+    }
+
     pub fn as_book_snapshot(&self) -> Option<&BookSnapshot> {
         match &self.payload {
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
@@ -1172,6 +1183,13 @@ impl MarketDataPacket {
 
     pub fn is_empty(&self) -> bool {
         false
+    }
+
+    /// Whether any update in this packet updates `instrument`'s book.
+    pub fn updates_book_for(&self, instrument: &InstrumentId) -> bool {
+        self.updates
+            .iter()
+            .any(|update| update.instrument() == instrument && update.updates_book())
     }
 }
 
