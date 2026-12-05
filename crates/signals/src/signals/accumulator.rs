@@ -72,10 +72,13 @@ impl Signal for AccumulatorSignal {
         };
         let mut next = self.value.as_f64().unwrap_or(0.0);
         if snap {
-            let Some(input) = ctx.valid_number(&self.input_signal) else {
+            let Some(input) = ctx.valid_finite_number(&self.input_signal) else {
                 return self.set_number_and_validity(None);
             };
             next += input;
+        }
+        if !next.is_finite() {
+            return self.set_number_and_validity(None);
         }
         self.set_number_and_validity(Some(next))
     }
@@ -137,7 +140,8 @@ fn optional_signal_id_param(
 }
 
 fn nonzero(ctx: &SignalContext, dependency: &Dependency) -> Option<bool> {
-    ctx.valid_number(dependency).map(|value| value != 0.0)
+    ctx.valid_finite_number(dependency)
+        .map(|value| value != 0.0)
 }
 
 #[cfg(test)]
@@ -308,6 +312,86 @@ mod tests {
         .unwrap_err();
 
         assert!(format!("{err}").contains("unknown"));
+    }
+
+    #[test]
+    fn overflow_invalidates_accumulator_instead_of_emitting_infinity() {
+        let mut runtime = sample_runtime(1e308, 1.0, None);
+
+        runtime.on_before_end_of_packet();
+        assert!(runtime.is_valid(&SignalId::from("Accumulator:x")));
+        assert_signal_number_close(&runtime, "Accumulator:x", 1e308);
+
+        // Adding 1e308 again overflows f64 to +inf -> must invalidate cleanly.
+        runtime.on_before_end_of_packet();
+        assert!(!runtime.is_valid(&SignalId::from("Accumulator:x")));
+    }
+
+    #[test]
+    fn nan_snap_or_reset_invalidates_accumulator() {
+        #[derive(Clone, Debug)]
+        struct FixedSignal {
+            id: SignalId,
+            value: f64,
+        }
+
+        impl Signal for FixedSignal {
+            fn id(&self) -> &SignalId {
+                &self.id
+            }
+
+            fn dependencies(&self) -> &[SignalId] {
+                &[]
+            }
+
+            fn value(&self) -> SignalValue {
+                SignalValue::Number(self.value)
+            }
+
+            fn is_valid(&self) -> bool {
+                true
+            }
+        }
+
+        let mut registry = SignalRegistry::with_builtins();
+        registry.register("TestNaN", |config| {
+            Ok(Box::new(FixedSignal {
+                id: required_id(config)?,
+                value: f64::NAN,
+            }))
+        });
+
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                constant("Constant:input", 7.0),
+                signal_config("TestNaN:snap", "TestNaN", vec![]),
+                signal_config(
+                    "Accumulator:nan_snap",
+                    "Accumulator",
+                    vec![
+                        ("input_signal", Value::String("Constant:input".to_owned())),
+                        ("snap_signal", Value::String("TestNaN:snap".to_owned())),
+                    ],
+                ),
+                constant("Constant:snap", 1.0),
+                signal_config("TestNaN:reset", "TestNaN", vec![]),
+                signal_config(
+                    "Accumulator:nan_reset",
+                    "Accumulator",
+                    vec![
+                        ("input_signal", Value::String("Constant:input".to_owned())),
+                        ("snap_signal", Value::String("Constant:snap".to_owned())),
+                        ("reset_signal", Value::String("TestNaN:reset".to_owned())),
+                    ],
+                ),
+            ],
+            &registry,
+        )
+        .unwrap();
+
+        runtime.on_before_end_of_packet();
+        assert!(!runtime.is_valid(&SignalId::from("Accumulator:nan_snap")));
+        assert!(!runtime.is_valid(&SignalId::from("Accumulator:nan_reset")));
     }
 
     fn sample_runtime(input: f64, snap: f64, reset: Option<f64>) -> SignalGraph {
