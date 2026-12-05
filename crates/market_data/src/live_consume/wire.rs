@@ -99,6 +99,11 @@ pub(super) enum WireUpdate {
 /// other spelling the field-by-field parser accepts (aliases, numbers sent as
 /// strings, `null`s, a repeated key) goes to it instead, rebuilt from the same
 /// bytes, so both paths always agree.
+///
+/// [`FlatUpdate::Status`] is the exception: only the hand-written reader in
+/// `canonical` gives it. Here a status always goes to the field-by-field
+/// parser, which also turns it into no update and ends the run of deltas, so
+/// the two paths still agree.
 pub(super) enum FlatUpdate {
     BookDelta {
         side: Side,
@@ -116,6 +121,10 @@ pub(super) enum FlatUpdate {
         bids: Vec<FlatLevel>,
         asks: Vec<FlatLevel>,
     },
+    /// `{"message", "type": "Status"}`, such as `LiveBatcher`'s `"event"`
+    /// boundary between two events' book deltas. Gives no
+    /// `MarketDataUpdate` itself, but ends any pending run of `BookDelta`s.
+    Status,
 }
 
 /// One level of a flat `BookSnapshot`.

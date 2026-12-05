@@ -717,6 +717,7 @@ fn venue_envelope(envelope: WireEnvelope<Vec<WireUpdate>>) -> Result<Option<Pars
                     flat_levels(asks),
                 ))]
             }
+            WireUpdate::Flat(FlatUpdate::Status) => Vec::new(),
             WireUpdate::Legacy(value) => {
                 if update_type(&value)? == "bookdelta" {
                     pending_book_updates.push(book_update_from_value(&value, timestamp_ns)?);

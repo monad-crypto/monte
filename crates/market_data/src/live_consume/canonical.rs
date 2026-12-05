@@ -15,9 +15,11 @@
 //!   or without `trade_id`
 //! - `{"asks":[L,...],"bids":[L,...],"type":"BookSnapshot"}`, each level
 //!   `{"price":P,"quantity":Q}`, with or without a leading `"order_count":N`
+//! - `{"message":M,"type":"Status"}`
 //!
 //! where `S` is `"buy"` or `"sell"`, `T` is a printable ASCII string with no
-//! escapes or a number, `N` fits a `u32`, and `P` and `Q` are non-negative
+//! escapes or a number, `M` is a printable ASCII string with no escapes, `N`
+//! fits a `u32`, and `P` and `Q` are non-negative
 //! JSON numbers serde reads in one exact step (see [`Reader::number`]).
 //! Anything else, down to a space between tokens, and the caller parses the
 //! envelope with serde instead, so the result is always what that parse
@@ -281,6 +283,11 @@ impl<'a> Reader<'a> {
             let bids = self.levels()?;
             self.eat(b",\"type\":\"BookSnapshot\"}")?;
             return Some(FlatUpdate::BookSnapshot { bids, asks });
+        }
+        if self.eat(b"{\"message\":").is_some() {
+            self.string()?;
+            self.eat(b",\"type\":\"Status\"}")?;
+            return Some(FlatUpdate::Status);
         }
         self.eat(b"{\"price\":")?;
         let price = self.number()?;
