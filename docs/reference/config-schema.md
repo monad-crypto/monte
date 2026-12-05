@@ -52,7 +52,7 @@ strategy simulation.
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
 | `feed_settings` | no | Instrument-to-settings map: what each feed does with its market data, such as `max_book_depth_bps`. See [Feed settings](../concepts/strategies/config.md#feed-settings). |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
-| `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
+| `max_short_position` | no | Optional per-instrument short limit. When that instrument's working and new sell quantity, less its position, would exceed it, a blocked sell submit is dropped and a blocked sell `ModifyLimit` is converted to a `Cancel` of the stale resting sell order. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
 | `trading_hours` | no | `{"time_zone", "start", "end", "days"?}`: when the Strategy may place orders. IANA `time_zone`, `HH:MM` or `HH:MM:SS` local times; `days` from `Mon`..`Sun`, default every day. See [Trading hours](../concepts/strategies/config.md#trading-hours). |

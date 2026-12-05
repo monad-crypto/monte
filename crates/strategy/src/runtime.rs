@@ -526,12 +526,7 @@ impl StrategyRuntime {
                     intents.extend(slot.actor.on_signal_update(ctx));
                 }
                 if validity_changed {
-                    let earlier = intents.len();
-                    for intent in slot.actor.on_signal_valid_update(ctx) {
-                        if !intents[..earlier].contains(&intent) {
-                            intents.push(intent);
-                        }
-                    }
+                    intents.extend(slot.actor.on_signal_valid_update(ctx));
                 }
                 intents
             },

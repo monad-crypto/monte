@@ -121,9 +121,19 @@ price moves a tick would churn cancels and submits, so a Quoter submits at one
 edge and keeps an order while it stays within a band:
 
 ```text
-submit_edge         = side_edge_bps                       (from skew)
-cancel_outward_edge = side_edge_bps * (1 - prop_maintain)
-cancel_inward_edge  = side_edge_bps * (1 + prop_improve)
+submit_edge_bps     = side_edge_bps                       (from skew)
+cancel_outward_edge = submit_edge_bps * (1 - prop_maintain)
+cancel_inward_edge  = submit_edge_bps * (1 + prop_improve)
+```
+
+When `submit_edge_bps <= 1e-9` (zero, near-zero float residue, or negative edge
+from aggressive exit skew), the band width scales off
+`scale = baseline_edge_bps.abs()` instead so the band does not invert or
+collapse:
+
+```text
+cancel_outward_edge = submit_edge_bps - scale * prop_maintain
+cancel_inward_edge  = submit_edge_bps + scale * prop_improve
 ```
 
 An existing order is repriced when:
@@ -214,11 +224,16 @@ resubmitting the outermost order:
 
 ### Ladder rules
 
-- **`ReducePosition`:** every level rests `min(quantity, abs(position))`, on
-  the venue's size grid (see [Actors](README.md)), and a level worth less
-  than the venue's minimum order is left out. The
-  whole ladder can exceed the position, but levels at separate prices rarely
-  all fill, so it is left intact rather than split.
+- **`ReducePosition`:** remaining reducible quantity (`abs(position)`) is
+  allocated from the innermost level outward, each level resting
+  `min(quantity, remaining)` on the venue's size grid (see [Actors](README.md))
+  and stopping once the remaining quantity falls below the venue's size grid or
+  minimum order size/value, so total resting quantity across the ladder never
+  exceeds `abs(position)`. Because the outermost slot is not refilled while
+  inner levels rest, a partial fill that shrinks an outer level's allocation
+  below its resting order cancels that outer order without refilling it,
+  temporarily reducing ladder coverage below the remaining position — a
+  deliberate tradeoff to avoid overshooting flat.
 - **`cancel_then_submit`** submits only once no cancel on that side is in
   flight; **`submit_then_cancel`** cancels only once every level rests.
 - **Pending submits:** on a venue that can cancel an order only once accepted
