@@ -316,6 +316,28 @@ pub(crate) fn write_legacy_market(
     .unwrap();
 }
 
+/// Write a one-row segment at `path` whose header carries `definition`, as a
+/// recorder writes one.
+#[cfg(test)]
+pub(crate) fn write_segment(path: &Path, definition: &serde_json::Value) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let schema = apache_avro::Schema::parse_str(
+        r#"{"type":"record","name":"Row","fields":[{"name":"x","type":"long"}]}"#,
+    )
+    .unwrap();
+    let mut writer = apache_avro::Writer::new(&schema, fs::File::create(path).unwrap());
+    writer
+        .add_user_metadata(MARKET_DEFINITION_KEY.to_owned(), definition.to_string())
+        .unwrap();
+    writer
+        .append(apache_avro::types::Value::Record(vec![(
+            "x".to_owned(),
+            apache_avro::types::Value::Long(1),
+        )]))
+        .unwrap();
+    writer.flush().unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,25 +390,6 @@ mod tests {
         assert_eq!(found.0, "1");
         assert!(matches!(found.1, RecordedMarket::Legacy(_)));
         let _ = fs::remove_dir_all(&root);
-    }
-
-    fn write_segment(path: &Path, definition: &serde_json::Value) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let schema = apache_avro::Schema::parse_str(
-            r#"{"type":"record","name":"Row","fields":[{"name":"x","type":"long"}]}"#,
-        )
-        .unwrap();
-        let mut writer = apache_avro::Writer::new(&schema, fs::File::create(path).unwrap());
-        writer
-            .add_user_metadata(MARKET_DEFINITION_KEY.to_owned(), definition.to_string())
-            .unwrap();
-        writer
-            .append(apache_avro::types::Value::Record(vec![(
-                "x".to_owned(),
-                apache_avro::types::Value::Long(1),
-            )]))
-            .unwrap();
-        writer.flush().unwrap();
     }
 
     #[test]

@@ -261,7 +261,7 @@ fn decimal(definition: &Value, field: &str) -> Result<Option<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replay::recorded_markets::write_legacy_market;
+    use crate::replay::recorded_markets::{write_legacy_market, write_segment};
     use serde_json::json;
     use std::fs;
     use std::path::PathBuf;
@@ -404,14 +404,21 @@ mod tests {
             hyperliquid_rules(&json!({"coin": "BTC"})).unwrap(),
             RecordedSizeRules::default()
         );
+        // Recorders write `sz_decimals` into each segment's header.
         let root = scratch("hyperliquid_size_rules");
-        let stream = root.join("hyperliquid/events");
-        write_legacy_market(
-            &stream.join("BTC"),
-            "hyperliquid",
-            "HYPERLIQUID.BTCUSDCP",
-            json!({"coin": "BTC", "sz_decimals": 5}),
-            json!({}),
+        write_segment(
+            &root.join("hyperliquid/events/BTC/2026/10/26/1_2.avro"),
+            &json!({
+                "schema_version": 1,
+                "instrument": "HYPERLIQUID.BTCUSDCP",
+                "coin": "BTC",
+                "kind": "perp",
+                "dex": null,
+                "base": "BTC",
+                "quote": "USDC",
+                "sz_decimals": 5,
+                "max_price_decimals": 1,
+            }),
         );
         assert_eq!(
             recorded_size_rules(&root, "HYPERLIQUID.BTCUSDCP").unwrap(),
@@ -420,6 +427,20 @@ mod tests {
                 min_notional: None,
                 min_quantity: None,
             })
+        );
+        let _ = fs::remove_dir_all(&root);
+        // A sidecar, from before Hyperliquid definitions, names only the coin.
+        let root = scratch("hyperliquid_legacy_size_rules");
+        write_legacy_market(
+            &root.join("hyperliquid/events/BTC"),
+            "hyperliquid",
+            "HYPERLIQUID.BTCUSDCP",
+            json!({"coin": "BTC", "symbol": "BTCUSDCP"}),
+            json!({}),
+        );
+        assert_eq!(
+            recorded_size_rules(&root, "HYPERLIQUID.BTCUSDCP").unwrap(),
+            Some(RecordedSizeRules::default())
         );
         let _ = fs::remove_dir_all(&root);
     }
