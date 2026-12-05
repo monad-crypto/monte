@@ -510,19 +510,28 @@ impl StrategyRuntime {
             |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| {
                 let mut intents = Vec::new();
-                // A per-side valuation turning invalid cancels only its side,
-                // which `on_signal_update` does, so its validity changes are
-                // handled there too.
-                if force_all
+                let validity_changed =
+                    signal_validity_changed_for(signal_notifications, &slot.valuation);
+                let value_or_side_changed = force_all
                     || signal_value_dirty_for(signal_notifications, &slot.valuation)
                     || slot
                         .side_valuations()
-                        .any(|signal_id| signal_changed_for(signal_notifications, signal_id))
-                {
+                        .any(|signal_id| signal_changed_for(signal_notifications, signal_id));
+                // A per-side valuation turning invalid cancels only its side,
+                // which `on_signal_update` does, so its validity changes are
+                // handled there too. When the main valuation transitions
+                // `invalid -> valid` without changing value, wake the Actor
+                // via `on_signal_update` so it resumes quoting or trading.
+                if value_or_side_changed || (validity_changed && ctx.fair_value.is_valid) {
                     intents.extend(slot.actor.on_signal_update(ctx));
                 }
-                if signal_validity_changed_for(signal_notifications, &slot.valuation) {
-                    intents.extend(slot.actor.on_signal_valid_update(ctx));
+                if validity_changed {
+                    let earlier = intents.len();
+                    for intent in slot.actor.on_signal_valid_update(ctx) {
+                        if !intents[..earlier].contains(&intent) {
+                            intents.push(intent);
+                        }
+                    }
                 }
                 intents
             },
@@ -814,7 +823,19 @@ impl StrategyRuntime {
         let next_projected_sell_quantity = *projected_sell_quantity + sell_quantity;
         let position = self.position_for_instrument(&slot.instrument);
         if short_exposure(position, next_projected_sell_quantity) > max_short_position {
-            return None;
+            return match intent {
+                OrderIntent::ModifyLimit {
+                    actor_id,
+                    instrument,
+                    side,
+                    ..
+                } => Some(OrderIntent::Cancel {
+                    actor_id,
+                    instrument,
+                    side,
+                }),
+                _ => None,
+            };
         }
 
         *projected_sell_quantity = next_projected_sell_quantity;

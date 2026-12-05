@@ -224,6 +224,10 @@ impl Quoter {
             Side::Buy => round_down_to_tick(raw_price, self.price_grid(ctx)),
             Side::Sell => round_up_to_tick(raw_price, self.price_grid(ctx)),
         };
+        if !(price > 0.0) {
+            self.cancel_side(ctx, side, intents);
+            return;
+        }
         let quantity = tradable(
             order_quantity(
                 side,
@@ -288,14 +292,35 @@ impl Quoter {
         };
 
         let resting_edge_bps = edge_bps(side, resting.price, fair_value);
-        let cancel_outward_edge_bps = submit_edge_bps * (1.0 - self.prop_maintain);
-        let cancel_inward_edge_bps = submit_edge_bps * (1.0 + self.prop_improve);
+        let (cancel_outward_edge_bps, cancel_inward_edge_bps) =
+            self.maintain_band_bps(submit_edge_bps);
         if resting_edge_bps < cancel_outward_edge_bps
             || (resting_edge_bps > cancel_inward_edge_bps
                 && improves_quote(side, resting.price, desired_price))
             || resting.quantity > desired_quantity
         {
             self.reprice_side(ctx, side, desired_price, desired_quantity, intents);
+        }
+    }
+
+    /// `(cancel_outward_edge_bps, cancel_inward_edge_bps)` around
+    /// `submit_edge_bps`. For positive edges, the band scales with
+    /// `submit_edge_bps`; for zero, near-zero float residue, or negative edges
+    /// (aggressive exit skew), the band width scales with `baseline_edge_bps`
+    /// so it never inverts or collapses to zero.
+    pub(super) fn maintain_band_bps(&self, submit_edge_bps: f64) -> (f64, f64) {
+        const ZERO_EDGE_EPSILON: f64 = 1e-9;
+        if submit_edge_bps > ZERO_EDGE_EPSILON {
+            (
+                submit_edge_bps * (1.0 - self.prop_maintain),
+                submit_edge_bps * (1.0 + self.prop_improve),
+            )
+        } else {
+            let scale = self.params.baseline_edge_bps.abs();
+            (
+                submit_edge_bps - scale * self.prop_maintain,
+                submit_edge_bps + scale * self.prop_improve,
+            )
         }
     }
 

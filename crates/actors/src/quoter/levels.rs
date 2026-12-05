@@ -19,10 +19,10 @@
 use algo_mm_core::Side;
 
 use super::{QuoterPriceChangeMode, active_replacement_status, improves_quote, nearly_equal};
-use crate::helpers::{edge_bps, order_quantity};
+use crate::helpers::{edge_bps, grid_index_to_price, order_quantity, snap_to_grid_index};
 use crate::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent,
-    Quoter, RestingOrder,
+    Quoter, RestingOrder, StrategyMode,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,11 +163,12 @@ impl Quoter {
         intents.len() - before
     }
 
-    /// The ladder, innermost level first. Every level rests the same
-    /// quantity, which in `ReducePosition` is clipped to the position being
-    /// reduced and put on the venue's size grid, as a single-level Quoter
-    /// sizes its one order. A level worth less than the venue's minimum is
-    /// left out.
+    /// The ladder, innermost level first. In `Normal` mode every level rests
+    /// `self.params.quantity`. In `ReducePosition`, levels allocate the
+    /// reducible position from the innermost level outward so the total across
+    /// all placed levels never exceeds `|instrument_position|`, stopping once
+    /// the remaining quantity is below the venue's size grid or minimum order
+    /// size/value.
     fn desired_levels(
         &self,
         ctx: &ActorContext,
@@ -175,30 +176,57 @@ impl Quoter {
         raw_price: f64,
         submit_edge_bps: f64,
     ) -> Vec<Level> {
-        let quantity = order_quantity(
+        let base_quantity = order_quantity(
             side,
             self.params.quantity,
             ctx.mode,
             ctx.instrument_position,
             &ctx.order_rules,
         );
-        if quantity <= 0.0 {
+        if base_quantity <= 0.0 {
             return Vec::new();
         }
 
         let spacing = self.price_grid(ctx);
         let (submit_index, outward) = match side {
-            Side::Buy => ((raw_price / spacing).floor(), -1.0),
-            Side::Sell => ((raw_price / spacing).ceil(), 1.0),
+            Side::Buy => (snap_to_grid_index(raw_price, spacing, f64::floor), -1.0),
+            Side::Sell => (snap_to_grid_index(raw_price, spacing, f64::ceil), 1.0),
         };
         let inner_index = self
             .maintained_inner_index(ctx, side, spacing, submit_index, submit_edge_bps)
             .unwrap_or(submit_index);
 
+        if ctx.mode == StrategyMode::ReducePosition {
+            let total_reducible = ctx.instrument_position.abs();
+            let dust_tolerance = total_reducible * 1e-12;
+            let mut placed = 0.0;
+            let mut levels = Vec::with_capacity(self.num_levels);
+            for level in 0..self.num_levels {
+                let price = grid_index_to_price(inner_index + outward * level as f64, spacing);
+                if !(price > 0.0) {
+                    break;
+                }
+                let remaining = (total_reducible - placed).max(0.0);
+                if remaining <= dust_tolerance {
+                    break;
+                }
+                let quantity = ctx.order_rules.on_grid(self.params.quantity.min(remaining));
+                if quantity <= 0.0 || !ctx.order_rules.meets_minimum(quantity, price) {
+                    break;
+                }
+                levels.push(Level { price, quantity });
+                placed += quantity;
+            }
+            return levels;
+        }
+
         (0..self.num_levels)
             .map_while(|level| {
-                let price = (inner_index + outward * level as f64) * spacing;
-                (price > 0.0).then_some(Level { price, quantity })
+                let price = grid_index_to_price(inner_index + outward * level as f64, spacing);
+                (price > 0.0).then_some(Level {
+                    price,
+                    quantity: base_quantity,
+                })
             })
             // A level worth less than the venue's minimum is not sent.
             .filter(|level| ctx.order_rules.meets_minimum(level.quantity, level.price))
@@ -224,16 +252,16 @@ impl Quoter {
                 Side::Sell => right.price.total_cmp(&left.price),
             })?;
         let index = (inner.price / spacing).round();
-        if !nearly_equal(index * spacing, inner.price) {
+        if !nearly_equal(grid_index_to_price(index, spacing), inner.price) {
             return None;
         }
 
         let resting_edge_bps = edge_bps(side, inner.price, fair_value);
-        let cancel_outward_edge_bps = submit_edge_bps * (1.0 - self.prop_maintain);
-        let cancel_inward_edge_bps = submit_edge_bps * (1.0 + self.prop_improve);
+        let (cancel_outward_edge_bps, cancel_inward_edge_bps) =
+            self.maintain_band_bps(submit_edge_bps);
         if resting_edge_bps < cancel_outward_edge_bps
             || (resting_edge_bps > cancel_inward_edge_bps
-                && improves_quote(side, inner.price, submit_index * spacing))
+                && improves_quote(side, inner.price, grid_index_to_price(submit_index, spacing)))
         {
             None
         } else {

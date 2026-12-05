@@ -248,6 +248,30 @@ pub(crate) fn executable_sell(bids: &[BookLevel], limit_price: f64, tick_size: f
     (bid.price >= limit_price).then_some(limit_price)
 }
 
+/// `price / spacing` rounded by `round`, snapping a value already on the grid
+/// to within float error to that grid index rather than a whole step away.
+pub(crate) fn snap_to_grid_index(price: f64, spacing: f64, round: fn(f64) -> f64) -> f64 {
+    let ticks = price / spacing;
+    let nearest = ticks.round();
+    if (ticks - nearest).abs() <= 1e-9 * nearest.abs().max(1.0) {
+        nearest
+    } else {
+        round(ticks)
+    }
+}
+
+/// Converts a whole grid index `ticks` back to a price on `spacing`, dividing
+/// by the whole-number inverse when `1 / spacing` is an integer so `9999`
+/// ticks of `0.01` is `99.99` rather than `99.99000000000001`.
+pub(crate) fn grid_index_to_price(ticks: f64, spacing: f64) -> f64 {
+    let per_unit = (1.0 / spacing).round();
+    if per_unit >= 1.0 && (per_unit * spacing - 1.0).abs() <= 1e-12 {
+        ticks / per_unit
+    } else {
+        ticks * spacing
+    }
+}
+
 /// `price` rounded onto the tick by `round`, snapping a price already on the
 /// tick to within float error, such as 100 * (1 - 1 bp) on a 0.01 tick, to
 /// that tick rather than a whole tick away. A tick whose inverse is a whole
@@ -257,31 +281,14 @@ fn limit_on_tick(price: f64, tick_size: f64, round: fn(f64) -> f64) -> f64 {
     if tick_size <= 0.0 {
         return price;
     }
-    let ticks = price / tick_size;
-    let nearest = ticks.round();
-    let ticks = if (ticks - nearest).abs() <= 1e-9 * nearest.abs().max(1.0) {
-        nearest
-    } else {
-        round(ticks)
-    };
-    let per_unit = (1.0 / tick_size).round();
-    if per_unit >= 1.0 && (per_unit * tick_size - 1.0).abs() <= 1e-12 {
-        ticks / per_unit
-    } else {
-        ticks * tick_size
-    }
+    let ticks = snap_to_grid_index(price, tick_size, round);
+    grid_index_to_price(ticks, tick_size)
 }
 
 pub(crate) fn round_down_to_tick(price: f64, tick_size: f64) -> f64 {
-    if tick_size <= 0.0 {
-        return price;
-    }
-    (price / tick_size).floor() * tick_size
+    limit_on_tick(price, tick_size, f64::floor)
 }
 
 pub(crate) fn round_up_to_tick(price: f64, tick_size: f64) -> f64 {
-    if tick_size <= 0.0 {
-        return price;
-    }
-    (price / tick_size).ceil() * tick_size
+    limit_on_tick(price, tick_size, f64::ceil)
 }

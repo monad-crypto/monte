@@ -1471,8 +1471,8 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU1.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 1116)
-            self.assertEqual(stats["num_cancel_successes"], 1096)
+            self.assertEqual(stats["num_submit_attempts"], 1118)
+            self.assertEqual(stats["num_cancel_successes"], 1098)
             self.assertEqual(stats["num_fills"], 26)
             self.assertEqual(stats["ending_position"], -102_464.62465099999)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
@@ -2383,12 +2383,12 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_okx_btcusdtp_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDTP, OKX's BTC swap, quantities in BTC rather than
-        contracts. 28 fills (0.01 BTC), often in parts of 0.0001 BTC, plus a
+        contracts. 22 fills (0.009 BTC), often in parts of 0.0001 BTC, plus a
         full 0.001 fill on a bid at 79606.7.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 28)
-        self.assertAlmostEqual(stats["pass_volume"], 0.01)
+        self.assertEqual(stats["num_fills"], 22)
+        self.assertAlmostEqual(stats["pass_volume"], 0.009)
         self.assertEqual(stats["num_submit_rejects"], 4)
         (fill,) = [
             row

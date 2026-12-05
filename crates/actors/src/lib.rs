@@ -1095,10 +1095,10 @@ mod tests {
             quoter.on_signal_update(&context),
             // Prices are multiples of the 0.05 level spacing.
             vec![
-                submit_limit(Side::Buy, 1999.0 * 0.05),
-                submit_limit(Side::Buy, 1998.0 * 0.05),
-                submit_limit(Side::Sell, 2021.0 * 0.05),
-                submit_limit(Side::Sell, 2022.0 * 0.05),
+                submit_limit(Side::Buy, 99.95),
+                submit_limit(Side::Buy, 99.9),
+                submit_limit(Side::Sell, 101.05),
+                submit_limit(Side::Sell, 101.1),
             ]
         );
     }
@@ -1636,8 +1636,8 @@ mod tests {
         assert_eq!(
             quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, true, vec![])),
             vec![
-                submit_limit(Side::Buy, 1999.0 * 0.05),
-                submit_limit(Side::Sell, 2001.0 * 0.05),
+                submit_limit(Side::Buy, 99.95),
+                submit_limit(Side::Sell, 100.05),
             ]
         );
     }
@@ -1649,12 +1649,12 @@ mod tests {
         assert_eq!(
             quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, true, vec![])),
             vec![
-                submit_limit(Side::Buy, 1999.0 * 0.05),
-                submit_limit(Side::Buy, 1998.0 * 0.05),
-                submit_limit(Side::Buy, 1997.0 * 0.05),
-                submit_limit(Side::Sell, 2001.0 * 0.05),
-                submit_limit(Side::Sell, 2002.0 * 0.05),
-                submit_limit(Side::Sell, 2003.0 * 0.05),
+                submit_limit(Side::Buy, 99.95),
+                submit_limit(Side::Buy, 99.9),
+                submit_limit(Side::Buy, 99.85),
+                submit_limit(Side::Sell, 100.05),
+                submit_limit(Side::Sell, 100.1),
+                submit_limit(Side::Sell, 100.15),
             ]
         );
     }
@@ -1872,9 +1872,9 @@ mod tests {
                 cancel_order(&buys[0]),
                 cancel_order(&buys[1]),
                 cancel_order(&buys[2]),
-                submit_limit(Side::Buy, 1999.0 * 0.05),
-                submit_limit(Side::Buy, 1998.0 * 0.05),
-                submit_limit(Side::Buy, 1997.0 * 0.05),
+                submit_limit(Side::Buy, 99.95),
+                submit_limit(Side::Buy, 99.9),
+                submit_limit(Side::Buy, 99.85),
             ]
         );
     }
@@ -1891,9 +1891,9 @@ mod tests {
                 cancel_order(&buys[0]),
                 cancel_order(&buys[1]),
                 cancel_order(&buys[2]),
-                submit_limit(Side::Buy, 1999.0 * 0.05),
-                submit_limit(Side::Buy, 1998.0 * 0.05),
-                submit_limit(Side::Buy, 1997.0 * 0.05),
+                submit_limit(Side::Buy, 99.95),
+                submit_limit(Side::Buy, 99.9),
+                submit_limit(Side::Buy, 99.85),
             ]
         );
     }
@@ -1916,17 +1916,218 @@ mod tests {
     }
 
     #[test]
-    fn quoter_levels_clip_every_level_to_the_position_in_reduce_position_mode() {
+    fn quoter_levels_allocate_reducible_position_without_overshoot_in_reduce_position_mode() {
         let quoter = sample_quoter().with_levels(3, Some(0.05));
 
-        // Each of the three levels rests the whole 600 position rather than a
-        // share of it, so any one fill reduces the position in full.
+        // Position smaller than one order's quantity: only the innermost level
+        // is placed so resting quantity never exceeds `|position|`.
         assert_eq!(
             quoter.on_signal_update(&ctx(600.0, StrategyMode::ReducePosition, true, vec![])),
+            vec![submit_limit_quantity(Side::Sell, 100.05, 600.0)]
+        );
+
+        // Position spanning multiple levels: innermost levels take full size,
+        // final level takes the remainder so total == `|position|`.
+        assert_eq!(
+            quoter.on_signal_update(&ctx(2500.0, StrategyMode::ReducePosition, true, vec![])),
             vec![
-                submit_limit_quantity(Side::Sell, 2001.0 * 0.05, 600.0),
-                submit_limit_quantity(Side::Sell, 2002.0 * 0.05, 600.0),
-                submit_limit_quantity(Side::Sell, 2003.0 * 0.05, 600.0),
+                submit_limit_quantity(Side::Sell, 100.05, 1000.0),
+                submit_limit_quantity(Side::Sell, 100.1, 1000.0),
+                submit_limit_quantity(Side::Sell, 100.15, 500.0),
+            ]
+        );
+
+        // Short position reduces on the buy side without exceeding `|position|`.
+        assert_eq!(
+            quoter.on_signal_update(&ctx(-2500.0, StrategyMode::ReducePosition, true, vec![])),
+            vec![
+                submit_limit_quantity(Side::Buy, 99.95, 1000.0),
+                submit_limit_quantity(Side::Buy, 99.9, 1000.0),
+                submit_limit_quantity(Side::Buy, 99.85, 500.0),
+            ]
+        );
+
+        // Stops adding levels once remaining is below min_quantity or min_notional.
+        let mut min_qty_ctx = ctx(1200.0, StrategyMode::ReducePosition, true, vec![]);
+        min_qty_ctx.order_rules = OrderSizeRules {
+            size_units: Some(1.0),
+            min_quantity: 500.0,
+            min_notional: 0.0,
+        };
+        assert_eq!(
+            quoter.on_signal_update(&min_qty_ctx),
+            vec![submit_limit_quantity(Side::Sell, 100.05, 1000.0)]
+        );
+
+        let mut min_notional_ctx = ctx(1050.0, StrategyMode::ReducePosition, true, vec![]);
+        min_notional_ctx.order_rules = OrderSizeRules {
+            size_units: Some(1.0),
+            min_quantity: 0.0,
+            min_notional: 10_000.0,
+        };
+        assert_eq!(
+            quoter.on_signal_update(&min_notional_ctx),
+            vec![submit_limit_quantity(Side::Sell, 100.05, 1000.0)]
+        );
+    }
+
+    #[test]
+    fn quoter_maintains_hysteresis_band_when_submit_edge_is_negative_or_zero() {
+        // Baseline 2 bps, prop_skew_exit 1.5 -> at full long position
+        // (100_000 / 1000 = 100 iterations >= iterations_widen 100),
+        // sell_edge_bps = 2 * (1 - 1.5) = -1.0 bps.
+        let mut params = sample_actor_params("Quoter:q1");
+        params.prop_skew_exit = 1.5;
+        let quoter = Quoter::with_price_change_mode_prop_improve_and_post_only(
+            params,
+            0.5,
+            0.5,
+            QuoterPriceChangeMode::CancelAndSubmit,
+            false,
+        );
+
+        // Submit at negative edge (-1 bp off 100.0 -> 99.99).
+        let intents = quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, vec![]));
+        assert_eq!(intents, vec![submit_limit(Side::Sell, 99.99)]);
+
+        // Re-evaluating with that order resting at 99.99 must NOT cancel/resubmit!
+        // Band is [-1 - 2*0.5, -1 + 2*0.5] = [-2.0, 0.0] bps; resting_edge = -1.0 bps.
+        let resting = vec![RestingOrder {
+            internal_order_id: InternalOrderId::from("sell-neg"),
+            side: Side::Sell,
+            price: 99.99,
+            quantity: 1000.0,
+            status: ActorOrderStatus::Resting,
+            parent_internal_order_id: None,
+        }];
+        assert!(
+            quoter
+                .on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, resting.clone()))
+                .is_empty()
+        );
+
+        // Fair value moves up to 100.02 -> resting_edge_bps ≈ -3.0 < -2.0 -> reprices outward.
+        let mut adverse_ctx = ctx(100_000.0, StrategyMode::Normal, true, resting.clone());
+        adverse_ctx.fair_value.value = SignalValue::Number(100.02);
+        assert_eq!(
+            quoter.on_signal_update(&adverse_ctx),
+            vec![
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                    side: Side::Sell,
+                },
+                submit_limit(Side::Sell, 100.01),
+            ]
+        );
+
+        // Fair value moves down to 99.98 -> resting_edge_bps ≈ +1.0 > 0.0 and
+        // desired 99.98 (ceil of 99.970002) improves 99.99 -> reprices inward.
+        let mut favorable_ctx = ctx(100_000.0, StrategyMode::Normal, true, resting);
+        favorable_ctx.fair_value.value = SignalValue::Number(99.98);
+        assert_eq!(
+            quoter.on_signal_update(&favorable_ctx),
+            vec![
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                    side: Side::Sell,
+                },
+                submit_limit(Side::Sell, 99.98),
+            ]
+        );
+
+        // Zero submit_edge_bps (prop_skew_exit = 1.0) also keeps non-zero band [-1.0, +1.0].
+        let mut zero_params = sample_actor_params("Quoter:q1");
+        zero_params.prop_skew_exit = 1.0;
+        let zero_quoter = Quoter::with_price_change_mode_prop_improve_and_post_only(
+            zero_params,
+            0.5,
+            0.5,
+            QuoterPriceChangeMode::CancelAndSubmit,
+            false,
+        );
+        let zero_resting = vec![RestingOrder {
+            internal_order_id: InternalOrderId::from("sell-zero"),
+            side: Side::Sell,
+            price: 100.0,
+            quantity: 1000.0,
+            status: ActorOrderStatus::Resting,
+            parent_internal_order_id: None,
+        }];
+        let mut slight_move = ctx(100_000.0, StrategyMode::Normal, true, zero_resting);
+        slight_move.fair_value.value = SignalValue::Number(100.005); // resting_edge ≈ -0.5 >= -1.0
+        assert!(zero_quoter.on_signal_update(&slight_move).is_empty());
+
+        // Near-zero positive float residue (e.g. +1e-15) must also use the
+        // baseline_edge_bps band width rather than collapsing to ~1e-15 bps.
+        let (outward, inward) = zero_quoter.maintain_band_bps(1e-15);
+        assert!(
+            outward < -0.99 && inward > 0.99,
+            "expected non-collapsed band around 1e-15, got ({outward}, {inward})"
+        );
+    }
+
+    #[test]
+    fn quoter_levels_maintain_ladder_when_submit_edge_is_negative() {
+        let mut params = sample_actor_params("Quoter:q1");
+        params.prop_skew_exit = 1.5; // sell_edge_bps = -1.0 at max long
+        let quoter = Quoter::with_price_change_mode_prop_improve_and_post_only(
+            params,
+            0.5,
+            0.5,
+            QuoterPriceChangeMode::CancelAndSubmit,
+            false,
+        )
+        .with_levels(2, Some(0.05));
+
+        // 100 * (1 - 1 bp) = 99.99, ceil on 0.05 grid = 2000 * 0.05 = 100.00.
+        let sells = level_orders(Side::Sell, &[2000.0, 2001.0]);
+        assert!(
+            quoter
+                .on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, sells))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn quoter_snaps_exact_tick_within_float_error_and_guards_non_positive_price() {
+        // 1 bp off 100.0 is 99.99 / 100.01; float error must snap onto 99.99 / 100.01
+        // rather than rounding a full tick away to 99.98 / 100.02.
+        let mut params = sample_actor_params("Quoter:q1");
+        params.baseline_edge_bps = 1.0;
+        let quoter = Quoter::new(params, 0.5);
+        assert_eq!(
+            quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, true, vec![])),
+            vec![
+                submit_limit(Side::Buy, 99.99),
+                submit_limit(Side::Sell, 100.01),
+            ]
+        );
+
+        // A buy price <= 0.0 (e.g. edge >= 10_000 bps) must not submit and must cancel resting.
+        let mut huge_edge = sample_actor_params("Quoter:q1");
+        huge_edge.baseline_edge_bps = 10_000.0;
+        let huge_edge_quoter = Quoter::new(huge_edge, 0.5);
+        let resting_buy = RestingOrder {
+            internal_order_id: InternalOrderId::from("buy-1"),
+            side: Side::Buy,
+            price: 1.0,
+            quantity: 1000.0,
+            status: ActorOrderStatus::Resting,
+            parent_internal_order_id: None,
+        };
+        let intents = huge_edge_quoter.on_signal_update(&ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![resting_buy.clone()],
+        ));
+        assert_eq!(
+            intents,
+            vec![
+                cancel_order(&resting_buy),
+                submit_limit(Side::Sell, 200.0),
             ]
         );
     }

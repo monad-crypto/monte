@@ -830,6 +830,136 @@ fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
 }
 
 #[test]
+fn runtime_short_limit_converts_blocked_modify_to_cancel() {
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
+
+    let mut runtime = StrategyRuntime::new(state);
+    // Position -950 plus resting sell 100 already exceeds max_short_position 1000:
+    // a ModifyLimit trying to reprice the resting sell is blocked and must cancel it.
+    runtime.set_position_for_instrument("KURU1.MONUSDC", -950.0);
+    runtime.add_actor(
+        ActorSlot::new(
+            Box::new(StaticIntentActor::new(
+                "Actor:test",
+                vec![OrderIntent::ModifyLimit {
+                    actor_id: ActorId::from("Actor:test"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                    side: Side::Sell,
+                    price: 101.0,
+                    quantity: 100.0,
+                }],
+            )),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        )
+        .with_resting_orders(vec![RestingOrder {
+            internal_order_id: InternalOrderId::from("resting-sell"),
+            side: Side::Sell,
+            price: 100.0,
+            quantity: 100.0,
+            status: ActorOrderStatus::Resting,
+            parent_internal_order_id: None,
+        }]),
+    );
+
+    assert_eq!(
+        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        vec![OrderIntent::Cancel {
+            actor_id: ActorId::from("Actor:test"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            side: Side::Sell,
+        }]
+    );
+}
+
+#[test]
+fn valuation_becoming_valid_with_unchanged_value_wakes_quoter_and_aggressor() {
+    let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
+    runtime.add_actor(ActorSlot::new(
+        Box::new(sample_quoter()),
+        "Midpoint:fair",
+        "KURU1.MONUSDC",
+        0.01,
+    ));
+    runtime.add_actor(ActorSlot::new(
+        Box::new(Aggressor::new(ActorParams::new(
+            "Aggressor:a1",
+            "KURU1.MONUSDC",
+            1000.0,
+            algo_mm_actors::IterationLimits::aggressor(100.0),
+            1.0,
+            0.0,
+            0.0,
+        ))),
+        "Midpoint:fair",
+        "KURU1.MONUSDC",
+        0.01,
+    ));
+
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let crossed_books = BTreeMap::from([(
+        InstrumentId::from("KURU1.MONUSDC"),
+        BookEvent::new(
+            "KURU1.MONUSDC",
+            vec![BookLevel::new(100.02, 700.0)],
+            vec![BookLevel::new(100.05, 700.0)],
+        ),
+    )]);
+    let validity_only = [SignalNotification {
+        id: SignalId::from("Midpoint:fair"),
+        update: SignalUpdate {
+            value_dirty: false,
+            validity_changed: true,
+        },
+    }];
+
+    assert_eq!(
+        runtime.collect_actor_intents_from_updates(
+            &fair_values,
+            &crossed_books,
+            &validity_only,
+            false
+        ),
+        vec![
+            quoter_submit(Side::Buy, 99.98),
+            quoter_submit(Side::Sell, 100.02),
+            OrderIntent::SubmitIoc {
+                actor_id: ActorId::from("Aggressor:a1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Sell,
+                limit_price: 100.01,
+                quantity: 1000.0,
+            },
+        ]
+    );
+
+    // When both value_dirty and validity_changed fire together, each Actor still
+    // emits its intents only once.
+    let both = [SignalNotification {
+        id: SignalId::from("Midpoint:fair"),
+        update: SignalUpdate {
+            value_dirty: true,
+            validity_changed: true,
+        },
+    }];
+    assert_eq!(
+        runtime.collect_actor_intents_from_updates(&fair_values, &crossed_books, &both, false),
+        vec![
+            quoter_submit(Side::Buy, 99.98),
+            quoter_submit(Side::Sell, 100.02),
+            OrderIntent::SubmitIoc {
+                actor_id: ActorId::from("Aggressor:a1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Sell,
+                limit_price: 100.01,
+                quantity: 1000.0,
+            },
+        ]
+    );
+}
+
+#[test]
 fn actor_value_callbacks_run_before_actor_validity_callbacks() {
     let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
     runtime.add_actor(ActorSlot::new(
@@ -2223,10 +2353,7 @@ fn quoter_levels_build_on_a_multiple_of_the_tick_size() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        buy_prices,
-        vec![1999.0 * 0.05, 1998.0 * 0.05, 1997.0 * 0.05]
-    );
+    assert_eq!(buy_prices, vec![99.95, 99.9, 99.85]);
 }
 
 #[test]
