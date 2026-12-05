@@ -101,7 +101,7 @@ python -m unittest discover -s tests
 Spin up NATS, five live MON recorders (`COINBASE.MONUSD`, `BINANCE.MONUSDTP`, `BINANCE.MONUSDT`, `HYPERLIQUID.MONUSDCP`, `KURU2.MONUSDC`), and **LiveViewer** on your laptop with one command (no API keys or cloud server required):
 
 ```sh
-docker compose up --build
+docker compose -f docker/docker-compose.yml up --build
 # Open http://127.0.0.1:8787 to watch live multi-venue order-book ladders
 ```
 

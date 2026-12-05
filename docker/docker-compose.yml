@@ -9,8 +9,8 @@
 #   - kuru2-recorder        : KURU2.MONUSDC (Monad on-chain CLOB)
 #   - live-viewer           : real-time browser order-book ladders (http://127.0.0.1:8787)
 #
-# Usage:
-#   docker compose up --build
+# Usage (from repo root):
+#   docker compose -f docker/docker-compose.yml up --build
 #   # Open http://127.0.0.1:8787 to watch live order books.
 #   # Recorded Avro segments are written to ./.docker-data/market_data/
 #   # and can be replayed locally with MARKET_DATA_ROOT=./.docker-data/market_data.
@@ -26,8 +26,8 @@ services:
 
   coinbase-recorder:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: docker/Dockerfile
     image: algo-trading-sandbox:local
     command: ["coinbase_recorder"]
     depends_on:
@@ -39,8 +39,8 @@ services:
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./docker/instruments/coinbase.json:/config/instruments.json:ro
-      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+      - ./instruments/coinbase.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
   binance-perp-recorder:
@@ -57,8 +57,8 @@ services:
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./docker/instruments/binance-perp.json:/config/instruments.json:ro
-      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+      - ./instruments/binance-perp.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
   binance-spot-recorder:
@@ -75,8 +75,8 @@ services:
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./docker/instruments/binance-spot.json:/config/instruments.json:ro
-      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+      - ./instruments/binance-spot.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
   hyperliquid-recorder:
@@ -92,8 +92,8 @@ services:
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./docker/instruments/hyperliquid.json:/config/instruments.json:ro
-      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+      - ./instruments/hyperliquid.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
   kuru2-recorder:
@@ -113,8 +113,8 @@ services:
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./docker/instruments/kuru2.json:/config/instruments.json:ro
-      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+      - ./instruments/kuru2.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
   live-viewer:
