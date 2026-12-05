@@ -1110,7 +1110,7 @@ function setupThemeToggle() {{
 async function loadTrace() {{
   let manifestResponse = null;
   try {{
-    manifestResponse = await fetch("/trace-manifest.json");
+    manifestResponse = await fetch("./trace-manifest.json");
   }} catch (_error) {{
     manifestResponse = null;
   }}
@@ -1120,7 +1120,7 @@ async function loadTrace() {{
     return manifest;
   }}
 
-  const response = await fetch("/trace.json");
+  const response = await fetch("./trace.json");
   if (!response.ok) {{
     throw new Error(`failed to load trace: HTTP ${{response.status}}`);
   }}
@@ -1141,7 +1141,7 @@ async function ensurePacketLoadedForFrameIndex(frameIndex) {{
 
   let promise = packetLoadPromises.get(packetOrdinal);
   if (!promise) {{
-    promise = fetch(`/packets/${{packetOrdinal}}.json`)
+    promise = fetch(`./packets/${{packetOrdinal}}.json`)
       .then(response => {{
         if (!response.ok) {{
           throw new Error(`failed to load packet ${{packetOrdinal}}: HTTP ${{response.status}}`);

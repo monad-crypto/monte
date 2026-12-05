@@ -4,6 +4,9 @@ An open-source Rust and Python framework for recording market data, researching 
 
 **One code path from tick replay to live trading:** signal sampling, strategy simulation, shadow live, and live execution all run the same Rust packet loop, `MarketDataEngine`, `SignalGraph`, and `StrategyEngine`. Python builds deterministic JSON configurations, runs research and model fitting, and analyzes post-trade results.
 
+![Signal Viewer stepping through multi-venue order books, a fitted valuation signal tree, and simulated submits, cancels, and fills on KURU2.MONUSDC](docs/assets/signal-viewer-demo.png)
+*Signal Viewer replaying real Rust `signal_sampling` packets and `strategy_simulation` order/fill overlays across five venues (`demo/`).*
+
 ---
 
 ## Why This Stack
@@ -107,14 +110,16 @@ docker compose -f docker/docker-compose.yml up --build
 
 Finalized 15-minute Avro segments are written to `./.docker-data/market_data` and can be replayed directly with `MARKET_DATA_ROOT=./.docker-data/market_data`. See [docker/README.md](docker/README.md) for details—this Docker setup is an optional local testing sandbox; production hosts run native `systemd` services.
 
-### 4. Try the Interactive Browser Demo
+### 4. Try the Interactive Signal Viewer Demo
 
-Explore a live paper market-making visualization (no Rust backend or API keys required):
+Step through a real Rust `signal_sampling` + `strategy_simulation` trace in your browser (multi-venue order books, fitted valuation signal tree, and simulated submits, cancels, and fills — no backend or API keys required):
 
 ```sh
 python3 -m http.server 8000 --directory demo
-# Open http://localhost:8000/index.html
+# Open http://localhost:8000/
 ```
+
+To regenerate the demo from the Rust binary and fixtures, run `python3 scripts/build_demo.py`.
 
 ### 5. End-to-End Recording, Modeling & Live Trading
 
@@ -132,7 +137,7 @@ Follow the full [Quickstart Guide](docs/quickstart.md) to deploy recorders, insp
 | `data-dashboard/` | Web dashboard for market-data segment coverage and hourly market statistics. |
 | `docs/` | Comprehensive documentation covering concepts, architecture, venues, workflows, and operations. Start at [docs/README.md](docs/README.md). |
 | `examples/` | End-to-end Jupyter notebooks and local sampling/profiling scripts. |
-| `demo/` | Standalone browser paper market-making demo. |
+| `demo/` | Static interactive Signal Viewer replay generated from real Rust `signal_sampling` + `strategy_simulation` outputs. |
 | `control-repo-example/` | Template control repository for host deployment and production strategy tracking. |
 | `skills/` | Reusable AI coding agent skills for adding market-data sources and building fair-value models. |
 | `tests/` | Python integration, signal sampling, and strategy simulation fixture tests. |
