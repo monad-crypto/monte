@@ -64,7 +64,7 @@ Step by step:
 | Recomputes from other Signal values | `dependencies()` and `resolve_dependencies()` | `on_signal_update`, often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
 | Emits a packet-final value after all updates in the packet | `before_end_of_packet_subscribed()`, plus dependencies for inputs | `on_before_end_of_packet` | `Accumulator` |
 | Emits an event inside the packet, then resets before the next | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse` |
-| Reacts to cleanup-driven changes from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
+| Reacts to cleanup-driven changes from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | stateless derived Signals (`Expression`, `Cond`, `LinearCombination`) that must reflect reset impulse values; stateful EMA-family Signals do not resample during cleanup |
 | Reacts to synthetic wall-clock events | `time_clock_interval_ns()` | `on_time_clock` (only on ticks of a clock with that interval) and `on_time_clock_cleanup` | `TimeClock` |
 | Reads the time of the event being applied | `now_subscribed()` | `on_now_changed`, reading `ctx.now_ns()` | `Now` |
 | Reads this strategy's own resting orders, which only a live strategy hands the graph | `own_resting_order_subscriptions()` | `on_own_resting_orders_update`, reading `ctx.own_resting_orders(instrument)` | `Microprice` with `exclude_own_orders` |
@@ -110,8 +110,11 @@ For each normalized book or trade update:
   2. `on_signal_valid_update` if any dependency's validity changed.
 - **Value and validity are separate** because a dependency can become invalid
   without changing its last number, and that must still reach downstream.
-- **Most derived Signals share one recompute helper** between the two. Some
-  differ: `EMA` only invalidates on a validity change if its clock is active.
+- **Most derived Signals share one recompute helper** between the two. Clocked
+  EMA-family Signals (`EMA`, `WeightedEMA`, `BollingerBand`) also sample on
+  validity changes while their clock is active, deduplicating per propagation
+  pass via `SignalContext::propagation_id()` so combined value and validity
+  updates apply once.
 
 ## Packet-Tail Callbacks
 

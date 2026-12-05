@@ -77,10 +77,6 @@ impl Signal for VolumeClockedEmaSignal {
         self.update_once_per_propagation(ctx)
     }
 
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_volume_clocked(ctx)
-    }
-
     fn value(&self) -> SignalValue {
         self.value.clone()
     }
@@ -638,5 +634,50 @@ mod tests {
             TradeUpdate::new(2, Side::Sell, 100.0, 5.0),
         ));
         assert!(!runtime.is_valid(&SignalId::from("VolumeClockedEMA:ema")));
+    }
+
+    #[test]
+    fn after_packet_impulse_reset_does_not_double_sample_with_persistent_weight() {
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:weight",
+                    "Constant",
+                    vec![("value", Value::from(5.0))],
+                ),
+                signal_config(
+                    "Constant:half_life",
+                    "Constant",
+                    vec![("value", Value::from(5.0))],
+                ),
+                signal_config(
+                    "VolumeClockedEMA:ema",
+                    "VolumeClockedEMA",
+                    vec![
+                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("weight", Value::String("Constant:weight".to_owned())),
+                        ("half_life", Value::String("Constant:half_life".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        apply_trade(&mut runtime, 1, 100.0, 1.0);
+        // Initialized to 0.0 on graph init, then sampled 100.0 with alpha = 0.5 -> 50.0.
+        assert_signal_number_close(&runtime, "VolumeClockedEMA:ema", 50.0);
+
+        // Impulse resets to 0.0 after packet; VolumeClockedEMA must NOT sample 0.0.
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "VolumeClockedEMA:ema", 50.0);
     }
 }

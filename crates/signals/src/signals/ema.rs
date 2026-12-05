@@ -30,6 +30,7 @@ struct EmaSignal {
     clock: Dependency,
     length: Dependency,
     dependencies: Vec<SignalId>,
+    last_propagation_id: Option<u64>,
     value: SignalValue,
     is_valid: bool,
 }
@@ -50,24 +51,11 @@ impl Signal for EmaSignal {
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_clocked(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.clock_active(ctx) {
-            return SignalUpdate::none();
-        }
-        if !self.dependencies_usable(ctx) {
-            return self.set_number_and_validity(None);
-        }
-        if !self.is_valid {
-            return self.update_if_clocked(ctx);
-        }
-        SignalUpdate::none()
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_clocked(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn value(&self) -> SignalValue {
@@ -80,6 +68,15 @@ impl Signal for EmaSignal {
 }
 
 impl EmaSignal {
+    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
+        let propagation_id = ctx.propagation_id();
+        if self.last_propagation_id == Some(propagation_id) {
+            return SignalUpdate::none();
+        }
+        self.last_propagation_id = Some(propagation_id);
+        self.update_if_clocked(ctx)
+    }
+
     fn update_if_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
         if !self.clock_active(ctx) {
             return SignalUpdate::none();
@@ -102,17 +99,15 @@ impl EmaSignal {
         } else {
             input
         };
+        if !next.is_finite() {
+            return self.set_number_and_validity(None);
+        }
         self.set_number_and_validity(Some(next))
     }
 
     fn clock_active(&self, ctx: &SignalContext) -> bool {
         ctx.valid_finite_number(&self.clock)
             .is_some_and(|value| value != 0.0)
-    }
-
-    fn dependencies_usable(&self, ctx: &SignalContext) -> bool {
-        ctx.valid_finite_number(&self.input).is_some()
-            && ctx.valid_finite_number(&self.length).is_some()
     }
 }
 
@@ -138,6 +133,7 @@ pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>,
         clock: Dependency::new(clock),
         length: Dependency::new(length),
         dependencies,
+        last_propagation_id: None,
         value: SignalValue::default(),
         is_valid: false,
     }))
@@ -191,6 +187,208 @@ mod tests {
         apply_book(&mut runtime, "EX.A", 10.0, 12.0);
 
         assert!(!runtime.is_valid(&SignalId::from("EMA:a")));
+    }
+
+    #[test]
+    fn validity_only_clock_tick_updates_ema() {
+        use crate::test_support::assert_signal_number_close;
+        use algo_mm_core::Side;
+        use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "Midpoint:a",
+                    "Midpoint",
+                    vec![("instrument", Value::String("EX.B".to_owned()))],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:qty",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("quantity".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:one",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config("Invalid:off", "Invalid", vec![]),
+                signal_config(
+                    "Cond:clock",
+                    "Cond",
+                    vec![
+                        (
+                            "condition",
+                            Value::String("TradeAttrImpulse:qty".to_owned()),
+                        ),
+                        ("signal_if_true", Value::String("Constant:one".to_owned())),
+                        ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "EMA:a",
+                    "EMA",
+                    vec![
+                        ("input", Value::String("Midpoint:a".to_owned())),
+                        ("clock", Value::String("Cond:clock".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        let apply_trade = |rt: &mut SignalGraph, ts: u64| {
+            let mut feed = Feed::new("EX.A");
+            rt.apply_feed_subscriptions(&mut feed);
+            rt.on_trade_update(&FeedTradeUpdate::new(
+                &feed,
+                TradeUpdate::new(ts, Side::Buy, 100.0, 1.0),
+            ));
+        };
+
+        apply_book(&mut runtime, "EX.B", 9.0, 11.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 1);
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "EMA:a", 10.0);
+
+        // Move input to 20.0; next trade flips Cond:clock invalid -> valid with
+        // the same value (1.0), so only on_signal_valid_update fires.
+        apply_book(&mut runtime, "EX.B", 19.0, 21.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 2);
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "EMA:a", 15.0);
+    }
+
+    #[test]
+    fn overflow_invalidates_ema_instead_of_emitting_infinity() {
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Expression:scaled",
+                    "Expression",
+                    vec![
+                        ("expression", Value::String("s0 * 1e307".to_owned())),
+                        (
+                            "signals",
+                            Value::Array(vec![Value::String("TradeAttrImpulse:price".to_owned())]),
+                        ),
+                    ],
+                ),
+                signal_config(
+                    "Constant:clock",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "EMA:a",
+                    "EMA",
+                    vec![
+                        ("input", Value::String("Expression:scaled".to_owned())),
+                        ("clock", Value::String("Constant:clock".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        // Check that finite inputs stay valid and non-finite (e.g. from overflow
+        // in Expression or EMA) invalidate cleanly.
+        let mut feed = algo_mm_feed::Feed::new("EX.A");
+        runtime.apply_feed_subscriptions(&mut feed);
+        runtime.on_trade_update(&algo_mm_feed::FeedTradeUpdate::new(
+            &feed,
+            algo_mm_feed::TradeUpdate::new(1, algo_mm_core::Side::Buy, 10.0, 1.0),
+        ));
+        assert!(runtime.is_valid(&SignalId::from("EMA:a")));
+        runtime.on_after_packet();
+
+        // Trigger overflow in Expression:scaled (100 * 1e307 = inf -> invalid).
+        runtime.on_trade_update(&algo_mm_feed::FeedTradeUpdate::new(
+            &feed,
+            algo_mm_feed::TradeUpdate::new(2, algo_mm_core::Side::Buy, 100.0, 1.0),
+        ));
+        assert!(!runtime.is_valid(&SignalId::from("EMA:a")));
+    }
+
+    #[test]
+    fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
+        use crate::test_support::assert_signal_number_close;
+        use algo_mm_core::Side;
+        use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:clock",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "EMA:a",
+                    "EMA",
+                    vec![
+                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("clock", Value::String("Constant:clock".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        let mut feed = Feed::new("EX.A");
+        runtime.apply_feed_subscriptions(&mut feed);
+        runtime.on_trade_update(&FeedTradeUpdate::new(
+            &feed,
+            TradeUpdate::new(1, Side::Buy, 100.0, 1.0),
+        ));
+        // Before cleanup: EMA initialized to 0.0 on graph init, then sampled 100.0 -> 50.0.
+        assert_signal_number_close(&runtime, "EMA:a", 50.0);
+
+        // Impulse resets to 0.0 after packet; EMA must NOT sample the reset 0.0.
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "EMA:a", 50.0);
     }
 
     fn ema_runtime(clock: f64, length: f64) -> SignalGraph {

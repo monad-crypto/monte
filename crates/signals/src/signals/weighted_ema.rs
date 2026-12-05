@@ -29,6 +29,7 @@ struct WeightedEmaSignal {
     clock: Dependency,
     length: Dependency,
     dependencies: Vec<SignalId>,
+    last_propagation_id: Option<u64>,
     numerator: f64,
     denominator: f64,
     value: SignalValue,
@@ -52,24 +53,11 @@ impl Signal for WeightedEmaSignal {
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_clocked(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.clock_active(ctx) {
-            return SignalUpdate::none();
-        }
-        if !self.dependencies_usable(ctx) {
-            return self.set_number_and_validity(None);
-        }
-        if !self.is_valid {
-            return self.update_if_clocked(ctx);
-        }
-        SignalUpdate::none()
-    }
-
-    fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_clocked(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn value(&self) -> SignalValue {
@@ -82,6 +70,15 @@ impl Signal for WeightedEmaSignal {
 }
 
 impl WeightedEmaSignal {
+    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
+        let propagation_id = ctx.propagation_id();
+        if self.last_propagation_id == Some(propagation_id) {
+            return SignalUpdate::none();
+        }
+        self.last_propagation_id = Some(propagation_id);
+        self.update_if_clocked(ctx)
+    }
+
     fn update_if_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
         if !self.clock_active(ctx) {
             return SignalUpdate::none();
@@ -112,26 +109,23 @@ impl WeightedEmaSignal {
             (input * weight, weight)
         };
 
-        if !numerator.is_finite() || !denominator.is_finite() || denominator <= 0.0 {
+        let next = numerator / denominator;
+        if !numerator.is_finite()
+            || !denominator.is_finite()
+            || denominator <= 0.0
+            || !next.is_finite()
+        {
             return self.set_number_and_validity(None);
         }
 
         self.numerator = numerator;
         self.denominator = denominator;
-        self.set_number_and_validity(Some(numerator / denominator))
+        self.set_number_and_validity(Some(next))
     }
 
     fn clock_active(&self, ctx: &SignalContext) -> bool {
         ctx.valid_finite_number(&self.clock)
             .is_some_and(|value| value != 0.0)
-    }
-
-    fn dependencies_usable(&self, ctx: &SignalContext) -> bool {
-        ctx.valid_finite_number(&self.input).is_some()
-            && ctx
-                .valid_finite_number(&self.weight)
-                .is_some_and(|value| value >= 0.0)
-            && ctx.valid_finite_number(&self.length).is_some()
     }
 }
 
@@ -161,6 +155,7 @@ pub(crate) fn build_weighted_ema_signal(
         clock: Dependency::new(clock),
         length: Dependency::new(length),
         dependencies,
+        last_propagation_id: None,
         numerator: 0.0,
         denominator: 0.0,
         value: SignalValue::default(),
@@ -293,6 +288,172 @@ mod tests {
         runtime.on_after_packet();
         apply_trade(&mut runtime, 3, 30.0, 1.0);
         assert_weighted_matches_composition(&runtime, 65.0 / 3.0);
+    }
+
+    #[test]
+    fn validity_only_clock_tick_updates_weighted_ema() {
+        use crate::test_support::apply_book;
+
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "Midpoint:a",
+                    "Midpoint",
+                    vec![("instrument", Value::String("EX.B".to_owned()))],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:qty",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("quantity".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:one",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config("Invalid:off", "Invalid", vec![]),
+                signal_config(
+                    "Cond:clock",
+                    "Cond",
+                    vec![
+                        (
+                            "condition",
+                            Value::String("TradeAttrImpulse:qty".to_owned()),
+                        ),
+                        ("signal_if_true", Value::String("Constant:one".to_owned())),
+                        ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "WeightedEMA:a",
+                    "WeightedEMA",
+                    vec![
+                        ("input", Value::String("Midpoint:a".to_owned())),
+                        ("weight", Value::String("Constant:one".to_owned())),
+                        ("clock", Value::String("Cond:clock".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        apply_book(&mut runtime, "EX.B", 9.0, 11.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 1, 100.0, 1.0);
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "WeightedEMA:a", 10.0);
+
+        apply_book(&mut runtime, "EX.B", 19.0, 21.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 2, 100.0, 1.0);
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "WeightedEMA:a", 15.0);
+    }
+
+    #[test]
+    fn overflow_invalidates_weighted_ema_without_emitting_infinity() {
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:quantity",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("quantity".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:clock",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "WeightedEMA:a",
+                    "WeightedEMA",
+                    vec![
+                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        (
+                            "weight",
+                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                        ),
+                        ("clock", Value::String("Constant:clock".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        apply_trade(&mut runtime, 1, 1e200, 1e200);
+        assert!(!runtime.is_valid(&algo_mm_core::SignalId::from("WeightedEMA:a")));
+    }
+
+    #[test]
+    fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:one",
+                    "Constant",
+                    vec![("value", Value::from(1.0))],
+                ),
+                signal_config(
+                    "Constant:length",
+                    "Constant",
+                    vec![("value", Value::from(3.0))],
+                ),
+                signal_config(
+                    "WeightedEMA:a",
+                    "WeightedEMA",
+                    vec![
+                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        ("weight", Value::String("Constant:one".to_owned())),
+                        ("clock", Value::String("Constant:one".to_owned())),
+                        ("length", Value::String("Constant:length".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        apply_trade(&mut runtime, 1, 100.0, 1.0);
+        assert_signal_number_close(&runtime, "WeightedEMA:a", 50.0);
+
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "WeightedEMA:a", 50.0);
     }
 
     fn apply_trade(runtime: &mut SignalGraph, timestamp_ns: u64, price: f64, size: f64) {

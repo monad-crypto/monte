@@ -60,6 +60,7 @@ struct BollingerBandSignal {
     num_std: Dependency,
     output: BollingerBandOutput,
     dependencies: Vec<SignalId>,
+    last_propagation_id: Option<u64>,
     state: Option<BandState>,
     value: SignalValue,
     is_valid: bool,
@@ -82,28 +83,17 @@ impl Signal for BollingerBandSignal {
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if self.clock_active(ctx) {
-            return self.sample(ctx);
-        }
-        // Only `num_std` can change the output between samples.
-        self.publish(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if self.clock_active(ctx) {
-            if !self.sample_inputs_usable(ctx) {
-                self.state = None;
-                return self.set_number_and_validity(None);
-            }
-            if self.state.is_none() {
-                return self.sample(ctx);
-            }
-        }
-        self.publish(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.on_signal_update(ctx)
+        // Never take a new sample during after-packet impulse cleanup; only
+        // refresh the published output in case `num_std` changed.
+        self.publish(ctx)
     }
 
     fn value(&self) -> SignalValue {
@@ -116,6 +106,19 @@ impl Signal for BollingerBandSignal {
 }
 
 impl BollingerBandSignal {
+    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
+        let propagation_id = ctx.propagation_id();
+        if self.last_propagation_id == Some(propagation_id) {
+            return SignalUpdate::none();
+        }
+        self.last_propagation_id = Some(propagation_id);
+        if self.clock_active(ctx) {
+            return self.sample(ctx);
+        }
+        // Only `num_std` can change the output between samples.
+        self.publish(ctx)
+    }
+
     fn sample(&mut self, ctx: &SignalContext) -> SignalUpdate {
         let (Some(input), Some(length)) = (
             ctx.valid_finite_number(&self.input),
@@ -125,7 +128,7 @@ impl BollingerBandSignal {
             return self.set_number_and_validity(None);
         };
 
-        self.state = Some(match self.state {
+        let next_state = match self.state {
             Some(previous) => {
                 let alpha = 2.0 / (length.max(2.0) + 1.0);
                 let diff = input - previous.mean;
@@ -140,7 +143,12 @@ impl BollingerBandSignal {
                 variance: 0.0,
                 last_input: input,
             },
-        });
+        };
+        if !next_state.mean.is_finite() || !next_state.variance.is_finite() {
+            self.state = None;
+            return self.set_number_and_validity(None);
+        }
+        self.state = Some(next_state);
         self.publish(ctx)
     }
 
@@ -174,11 +182,6 @@ impl BollingerBandSignal {
     fn clock_active(&self, ctx: &SignalContext) -> bool {
         ctx.valid_finite_number(&self.clock)
             .is_some_and(|value| value != 0.0)
-    }
-
-    fn sample_inputs_usable(&self, ctx: &SignalContext) -> bool {
-        ctx.valid_finite_number(&self.input).is_some()
-            && ctx.valid_finite_number(&self.length).is_some()
     }
 }
 
@@ -227,6 +230,7 @@ pub(crate) fn build_bollinger_band_signal(
         num_std: Dependency::new(num_std),
         output,
         dependencies,
+        last_propagation_id: None,
         state: None,
         value: SignalValue::default(),
         is_valid: false,
@@ -445,6 +449,146 @@ mod tests {
         // Cleanup zeroes the price impulse and the clock; the band holds.
         runtime.on_after_packet();
         assert_bands(&runtime, 12.0, 4.0, Some((14.0 - 8.0) / 8.0));
+    }
+
+    #[test]
+    fn validity_only_clock_tick_samples_bollinger_band() {
+        let mut configs = vec![
+            signal_config(
+                "Midpoint:a",
+                "Midpoint",
+                vec![("instrument", Value::String("EX.B".to_owned()))],
+            ),
+            signal_config(
+                "TradeAttrImpulse:qty",
+                "TradeAttrImpulse",
+                vec![
+                    ("instrument", Value::String("EX.A".to_owned())),
+                    ("attr", Value::String("quantity".to_owned())),
+                ],
+            ),
+            signal_config(
+                "Constant:one",
+                "Constant",
+                vec![("value", Value::from(1.0))],
+            ),
+            signal_config("Invalid:off", "Invalid", vec![]),
+            signal_config(
+                "Cond:clock",
+                "Cond",
+                vec![
+                    (
+                        "condition",
+                        Value::String("TradeAttrImpulse:qty".to_owned()),
+                    ),
+                    ("signal_if_true", Value::String("Constant:one".to_owned())),
+                    ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                ],
+            ),
+            signal_config(
+                "Constant:length",
+                "Constant",
+                vec![("value", Value::from(3.0))],
+            ),
+            signal_config(
+                "Constant:num_std",
+                "Constant",
+                vec![("value", Value::from(2.0))],
+            ),
+        ];
+        configs.extend(
+            OUTPUTS
+                .iter()
+                .map(|output| band_config(output, "Midpoint:a", "Cond:clock")),
+        );
+        let mut runtime =
+            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+
+        apply_book(&mut runtime, "EX.B", 10.0, 12.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 1, 100.0);
+        runtime.on_after_packet();
+        assert_bands(&runtime, 11.0, 0.0, None);
+
+        // Next trade flips Cond:clock invalid -> valid with the same value (1.0).
+        apply_book(&mut runtime, "EX.B", 14.0, 16.0);
+        runtime.on_after_packet();
+        apply_trade(&mut runtime, 2, 100.0);
+        runtime.on_after_packet();
+        assert_bands(&runtime, 13.0, 4.0, Some((15.0 - 9.0) / 8.0));
+    }
+
+    #[test]
+    fn variance_overflow_invalidates_and_resets_state() {
+        let mut runtime = midpoint_runtime(1.0, 3.0, 2.0);
+
+        // First sample at 1e200 is finite.
+        apply_book(&mut runtime, "EX.A", 1e200, 1e200);
+        assert!(runtime.is_valid(&SignalId::from(band_id("middle"))));
+
+        // Second sample at 2e200 has diff = 1e200 -> diff * diff overflows to inf.
+        // All outputs including middle must invalidate and clear state.
+        apply_book(&mut runtime, "EX.A", 2e200, 2e200);
+        for output in OUTPUTS {
+            assert!(
+                !runtime.is_valid(&SignalId::from(band_id(output))),
+                "{output} should be invalid after variance overflow"
+            );
+        }
+
+        // Next finite sample restarts cleanly with zero variance.
+        apply_book(&mut runtime, "EX.A", 10.0, 12.0);
+        assert_bands(&runtime, 11.0, 0.0, None);
+    }
+
+    #[test]
+    fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
+        let mut configs = vec![
+            signal_config(
+                "TradeAttrImpulse:price",
+                "TradeAttrImpulse",
+                vec![
+                    ("instrument", Value::String("EX.A".to_owned())),
+                    ("attr", Value::String("price".to_owned())),
+                ],
+            ),
+            signal_config(
+                "Constant:clock",
+                "Constant",
+                vec![("value", Value::from(1.0))],
+            ),
+            signal_config(
+                "Constant:length",
+                "Constant",
+                vec![("value", Value::from(3.0))],
+            ),
+            signal_config(
+                "Constant:num_std",
+                "Constant",
+                vec![("value", Value::from(2.0))],
+            ),
+        ];
+        configs.extend(
+            OUTPUTS
+                .iter()
+                .map(|output| band_config(output, "TradeAttrImpulse:price", "Constant:clock")),
+        );
+        let mut runtime =
+            SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+
+        apply_trade(&mut runtime, 1, 100.0);
+        let middle_before = runtime.signal_value(&SignalId::from(band_id("middle")));
+        let upper_before = runtime.signal_value(&SignalId::from(band_id("upper")));
+
+        runtime.on_after_packet();
+        assert_eq!(
+            runtime.signal_value(&SignalId::from(band_id("middle"))),
+            middle_before
+        );
+        assert_eq!(
+            runtime.signal_value(&SignalId::from(band_id("upper"))),
+            upper_before
+        );
     }
 
     #[test]
