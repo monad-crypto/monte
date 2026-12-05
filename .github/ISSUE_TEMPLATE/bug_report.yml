@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a bug in a recorder, parser, signal, simulator, or strategy runtime
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Market data / Recorder / Parser
+        - Signals / Signal sampling
+        - Simulator / Actors / Strategy
+        - Live order entry / Venue adapter
+        - LiveViewer / Data Dashboard
+        - Docs / Packaging / Tooling
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, minimal config/spec, or fixture test that reproduces the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Rust version (`rustc --version`), Python version, and commit SHA.
+    validations:
+      required: false

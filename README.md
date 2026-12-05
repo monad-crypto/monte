@@ -1,0 +1,150 @@
+# Algo Trading
+
+An open-source Rust and Python framework for recording market data, researching microstructure signals, running queue-accurate simulations, and operating live algorithmic market-making strategies across centralized exchanges and on-chain order books.
+
+**One code path from tick replay to live trading:** signal sampling, strategy simulation, shadow live, and live execution all run the same Rust packet loop, `MarketDataEngine`, `SignalGraph`, and `StrategyEngine`. Python builds deterministic JSON configurations, runs research and model fitting, and analyzes post-trade results.
+
+---
+
+## Why This Stack
+
+- **Research-to-production parity:** Signals, actors, risk controls, and order state machines run identically in replay, simulation, shadow mode, and live execution.
+- **Hybrid CEX + on-chain CLOB + AMM coverage:** Record and normalize centralized exchanges, perp DEXs, EVM order-by-order CLOBs, and Uniswap v3/v4 pools into one unified feed and signal graph.
+- **Microstructure-accurate simulator:** Order-by-order queue tracking for L3 venues, empirically measured level-venue queue models (`book_lead_ns`) for L2 venues, configurable feed/order latencies, and `exclude_own_orders` microprice markouts.
+- **Full vertical workflow:** Market-data recorders, Avro segment archival, NATS live streaming, Postgres segment catalog, Data Dashboard, LiveViewer (real-time order ladders and operator controls), and post-trade analysis.
+- **Deterministic & AI-agent friendly:** Behavior is pinned by replay fixtures (`tests/fixtures/`), and the repo includes structured engineering rules ([AGENTS.md](AGENTS.md)) and reusable agent skills (`skills/`).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    LiveEx[Live venue streams] --> Recording[Recorder]
+    HistEx[Historical APIs / chain logs] --> Backfill[Backfill]
+    Recording --> Files[(Avro Segments)]
+    Recording --> NATS[(Core NATS live stream)]
+    Backfill --> Files
+
+    Files --> Reader[Historical Replay]
+    NATS --> Consumer[Live Consumer]
+    Reader --> Loop[VenueEventLoop]
+    Consumer --> Loop
+
+    Loop --> Engine[MarketDataEngine: Feeds + SignalGraph]
+    Engine --> Strategy[StrategyEngine: Actors, Risk, OrderManager]
+    Engine --> Sampling[SignalSamplingProcess]
+
+    Strategy --> Venue[ExecutionVenue]
+    Venue --> Sim[Exchange Simulator]
+    Venue --> Live[Live Venue Adapter]
+    Sampling --> CSV[(Sample Table / Signal Viewer)]
+```
+
+See [System Overview](docs/architecture/overview.md) for the full packet lifecycle and process layout.
+
+---
+
+## Supported Venues
+
+| Venue | Market Data | Order Entry | Chain | Type | Granularity |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| **Kuru (KURU2)** | [✓](docs/venues/market-data/kuru2.md) | [✓](docs/venues/order-entry/kuru2.md) | Monad | Spot | Order by order |
+| **Perpl** | [✓](docs/venues/market-data/perpl.md) | [✓](docs/venues/order-entry/perpl.md) | Monad | Perpetual | Order by order |
+| **HelloTrade** | [✓](docs/venues/market-data/hellotrade.md) | [✓](docs/venues/order-entry/hellotrade.md) | Monad | Perpetual | Levels |
+| **Crystal** | [✓](docs/venues/market-data/crystal.md) | [✓](docs/venues/order-entry/crystal.md) | Monad | Spot | Order by order |
+| **Hyperliquid** | [✓](docs/venues/market-data/hyperliquid.md) | [✓](docs/venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
+| **Lighter** | [✓](docs/venues/market-data/lighter.md) | [✓](docs/venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
+| **Uniswap v3 (UNIV3)** | [✓](docs/venues/market-data/univ3.md) | | Monad | Spot (AMM) | Levels (from pool) |
+| **Uniswap v4 (UNIV4)** | [✓](docs/venues/market-data/univ4.md) | | Monad | Spot (AMM) | Levels (from pool) |
+| **Binance** | [✓](docs/venues/market-data/binance.md) | | Off-chain | Spot, perpetual | Levels |
+| **Bybit** | [✓](docs/venues/market-data/bybit.md) | | Off-chain | Spot, perpetual | Levels |
+| **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | | Off-chain | Spot | Levels |
+| **Kraken** | [✓](docs/venues/market-data/kraken.md) | | Off-chain | Spot | Levels |
+| **OKX** | [✓](docs/venues/market-data/okx.md) | | Off-chain | Spot, perpetual | Levels |
+| **Databento** | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Rust:** `1.95+` (see [Cargo.toml](Cargo.toml))
+- **Python:** `3.10+` (`3.12` recommended for research notebooks)
+- **Node.js:** optional, for [Data Dashboard](data-dashboard/README.md) and [LiveViewer](apps/live-viewer)
+
+### 1. Clone and Install
+
+```sh
+git clone https://github.com/monad-crypto/algo-trading.git
+cd algo-trading
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[research]"
+```
+
+### 2. Verify the Workspace
+
+Run the Rust workspace tests and Python replay/simulation fixture tests:
+
+```sh
+cargo test --workspace
+python -m unittest discover -s tests
+```
+
+> **Tip:** For research runs over large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the Python wrappers build and run release binaries (5–7× faster, identical output). Leave it unset for test runs.
+
+### 3. Try the Interactive Browser Demo
+
+Explore a live paper market-making visualization (no Rust backend or API keys required):
+
+```sh
+python3 -m http.server 8000 --directory demo
+# Open http://localhost:8000/index.html
+```
+
+### 4. End-to-End Recording, Modeling & Live Trading
+
+Follow the full [Quickstart Guide](docs/quickstart.md) to deploy recorders, inspect coverage in the Data Dashboard, sample signals, fit a valuation model ([examples/build_strategy.ipynb](examples/build_strategy.ipynb)), simulate, and run a strategy in shadow mode and live mode watched in LiveViewer.
+
+---
+
+## Repository Layout
+
+| Path | Description |
+| :--- | :--- |
+| `crates/` | Rust workspace: market data, feeds, signals, engine, actors, strategy, simulator, execution, venues, recorders, `signal_sampling`, `live_viewer`, and `runtime`. See [crates/README.md](crates/README.md). |
+| `src/algo_trading/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
+| `apps/live-viewer/` | Real-time browser UI for order-book ladders, strategy status, and operator controls. |
+| `data-dashboard/` | Web dashboard for market-data segment coverage and hourly market statistics. |
+| `docs/` | Comprehensive documentation covering concepts, architecture, venues, workflows, and operations. Start at [docs/README.md](docs/README.md). |
+| `examples/` | End-to-end Jupyter notebooks and local sampling/profiling scripts. |
+| `demo/` | Standalone browser paper market-making demo. |
+| `control-repo-example/` | Template control repository for host deployment and production strategy tracking. |
+| `skills/` | Reusable AI coding agent skills for adding market-data sources and building fair-value models. |
+| `tests/` | Python integration, signal sampling, and strategy simulation fixture tests. |
+
+---
+
+## Documentation
+
+- **[Documentation Index](docs/README.md)** — full map of concepts, workflows, internals, and venue guides
+- **[Quickstart](docs/quickstart.md)** — fresh checkout to recording, fitting, simulating, and live trading
+- **[Glossary](docs/glossary.md)** — canonical terminology (segments, feeds, signals, valuations, markouts)
+- **[System Overview](docs/architecture/overview.md)** — design principles, processes, and packet flow
+- **[Quant Workflow](docs/quant-workflow.md)** — signal sampling, fitting, simulation, and post-trade analysis
+
+---
+
+## Contributing & Security
+
+- **Contributing:** Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening a pull request.
+- **Security:** This software can sign transactions and submit live orders. Please review [SECURITY.md](SECURITY.md) before running live strategies and for reporting vulnerabilities.
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

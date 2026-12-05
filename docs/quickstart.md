@@ -35,16 +35,14 @@ git clone https://github.com/monad-crypto/algo-trading.git
 cd algo-trading
 ```
 
-- You need repository access, Git, Python, and Rust.
-- Rust: the workspace declares 1.95 as its minimum version in `Cargo.toml`.
-- Python: use 3.12 for the research examples. There is no pinned Python
-  lockfile; these packages support the research workflow:
+- You need Git, Python, and Rust.
+- Rust: the workspace pins `1.95.0` in `rust-toolchain.toml` (minimum `1.95` in `Cargo.toml`).
+- Python: use 3.12 for the research examples. Install the package with its research extras from `pyproject.toml`:
 
   ```sh
   python3.12 -m venv .venv
   source .venv/bin/activate
-  python -m pip install numpy pandas scipy scikit-learn matplotlib jupyter
-  export PYTHONPATH="$PWD/src"
+  python -m pip install -e ".[research]"
   ```
 
 - The Data Dashboard also needs Node.js with `--env-file` support, and npm.
