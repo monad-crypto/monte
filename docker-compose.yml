@@ -1,10 +1,13 @@
-# Local live market-data & LiveViewer sandbox.
+# Local live market-data & LiveViewer sandbox for MON across five venues.
 #
 # Starts:
-#   - nats              : local Core NATS message bus (127.0.0.1:4222)
-#   - coinbase-recorder : records public Coinbase spot feeds to Avro + NATS
-#   - kraken-recorder   : records public Kraken spot feeds to Avro + NATS
-#   - live-viewer       : real-time browser order-book ladders (http://127.0.0.1:8787)
+#   - nats                  : local Core NATS message bus (127.0.0.1:4222)
+#   - coinbase-recorder     : COINBASE.MONUSD
+#   - binance-perp-recorder : BINANCE.MONUSDTP
+#   - binance-spot-recorder : BINANCE.MONUSDT
+#   - hyperliquid-recorder  : HYPERLIQUID.MONUSDCP
+#   - kuru2-recorder        : KURU2.MONUSDC (Monad on-chain CLOB)
+#   - live-viewer           : real-time browser order-book ladders (http://127.0.0.1:8787)
 #
 # Usage:
 #   docker compose up --build
@@ -40,9 +43,45 @@ services:
       - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
-  kraken-recorder:
+  binance-perp-recorder:
     image: algo-trading-sandbox:local
-    command: ["kraken_recorder"]
+    command: ["binance_recorder"]
+    depends_on:
+      - nats
+      - coinbase-recorder
+    environment:
+      NATS_URL: nats://nats:4222
+      BINANCE_CATEGORY: perp
+      MARKET_DATA_ROOT: /data/market_data
+      MARKET_DATA_SEGMENT_SPOOL: none
+      MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
+      SEGMENT_SECONDS: "900"
+    volumes:
+      - ./docker/instruments/binance-perp.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+    restart: unless-stopped
+
+  binance-spot-recorder:
+    image: algo-trading-sandbox:local
+    command: ["binance_recorder"]
+    depends_on:
+      - nats
+      - coinbase-recorder
+    environment:
+      NATS_URL: nats://nats:4222
+      BINANCE_CATEGORY: spot
+      MARKET_DATA_ROOT: /data/market_data
+      MARKET_DATA_SEGMENT_SPOOL: none
+      MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
+      SEGMENT_SECONDS: "900"
+    volumes:
+      - ./docker/instruments/binance-spot.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+    restart: unless-stopped
+
+  hyperliquid-recorder:
+    image: algo-trading-sandbox:local
+    command: ["hyperliquid_recorder"]
     depends_on:
       - nats
       - coinbase-recorder
@@ -53,7 +92,28 @@ services:
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./docker/instruments/kraken.json:/config/instruments.json:ro
+      - ./docker/instruments/hyperliquid.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+    restart: unless-stopped
+
+  kuru2-recorder:
+    image: algo-trading-sandbox:local
+    command: ["kuru2_recorder"]
+    depends_on:
+      - nats
+      - coinbase-recorder
+    environment:
+      NATS_URL: nats://nats:4222
+      RPC_URL: ${RPC_URL:-https://rpc.monad.xyz}
+      RPC_WEBSOCKET_URL: ${RPC_WEBSOCKET_URL:-wss://rpc.monad.xyz}
+      ALLOW_EMPTY_BOOK_START: "true"
+      BATCH_BLOCKS: "100"
+      MARKET_DATA_ROOT: /data/market_data
+      MARKET_DATA_SEGMENT_SPOOL: none
+      MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
+      SEGMENT_SECONDS: "900"
+    volumes:
+      - ./docker/instruments/kuru2.json:/config/instruments.json:ro
       - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 

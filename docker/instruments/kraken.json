@@ -1,7 +1,0 @@
-{
-  "instruments": [
-    { "pair": "BTC/USD" },
-    { "pair": "ETH/USD" },
-    { "pair": "USDC/USD" }
-  ]
-}
