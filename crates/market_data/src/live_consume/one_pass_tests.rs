@@ -38,7 +38,7 @@ fn envelope(updates: &str) -> Vec<u8> {
 
 /// Every flat shape, every spelling only the field-by-field parser reads,
 /// and every update it rejects, alone and next to a flat update. The first
-/// nine take the one pass; the rest need the second.
+/// ten take the one pass; the rest need the second.
 #[test]
 fn one_pass_parse_matches_the_two_pass_parse() {
     let updates = [
@@ -51,6 +51,7 @@ fn one_pass_parse_matches_the_two_pass_parse() {
         r#"{"asks":[],"bids":[],"type":"BookSnapshot"}"#,
         r#"{"price":1.0,"price":3.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
         r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"type":"RowBoundary"}"#,
         r#"{"price":"1.0","price":3.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
         r#"{"price":1.0,"qtyAfter":2.0,"side":"buy","type":"BookDelta"}"#,
         r#"{"price":"1.0","qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
@@ -73,14 +74,16 @@ fn one_pass_parse_matches_the_two_pass_parse() {
         r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":7}"#,
         r#"{"price":1.0,"qty_after":2.0,"side":"buy"}"#,
         r#"{"type":"Status"}"#,
+        r#"{"type":"row_boundary"}"#,
+        r#"{"type":"RowBoundary","message":"x"}"#,
         r#"{}"#,
         r#"[]"#,
         r#"7"#,
     ];
-    for update in &updates[..9] {
+    for update in &updates[..10] {
         assert!(parses_in_one_pass(&envelope(update)), "{update}");
     }
-    for update in &updates[9..] {
+    for update in &updates[10..] {
         assert!(!parses_in_one_pass(&envelope(update)), "{update}");
     }
     let flat = updates[0];

@@ -93,6 +93,7 @@ pub(super) enum WireUpdate {
 ///   `qty_before` and `level`.
 /// - `{"price", "quantity", "side", "trade_id", "type": "Trade"}`.
 /// - `{"asks", "bids", "type": "BookSnapshot"}`, each level `{"price", "quantity"}` with an optional `order_count`.
+/// - `{"type": "RowBoundary"}`.
 ///
 /// Only an update in exactly this shape parses here: plain JSON numbers,
 /// `type` and `side` spelled as above in any case, and no other field. Any
@@ -121,10 +122,12 @@ pub(super) enum FlatUpdate {
         bids: Vec<FlatLevel>,
         asks: Vec<FlatLevel>,
     },
-    /// `{"message", "type": "Status"}`, such as `LiveBatcher`'s `"event"`
-    /// boundary between two events' book deltas. Gives no
-    /// `MarketDataUpdate` itself, but ends any pending run of `BookDelta`s.
+    /// `{"message", "type": "Status"}`. Gives no `MarketDataUpdate` itself,
+    /// but ends any pending run of `BookDelta`s.
     Status,
+    /// Gives no `MarketDataUpdate` itself, but ends any pending run of
+    /// `BookDelta`s, so two archive rows' deltas stay two level batches.
+    RowBoundary,
 }
 
 /// One level of a flat `BookSnapshot`.
@@ -514,6 +517,8 @@ impl<'de> TypedFields<'de> {
                 price: self.price?,
                 quantity: self.quantity?,
             })
+        } else if kind.eq_ignore_ascii_case("RowBoundary") {
+            only(&["type"]).then_some(FlatUpdate::RowBoundary)
         } else if kind.eq_ignore_ascii_case("BookSnapshot") {
             if !only(&["type", "bids", "asks"]) {
                 return None;
@@ -643,6 +648,8 @@ mod tests {
             r#"{"type":"BookDelta","side":"Ask","price":1,"qty_after":2,"qty_before":3,"level":4}"#,
             r#"{"price":1.0,"quantity":2.0,"side":"sell","trade_id":"9","type":"Trade"}"#,
             r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":1}],"bids":[],"type":"BookSnapshot"}"#,
+            r#"{"type":"RowBoundary"}"#,
+            r#"{"type":"rowboundary"}"#,
         ] {
             assert!(is_flat(update), "{update}");
         }
@@ -658,6 +665,8 @@ mod tests {
             r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":4294967296}],"bids":[],"type":"BookSnapshot"}"#,
             r#"{"asks":[],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
             r#"{"type":"Status"}"#,
+            r#"{"type":"row_boundary"}"#,
+            r#"{"type":"RowBoundary","message":"x"}"#,
         ] {
             assert!(!is_flat(update), "{update}");
         }

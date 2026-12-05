@@ -769,7 +769,7 @@ fn venue_envelope(envelope: WireEnvelope<Vec<WireUpdate>>) -> Result<Option<Pars
                     flat_levels(asks),
                 ))]
             }
-            WireUpdate::Flat(FlatUpdate::Status) => Vec::new(),
+            WireUpdate::Flat(FlatUpdate::Status | FlatUpdate::RowBoundary) => Vec::new(),
             WireUpdate::Legacy(value) => {
                 if update_type(&value)? == "bookdelta" {
                     pending_book_updates.push(book_update_from_value(&value, timestamp_ns)?);
@@ -871,7 +871,7 @@ fn parse_normalized_update(
             );
             Ok(vec![MarketDataUpdate::trade_update(instrument, update)])
         }
-        "status" => Ok(Vec::new()),
+        "status" | "rowboundary" => Ok(Vec::new()),
         other => bail!("unsupported normalized update type {other}"),
     }
 }
@@ -1462,6 +1462,8 @@ mod tests {
         r#"{"asks":[],"bids":[],"recorder":"yes","type":"BookSnapshot"}"#,
         r#"{"asks":[],"type":"BookSnapshot"}"#,
         r#"{"type":"Status"}"#,
+        r#"{"type":"RowBoundary"}"#,
+        r#"{"type":"row_boundary"}"#,
     ];
 
     fn envelope_with_updates(updates: &[String]) -> String {

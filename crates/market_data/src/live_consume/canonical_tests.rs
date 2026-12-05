@@ -63,6 +63,7 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"message":"event","type":"Status"}"#,
         r#"{"message":"bbo","type":"Status"}"#,
         r#"{"message":"","type":"Status"}"#,
+        r#"{"type":"RowBoundary"}"#,
     ];
     let to_serde = [
         // Spellings serde reads the same.
@@ -102,6 +103,9 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"message":"a\"b","type":"Status"}"#,
         r#"{"message":"é","type":"Status"}"#,
         r#"{"message":1,"type":"Status"}"#,
+        r#"{"type":"rowboundary"}"#,
+        r#"{"type":"RowBoundary","message":"x"}"#,
+        r#"{"message":"x","type":"RowBoundary"}"#,
         r#"{}"#,
         r#"7"#,
     ];
@@ -309,9 +313,7 @@ fn what_the_recorders_publish_is_read_by_hand() {
                         quantity: level(&mut rng).quantity,
                         trade_id: rng.random_bool(0.8).then(|| format!("{n}-{round}")),
                     },
-                    3 => LiveMarketDataUpdate::Status {
-                        message: "event".to_owned(),
-                    },
+                    3 => LiveMarketDataUpdate::RowBoundary,
                     _ => LiveMarketDataUpdate::BookDelta {
                         side: side(&mut rng),
                         price: level(&mut rng).price,
@@ -375,11 +377,11 @@ fn fallbacks_are_reported_once_per_interval_per_feed() {
     assert_eq!(reports.due("b", start + interval), Some(0));
 }
 
-/// Batched multi-delta envelopes with `LiveBatcher`'s `Status("event")`
-/// boundary stay on the canonical fast path, do not fall back to serde, and
-/// split the book delta runs identically to serde.
+/// An envelope of two rows' deltas with `LiveBatcher`'s `RowBoundary`
+/// between them stays on the canonical fast path and splits the deltas into
+/// level batches as serde does.
 #[test]
-fn batched_multi_delta_envelope_stays_on_canonical_fast_path() {
+fn two_rows_deltas_stay_two_level_batches_on_the_fast_path() {
     let delta = |price: f64, qty_after: f64| LiveMarketDataUpdate::BookDelta {
         side: LiveSide::Buy,
         price,
@@ -390,9 +392,7 @@ fn batched_multi_delta_envelope_stays_on_canonical_fast_path() {
     let updates = vec![
         delta(100.0, 1.5),
         delta(100.5, 2.5),
-        LiveMarketDataUpdate::Status {
-            message: "event".to_owned(),
-        },
+        LiveMarketDataUpdate::RowBoundary,
         delta(101.0, 3.5),
     ];
     let payload = encode_envelope(
@@ -414,21 +414,18 @@ fn batched_multi_delta_envelope_stays_on_canonical_fast_path() {
         .unwrap();
     assert_eq!(fast_parsed.packet, serde_parsed.packet);
     let packet = fast_parsed.packet.expect("packet");
-    // The Status("event") boundary splits the two events' deltas into two
-    // separate MultiLevelBookUpdates.
+    // The row boundary keeps the two rows' deltas two level batches.
     assert_eq!(packet.updates().len(), 2);
 
-    // An envelope with only a Status("event") stays on the fast path and
-    // produces no packet.
-    let status_only = encode_envelope(
+    // An envelope of only a row boundary stays on the fast path and gives
+    // no packet.
+    let boundary_only = encode_envelope(
         LiveEnvelopeMeta::new("binance", "BTCUSDTP", 43, "session-1", 102, 103),
-        vec![LiveMarketDataUpdate::Status {
-            message: "event".to_owned(),
-        }],
+        vec![LiveMarketDataUpdate::RowBoundary],
     );
-    assert!(hand_read_matches_serde(&status_only));
-    let parsed_status = venue_envelope(canonical::parse_envelope(&status_only).unwrap())
+    assert!(hand_read_matches_serde(&boundary_only));
+    let parsed_boundary = venue_envelope(canonical::parse_envelope(&boundary_only).unwrap())
         .unwrap()
         .unwrap();
-    assert!(parsed_status.packet.is_none());
+    assert!(parsed_boundary.packet.is_none());
 }

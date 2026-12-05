@@ -67,12 +67,10 @@ impl LiveBatcher {
         pending.event_ts_ns = event_ts_ns;
         pending.source_sequence = source_sequence;
         // A consumer folds a run of book deltas into one level batch. Two
-        // events' deltas are two batches in replay, so a status between them
-        // keeps them apart: it parses to nothing but ends the run.
+        // rows' deltas are two batches in replay, so a row boundary between
+        // them keeps them apart: it parses to nothing but ends the run.
         if is_book_delta(pending.updates.last()) && is_book_delta(updates.first()) {
-            pending.updates.push(LiveMarketDataUpdate::Status {
-                message: EVENT_BOUNDARY.to_owned(),
-            });
+            pending.updates.push(LiveMarketDataUpdate::RowBoundary);
         }
         if pending.updates.is_empty() {
             // Most envelopes hold one event: keep its list rather than copy it.
@@ -153,9 +151,6 @@ impl LiveBatcher {
     }
 }
 
-/// The status that separates two events' book deltas in one envelope.
-const EVENT_BOUNDARY: &str = "event";
-
 fn is_book_delta(update: Option<&LiveMarketDataUpdate>) -> bool {
     matches!(update, Some(LiveMarketDataUpdate::BookDelta { .. }))
 }
@@ -228,18 +223,16 @@ mod tests {
         assert_eq!(live.add(2, 200, None, Vec::new()), 1);
     }
 
-    /// Two events' deltas stay two level batches: a status separates them.
-    /// One event's deltas, and deltas after a trade, need none.
+    /// Two rows' deltas stay two level batches: a row boundary separates
+    /// them. One row's deltas, and deltas after a trade, need none.
     #[test]
-    fn a_status_separates_two_events_deltas() {
+    fn a_row_boundary_separates_two_rows_deltas() {
         let mut live = batcher();
         live.add(1, 100, None, vec![delta(1.0), delta(2.0)]);
         live.add(2, 100, None, vec![delta(3.0)]);
         live.add(3, 100, None, vec![trade(3.0)]);
         live.add(4, 100, None, vec![delta(4.0)]);
-        let boundary = LiveMarketDataUpdate::Status {
-            message: EVENT_BOUNDARY.to_owned(),
-        };
+        let boundary = LiveMarketDataUpdate::RowBoundary;
         assert_eq!(
             live.pending_updates().unwrap(),
             [

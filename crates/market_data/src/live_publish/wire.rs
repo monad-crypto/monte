@@ -226,6 +226,7 @@ fn write_update(out: &mut Vec<u8>, update: &LiveMarketDataUpdate) -> serde_json:
             serde_json::to_writer(&mut *out, message)?;
             out.extend_from_slice(br#","type":"Status"}"#);
         }
+        LiveMarketDataUpdate::RowBoundary => out.extend_from_slice(br#"{"type":"RowBoundary"}"#),
     }
     Ok(())
 }
@@ -406,6 +407,7 @@ mod tests {
                     "type": "Status",
                     "message": message,
                 }),
+                LiveMarketDataUpdate::RowBoundary => json!({ "type": "RowBoundary" }),
             };
             WireUpdate::Json(value)
         }
@@ -463,7 +465,7 @@ mod tests {
     }
 
     fn update(rng: &mut StdRng) -> LiveMarketDataUpdate {
-        match rng.random_range(0..5) {
+        match rng.random_range(0..6) {
             0 => LiveMarketDataUpdate::BookDelta {
                 side: side(rng),
                 price: float(rng),
@@ -482,6 +484,7 @@ mod tests {
                 asks: levels(rng),
             },
             3 => LiveMarketDataUpdate::Status { message: text(rng) },
+            4 => LiveMarketDataUpdate::RowBoundary,
             _ => {
                 let update = BookUpdate::new(
                     11,

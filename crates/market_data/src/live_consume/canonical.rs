@@ -16,6 +16,7 @@
 //! - `{"asks":[L,...],"bids":[L,...],"type":"BookSnapshot"}`, each level
 //!   `{"price":P,"quantity":Q}`, with or without a leading `"order_count":N`
 //! - `{"message":M,"type":"Status"}`
+//! - `{"type":"RowBoundary"}`
 //!
 //! where `S` is `"buy"` or `"sell"`, `T` is a printable ASCII string with no
 //! escapes or a number, `M` is a printable ASCII string with no escapes, `N`
@@ -283,6 +284,9 @@ impl<'a> Reader<'a> {
             let bids = self.levels()?;
             self.eat(b",\"type\":\"BookSnapshot\"}")?;
             return Some(FlatUpdate::BookSnapshot { bids, asks });
+        }
+        if self.eat(b"{\"type\":\"RowBoundary\"}").is_some() {
+            return Some(FlatUpdate::RowBoundary);
         }
         if self.eat(b"{\"message\":").is_some() {
             self.string()?;

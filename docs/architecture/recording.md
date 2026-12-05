@@ -196,6 +196,9 @@ consumers are in [Live Deployment Design](live-deployment-design.md).
   each event to its market's envelope (`LiveBatcher`), and publishes once
   nothing more is ready: a live strategy then runs one cycle for the read,
   as replay does, instead of one per frame on a partly applied state.
+  A consumer folds a run of book deltas into one level batch, and replay
+  builds one per row, so the batcher puts a `RowBoundary` update between
+  two rows' deltas; it gives no update but ends the run.
   Looking for the rest of the read makes no syscall, and the events' archive
   rows are held (`BackgroundAvroWriter::hold_with`) and queued only after
   the envelope is published, so waking the writer thread never delays it.
