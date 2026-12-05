@@ -348,9 +348,11 @@ pub(super) struct LevelBook {
     /// deepest level it has shown.
     deepest_bid: Option<f64>,
     deepest_ask: Option<f64>,
-    /// Upper bound on the highest bid price in `quantities` (`None` if no bids).
+    /// Upper bound on the highest bid price in `quantities`; `None` only if
+    /// there are no bids.
     best_bid_bound: Option<f64>,
-    /// Lower bound on the lowest ask price in `quantities` (`None` if no asks).
+    /// Lower bound on the lowest ask price in `quantities`; `None` only if
+    /// there are no asks.
     best_ask_bound: Option<f64>,
     /// Quantity trades took from each level since the book last showed it,
     /// infinite for a level a trade printed through, and when.
@@ -405,26 +407,19 @@ impl LevelBook {
         if self.feed.book_lead_ns > 0 {
             // Only a level the image covers can have dropped, and each of
             // them once: a price new to the image had nothing to lose.
+            // `record_drop` would borrow all of `self` while `quantities` is
+            // iterated, so this passes it the fields it needs instead.
             let book_lead_ns = self.feed.book_lead_ns;
-            let mut record_covered_drop = |key: LevelKey, before_qty: f64| {
-                let traded = self.traded.get(&key).map_or(0.0, |(_, t)| *t);
-                let before = before_qty - traded;
-                let before = if before > QTY_EPSILON { before } else { 0.0 };
-                let quantity = shown.get(&key).copied().unwrap_or(0.0);
-                if before - quantity <= QTY_EPSILON {
-                    return;
-                }
-                let drop = self
-                    .shown_drops
-                    .entry(key)
-                    .or_insert((snapshot.timestamp, 0.0));
-                if snapshot.timestamp.saturating_sub(drop.0) > book_lead_ns {
-                    drop.1 = 0.0;
-                }
-                *drop = (snapshot.timestamp, drop.1 + before - quantity);
-                self.earliest_drop_ts = Some(
-                    self.earliest_drop_ts
-                        .map_or(snapshot.timestamp, |t| t.min(snapshot.timestamp)),
+            let mut record_covered_drop = |key: LevelKey, held: f64| {
+                let traded = self.traded.get(&key).map_or(0.0, |(_, traded)| *traded);
+                record_drop_into(
+                    &mut self.shown_drops,
+                    &mut self.earliest_drop_ts,
+                    book_lead_ns,
+                    snapshot.timestamp,
+                    key,
+                    remaining(held, traded).unwrap_or(0.0),
+                    shown.get(&key).copied().unwrap_or(0.0),
                 );
             };
             if images {
@@ -497,13 +492,12 @@ impl LevelBook {
                 self.earliest_traded_ts = None;
             }
         }
-        if !self.aggressed.is_empty() {
-            let quantities = &self.quantities;
-            self.aggressed.retain(|key, aggressed| {
-                *aggressed = aggressed.min(quantities.get(key).copied().unwrap_or(0.0));
-                *aggressed > QTY_EPSILON
-            });
-        }
+        let quantities = &self.quantities;
+        self.aggressed.retain(|key, aggressed| {
+            *aggressed = aggressed.min(quantities.get(key).copied().unwrap_or(0.0));
+            *aggressed > QTY_EPSILON
+        });
+        self.debug_check_bounds();
     }
 
     /// A venue message changing `changes`' levels to the quantities they
@@ -568,6 +562,7 @@ impl LevelBook {
         // A message whose own levels cross says both sides at once, and so
         // nothing about which is stale. The feed leaves it crossed too.
         if evidence_crosses_itself(&evidence) {
+            self.debug_check_bounds();
             return;
         }
         for evidence in evidence {
@@ -575,13 +570,9 @@ impl LevelBook {
                 let Some(prices) = evidence.crossed_prices(side) else {
                     continue;
                 };
-                let range = LevelKey::range(side, prices);
-                if self.quantities.range(range).next().is_none() {
-                    continue;
-                }
                 let stale = self
                     .quantities
-                    .range(range)
+                    .range(LevelKey::range(side, prices))
                     .map(|(key, _)| *key)
                     .collect::<Vec<_>>();
                 for key in stale {
@@ -596,6 +587,7 @@ impl LevelBook {
                 }
             }
         }
+        self.debug_check_bounds();
     }
 
     /// How much of a trade of `quantity` at `key` the book already showed,
@@ -673,6 +665,7 @@ impl LevelBook {
                     .map_or(timestamp, |t| t.min(timestamp)),
             );
         }
+        self.debug_check_bounds();
     }
 
     /// The level's real quantity, zero for an empty level in view, or `None`
@@ -697,8 +690,7 @@ impl LevelBook {
     /// The level's quantity less what trades took from it since the book
     /// last showed it, or `None` where nothing is left.
     fn level(&self, key: LevelKey) -> Option<f64> {
-        let quantity = self.quantities.get(&key)? - self.traded_at(key);
-        (quantity > QTY_EPSILON).then_some(quantity)
+        remaining(*self.quantities.get(&key)?, self.traded_at(key))
     }
 
     fn traded_at(&self, key: LevelKey) -> f64 {
@@ -722,19 +714,65 @@ impl LevelBook {
     /// be a trade still to arrive.
     fn record_drop(&mut self, timestamp: Timestamp, key: LevelKey, quantity: f64) {
         let before = self.level(key).unwrap_or(0.0);
-        if before - quantity <= QTY_EPSILON {
+        record_drop_into(
+            &mut self.shown_drops,
+            &mut self.earliest_drop_ts,
+            self.feed.book_lead_ns,
+            timestamp,
+            key,
+            before,
+            quantity,
+        );
+    }
+
+    /// In debug builds, that the cached bounds still bound what they cache:
+    /// `best_bid_bound` at or above every bid, `best_ask_bound` at or below
+    /// every ask, and each earliest timestamp at or before every entry.
+    fn debug_check_bounds(&self) {
+        if !cfg!(debug_assertions) {
             return;
         }
-        let book_lead_ns = self.feed.book_lead_ns;
-        let drop = self.shown_drops.entry(key).or_insert((timestamp, 0.0));
-        if timestamp.saturating_sub(drop.0) > book_lead_ns {
-            drop.1 = 0.0;
+        let best = |side| {
+            let mut levels = self
+                .quantities
+                .range(LevelKey::range(side, (Bound::Unbounded, Bound::Unbounded)))
+                .map(|(key, _)| key.price());
+            match side {
+                Side::Buy => levels.next_back(),
+                Side::Sell => levels.next(),
+            }
+        };
+        if let Some(bid) = best(Side::Buy) {
+            debug_assert!(
+                self.best_bid_bound.is_some_and(|bound| bound >= bid),
+                "best_bid_bound {:?} below best bid {bid}",
+                self.best_bid_bound
+            );
         }
-        *drop = (timestamp, drop.1 + before - quantity);
-        self.earliest_drop_ts = Some(
-            self.earliest_drop_ts
-                .map_or(timestamp, |t| t.min(timestamp)),
-        );
+        if let Some(ask) = best(Side::Sell) {
+            debug_assert!(
+                self.best_ask_bound.is_some_and(|bound| bound <= ask),
+                "best_ask_bound {:?} above best ask {ask}",
+                self.best_ask_bound
+            );
+        }
+        let earliest = |entries: &BTreeMap<LevelKey, (Timestamp, f64)>| {
+            entries.values().map(|(at, _)| *at).min()
+        };
+        if let Some(oldest) = earliest(&self.traded) {
+            debug_assert!(
+                self.earliest_traded_ts.is_some_and(|at| at <= oldest),
+                "earliest_traded_ts {:?} after oldest trade {oldest}",
+                self.earliest_traded_ts
+            );
+        }
+        if let Some(oldest) = earliest(&self.shown_drops) {
+            debug_assert!(
+                self.earliest_drop_ts.is_some_and(|at| at <= oldest),
+                "earliest_drop_ts {:?} after oldest drop {oldest}",
+                self.earliest_drop_ts
+            );
+        }
     }
 
     /// Trades a venue that sends changes has not shown within
@@ -873,6 +911,36 @@ fn image_reaches(key: LevelKey, deepest_bid: Option<f64>, deepest_ask: Option<f6
         Side::Buy => deepest_bid.is_none_or(|deepest| key.price() >= deepest),
         Side::Sell => deepest_ask.is_none_or(|deepest| key.price() <= deepest),
     }
+}
+
+/// What is left of a level that held `quantity` once trades took `traded`,
+/// or `None` where nothing is.
+fn remaining(quantity: f64, traded: f64) -> Option<f64> {
+    let left = quantity - traded;
+    (left > QTY_EPSILON).then_some(left)
+}
+
+/// A level that held `before`, less the trades since, now shows `quantity`.
+/// On a venue whose book can lead its trades, a drop below it may be a trade
+/// still to arrive, so it is kept for `book_lead_ns`.
+fn record_drop_into(
+    shown_drops: &mut BTreeMap<LevelKey, (Timestamp, f64)>,
+    earliest_drop_ts: &mut Option<Timestamp>,
+    book_lead_ns: Timestamp,
+    timestamp: Timestamp,
+    key: LevelKey,
+    before: f64,
+    quantity: f64,
+) {
+    if before - quantity <= QTY_EPSILON {
+        return;
+    }
+    let drop = shown_drops.entry(key).or_insert((timestamp, 0.0));
+    if timestamp.saturating_sub(drop.0) > book_lead_ns {
+        drop.1 = 0.0;
+    }
+    *drop = (timestamp, drop.1 + before - quantity);
+    *earliest_drop_ts = Some(earliest_drop_ts.map_or(timestamp, |at| at.min(timestamp)));
 }
 
 fn covered_side_range(side: Side, deepest: Option<f64>) -> (Bound<LevelKey>, Bound<LevelKey>) {
