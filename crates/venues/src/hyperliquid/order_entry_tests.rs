@@ -280,7 +280,10 @@ fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_only_while_placing() 
     orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
     let modify = posts(&mut orders).remove(0);
     // Placement ack arrives first, clearing `placing`, while `cancel_early` remembers.
-    let accepted = events(&mut orders, reply(&place, json!([{"resting": {"oid": 77}}])));
+    let accepted = events(
+        &mut orders,
+        reply(&place, json!([{"resting": {"oid": 77}}])),
+    );
     assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
     assert_eq!(
         events(
@@ -1927,10 +1930,7 @@ fn commands_queued_during_recovery_are_timed() {
     // Order settles on the very first poll (no `idle()` call), so a command
     // queued while reconnecting is drained by `try_recv()` at the end of `recover()`.
     let status = update(o1, 77, "canceled", "0.003", "0.002")["data"][0].clone();
-    api.reply(
-        "orderStatus",
-        json!({"status": "order", "order": status}),
-    );
+    api.reply("orderStatus", json!({"status": "order", "order": status}));
     api.reply(
         "userFillsByTime",
         json!([fill_json(77, 1, "B", "0.001", false)]),

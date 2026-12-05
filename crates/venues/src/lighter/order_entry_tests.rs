@@ -1184,11 +1184,7 @@ impl MockSocket {
 
     fn close(&self) {
         let connections = self.connections.lock().unwrap();
-        connections
-            .last()
-            .unwrap()
-            .send(MockAction::Close)
-            .unwrap();
+        connections.last().unwrap().send(MockAction::Close).unwrap();
     }
 
     /// The next subscription to a channel starting with `channel`.

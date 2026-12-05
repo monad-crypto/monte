@@ -51,17 +51,15 @@ pub fn hyperliquid_order_rules(sz_decimals: u32) -> OrderSizeRules {
 /// the recorded market definition. An increment that is not one over a whole
 /// number is an error here as in simulation: no size grid can express it, and
 /// order entry would refuse every reducing order not on it.
-pub fn hellotrade_order_rules(
-    instrument: &HelloTradeInstrument,
-) -> Result<OrderSizeRules, String> {
-    let size_units = match instrument.quantity_increment {
-        Some(step) => Some(units_per_step(step).ok_or_else(|| {
-            format!("quantity_increment {step} is not one over a whole number")
-        })?),
-        None => {
-            (instrument.quantity_precision >= 0).then(|| 10f64.powi(instrument.quantity_precision))
-        }
-    };
+pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> Result<OrderSizeRules, String> {
+    let size_units =
+        match instrument.quantity_increment {
+            Some(step) => Some(units_per_step(step).ok_or_else(|| {
+                format!("quantity_increment {step} is not one over a whole number")
+            })?),
+            None => (instrument.quantity_precision >= 0)
+                .then(|| 10f64.powi(instrument.quantity_precision)),
+        };
     let min_quantity = instrument
         .min_quantity
         .filter(|value| value.is_finite() && *value >= 0.0)

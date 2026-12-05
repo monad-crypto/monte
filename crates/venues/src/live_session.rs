@@ -84,9 +84,13 @@ pub(crate) fn spawn_session<F>(
 where
     F: Future<Output = ()>,
 {
-    spawn_session_with(name, thread_name, commands, startup_limit, move |rt, out| {
-        start(rt, out).map(|session| ((), session))
-    })
+    spawn_session_with(
+        name,
+        thread_name,
+        commands,
+        startup_limit,
+        move |rt, out| start(rt, out).map(|session| ((), session)),
+    )
     .map(|(venue, ())| venue)
 }
 

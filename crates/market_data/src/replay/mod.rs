@@ -35,9 +35,7 @@ pub(crate) use bybit::load_test_packets as load_bybit_test_packets;
 #[cfg(test)]
 pub(crate) use kraken::load_test_packets as load_kraken_test_packets;
 
-pub use size_rules::{
-    RecordedSizeRules, recorded_base_asset, recorded_size_rules, units_per_step,
-};
+pub use size_rules::{RecordedSizeRules, recorded_base_asset, recorded_size_rules, units_per_step};
 
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
