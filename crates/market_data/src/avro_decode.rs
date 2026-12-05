@@ -15,7 +15,7 @@
 //! - a union of `null` and one branch is an `Option`, and any other union read
 //!   as a serde enum picks the variant at the union's index,
 //! - decimals, bytes and fixed are bytes.
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use apache_avro::{
     Codec,
     schema::{Name, Namespace, Schema},
@@ -25,7 +25,13 @@ use serde::de::{
     self, DeserializeOwned, DeserializeSeed, Error as _, IntoDeserializer, Visitor,
     value::StrDeserializer,
 };
-use std::{collections::HashMap, fmt, path::Path, str::FromStr};
+use std::{
+    collections::HashMap,
+    fmt,
+    path::Path,
+    str::FromStr,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 const MAGIC: &[u8; 4] = b"Obj\x01";
 const SYNC_LEN: usize = 16;
@@ -57,14 +63,14 @@ pub(crate) fn read_rows_while<T: DeserializeOwned>(
         Header::read(&mut input).with_context(|| format!("failed to read {}", path.display()))?;
     let mut block = Vec::new();
     while !input.is_empty() {
-        let count = header
+        let (count, borrowed) = header
             .next_block(&mut input, &mut block)
             .with_context(|| format!("failed to decode {}", path.display()))?;
-        let mut records = block.as_slice();
+        let mut records = borrowed.unwrap_or_else(|| block.as_slice());
         for _ in 0..count {
             let row = T::deserialize(Decoder {
-                plan: &header.plan,
-                node: header.root,
+                plan: &header.schema.plan,
+                node: header.schema.root,
                 input: &mut records,
             })
             .with_context(|| format!("failed to decode {}", path.display()))?;
@@ -81,6 +87,36 @@ pub(crate) fn read_rows_while<T: DeserializeOwned>(
     Ok(())
 }
 
+struct CompiledSchema {
+    plan: Vec<Node>,
+    root: usize,
+}
+
+fn compiled_schema(schema_bytes: &[u8]) -> Result<Arc<CompiledSchema>> {
+    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, Arc<CompiledSchema>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(existing) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(schema_bytes)
+        .cloned()
+    {
+        return Ok(existing);
+    }
+    let schema = Schema::parse_str(std::str::from_utf8(schema_bytes)?)?;
+    let mut compiler = Compiler::new(&schema)?;
+    let root = compiler.compile(&schema, &None)?;
+    let compiled = Arc::new(CompiledSchema {
+        plan: compiler.plan,
+        root,
+    });
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(guard
+        .entry(schema_bytes.to_vec())
+        .or_insert_with(|| Arc::clone(&compiled))
+        .clone())
+}
+
 /// Every record in `path` as a `T`.
 pub(crate) fn read_all<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
     let mut rows = Vec::new();
@@ -92,8 +128,7 @@ pub(crate) fn read_all<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
 }
 
 struct Header {
-    plan: Vec<Node>,
-    root: usize,
+    schema: Arc<CompiledSchema>,
     codec: Codec,
     sync: [u8; SYNC_LEN],
 }
@@ -104,7 +139,7 @@ impl Header {
             take(input, MAGIC.len())? == MAGIC,
             "not an Avro object container file"
         );
-        let mut schema = None;
+        let mut schema_bytes: Option<&[u8]> = None;
         let mut codec = Codec::Null;
         loop {
             let count = block_len(input)?;
@@ -115,7 +150,7 @@ impl Header {
                 let key = std::str::from_utf8(read_bytes(input)?)?;
                 let value = read_bytes(input)?;
                 match key {
-                    "avro.schema" => schema = Some(Schema::parse_str(std::str::from_utf8(value)?)?),
+                    "avro.schema" => schema_bytes = Some(value),
                     "avro.codec" => {
                         let name = std::str::from_utf8(value)?;
                         codec = Codec::from_str(name)
@@ -125,31 +160,46 @@ impl Header {
                 }
             }
         }
-        let schema = schema.context("Avro header has no schema")?;
+        let schema_bytes = schema_bytes.context("Avro header has no schema")?;
         let sync = take(input, SYNC_LEN)?.try_into()?;
-        let mut compiler = Compiler::new(&schema)?;
-        let root = compiler.compile(&schema, &None)?;
+        let schema = compiled_schema(schema_bytes)?;
         Ok(Self {
-            plan: compiler.plan,
-            root,
+            schema,
             codec,
             sync,
         })
     }
 
-    /// Read the next block into `block`, decompressed, and return how many
-    /// records it holds.
-    fn next_block(&self, input: &mut &[u8], block: &mut Vec<u8>) -> Result<u64> {
+    /// Read the next block and return how many records it holds. For
+    /// uncompressed blocks, returns `Some(raw)` borrowed directly from `input`;
+    /// for compressed blocks, decompresses into `block` and returns `None`.
+    fn next_block<'a>(
+        &self,
+        input: &mut &'a [u8],
+        block: &mut Vec<u8>,
+    ) -> Result<(u64, Option<&'a [u8]>)> {
         let count = u64::try_from(read_long(input)?).context("negative block count")?;
         let len = usize::try_from(read_long(input)?).context("negative block size")?;
-        block.clear();
-        block.extend_from_slice(take(input, len)?);
+        let raw = take(input, len)?;
         ensure!(
             take(input, SYNC_LEN)? == self.sync,
             "block sync marker mismatch"
         );
-        self.codec.decompress(block)?;
-        Ok(count)
+        match self.codec {
+            Codec::Null => Ok((count, Some(raw))),
+            Codec::Zstandard(_) => {
+                block.clear();
+                zstd::stream::copy_decode(raw, &mut *block)
+                    .context("failed to decompress zstd Avro block")?;
+                Ok((count, None))
+            }
+            _ => {
+                block.clear();
+                block.extend_from_slice(raw);
+                self.codec.decompress(block)?;
+                Ok((count, None))
+            }
+        }
     }
 }
 
@@ -284,54 +334,194 @@ impl From<anyhow::Error> for DecodeError {
 
 type DecodeResult<T> = std::result::Result<T, DecodeError>;
 
-fn take<'de>(input: &mut &'de [u8], len: usize) -> Result<&'de [u8]> {
-    ensure!(input.len() >= len, "unexpected end of Avro data");
+#[cold]
+fn unexpected_eof() -> DecodeError {
+    DecodeError("unexpected end of Avro data".to_string())
+}
+
+#[cold]
+fn varint_too_long() -> DecodeError {
+    DecodeError("Avro varint is longer than ten bytes".to_string())
+}
+
+#[cold]
+fn negative_len() -> DecodeError {
+    DecodeError("negative Avro length".to_string())
+}
+
+#[cold]
+fn block_count_overflow() -> DecodeError {
+    DecodeError("Avro block count overflows".to_string())
+}
+
+#[cold]
+fn union_index_out_of_range(index: i64) -> DecodeError {
+    DecodeError(format!("Avro union index {index} out of range"))
+}
+
+#[cold]
+fn enum_index_out_of_range(index: i64) -> DecodeError {
+    DecodeError(format!("Avro enum index {index} out of range"))
+}
+
+#[inline(always)]
+fn take<'de>(input: &mut &'de [u8], len: usize) -> DecodeResult<&'de [u8]> {
+    if input.len() < len {
+        return Err(unexpected_eof());
+    }
     let (head, tail) = input.split_at(len);
     *input = tail;
     Ok(head)
 }
 
-fn read_long(input: &mut &[u8]) -> Result<i64> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let byte = *input.first().context("unexpected end of Avro data")?;
-        *input = &input[1..];
+#[inline(always)]
+fn read_long(input: &mut &[u8]) -> DecodeResult<i64> {
+    let (&first, rest) = input.split_first().ok_or_else(unexpected_eof)?;
+    if first & 0x80 == 0 {
+        *input = rest;
+        return Ok(((first >> 1) as i64) ^ -((first & 1) as i64));
+    }
+    read_long_multibyte(input, first, rest)
+}
+
+fn read_long_multibyte<'a>(input: &mut &'a [u8], first: u8, mut rest: &'a [u8]) -> DecodeResult<i64> {
+    let mut value = u64::from(first & 0x7f);
+    let mut shift = 7u32;
+    while shift < 64 {
+        let (&byte, tail) = rest.split_first().ok_or_else(unexpected_eof)?;
+        rest = tail;
         value |= u64::from(byte & 0x7f) << shift;
         if byte & 0x80 == 0 {
+            *input = rest;
             return Ok((value >> 1) as i64 ^ -((value & 1) as i64));
         }
+        shift += 7;
     }
-    bail!("Avro varint is longer than ten bytes")
+    Err(varint_too_long())
 }
 
-fn read_len(input: &mut &[u8]) -> Result<usize> {
-    usize::try_from(read_long(input)?).context("negative Avro length")
+#[inline(always)]
+fn skip_varint(input: &mut &[u8]) -> DecodeResult<()> {
+    let (&first, mut rest) = input.split_first().ok_or_else(unexpected_eof)?;
+    if first & 0x80 == 0 {
+        *input = rest;
+        return Ok(());
+    }
+    for _ in 0..9 {
+        let (&byte, tail) = rest.split_first().ok_or_else(unexpected_eof)?;
+        rest = tail;
+        if byte & 0x80 == 0 {
+            *input = rest;
+            return Ok(());
+        }
+    }
+    Err(varint_too_long())
 }
 
-fn read_bytes<'de>(input: &mut &'de [u8]) -> Result<&'de [u8]> {
+#[inline(always)]
+fn read_len(input: &mut &[u8]) -> DecodeResult<usize> {
+    usize::try_from(read_long(input)?).map_err(|_| negative_len())
+}
+
+#[inline(always)]
+fn read_bytes<'de>(input: &mut &'de [u8]) -> DecodeResult<&'de [u8]> {
     let len = read_len(input)?;
     take(input, len)
 }
 
 /// The item count of the next array or map block; a negative count is
 /// followed by the block's byte size, which decoding does not need.
-fn block_len(input: &mut &[u8]) -> Result<usize> {
+#[inline]
+fn block_len(input: &mut &[u8]) -> DecodeResult<usize> {
     let count = read_long(input)?;
     if count < 0 {
         read_long(input)?;
     }
-    usize::try_from(count.unsigned_abs()).context("Avro block count overflows")
+    usize::try_from(count.unsigned_abs()).map_err(|_| block_count_overflow())
 }
 
-fn union_branch(plan: &[Node], node: usize, input: &mut &[u8]) -> Result<usize> {
+#[inline]
+fn union_branch(plan: &[Node], node: usize, input: &mut &[u8]) -> DecodeResult<usize> {
     let Node::Union(branches) = &plan[node] else {
         return Ok(node);
     };
     let index = read_long(input)?;
     usize::try_from(index)
         .ok()
-        .and_then(|index| branches.get(index).copied())
-        .with_context(|| format!("Avro union index {index} out of range"))
+        .and_then(|idx| branches.get(idx).copied())
+        .ok_or_else(|| union_index_out_of_range(index))
+}
+
+fn skip_node(plan: &[Node], node: usize, input: &mut &[u8]) -> DecodeResult<()> {
+    match &plan[node] {
+        Node::Null => Ok(()),
+        Node::Boolean => {
+            take(input, 1)?;
+            Ok(())
+        }
+        Node::Int | Node::Long | Node::Enum(_) => skip_varint(input),
+        Node::Float => {
+            take(input, 4)?;
+            Ok(())
+        }
+        Node::Double => {
+            take(input, 8)?;
+            Ok(())
+        }
+        Node::Bytes | Node::String => {
+            let len = read_len(input)?;
+            take(input, len)?;
+            Ok(())
+        }
+        Node::Fixed(size) => {
+            take(input, *size)?;
+            Ok(())
+        }
+        Node::Union(_) => {
+            let branch = union_branch(plan, node, input)?;
+            skip_node(plan, branch, input)
+        }
+        Node::Record(fields) => {
+            for &(_, field_node) in fields {
+                skip_node(plan, field_node, input)?;
+            }
+            Ok(())
+        }
+        Node::Array(item) => {
+            loop {
+                let count = read_long(input)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                if count < 0 {
+                    let byte_size = read_len(input)?;
+                    take(input, byte_size)?;
+                } else {
+                    for _ in 0..count {
+                        skip_node(plan, *item, input)?;
+                    }
+                }
+            }
+        }
+        Node::Map(value) => {
+            loop {
+                let count = read_long(input)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                if count < 0 {
+                    let byte_size = read_len(input)?;
+                    take(input, byte_size)?;
+                } else {
+                    for _ in 0..count {
+                        let key_len = read_len(input)?;
+                        take(input, key_len)?;
+                        skip_node(plan, *value, input)?;
+                    }
+                }
+            }
+        }
+    }
 }
 
 struct Decoder<'a, 'de> {
@@ -452,20 +642,70 @@ impl<'de> de::Deserializer<'de> for Decoder<'_, 'de> {
         }
     }
 
+    #[inline]
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> DecodeResult<V::Value> {
+        skip_node(self.plan, self.node, self.input)?;
+        visitor.visit_unit()
+    }
+
+    #[inline]
+    fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> DecodeResult<V::Value> {
+        if matches!(self.plan[self.node], Node::Long) {
+            return visitor.visit_i64(read_long(self.input)?);
+        }
+        self.deserialize_any(visitor)
+    }
+
+    #[inline]
+    fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> DecodeResult<V::Value> {
+        if matches!(self.plan[self.node], Node::Double) {
+            return visitor.visit_f64(f64::from_le_bytes(
+                take(self.input, 8)?.try_into().expect("8 bytes"),
+            ));
+        }
+        self.deserialize_any(visitor)
+    }
+
+    #[inline]
+    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> DecodeResult<V::Value> {
+        match &self.plan[self.node] {
+            Node::Bytes => visitor.visit_borrowed_bytes(read_bytes(self.input)?),
+            Node::Fixed(size) => visitor.visit_borrowed_bytes(take(self.input, *size)?),
+            _ => self.deserialize_any(visitor),
+        }
+    }
+
+    #[inline]
+    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> DecodeResult<V::Value> {
+        match &self.plan[self.node] {
+            Node::String => visitor.visit_borrowed_str(
+                std::str::from_utf8(read_bytes(self.input)?).map_err(DecodeError::custom)?,
+            ),
+            Node::Enum(symbols) => visitor.visit_str(symbol(symbols, self.input)?),
+            _ => self.deserialize_any(visitor),
+        }
+    }
+
+    #[inline]
+    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> DecodeResult<V::Value> {
+        self.deserialize_str(visitor)
+    }
+
     serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
-        identifier ignored_any
+        bool i8 i16 i32 i128 u8 u16 u32 u64 u128 f32 char
+        byte_buf unit unit_struct seq tuple tuple_struct map struct
+        identifier
     }
 }
 
-fn symbol<'s>(symbols: &'s [String], input: &mut &[u8]) -> Result<&'s str> {
+#[inline]
+fn symbol<'s>(symbols: &'s [String], input: &mut &[u8]) -> DecodeResult<&'s str> {
     let index = read_long(input)?;
     usize::try_from(index)
         .ok()
-        .and_then(|index| symbols.get(index))
+        .and_then(|idx| symbols.get(idx))
         .map(String::as_str)
-        .with_context(|| format!("Avro enum index {index} out of range"))
+        .ok_or_else(|| enum_index_out_of_range(index))
 }
 
 /// A record's fields, in writer order, keyed by name.
@@ -514,7 +754,8 @@ struct Blocks<'a, 'de> {
 }
 
 impl<'a, 'de> Blocks<'a, 'de> {
-    fn new(plan: &'a [Node], node: usize, input: &'a mut &'de [u8]) -> Result<Self> {
+    #[inline]
+    fn new(plan: &'a [Node], node: usize, input: &'a mut &'de [u8]) -> DecodeResult<Self> {
         let remaining = block_len(input)?;
         Ok(Self {
             plan,
@@ -527,7 +768,8 @@ impl<'a, 'de> Blocks<'a, 'de> {
 
     /// Whether another item follows, reading the next block's count once the
     /// current block runs out. A zero count ends the array or map.
-    fn has_next(&mut self) -> Result<bool> {
+    #[inline]
+    fn has_next(&mut self) -> DecodeResult<bool> {
         if self.done {
             return Ok(false);
         }
@@ -755,13 +997,15 @@ impl Hex {
     pub(crate) fn to_hex(&self) -> String {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let bytes = self.0.as_slice();
-        let mut hex = String::with_capacity(2 + 2 * bytes.len());
-        hex.push_str("0x");
-        for byte in bytes {
-            hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
-            hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        let mut out = vec![0u8; 2 + 2 * bytes.len()];
+        out[0] = b'0';
+        out[1] = b'x';
+        for (slot, &byte) in out[2..].chunks_exact_mut(2).zip(bytes) {
+            slot[0] = DIGITS[usize::from(byte >> 4)];
+            slot[1] = DIGITS[usize::from(byte & 0x0f)];
         }
-        hex
+        // SAFETY: `out` contains only ASCII '0', 'x', and lowercase hex digits.
+        unsafe { String::from_utf8_unchecked(out) }
     }
 }
 

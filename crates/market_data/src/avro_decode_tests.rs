@@ -324,6 +324,23 @@ fn arrays_split_into_blocks_decode_whole() {
     assert!(input.is_empty());
 }
 
+#[test]
+fn ignored_arrays_with_negative_block_counts_skip_by_byte_size() {
+    let schema = Schema::parse_str(r#"{"type": "array", "items": "long"}"#).unwrap();
+    let mut compiler = Compiler::new(&schema).unwrap();
+    let root = compiler.compile(&schema, &None).unwrap();
+    // Two items, then three items with byte size 3 (zigzag: -3 is 5, 3 is 6), then end.
+    let datum = [4, 2, 4, 5, 6, 6, 8, 10, 0];
+    let mut input = datum.as_slice();
+    let _: de::IgnoredAny = de::IgnoredAny::deserialize(Decoder {
+        plan: &compiler.plan,
+        node: root,
+        input: &mut input,
+    })
+    .unwrap();
+    assert!(input.is_empty());
+}
+
 /// Collect the records a reader keeps for `[start, end)`, the way every
 /// exchange reader filters: on the record's own timestamp, in file order.
 fn read_range(path: &Path, start: i64, end: i64) -> Vec<i64> {
