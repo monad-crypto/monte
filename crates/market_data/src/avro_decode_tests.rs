@@ -329,8 +329,11 @@ fn ignored_arrays_with_negative_block_counts_skip_by_byte_size() {
     let schema = Schema::parse_str(r#"{"type": "array", "items": "long"}"#).unwrap();
     let mut compiler = Compiler::new(&schema).unwrap();
     let root = compiler.compile(&schema, &None).unwrap();
-    // Two items, then three items with byte size 3 (zigzag: -3 is 5, 3 is 6), then end.
-    let datum = [4, 2, 4, 5, 6, 6, 8, 10, 0];
+    // Two items, then a block of two items with byte size 1 (zigzag: -2 is 3,
+    // 1 is 2), then end. The sized block holds one byte, 0x80, which is not two
+    // longs: read item by item it runs into the end marker and past the input,
+    // so only skipping the block by its byte size gets through.
+    let datum = [4, 2, 4, 3, 2, 0x80, 0];
     let mut input = datum.as_slice();
     let _: de::IgnoredAny = de::IgnoredAny::deserialize(Decoder {
         plan: &compiler.plan,

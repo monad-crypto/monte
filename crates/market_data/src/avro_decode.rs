@@ -384,7 +384,11 @@ fn read_long(input: &mut &[u8]) -> DecodeResult<i64> {
     read_long_multibyte(input, first, rest)
 }
 
-fn read_long_multibyte<'a>(input: &mut &'a [u8], first: u8, mut rest: &'a [u8]) -> DecodeResult<i64> {
+fn read_long_multibyte<'a>(
+    input: &mut &'a [u8],
+    first: u8,
+    mut rest: &'a [u8],
+) -> DecodeResult<i64> {
     let mut value = u64::from(first & 0x7f);
     let mut shift = 7u32;
     while shift < 64 {
@@ -487,40 +491,36 @@ fn skip_node(plan: &[Node], node: usize, input: &mut &[u8]) -> DecodeResult<()> 
             }
             Ok(())
         }
-        Node::Array(item) => {
-            loop {
-                let count = read_long(input)?;
-                if count == 0 {
-                    return Ok(());
-                }
-                if count < 0 {
-                    let byte_size = read_len(input)?;
-                    take(input, byte_size)?;
-                } else {
-                    for _ in 0..count {
-                        skip_node(plan, *item, input)?;
-                    }
+        Node::Array(item) => loop {
+            let count = read_long(input)?;
+            if count == 0 {
+                return Ok(());
+            }
+            if count < 0 {
+                let byte_size = read_len(input)?;
+                take(input, byte_size)?;
+            } else {
+                for _ in 0..count {
+                    skip_node(plan, *item, input)?;
                 }
             }
-        }
-        Node::Map(value) => {
-            loop {
-                let count = read_long(input)?;
-                if count == 0 {
-                    return Ok(());
-                }
-                if count < 0 {
-                    let byte_size = read_len(input)?;
-                    take(input, byte_size)?;
-                } else {
-                    for _ in 0..count {
-                        let key_len = read_len(input)?;
-                        take(input, key_len)?;
-                        skip_node(plan, *value, input)?;
-                    }
+        },
+        Node::Map(value) => loop {
+            let count = read_long(input)?;
+            if count == 0 {
+                return Ok(());
+            }
+            if count < 0 {
+                let byte_size = read_len(input)?;
+                take(input, byte_size)?;
+            } else {
+                for _ in 0..count {
+                    let key_len = read_len(input)?;
+                    take(input, key_len)?;
+                    skip_node(plan, *value, input)?;
                 }
             }
-        }
+        },
     }
 }
 
