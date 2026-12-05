@@ -14,5 +14,6 @@ algo-mm-actors.workspace = true
 algo-mm-core.workspace = true
 algo-mm-execution.workspace = true
 algo-mm-signals.workspace = true
+ryu.workspace = true
 serde.workspace = true
 serde_json.workspace = true

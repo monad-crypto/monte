@@ -112,6 +112,58 @@ impl<W: Write> CsvRow<'_, W> {
         }
     }
 
+    pub fn field_f64(&mut self, value: f64) -> io::Result<()> {
+        self.write_separator()?;
+        if value.is_finite() {
+            let mut buf = ryu::Buffer::new();
+            let s = buf.format_finite(value);
+            if !s.as_bytes().contains(&b'e') {
+                let s = s.strip_suffix(".0").unwrap_or(s);
+                return self.file.write_all(s.as_bytes());
+            }
+        }
+        write!(self.file, "{value}")
+    }
+
+    pub fn field_option_f64(&mut self, value: Option<f64>) -> io::Result<()> {
+        if let Some(value) = value {
+            self.field_f64(value)
+        } else {
+            self.empty_field()
+        }
+    }
+
+    pub fn field_i64(&mut self, value: i64) -> io::Result<()> {
+        self.write_separator()?;
+        write_i64(self.file, value)
+    }
+
+    pub fn field_option_i64(&mut self, value: Option<i64>) -> io::Result<()> {
+        if let Some(value) = value {
+            self.field_i64(value)
+        } else {
+            self.empty_field()
+        }
+    }
+
+    pub fn field_u64(&mut self, value: u64) -> io::Result<()> {
+        self.write_separator()?;
+        write_u64(self.file, value)
+    }
+
+    pub fn field_option_u64(&mut self, value: Option<u64>) -> io::Result<()> {
+        if let Some(value) = value {
+            self.field_u64(value)
+        } else {
+            self.empty_field()
+        }
+    }
+
+    pub fn field_bool(&mut self, value: bool) -> io::Result<()> {
+        self.write_separator()?;
+        self.file.write_all(if value { b"true" } else { b"false" })
+    }
+
     pub fn field_display_escaped(&mut self, value: impl Display) -> io::Result<()> {
         self.write_separator()?;
         self.scratch.clear();
@@ -172,4 +224,139 @@ fn write_csv_field(file: &mut impl Write, field: &str) -> io::Result<()> {
         file.write_all(chunk.as_bytes())?;
     }
     file.write_all(b"\"")
+}
+
+fn write_u64(file: &mut impl Write, mut value: u64) -> io::Result<()> {
+    let mut buf = [0u8; 24];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    file.write_all(&buf[i..])
+}
+
+fn write_i64(file: &mut impl Write, value: i64) -> io::Result<()> {
+    let mut buf = [0u8; 24];
+    let mut i = buf.len();
+    let negative = value < 0;
+    let mut mag = value.unsigned_abs();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if negative {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    file.write_all(&buf[i..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn single_field(write_fn: impl FnOnce(&mut CsvRow<'_, Vec<u8>>) -> io::Result<()>) -> String {
+        let mut csv = CsvFile::with_header(Vec::new(), &["v"]).unwrap();
+        csv.write_row(write_fn).unwrap();
+        let output = String::from_utf8(csv.into_inner()).unwrap();
+        output.lines().nth(1).unwrap().to_owned()
+    }
+
+    #[test]
+    fn field_f64_matches_display() {
+        let values = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            100.0,
+            99.97,
+            0.00001,
+            0.000001,
+            1e-12,
+            1e15,
+            1e16,
+            1e20,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            79557.7,
+            0.018783,
+            -0.0005099999999999998,
+            f64::MIN,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::EPSILON,
+            5e-324,
+        ];
+        for v in values {
+            assert_eq!(
+                single_field(|row| row.field_f64(v)),
+                format!("{v}"),
+                "mismatch for f64 {v:?}"
+            );
+            assert_eq!(
+                single_field(|row| row.field_option_f64(Some(v))),
+                format!("{v}"),
+                "mismatch for Some({v:?})"
+            );
+        }
+        assert_eq!(single_field(|row| row.field_option_f64(None)), "");
+    }
+
+    #[test]
+    fn field_i64_and_u64_match_display() {
+        for v in [
+            i64::MIN,
+            i64::MIN + 1,
+            -1_000_000_000,
+            -1,
+            0,
+            1,
+            1_000_000_000,
+            1_796_299_750_363_611_191,
+            i64::MAX,
+        ] {
+            assert_eq!(
+                single_field(|row| row.field_i64(v)),
+                format!("{v}"),
+                "mismatch for i64 {v}"
+            );
+            assert_eq!(
+                single_field(|row| row.field_option_i64(Some(v))),
+                format!("{v}"),
+                "mismatch for Option<i64> Some({v})"
+            );
+        }
+        assert_eq!(single_field(|row| row.field_option_i64(None)), "");
+
+        for v in [0u64, 1, 42, 1_796_299_750_363_611_191, u64::MAX] {
+            assert_eq!(
+                single_field(|row| row.field_u64(v)),
+                format!("{v}"),
+                "mismatch for u64 {v}"
+            );
+            assert_eq!(
+                single_field(|row| row.field_option_u64(Some(v))),
+                format!("{v}"),
+                "mismatch for Option<u64> Some({v})"
+            );
+        }
+        assert_eq!(single_field(|row| row.field_option_u64(None)), "");
+    }
+
+    #[test]
+    fn field_bool_matches_display() {
+        assert_eq!(single_field(|row| row.field_bool(true)), "true");
+        assert_eq!(single_field(|row| row.field_bool(false)), "false");
+    }
 }

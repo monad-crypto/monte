@@ -582,10 +582,10 @@ pub(crate) fn write_action_csv_row(
     record: &ActionRecord,
     context: &PostTradeCsvContext,
 ) -> io::Result<()> {
-    row.field_display(record.timestamp)?;
+    row.field_u64(record.timestamp)?;
     write_action_lifecycle_timestamps(row, record)?;
     row.field_display_escaped(&record.strategy_id)?;
-    row.field_display(record.prod_strategy_id)?;
+    row.field_u64(record.prod_strategy_id)?;
     row.field_display_escaped(&record.actor_id)?;
     row.field_str(&record.actor_type)?;
     row.field_str(record.strategy_mode.as_str())?;
@@ -598,18 +598,18 @@ pub(crate) fn write_action_csv_row(
     }
     row.field_display_escaped(&record.instrument)?;
     row.field_str(record.side.as_str())?;
-    row.field_option_display(record.price)?;
-    row.field_option_display(record.quantity)?;
+    row.field_option_f64(record.price)?;
+    row.field_option_f64(record.quantity)?;
     row.field_option_str(record.order_type.map(OrderType::as_str))?;
     row.field_option_str(record.time_in_force.map(TimeInForce::as_str))?;
-    row.field_display(record.position_instr)?;
+    row.field_f64(record.position_instr)?;
     row.field_display_escaped(&record.fair_value_signal_id)?;
-    row.field_display(record.fair_value)?;
-    row.field_display(record.fair_value_is_valid)?;
-    row.field_option_display(record.bbo.best_bid_price)?;
-    row.field_option_display(record.bbo.best_bid_quantity)?;
-    row.field_option_display(record.bbo.best_ask_price)?;
-    row.field_option_display(record.bbo.best_ask_quantity)
+    row.field_f64(record.fair_value)?;
+    row.field_bool(record.fair_value_is_valid)?;
+    row.field_option_f64(record.bbo.best_bid_price)?;
+    row.field_option_f64(record.bbo.best_bid_quantity)?;
+    row.field_option_f64(record.bbo.best_ask_price)?;
+    row.field_option_f64(record.bbo.best_ask_quantity)
 }
 
 fn write_action_lifecycle_timestamps(
@@ -617,26 +617,26 @@ fn write_action_lifecycle_timestamps(
     record: &ActionRecord,
 ) -> io::Result<()> {
     let timestamps = record.lifecycle_timestamps;
-    row.field_option_display(timestamps.source_event_ts)?;
-    row.field_option_display(timestamps.feed_receive_ts)?;
-    row.field_option_display(timestamps.packet_publish_ts)?;
-    row.field_option_display(timestamps.packet_receive_ts)?;
-    row.field_option_display(timestamps.decision_ts)?;
-    row.field_option_display(timestamps.action_enqueue_ts)?;
-    row.field_option_display(timestamps.send_start_ts)?;
-    row.field_option_display(timestamps.send_done_ts)?;
-    row.field_option_display(timestamps.receipt_poll_start_ts)
+    row.field_option_u64(timestamps.source_event_ts)?;
+    row.field_option_u64(timestamps.feed_receive_ts)?;
+    row.field_option_u64(timestamps.packet_publish_ts)?;
+    row.field_option_u64(timestamps.packet_receive_ts)?;
+    row.field_option_u64(timestamps.decision_ts)?;
+    row.field_option_u64(timestamps.action_enqueue_ts)?;
+    row.field_option_u64(timestamps.send_start_ts)?;
+    row.field_option_u64(timestamps.send_done_ts)?;
+    row.field_option_u64(timestamps.receipt_poll_start_ts)
 }
 
 fn write_response_lifecycle_timestamps(
     row: &mut CsvRow<'_, impl Write>,
     timestamps: ResponseLifecycleTimestamps,
 ) -> io::Result<()> {
-    row.field_option_display(timestamps.answer_observed_ts)?;
-    row.field_option_display(timestamps.venue_ts)?;
-    row.field_option_display(timestamps.response_apply_ts)?;
-    row.field_option_display(timestamps.latest_market_data_source_ts_seen)?;
-    row.field_option_display(timestamps.latest_market_data_receive_ts_seen)
+    row.field_option_u64(timestamps.answer_observed_ts)?;
+    row.field_option_u64(timestamps.venue_ts)?;
+    row.field_option_u64(timestamps.response_apply_ts)?;
+    row.field_option_u64(timestamps.latest_market_data_source_ts_seen)?;
+    row.field_option_u64(timestamps.latest_market_data_receive_ts_seen)
 }
 
 pub(crate) fn write_response_csv_row(
@@ -758,12 +758,12 @@ pub(crate) fn write_response_csv_row(
             context,
         ),
         PostTradeResponseRecord::Fill(record) => {
-            row.field_display(record.timestamp)?;
+            row.field_u64(record.timestamp)?;
             write_response_lifecycle_timestamps(row, record.response_lifecycle_timestamps)?;
             row.field_str("fill")?;
             row.empty_field()?;
             row.field_display_escaped(&record.strategy_id)?;
-            row.field_display(record.prod_strategy_id)?;
+            row.field_u64(record.prod_strategy_id)?;
             row.field_display_escaped(&record.actor_id)?;
             row.field_str(&record.actor_type)?;
             context.write_internal_order_id(row, record.internal_order_id.as_str())?;
@@ -772,19 +772,19 @@ pub(crate) fn write_response_csv_row(
             row.field_option_str(record.transaction_hash.as_deref())?;
             row.field_display_escaped(&record.instrument)?;
             row.field_str(record.side.as_str())?;
-            row.field_display(record.price)?;
-            row.field_display(record.quantity)?;
-            row.field_display(record.remaining_quantity)?;
-            row.field_display(record.fee_quote)?;
-            row.field_display(record.position_instr_after_fill)?;
+            row.field_f64(record.price)?;
+            row.field_f64(record.quantity)?;
+            row.field_f64(record.remaining_quantity)?;
+            row.field_f64(record.fee_quote)?;
+            row.field_f64(record.position_instr_after_fill)?;
             row.field_display_escaped(&record.fair_value_signal_id)?;
-            row.field_display(record.fair_value)?;
-            row.field_display(record.fair_value_is_valid)?;
-            row.field_option_display(record.fill_edge_bps)?;
-            row.field_option_display(record.bbo.best_bid_price)?;
-            row.field_option_display(record.bbo.best_bid_quantity)?;
-            row.field_option_display(record.bbo.best_ask_price)?;
-            row.field_option_display(record.bbo.best_ask_quantity)
+            row.field_f64(record.fair_value)?;
+            row.field_bool(record.fair_value_is_valid)?;
+            row.field_option_f64(record.fill_edge_bps)?;
+            row.field_option_f64(record.bbo.best_bid_price)?;
+            row.field_option_f64(record.bbo.best_bid_quantity)?;
+            row.field_option_f64(record.bbo.best_ask_price)?;
+            row.field_option_f64(record.bbo.best_ask_quantity)
         }
     }
 }
@@ -804,12 +804,12 @@ fn write_response_event_csv_row(
     context: &PostTradeCsvContext,
 ) -> io::Result<()> {
     if let Some(action) = action {
-        row.field_display(timestamp)?;
+        row.field_u64(timestamp)?;
         write_response_lifecycle_timestamps(row, timing)?;
         row.field_str(response_type)?;
         row.field_option_str(reject_reason)?;
         row.field_display_escaped(&action.strategy_id)?;
-        row.field_display(action.prod_strategy_id)?;
+        row.field_u64(action.prod_strategy_id)?;
         row.field_display_escaped(&action.actor_id)?;
         row.field_str(&action.actor_type)?;
         context.write_internal_order_id(row, internal_order_id)?;
@@ -818,27 +818,27 @@ fn write_response_event_csv_row(
         row.field_option_str(transaction_hash)?;
         row.field_display_escaped(&action.instrument)?;
         row.field_str(action.side.as_str())?;
-        row.field_option_display(action.price)?;
-        row.field_option_display(action.quantity)?;
+        row.field_option_f64(action.price)?;
+        row.field_option_f64(action.quantity)?;
         write_response_event_remaining_quantity(row, response_type, action)?;
         row.field_str("0")?;
-        row.field_display(action.position_instr)?;
+        row.field_f64(action.position_instr)?;
         row.field_display_escaped(&action.fair_value_signal_id)?;
-        row.field_display(action.fair_value)?;
-        row.field_display(action.fair_value_is_valid)?;
+        row.field_f64(action.fair_value)?;
+        row.field_bool(action.fair_value_is_valid)?;
         row.empty_field()?;
-        row.field_option_display(response_bbo.and_then(|bbo| bbo.best_bid_price))?;
-        row.field_option_display(response_bbo.and_then(|bbo| bbo.best_bid_quantity))?;
-        row.field_option_display(response_bbo.and_then(|bbo| bbo.best_ask_price))?;
-        return row.field_option_display(response_bbo.and_then(|bbo| bbo.best_ask_quantity));
+        row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_bid_price))?;
+        row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_bid_quantity))?;
+        row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_ask_price))?;
+        return row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_ask_quantity));
     }
 
-    row.field_display(timestamp)?;
+    row.field_u64(timestamp)?;
     write_response_lifecycle_timestamps(row, timing)?;
     row.field_str(response_type)?;
     row.field_option_str(reject_reason)?;
     row.empty_field()?;
-    row.field_display(prod_strategy_id)?;
+    row.field_u64(prod_strategy_id)?;
     row.empty_field()?;
     row.empty_field()?;
     context.write_internal_order_id(row, internal_order_id)?;
@@ -849,10 +849,10 @@ fn write_response_event_csv_row(
     for _ in 0..11 {
         row.empty_field()?;
     }
-    row.field_option_display(response_bbo.and_then(|bbo| bbo.best_bid_price))?;
-    row.field_option_display(response_bbo.and_then(|bbo| bbo.best_bid_quantity))?;
-    row.field_option_display(response_bbo.and_then(|bbo| bbo.best_ask_price))?;
-    row.field_option_display(response_bbo.and_then(|bbo| bbo.best_ask_quantity))
+    row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_bid_price))?;
+    row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_bid_quantity))?;
+    row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_ask_price))?;
+    row.field_option_f64(response_bbo.and_then(|bbo| bbo.best_ask_quantity))
 }
 
 fn write_response_event_remaining_quantity(
@@ -861,7 +861,7 @@ fn write_response_event_remaining_quantity(
     action: &ActionRecord,
 ) -> io::Result<()> {
     match response_type {
-        "accepted" => row.field_option_display(action.quantity),
+        "accepted" => row.field_option_f64(action.quantity),
         "cancel_accepted" => row.field_str("0"),
         _ => row.empty_field(),
     }

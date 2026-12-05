@@ -31,11 +31,11 @@ fn write_state_csv_row(
     row: &mut CsvRow<'_, impl Write>,
     record: &SimulationStateRecord,
 ) -> io::Result<()> {
-    row.field_display(record.timestamp)?;
+    row.field_u64(record.timestamp)?;
     row.field_str(algo_mm_post_trade::RecordStrategyMode::from(record.mode).as_str())?;
-    row.field_option_display(record.pnl)?;
-    row.field_display(record.high_water_mark)?;
-    row.field_option_display(record.drawdown)?;
-    row.field_option_display(record.fair_value)?;
-    row.field_display(record.fair_value_is_valid)
+    row.field_option_f64(record.pnl)?;
+    row.field_f64(record.high_water_mark)?;
+    row.field_option_f64(record.drawdown)?;
+    row.field_option_f64(record.fair_value)?;
+    row.field_bool(record.fair_value_is_valid)
 }
