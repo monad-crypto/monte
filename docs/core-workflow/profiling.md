@@ -27,6 +27,8 @@ Repository rules for optimizations: [AGENTS.md](../../AGENTS.md).
 - [Signal Sampling Sections](#signal-sampling-sections)
 - [Simulation Sections](#simulation-sections)
 - [Benchmarking Workflow](#benchmarking-workflow)
+- [Callgrind Instruction Counts](#callgrind-instruction-counts)
+- [Live Tick-to-Trade Latency](#live-tick-to-trade-latency)
 - [What It Does Not Measure](#what-it-does-not-measure)
 - [Common Pitfalls](#common-pitfalls)
 - [Signal sampling input memory](#signal-sampling-input-memory)
@@ -145,18 +147,23 @@ Good first reads:
 
 ## Benchmarking Workflow
 
-Use the built-in profiler and wall-clock timing together.
+Use the built-in profiler, wall-clock timing, and callgrind instruction counts
+together.
 
 1. Fix one command, time window, data root, and build mode.
    Do not compare a 15-minute debug run to a 2-hour release run.
-2. Build the profiling binary before measuring.
+2. Build the release binary (with `--features profiling` for section counters,
+   and a plain release binary with debug symbols for callgrind and clean
+   wall-clock runs) before measuring.
 3. Run once to warm filesystem and OS caches if you care about steady-state CPU
    time.
 4. Record stdout and stderr separately: the profile is on stderr, simulation
    result JSON on stdout.
-5. Record wall time and profile totals before changing code.
+5. Record baseline callgrind instruction counts (`Ir`), wall time, and profile
+   totals before changing code.
 6. Make one optimization at a time.
-7. Rerun the exact same command; compare wall time and profile totals.
+7. Rerun the exact same commands; compare callgrind instruction counts, wall
+   time, and profile totals.
 8. If performance improves, run both fixture suites before committing.
 9. Inspect changed fixture output and explain every difference.
 
@@ -169,6 +176,44 @@ PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 
 Commit only after the comparison improves and both suites pass. See
 [AGENTS.md](../../AGENTS.md).
+
+## Callgrind Instruction Counts
+
+Wall-clock timing on small or noisy runs can fluctuate by several percent from
+OS scheduling, frequency scaling, or cache state. Pair wall-clock timing with
+deterministic `callgrind` instruction counts (`Ir`) on a release binary (on
+Linux, e.g. a research host) so small hot-path wins and per-function
+regressions are unambiguous:
+
+```sh
+CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release \
+  -p algo-mm-signal-sampling --bin signal_sampling
+CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release \
+  -p algo-mm-runtime --bin strategy_simulation
+
+valgrind --tool=callgrind --callgrind-out-file=/tmp/callgrind.out \
+  target/release/signal_sampling --spec /path/to/spec.json --output-path /tmp/out.csv
+callgrind_annotate --auto=no /tmp/callgrind.out | head -n 60
+```
+
+Run the same command for `target/release/strategy_simulation --config /path/to/simulation.json`.
+Keep `--features profiling` off during callgrind and end-to-end wall-clock
+comparisons so profiler instrumentation is not counted; use `--features profiling`
+separately to attribute time across `signal_graph`, `signals`, and
+`strategy_engine` sections.
+
+## Live Tick-to-Trade Latency
+
+For live latency work, do not rely on offline profiles alone: start from
+production's incremental hop timestamps in `actions.csv` and `responses.csv`
+([Latency Timestamps](post-trade-analysis.md#latency-timestamps)) and the live
+status line's per-window `envelope_*`, `delivery_*`, and `busy_*` percentiles
+([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)).
+Break down p50/p90/p99/max per hop (`feed_receive_ts` -> `packet_publish_ts` ->
+`packet_receive_ts` -> `decision_ts` -> `action_enqueue_ts` -> `send_start_ts`
+-> `send_done_ts` -> `receipt_poll_start_ts` -> `answer_observed_ts` ->
+`response_apply_ts`) to identify which stage dominates before optimizing, and
+re-measure the same hops after deployment.
 
 ## What It Does Not Measure
 
