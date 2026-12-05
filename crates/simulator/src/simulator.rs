@@ -168,6 +168,7 @@ pub struct OrderBookExchangeSimulator {
     removes_stale_orders: bool,
     next_request_sequence: u64,
     next_exchange_order_sequence: u64,
+    next_order_sequence: u64,
     next_fill_sequence: u64,
     pending_submissions: Vec<PendingSubmission>,
     pending_cancels: Vec<PendingCancel>,
@@ -211,6 +212,7 @@ impl OrderBookExchangeSimulator {
             config,
             next_request_sequence: 1,
             next_exchange_order_sequence: 1,
+            next_order_sequence: 1,
             next_fill_sequence: 1,
             pending_submissions: Vec::new(),
             pending_cancels: Vec::new(),
@@ -1260,7 +1262,7 @@ impl OrderBookExchangeSimulator {
             attached_behind_order_id,
             level_queue,
             accepted_timestamp: pending.visible_timestamp,
-            sequence: self.next_exchange_order_sequence - 1,
+            sequence: self.next_order_sequence(),
         };
         if self.retain_logs {
             self.order_log.push(SimulatedOrderLogRecord::accepted(
@@ -1611,7 +1613,7 @@ impl OrderBookExchangeSimulator {
             attached_behind_order_id,
             level_queue,
             accepted_timestamp: timestamp,
-            sequence: pending.sequence,
+            sequence: self.next_order_sequence(),
         };
         if self.retain_logs {
             self.order_log
@@ -1769,6 +1771,12 @@ impl OrderBookExchangeSimulator {
         let sequence = self.next_exchange_order_sequence;
         self.next_exchange_order_sequence += 1;
         VenueOrderId::from(format!("sim-{sequence}"))
+    }
+
+    fn next_order_sequence(&mut self) -> u64 {
+        let sequence = self.next_order_sequence;
+        self.next_order_sequence += 1;
+        sequence
     }
 
     fn next_fill_id(&mut self) -> String {

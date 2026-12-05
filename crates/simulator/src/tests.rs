@@ -2486,3 +2486,77 @@ fn a_cancel_of_a_pending_replace_chain_cancels_every_order_in_it() {
         );
     }
 }
+
+#[test]
+fn replaced_order_uses_unified_order_sequence_for_same_price_queue_priority() {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        "KURU1.MONUSDC",
+        OrderBookExchangeSimulatorConfig::new(5, 1).with_modify_latency_to_md_ms(1),
+    );
+    let parent = InternalOrderId::from("parent");
+    let replaced = InternalOrderId::from("replaced");
+    let later = InternalOrderId::from("later");
+
+    simulator
+        .submit_order(1, GenericOrder::new(parent.clone(), Side::Buy, 99.0, 10.0))
+        .unwrap();
+    simulator.advance_to(5 * MS + 1);
+    simulator.poll_order_events();
+
+    // Advance request sequence far ahead of the order sequence without adding resting orders.
+    for i in 0..10 {
+        let t = (10 + i * 2) * MS;
+        let tmp = InternalOrderId::from(format!("tmp-{i}"));
+        simulator
+            .submit_order(t, GenericOrder::new(tmp.clone(), Side::Buy, 98.0, 1.0))
+            .unwrap();
+        simulator
+            .cancel_order(t + 1, GenericCancel::new(tmp, None))
+            .unwrap();
+        simulator.advance_to(t + 2 * MS);
+        simulator.poll_order_events();
+    }
+
+    // Replace parent into 100.0 (activates at 51ms), then submit `later` at 100.0 (activates at 55ms).
+    simulator
+        .replace_order(
+            50 * MS,
+            GenericReplace::new(
+                GenericCancel::new(parent, Some(VenueOrderId::from("sim-1"))),
+                GenericOrder::new(replaced.clone(), Side::Buy, 100.0, 10.0),
+            ),
+        )
+        .unwrap();
+    simulator
+        .submit_order(
+            50 * MS,
+            GenericOrder::new(later.clone(), Side::Buy, 100.0, 10.0),
+        )
+        .unwrap();
+    simulator.advance_to(60 * MS);
+    simulator.poll_order_events();
+
+    let replaced_seq = simulator.live_order(&replaced).unwrap().sequence;
+    let later_seq = simulator.live_order(&later).unwrap().sequence;
+    assert!(
+        replaced_seq < later_seq,
+        "earlier accepted replaced order ({replaced_seq}) must sort ahead of later submitted order ({later_seq})"
+    );
+
+    // A trade for 10 at 100.0 must fill `replaced` (accepted earlier), not `later`.
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU1.MONUSDC"),
+        &TradeUpdate::new(70 * MS, Side::Sell, 100.0, 10.0),
+    );
+    let events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [OrderEvent::Filled { internal_order_id, quantity, .. }]
+                if *internal_order_id == replaced && *quantity == 10.0
+        ),
+        "{events:?}"
+    );
+    assert!(simulator.live_order(&replaced).is_none());
+    assert_eq!(simulator.live_order(&later).unwrap().remaining_size, 10.0);
+}
