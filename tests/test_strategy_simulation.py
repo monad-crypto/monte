@@ -2319,9 +2319,11 @@ class StrategySimulationTests(unittest.TestCase):
         crossings. Four modifies name an order that filled before the modify
         arrived, or the new order of such a modify, and are rejected because
         it already left the book; once the fill is known, the chain is not
-        extended, and the cancel sent on that fill finds no order. The Quoter
-        reaches its -0.005 short limit and quotes only bids while at it. No
-        modify crosses in this minute; the simulator's unit tests cover one.
+        extended. The cancel sent on that fill is dropped unanswered when its
+        order's modify is rejected, as a cancel is when its order fills. The
+        Quoter reaches its -0.005 short limit and quotes only bids while at
+        it. No modify crosses in this minute; the simulator's unit tests
+        cover one.
         """
         stats, responses = self.run_level_venue_quoter(
             "hyperliquid_btcusdcp", "HYPERLIQUID.BTCUSDCP"
@@ -2329,7 +2331,7 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(stats["num_fills"], 12)
         self.assertAlmostEqual(stats["pass_volume"], 0.01)
         self.assertEqual(stats["num_submit_rejects"], 9)
-        self.assertEqual(stats["num_cancel_rejects"], 1)
+        self.assertEqual(stats["num_cancel_rejects"], 0)
         self.assertEqual(stats["min_position"], -0.005)
         details = Counter(
             row["response_detail"] for row in responses if row["response_type"] == "rejected"

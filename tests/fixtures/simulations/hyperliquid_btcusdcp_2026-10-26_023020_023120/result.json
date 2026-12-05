@@ -8,7 +8,7 @@
       "max_position": 0.0,
       "min_position": -0.005,
       "num_cancel_attempts": 76,
-      "num_cancel_rejects": 1,
+      "num_cancel_rejects": 0,
       "num_cancel_successes": 71,
       "num_fills": 12,
       "num_submit_attempts": 92,

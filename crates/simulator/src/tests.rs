@@ -2488,6 +2488,194 @@ fn a_cancel_of_a_pending_replace_chain_cancels_every_order_in_it() {
 }
 
 #[test]
+fn accepted_replace_drops_pending_cancel_for_parent() {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        "KURU1.MONUSDC",
+        OrderBookExchangeSimulatorConfig::new(0, 5).with_modify_latency_to_md_ms(1),
+    );
+    let parent = InternalOrderId::from("local-1");
+    let child = InternalOrderId::from("local-2");
+    simulator
+        .submit_order(1, GenericOrder::new(parent.clone(), Side::Buy, 100.0, 10.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+
+    // Replace activates at 1ms + 10; cancel on parent would be due at 5ms + 20.
+    simulator.replace(replace_request(10, 99.5, false)).unwrap();
+    simulator
+        .cancel_order(20, GenericCancel::new(parent.clone(), None))
+        .unwrap();
+
+    simulator.advance_to(10 * MS);
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![
+            OrderEvent::CancelAccepted {
+                timestamp: MS + 10,
+                internal_order_id: parent.clone(),
+                transaction_hash: None,
+            },
+            OrderEvent::Accepted {
+                timestamp: MS + 10,
+                internal_order_id: child.clone(),
+                venue_order_id: VenueOrderId::from("sim-1"),
+                transaction_hash: None,
+            },
+        ]
+    );
+    assert!(simulator.live_order(&parent).is_none());
+    assert!(simulator.live_order(&child).is_some());
+}
+
+#[test]
+fn rejected_post_only_replace_dropping_parent_clears_pending_cancels_for_both() {
+    let instrument = "KURU2.MONUSDC";
+    let mut simulator = OrderBookExchangeSimulator::new(
+        instrument,
+        OrderBookExchangeSimulatorConfig::new(0, 5).with_modify_latency_to_md_ms(1),
+    );
+    let parent = InternalOrderId::from("local-1");
+    let child = InternalOrderId::from("local-2");
+    simulator
+        .submit_order(1, GenericOrder::new(parent.clone(), Side::Buy, 100.0, 10.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+    simulator.on_book_snapshot(&BookSnapshot::new(
+        2,
+        instrument,
+        Vec::<FeedBookLevel>::new(),
+        vec![FeedBookLevel::new(
+            101.0,
+            vec![BookOrder::new("real-a", 3.0)],
+        )],
+    ));
+
+    let mut req = replace_on(instrument, 10, "local-1", "local-2", 101.0);
+    req.submit.post_only = true;
+    simulator.replace(req).unwrap();
+    simulator
+        .cancel_order(20, GenericCancel::new(parent.clone(), None))
+        .unwrap();
+    simulator
+        .cancel_order(21, GenericCancel::new(child.clone(), None))
+        .unwrap();
+
+    simulator.advance_to(10 * MS);
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![
+            OrderEvent::CancelAccepted {
+                timestamp: MS + 10,
+                internal_order_id: parent.clone(),
+                transaction_hash: None,
+            },
+            OrderEvent::Rejected {
+                timestamp: MS + 10,
+                internal_order_id: child.clone(),
+                reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
+                transaction_hash: None,
+            },
+        ]
+    );
+    assert!(simulator.live_order(&parent).is_none());
+    assert!(simulator.live_order(&child).is_none());
+}
+
+#[test]
+fn rejected_post_only_replace_keeping_parent_clears_pending_cancel_for_child() {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        "KURU1.MONUSDC",
+        OrderBookExchangeSimulatorConfig::new(0, 5).with_modify_latency_to_md_ms(1),
+    );
+    let parent = InternalOrderId::from("local-1");
+    let child = InternalOrderId::from("local-2");
+    simulator
+        .submit_order(1, GenericOrder::new(parent.clone(), Side::Buy, 100.0, 10.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+    simulator.on_book_snapshot(&BookSnapshot::new(
+        2,
+        "KURU1.MONUSDC",
+        Vec::<FeedBookLevel>::new(),
+        vec![FeedBookLevel::new(
+            101.0,
+            vec![BookOrder::new("real-a", 3.0)],
+        )],
+    ));
+
+    simulator.replace(replace_request(10, 101.0, true)).unwrap();
+    simulator
+        .cancel_order(20, GenericCancel::new(child.clone(), None))
+        .unwrap();
+
+    simulator.advance_to(10 * MS);
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![
+            OrderEvent::CancelRejected {
+                timestamp: MS + 10,
+                internal_order_id: parent.clone(),
+                reason: algo_mm_execution::RejectReason::BatchRolledBack,
+                transaction_hash: None,
+            },
+            OrderEvent::Rejected {
+                timestamp: MS + 10,
+                internal_order_id: child.clone(),
+                reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
+                transaction_hash: None,
+            },
+        ]
+    );
+    assert!(simulator.live_order(&parent).is_some());
+    assert!(simulator.live_order(&child).is_none());
+}
+
+#[test]
+fn rejected_replace_with_gone_parent_clears_pending_cancel_for_child() {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        "KURU1.MONUSDC",
+        OrderBookExchangeSimulatorConfig::new(0, 5).with_modify_latency_to_md_ms(2),
+    );
+    let parent = InternalOrderId::from("local-1");
+    let child = InternalOrderId::from("local-2");
+    simulator
+        .submit_order(1, GenericOrder::new(parent.clone(), Side::Buy, 100.0, 10.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+
+    simulator.replace(replace_request(10, 99.5, false)).unwrap();
+    simulator
+        .cancel_order(20, GenericCancel::new(child.clone(), None))
+        .unwrap();
+
+    // Parent fills before the replace activates.
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU1.MONUSDC"),
+        &TradeUpdate::new(MS, Side::Sell, 100.0, 10.0),
+    );
+    simulator.advance_to(10 * MS);
+    let events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                OrderEvent::Filled { internal_order_id: filled, quantity, .. },
+                OrderEvent::Rejected { internal_order_id: rejected, reason, .. },
+            ] if *filled == parent
+                && *quantity == 10.0
+                && *rejected == child
+                && *reason == REPLACED_ORDER_GONE_REASON
+        ),
+        "{events:?}"
+    );
+    assert!(simulator.live_order(&child).is_none());
+}
+
+#[test]
 fn replaced_order_uses_unified_order_sequence_for_same_price_queue_priority() {
     let mut simulator = OrderBookExchangeSimulator::new(
         "KURU1.MONUSDC",
