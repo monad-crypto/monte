@@ -105,7 +105,7 @@ docker compose -f docker/docker-compose.yml up --build
 # Open http://127.0.0.1:8787 to watch live multi-venue order-book ladders
 ```
 
-Finalized 15-minute Avro segments are written to `./.docker-data/market_data` and can be replayed directly with `MARKET_DATA_ROOT=./.docker-data/market_data`. Edit the files in `docker/instruments/` to customize recorded instruments, and optionally set `RPC_URL` / `RPC_WEBSOCKET_URL` for your own Monad RPC endpoint.
+Finalized 15-minute Avro segments are written to `./.docker-data/market_data` and can be replayed directly with `MARKET_DATA_ROOT=./.docker-data/market_data`. See [docker/README.md](docker/README.md) for details—this Docker setup is an optional local testing sandbox; production hosts run native `systemd` services.
 
 ### 4. Try the Interactive Browser Demo
 
