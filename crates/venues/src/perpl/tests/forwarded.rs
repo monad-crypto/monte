@@ -960,3 +960,137 @@ fn the_fatal_sweep_waits_out_requests_in_flight() {
     venue.wait_out_forwarded(Duration::from_millis(200));
     assert!(started.elapsed() >= Duration::from_millis(200));
 }
+
+/// Forward a post-only buy and land it on chain without reporting its API oid,
+/// so a subsequent cancel or replace must wait in `forwarding.waiting`.
+fn accept_forwarded_without_api_oid(
+    venue: &mut PerplExecutionVenue<Mock>,
+    fake: &FakeForwarder,
+) -> u64 {
+    venue.submit(submit(Side::Buy)).unwrap();
+    let rq = fake.last().rq;
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        1,
+        vec![
+            request_log(ACCOUNT, rq, 0, 0, PRICE, LOT, 0),
+            placed_log(ORDER_ID, LOT, 1),
+            batch_completed_log(2),
+        ],
+    ));
+    let events = venue.poll();
+    assert!(
+        matches!(&events[..], [OrderEvent::Accepted { .. }]),
+        "{events:?}"
+    );
+    // Drain the submit's timing.
+    assert_eq!(venue.take_action_timings().len(), 1);
+    rq
+}
+
+/// Waiting requests that settle without sending (!live, OID_WAIT timeout, or
+/// dispatch failure) each emit a default timing once, and an
+/// ORDER_DESC_ID_TOO_LOW retry does not emit a duplicate timing.
+#[test]
+fn forwarded_requests_are_timed_exactly_once_on_every_path() {
+    use crate::perpl::forward::ORDER_DESC_ID_TOO_LOW;
+
+    // 1. Waiting replace whose parent fills before the API reports its oid (!live).
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded_without_api_oid(&mut venue, &fake);
+    venue.replace(replace()).unwrap();
+    assert!(venue.take_action_timings().is_empty());
+    venue.transport_mut().receipts.push_back(receipt(
+        7,
+        vec![maker_fill_log(ACCOUNT, ORDER_ID, PRICE, LOT, 10, 0)],
+    ));
+    let events = venue.poll();
+    assert!(
+        matches!(
+            &events[..],
+            [
+                OrderEvent::Filled { .. },
+                OrderEvent::Rejected {
+                    internal_order_id,
+                    reason: RejectReason::ReplacedOrderGone,
+                    ..
+                }
+            ] if internal_order_id.as_str() == CHILD
+        ),
+        "{events:?}"
+    );
+    let timings = venue.take_action_timings();
+    assert_eq!(timings.len(), 1);
+    assert_eq!(timings[0].internal_order_id.as_str(), CHILD);
+    assert_eq!(timings[0].timing.send_start_ts, None);
+
+    // 2. Waiting cancel that expires after OID_WAIT.
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded_without_api_oid(&mut venue, &fake);
+    venue.cancel(cancel("test-order")).unwrap();
+    assert!(venue.take_action_timings().is_empty());
+    venue.forwarding_mut().unwrap().expire_waiting();
+    let events = venue.poll();
+    assert!(
+        matches!(
+            &events[..],
+            [OrderEvent::CancelRejected {
+                reason: RejectReason::NotSent(_),
+                ..
+            }]
+        ),
+        "{events:?}"
+    );
+    let timings = venue.take_action_timings();
+    assert_eq!(timings.len(), 1);
+    assert_eq!(timings[0].internal_order_id.as_str(), "test-order");
+    assert_eq!(timings[0].timing.send_start_ts, None);
+
+    // 3. Waiting cancel whose API oid arrives, then dispatch fails.
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    let rq = accept_forwarded_without_api_oid(&mut venue, &fake);
+    venue.cancel(cancel("test-order")).unwrap();
+    assert!(venue.take_action_timings().is_empty());
+    fake.0.lock().unwrap().refuse = true;
+    fake.report(ForwardReport::Order {
+        rq,
+        oid: API_OID,
+        status: 2,
+        reason: 35,
+    });
+    let events = venue.poll();
+    assert!(
+        matches!(
+            &events[..],
+            [OrderEvent::CancelRejected {
+                reason: RejectReason::NotSent(_),
+                ..
+            }]
+        ),
+        "{events:?}"
+    );
+    let timings = venue.take_action_timings();
+    assert_eq!(timings.len(), 1);
+    assert_eq!(timings[0].internal_order_id.as_str(), "test-order");
+    assert_eq!(timings[0].timing.send_start_ts, None);
+
+    // 4. ORDER_DESC_ID_TOO_LOW retry emits only one timing (from the first dispatch).
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    venue.submit(submit(Side::Buy)).unwrap();
+    let first_rq = fake.last().rq;
+    let first_timings = venue.take_action_timings();
+    assert_eq!(first_timings.len(), 1);
+    assert!(first_timings[0].timing.send_start_ts.is_some());
+    fake.report(ForwardReport::Account {
+        forwarding: true,
+        last_forwarded: first_rq + 5,
+    });
+    fake.report(ForwardReport::Order {
+        rq: first_rq,
+        oid: 0,
+        status: 7,
+        reason: ORDER_DESC_ID_TOO_LOW,
+    });
+    assert!(venue.poll().is_empty());
+    assert_eq!(fake.sent().len(), 2);
+    assert!(venue.take_action_timings().is_empty());
+}

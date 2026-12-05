@@ -76,6 +76,14 @@ impl Forwarding {
     pub(in crate::perpl) fn forwarder_mut(&mut self) -> &mut dyn OrderForwarder {
         self.forwarder.as_mut()
     }
+
+    #[cfg(test)]
+    pub(in crate::perpl) fn expire_waiting(&mut self) {
+        let expired = Instant::now() - OID_WAIT - Duration::from_secs(1);
+        for (_, since) in &mut self.waiting {
+            *since = expired;
+        }
+    }
 }
 
 /// The order a cancel or change names.
@@ -182,14 +190,16 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         if !matches!(pending.action, Action::Cancel) {
             forwarding.created_by.insert(rq, pending.id.clone());
         }
-        self.timings.push(TimedActionLifecycle::new(
-            pending.id.clone(),
-            ActionLifecycleTimestamps {
-                send_start_ts: Some(started),
-                send_done_ts: Some(done),
-                ..ActionLifecycleTimestamps::default()
-            },
-        ));
+        if !pending.retried {
+            self.timings.push(TimedActionLifecycle::new(
+                pending.id.clone(),
+                ActionLifecycleTimestamps {
+                    send_start_ts: Some(started),
+                    send_done_ts: Some(done),
+                    ..ActionLifecycleTimestamps::default()
+                },
+            ));
+        }
         pending.desc_id = rq;
         pending.last_block = Some(last_block);
         self.state.pending.insert(forwarded_key(rq), pending);
@@ -335,14 +345,26 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             if known && live {
                 let pending = self.state.pending.remove(&key).expect("checked above");
                 if let Err(failed) = self.dispatch(pending.clone()) {
+                    self.timings.push(TimedActionLifecycle::new(
+                        pending.id.clone(),
+                        ActionLifecycleTimestamps::default(),
+                    ));
                     events.extend(self.refused(&pending, failed.reject_reason()));
                 }
             } else if !live {
                 // A fill or removal took the order off the book first.
                 let pending = self.state.pending.remove(&key).expect("checked above");
+                self.timings.push(TimedActionLifecycle::new(
+                    pending.id.clone(),
+                    ActionLifecycleTimestamps::default(),
+                ));
                 events.extend(gone(&pending, &self.state.orders));
             } else if since.elapsed() > OID_WAIT {
                 let pending = self.state.pending.remove(&key).expect("checked above");
+                self.timings.push(TimedActionLifecycle::new(
+                    pending.id.clone(),
+                    ActionLifecycleTimestamps::default(),
+                ));
                 events.extend(
                     self.refused(
                         &pending,
