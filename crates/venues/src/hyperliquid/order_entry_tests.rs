@@ -239,19 +239,25 @@ fn a_modify_whose_new_order_is_refused_still_cancels_the_old_order() {
     );
 }
 
-/// A modify of an order the venue does not hold rolls back while the old
-/// order is open here (it can still be on its way), and only rejects the new
-/// order once the old one has ended.
+/// A modify of an order the venue does not hold rolls back only when the old
+/// order's placement is still unacknowledged (the modify may have overtaken
+/// it). Once the old order was acknowledged, it has filled or cancelled on the
+/// venue with its update in flight, so only the new order is rejected while
+/// the old order stays pending cancel until that update arrives.
 #[test]
-fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_unless_it_ended() {
+fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_only_while_placing() {
+    // Unacknowledged parent: modify may have overtaken the placement, so roll back.
     let mut orders = orders();
-    resting(&mut orders, "o1", 0.003, 77);
+    orders
+        .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    let _place = posts(&mut orders).remove(0);
     orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
-    let post = posts(&mut orders).remove(0);
+    let modify = posts(&mut orders).remove(0);
     assert_eq!(
         events(
             &mut orders,
-            modify_error(&post, "Cannot modify canceled or filled order")
+            modify_error(&modify, "Cannot modify canceled or filled order")
         ),
         vec![
             rolled_back("o1"),
@@ -264,11 +270,91 @@ fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_unless_it_ended() {
         CancelAction::Queued
     );
 
+    // Unacknowledged parent when modify was sent, then placement ack arrives
+    // before the modify's MODIFY_TARGET_GONE error: still rolls back parent.
+    let mut orders = self::orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    let place = posts(&mut orders).remove(0);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let modify = posts(&mut orders).remove(0);
+    // Placement ack arrives first, clearing `placing`, while `cancel_early` remembers.
+    let accepted = events(&mut orders, reply(&place, json!([{"resting": {"oid": 77}}])));
+    assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&modify, "Cannot modify canceled or filled order")
+        ),
+        vec![
+            rolled_back("o1"),
+            rejected("o2", RejectReason::ReplacedOrderGone)
+        ]
+    );
+    // Parent rolled back to resting and can be cancelled again.
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Queued
+    );
+
+    // Already-acknowledged parent whose fill is in flight: do not roll back.
     let mut orders = self::orders();
     resting(&mut orders, "o1", 0.003, 77);
     orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
     let post = posts(&mut orders).remove(0);
-    // The venue ended the old order before the modify reached it.
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&post, "Cannot modify canceled or filled order")
+        ),
+        vec![rejected("o2", RejectReason::ReplacedOrderGone)]
+    );
+    // The old order stays pending cancel rather than returning to resting.
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Deferred
+    );
+    // When the in-flight fill and update arrive, the old order finishes cleanly.
+    let fill_events = events(
+        &mut orders,
+        fills(vec![fill_json(77, 1, "B", "0.003", false)]),
+    );
+    assert!(
+        matches!(fill_events.as_slice(), [OrderEvent::Filled { internal_order_id, .. }] if internal_order_id.as_str() == "o1")
+    );
+    assert_eq!(
+        events(&mut orders, update(cloid(1), 77, "filled", "0.003", "0.0")),
+        Vec::<OrderEvent>::new()
+    );
+    assert!(!orders.has_open_orders());
+
+    // Already-acknowledged parent whose cancel update is in flight: do not roll back.
+    let mut orders = self::orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&post, "Cannot modify canceled or filled order")
+        ),
+        vec![rejected("o2", RejectReason::ReplacedOrderGone)]
+    );
+    assert_eq!(
+        events(
+            &mut orders,
+            update(cloid(1), 77, "canceled", "0.003", "0.003")
+        ),
+        vec![cancel_accepted("o1")]
+    );
+    assert!(!orders.has_open_orders());
+
+    // Parent already ended locally before the modify reply arrived.
+    let mut orders = self::orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
     events(
         &mut orders,
         update(cloid(1), 77, "canceled", "0.003", "0.003"),

@@ -75,7 +75,10 @@ impl HyperliquidOrders {
             ("type", Wire::str("batchModify")),
             ("modifies", Wire::Array(entries)),
         ]);
-        for (_, child) in &modifies {
+        for (parent, child) in &modifies {
+            if let Some(order) = self.orders.get_mut(parent) {
+                order.cancel_early = order.placing;
+            }
             self.orders
                 .get_mut(child)
                 .expect("filtered open")
@@ -90,9 +93,12 @@ impl HyperliquidOrders {
     ///
     /// - after the venue cancelled the old order (`Error placing new order
     ///   during modify`), only the new order is rejected;
-    /// - because the venue holds no such old order, the old order is either
-    ///   still on its way, in which case the modify rolls back and the old order
-    ///   rests, or already gone, which only the new order's rejection says;
+    /// - because the venue holds no such old order: if its placement is still
+    ///   unacknowledged, the modify may have overtaken it, so the modify rolls
+    ///   back and the old order rests; if it was already acknowledged (or
+    ///   ended), it filled or cancelled on the venue and its update is in
+    ///   flight, so only the new order is rejected while the old order stays
+    ///   pending cancel;
     /// - for anything else, such as a rate limit, the modify rolls back.
     pub(super) fn on_modify_status(
         &mut self,
@@ -103,20 +109,27 @@ impl HyperliquidOrders {
         events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let Some(error) = status.get("error") else {
+            if let Some(order) = self.orders.get_mut(&parent) {
+                order.cancel_early = false;
+            }
             return self.on_place_status(child, status, now, events);
         };
         let reason = text(error);
         if let Some(placement) = reason.strip_prefix(MODIFY_PLACEMENT_FAILED) {
+            if let Some(order) = self.orders.get_mut(&parent) {
+                order.cancel_early = false;
+            }
             return self.reject(child, placement, Stamp::Local(now), events);
         }
-        let parent_open = self
+        let parent_early = self
             .orders
             .get(&parent)
-            .is_some_and(|order| order.ending.is_none());
-        if reason.contains(MODIFY_TARGET_GONE) && !parent_open {
+            .is_some_and(|order| order.ending.is_none() && (order.placing || order.cancel_early));
+        if reason.contains(MODIFY_TARGET_GONE) && !parent_early {
             return self.reject_with(child, RejectReason::ReplacedOrderGone, now, events);
         }
         if let Some(order) = self.orders.get_mut(&parent) {
+            order.cancel_early = false;
             order.cancel = CancelState::None;
             events.push(VenueEvent::local(OrderEvent::CancelRejected {
                 timestamp: now,
