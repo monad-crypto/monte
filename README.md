@@ -77,18 +77,31 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 - **Python:** `3.10+` (`3.12` recommended for research notebooks)
 - **Node.js:** optional, for [Data Dashboard](data-dashboard/README.md) and [LiveViewer](apps/live-viewer)
 
-### 1. Clone and Install
+### 1. Run the 5-Minute Local Quickstart (No Server, DB, or API Keys)
 
 ```sh
 git clone https://github.com/monad-crypto/algo-trading.git
 cd algo-trading
 
+python3 examples/local_quickstart.py
+```
+
+This runs the entire research-to-simulation loop locally on the repository's bundled 30-minute multi-venue Avro fixtures (`COINBASE`, `BINANCE`, `BYBIT`, and `KURU2`) with zero external Python dependencies:
+
+1. **Signal sampling** (`signal_sampling` Rust binary) over the 15-minute training window.
+2. **Valuation fitting** (zero-intercept NNLS predicting 2-second `KURU2.MONUSDC` moves from multi-venue CEX order-book signals).
+3. **Out-of-sample simulation** (`strategy_simulation` Rust binary) over the held-out 15-minute window quoting `KURU2.MONUSDC`, comparing a simple midpoint baseline against the fitted multi-venue valuation.
+4. **Artifact export** of production-compatible `valuation.json` and `strategy.json`.
+
+### 2. Optional: Install Python Research Extras & Run Tests
+
+For Jupyter notebooks and the full Python fitting helpers:
+
+```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[research]"
 ```
-
-### 2. Verify the Workspace
 
 Run the Rust workspace tests and Python replay/simulation fixture tests:
 
@@ -121,7 +134,7 @@ python3 -m http.server 8000 --directory demo
 
 To regenerate the demo from the Rust binary and fixtures, run `python3 scripts/build_demo.py`.
 
-### 5. End-to-End Recording, Modeling & Live Trading
+### 5. End-to-End Production Recording, Modeling & Live Trading
 
 Follow the full [Quickstart Guide](docs/quickstart.md) to deploy recorders, inspect coverage in the Data Dashboard, sample signals, fit a valuation model ([examples/build_strategy.ipynb](examples/build_strategy.ipynb)), simulate, and run a strategy in shadow mode and live mode watched in LiveViewer.
 

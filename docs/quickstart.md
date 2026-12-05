@@ -1,6 +1,8 @@
 # Quickstart: from a fresh checkout to a trading strategy
 
-A newcomer's walkthrough: set up research locally and recording on a cloud
+> **Just want to try it locally in 5 minutes?** Run `python3 examples/local_quickstart.py` from the repository root. It runs signal sampling, NNLS valuation fitting, and out-of-sample strategy simulation locally on bundled multi-venue Avro fixtures with no cloud server, Postgres database, API keys, or third-party Python packages required.
+
+The rest of this guide walks through the full production setup: set up research locally and recording on a cloud
 server, then fit a valuation and run it as a strategy. The example trades
 `KURU2.MONUSDC`, predicting `COINBASE.MONUSD` from signals on other MON
 markets.
