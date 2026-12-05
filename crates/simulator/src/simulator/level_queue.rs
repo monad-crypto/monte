@@ -348,12 +348,21 @@ pub(super) struct LevelBook {
     /// deepest level it has shown.
     deepest_bid: Option<f64>,
     deepest_ask: Option<f64>,
+    /// Upper bound on the highest bid price in `quantities` (`None` if no bids).
+    best_bid_bound: Option<f64>,
+    /// Lower bound on the lowest ask price in `quantities` (`None` if no asks).
+    best_ask_bound: Option<f64>,
     /// Quantity trades took from each level since the book last showed it,
     /// infinite for a level a trade printed through, and when.
     traded: BTreeMap<LevelKey, (Timestamp, f64)>,
+    /// Lower bound on the oldest timestamp in `traded`, so `expire` skips
+    /// scanning `traded` when no entry can have expired yet.
+    earliest_traded_ts: Option<Timestamp>,
     /// On a venue whose book can lead its trades, each level's drops that no
     /// trade has explained yet, and when the latest was shown.
     shown_drops: BTreeMap<LevelKey, (Timestamp, f64)>,
+    /// Lower bound on the oldest timestamp in `shown_drops`.
+    earliest_drop_ts: Option<Timestamp>,
     /// Quantity our aggressive orders took from each level. The venue's
     /// images do not know about our orders, so it is taken off what they show
     /// until a level shrinks below it.
@@ -367,8 +376,12 @@ impl LevelBook {
             quantities: BTreeMap::new(),
             deepest_bid: None,
             deepest_ask: None,
+            best_bid_bound: None,
+            best_ask_bound: None,
             traded: BTreeMap::new(),
+            earliest_traded_ts: None,
             shown_drops: BTreeMap::new(),
+            earliest_drop_ts: None,
             aggressed: BTreeMap::new(),
         }
     }
@@ -389,30 +402,108 @@ impl LevelBook {
         let images = self.feed.images;
         let past_the_edge =
             move |key: &LevelKey| images && !image_reaches(*key, deepest_bid, deepest_ask);
-        let covered = covered_keys(
-            &self.quantities,
-            images.then_some((deepest_bid, deepest_ask)),
-        );
         if self.feed.book_lead_ns > 0 {
             // Only a level the image covers can have dropped, and each of
             // them once: a price new to the image had nothing to lose.
-            for key in &covered {
-                let quantity = shown.get(key).copied().unwrap_or(0.0);
-                self.record_drop(snapshot.timestamp, *key, quantity);
+            let book_lead_ns = self.feed.book_lead_ns;
+            let mut record_covered_drop = |key: LevelKey, before_qty: f64| {
+                let traded = self.traded.get(&key).map_or(0.0, |(_, t)| *t);
+                let before = before_qty - traded;
+                let before = if before > QTY_EPSILON { before } else { 0.0 };
+                let quantity = shown.get(&key).copied().unwrap_or(0.0);
+                if before - quantity <= QTY_EPSILON {
+                    return;
+                }
+                let drop = self
+                    .shown_drops
+                    .entry(key)
+                    .or_insert((snapshot.timestamp, 0.0));
+                if snapshot.timestamp.saturating_sub(drop.0) > book_lead_ns {
+                    drop.1 = 0.0;
+                }
+                *drop = (snapshot.timestamp, drop.1 + before - quantity);
+                self.earliest_drop_ts = Some(
+                    self.earliest_drop_ts
+                        .map_or(snapshot.timestamp, |t| t.min(snapshot.timestamp)),
+                );
+            };
+            if images {
+                for side in [Side::Buy, Side::Sell] {
+                    let deepest = match side {
+                        Side::Buy => deepest_bid,
+                        Side::Sell => deepest_ask,
+                    };
+                    for (&key, &qty) in self.quantities.range(covered_side_range(side, deepest)) {
+                        record_covered_drop(key, qty);
+                    }
+                }
+            } else {
+                for (&key, &qty) in &self.quantities {
+                    record_covered_drop(key, qty);
+                }
             }
         }
-        for key in &covered {
-            self.quantities.remove(key);
+        if !images {
+            self.quantities = shown;
+        } else if self.quantities.len() <= shown.len().saturating_mul(2) {
+            if let Some(deepest) = deepest_bid {
+                for (&key, &qty) in self.quantities.range(LevelKey::range(
+                    Side::Buy,
+                    (Bound::Unbounded, Bound::Excluded(deepest)),
+                )) {
+                    shown.insert(key, qty);
+                }
+            }
+            if let Some(deepest) = deepest_ask {
+                for (&key, &qty) in self.quantities.range(LevelKey::range(
+                    Side::Sell,
+                    (Bound::Excluded(deepest), Bound::Unbounded),
+                )) {
+                    shown.insert(key, qty);
+                }
+            }
+            self.quantities = shown;
+        } else {
+            let covered = covered_keys(&self.quantities, Some((deepest_bid, deepest_ask)));
+            for key in &covered {
+                self.quantities.remove(key);
+            }
+            self.quantities.extend(&shown);
         }
-        self.quantities.extend(&shown);
         self.deepest_bid = deepest_bid;
         self.deepest_ask = deepest_ask;
-        self.traded.retain(|key, _| past_the_edge(key));
-        let quantities = &self.quantities;
-        self.aggressed.retain(|key, aggressed| {
-            *aggressed = aggressed.min(quantities.get(key).copied().unwrap_or(0.0));
-            *aggressed > QTY_EPSILON
-        });
+        self.best_bid_bound = self
+            .quantities
+            .range(LevelKey::range(
+                Side::Buy,
+                (Bound::Unbounded, Bound::Unbounded),
+            ))
+            .next_back()
+            .map(|(k, _)| k.price());
+        self.best_ask_bound = self
+            .quantities
+            .range(LevelKey::range(
+                Side::Sell,
+                (Bound::Unbounded, Bound::Unbounded),
+            ))
+            .next()
+            .map(|(k, _)| k.price());
+        if !self.traded.is_empty() {
+            if images {
+                self.traded.retain(|key, _| past_the_edge(key));
+                self.earliest_traded_ts = self.traded.values().map(|(at, _)| *at).min();
+            } else {
+                self.traded.clear();
+                self.earliest_traded_ts = None;
+            }
+        }
+        if !self.aggressed.is_empty() {
+            let quantities = &self.quantities;
+            self.aggressed.retain(|key, aggressed| {
+                *aggressed = aggressed.min(quantities.get(key).copied().unwrap_or(0.0));
+                *aggressed > QTY_EPSILON
+            });
+        }
     }
 
     /// A venue message changing `changes`' levels to the quantities they
@@ -431,9 +522,28 @@ impl LevelBook {
             if self.feed.book_lead_ns > 0 {
                 self.record_drop(timestamp, key, change.qty_after);
             }
-            self.traded.remove(&key);
+            if !self.traded.is_empty() {
+                self.traded.remove(&key);
+                if self.traded.is_empty() {
+                    self.earliest_traded_ts = None;
+                }
+            }
             if change.qty_after > QTY_EPSILON {
                 self.quantities.insert(key, change.qty_after);
+                match change.side {
+                    Side::Buy => {
+                        self.best_bid_bound = Some(
+                            self.best_bid_bound
+                                .map_or(change.price, |b| b.max(change.price)),
+                        );
+                    }
+                    Side::Sell => {
+                        self.best_ask_bound = Some(
+                            self.best_ask_bound
+                                .map_or(change.price, |a| a.min(change.price)),
+                        );
+                    }
+                }
             } else {
                 self.quantities.remove(&key);
             }
@@ -465,9 +575,13 @@ impl LevelBook {
                 let Some(prices) = evidence.crossed_prices(side) else {
                     continue;
                 };
+                let range = LevelKey::range(side, prices);
+                if self.quantities.range(range).next().is_none() {
+                    continue;
+                }
                 let stale = self
                     .quantities
-                    .range(LevelKey::range(side, prices))
+                    .range(range)
                     .map(|(key, _)| *key)
                     .collect::<Vec<_>>();
                 for key in stale {
@@ -476,6 +590,9 @@ impl LevelBook {
                     // The level is gone, so what our orders took from it is
                     // too, as it is when a change or an image empties one.
                     self.aggressed.remove(&key);
+                }
+                if self.traded.is_empty() {
+                    self.earliest_traded_ts = None;
                 }
             }
         }
@@ -521,22 +638,40 @@ impl LevelBook {
         if quantity <= QTY_EPSILON {
             return;
         }
-        let better = match resting_side {
-            Side::Buy => (Bound::Excluded(price), Bound::Unbounded),
-            Side::Sell => (Bound::Unbounded, Bound::Excluded(price)),
+        let mut inserted_traded = false;
+        let may_have_better = match resting_side {
+            Side::Buy => self.best_bid_bound.is_some_and(|b| b > price),
+            Side::Sell => self.best_ask_bound.is_some_and(|a| a < price),
         };
-        let traded_through = self
-            .quantities
-            .range(LevelKey::range(resting_side, better))
-            .map(|(key, _)| *key)
-            .collect::<Vec<_>>();
-        for key in traded_through {
-            self.traded.insert(key, (timestamp, f64::INFINITY));
+        if may_have_better {
+            let better = match resting_side {
+                Side::Buy => (Bound::Excluded(price), Bound::Unbounded),
+                Side::Sell => (Bound::Unbounded, Bound::Excluded(price)),
+            };
+            let mut found_better = false;
+            for (&key, _) in self.quantities.range(LevelKey::range(resting_side, better)) {
+                self.traded.insert(key, (timestamp, f64::INFINITY));
+                inserted_traded = true;
+                found_better = true;
+            }
+            if !found_better {
+                match resting_side {
+                    Side::Buy => self.best_bid_bound = Some(price),
+                    Side::Sell => self.best_ask_bound = Some(price),
+                }
+            }
         }
         let key = LevelKey::new(resting_side, price);
         if self.quantities.contains_key(&key) {
             let traded = self.traded.entry(key).or_insert((timestamp, 0.0));
             *traded = (timestamp, traded.1 + quantity);
+            inserted_traded = true;
+        }
+        if inserted_traded {
+            self.earliest_traded_ts = Some(
+                self.earliest_traded_ts
+                    .map_or(timestamp, |t| t.min(timestamp)),
+            );
         }
     }
 
@@ -596,6 +731,10 @@ impl LevelBook {
             drop.1 = 0.0;
         }
         *drop = (timestamp, drop.1 + before - quantity);
+        self.earliest_drop_ts = Some(
+            self.earliest_drop_ts
+                .map_or(timestamp, |t| t.min(timestamp)),
+        );
     }
 
     /// Trades a venue that sends changes has not shown within
@@ -603,13 +742,24 @@ impl LevelBook {
     /// as it shows them. Drops no trade explained within the venue's book
     /// lead were cancels.
     fn expire(&mut self, timestamp: Timestamp) {
-        if !self.feed.images {
+        if !self.feed.images
+            && self
+                .earliest_traded_ts
+                .is_some_and(|earliest| timestamp.saturating_sub(earliest) > TRADE_SHOWN_WITHIN_NS)
+        {
             self.traded
                 .retain(|_, (at, _)| timestamp.saturating_sub(*at) <= TRADE_SHOWN_WITHIN_NS);
+            self.earliest_traded_ts = self.traded.values().map(|(at, _)| *at).min();
         }
         let book_lead_ns = self.feed.book_lead_ns;
-        self.shown_drops
-            .retain(|_, (at, _)| timestamp.saturating_sub(*at) <= book_lead_ns);
+        if self
+            .earliest_drop_ts
+            .is_some_and(|earliest| timestamp.saturating_sub(earliest) > book_lead_ns)
+        {
+            self.shown_drops
+                .retain(|_, (at, _)| timestamp.saturating_sub(*at) <= book_lead_ns);
+            self.earliest_drop_ts = self.shown_drops.values().map(|(at, _)| *at).min();
+        }
     }
 
     /// The best level `taker_side` at `limit_price` crosses that still has
@@ -725,6 +875,15 @@ fn image_reaches(key: LevelKey, deepest_bid: Option<f64>, deepest_ask: Option<f6
     }
 }
 
+fn covered_side_range(side: Side, deepest: Option<f64>) -> (Bound<LevelKey>, Bound<LevelKey>) {
+    let prices = match (side, deepest) {
+        (_, None) => (Bound::Unbounded, Bound::Unbounded),
+        (Side::Buy, Some(deepest)) => (Bound::Included(deepest), Bound::Unbounded),
+        (Side::Sell, Some(deepest)) => (Bound::Unbounded, Bound::Included(deepest)),
+    };
+    LevelKey::range(side, prices)
+}
+
 /// The levels `image_reaches` covers, as one range a side rather than a walk
 /// of a book that can hold far more than an image shows. Every level, for a
 /// snapshot that is the whole book rather than an image.
@@ -735,18 +894,10 @@ fn covered_keys(
     let Some((deepest_bid, deepest_ask)) = edges else {
         return quantities.keys().copied().collect();
     };
-    let covered = |side, deepest| {
-        let prices = match (side, deepest) {
-            (_, None) => (Bound::Unbounded, Bound::Unbounded),
-            (Side::Buy, Some(deepest)) => (Bound::Included(deepest), Bound::Unbounded),
-            (Side::Sell, Some(deepest)) => (Bound::Unbounded, Bound::Included(deepest)),
-        };
-        quantities
-            .range(LevelKey::range(side, prices))
-            .map(|(key, _)| *key)
-    };
-    covered(Side::Buy, deepest_bid)
-        .chain(covered(Side::Sell, deepest_ask))
+    quantities
+        .range(covered_side_range(Side::Buy, deepest_bid))
+        .chain(quantities.range(covered_side_range(Side::Sell, deepest_ask)))
+        .map(|(key, _)| *key)
         .collect()
 }
 
