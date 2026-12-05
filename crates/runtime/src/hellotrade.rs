@@ -115,13 +115,15 @@ pub fn build_hellotrade_live_venue(
         leverage,
     })
     .map_err(|error| venue_error(error.to_string()))?;
+    // Dropping the venue on an error stops it: it has sent no order.
+    let order_rules = hellotrade_order_rules(&instrument_meta).map_err(venue_error)?;
     Ok((
         guard(
             live,
             venue.max_order_quantity,
             venue.max_order_quote_notional,
         ),
-        hellotrade_order_rules(&instrument_meta),
+        order_rules,
     ))
 }
 

@@ -4,6 +4,7 @@
 //! Only venues whose rules are known exactly set them. Crystal sets none yet,
 //! which leaves its sizes as the strategy computes them.
 
+use algo_mm_market_data::replay::units_per_step;
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::hellotrade::Instrument as HelloTradeInstrument;
 use algo_mm_venues::kuru::KuruOrderBookParams;
@@ -47,14 +48,16 @@ pub fn hyperliquid_order_rules(sz_decimals: u32) -> OrderSizeRules {
 /// HelloTrade: whole steps of `quantity_increment` (or `10^-quantity_precision`
 /// when no increment is given), and at least `min_quantity`, matching the
 /// checks order entry enforces before signing and what simulation reads from
-/// the recorded market definition.
-pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> OrderSizeRules {
+/// the recorded market definition. An increment that is not one over a whole
+/// number is an error here as in simulation: no size grid can express it, and
+/// order entry would refuse every reducing order not on it.
+pub fn hellotrade_order_rules(
+    instrument: &HelloTradeInstrument,
+) -> Result<OrderSizeRules, String> {
     let size_units = match instrument.quantity_increment {
-        Some(step) => {
-            let units = 1.0 / step;
-            let whole = units.round();
-            (step > 0.0 && whole >= 1.0 && (units - whole).abs() <= whole * 1e-9).then_some(whole)
-        }
+        Some(step) => Some(units_per_step(step).ok_or_else(|| {
+            format!("quantity_increment {step} is not one over a whole number")
+        })?),
         None => {
             (instrument.quantity_precision >= 0).then(|| 10f64.powi(instrument.quantity_precision))
         }
@@ -63,11 +66,11 @@ pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> OrderSizeRul
         .min_quantity
         .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap_or(0.0);
-    OrderSizeRules {
+    Ok(OrderSizeRules {
         size_units,
         min_notional: 0.0,
         min_quantity,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -146,7 +149,7 @@ mod tests {
             stork_mark: None,
             stork_index: None,
         };
-        let rules = hellotrade_order_rules(&base);
+        let rules = hellotrade_order_rules(&base).unwrap();
         assert_eq!(rules.size_units, Some(10_000.0));
         assert_eq!(rules.min_quantity, 0.001);
         assert_eq!(rules.min_notional, 0.0);
@@ -160,18 +163,21 @@ mod tests {
             min_quantity: None,
             ..base.clone()
         };
-        let rules = hellotrade_order_rules(&no_increment);
+        let rules = hellotrade_order_rules(&no_increment).unwrap();
         assert_eq!(rules.size_units, Some(1e8));
         assert_eq!(rules.min_quantity, 0.0);
 
-        // Non-unit-fraction quantity_increment must NOT fall back to 10^quantity_precision.
+        // An increment no size grid can express is refused, as simulation
+        // refuses it, rather than falling back to 10^quantity_precision.
         for bad_step in [0.3, 10.0] {
             let non_unit = HelloTradeInstrument {
                 quantity_increment: Some(bad_step),
                 ..base.clone()
             };
-            let rules = hellotrade_order_rules(&non_unit);
-            assert_eq!(rules.size_units, None, "step {bad_step} should not fall back");
+            assert!(
+                hellotrade_order_rules(&non_unit).is_err(),
+                "step {bad_step} should be refused"
+            );
         }
     }
 }

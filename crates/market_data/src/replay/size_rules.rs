@@ -235,8 +235,11 @@ fn lighter_rules(definition: &Value) -> Result<RecordedSizeRules> {
     })
 }
 
-/// `1 / step` when it is a whole number, as `100_000_000` for 0.00000001.
-fn units_per_step(step: f64) -> Option<f64> {
+/// `1 / step` when it is a whole number, as `100_000_000` for 0.00000001:
+/// the `size_units` of a size grid of `step`. `None` for a step no
+/// `size_units` can express, such as 0.3 or 10. Live trading reads a venue's
+/// step through this too, so the two size by the same grid.
+pub fn units_per_step(step: f64) -> Option<f64> {
     let units = 1.0 / step;
     let whole = units.round();
     (step > 0.0 && whole >= 1.0 && (units - whole).abs() <= whole * 1e-9).then_some(whole)

@@ -53,6 +53,10 @@ Market data: [HelloTrade Market Data](../market-data/hellotrade.md).
   quantity increment come from the venue's instrument listing at startup.
   `tick_size` must land on that price grid. A price or size with more
   decimals than allowed, or off the increment, is rejected, never rounded.
+  The strategy sizes reducing orders by the increment (or the quantity
+  precision when the listing gives none) and the minimum size, as strategy
+  simulation does from the recording. An increment that is not one over a
+  whole number, such as 0.3, fails startup: no size grid expresses it.
 - **Send times**: each action record carries when its message was written to
   the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
