@@ -1753,6 +1753,57 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     assert!(socket.connection_count() >= 2);
 }
 
+/// Commands queued while reconnecting and drained at the end of `recover()`
+/// are timed as locally answered so their action records are never leaked.
+#[test]
+fn commands_queued_during_recovery_are_timed() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let (mut venue, index) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(2));
+    // Drain the initial placement's timing.
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
+    api.reply("nextNonce", json!({"code": 200, "nonce": 41}));
+    api.reply(
+        "accountInactiveOrders",
+        json!({"code": 200, "orders": [
+            order_json(index, 700, "canceled", "2500.0", "1000.0"),
+        ]}),
+    );
+    api.reply(
+        "trades",
+        json!({"code": 200, "trades": [
+            trade_json(1, index, 700, Side::Buy, "1000.0", true),
+        ]}),
+    );
+    api.reply("account", account_reply("1000.0"));
+    // Hold the recovery cancel-all send so `o2` is queued in `commands` before
+    // `settle()` completes in one pass and drains `commands.try_recv()`.
+    api.hold_sends();
+    socket.close();
+    api.expect_send();
+    venue
+        .submit(submit("o2", Side::Buy, 0.0097, 2500.0))
+        .unwrap();
+    api.release_sends();
+    let events = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            OrderEvent::Rejected { internal_order_id, reason, .. }
+                if internal_order_id.as_str() == "o2"
+                    && matches!(reason, RejectReason::NotSent(text) if text.contains("reconnecting"))
+        )),
+        "{events:?}"
+    );
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o2".to_owned(), false)]
+    );
+}
+
 #[test]
 fn a_position_the_fills_do_not_explain_stops_the_venue() {
     let socket = MockSocket::start();

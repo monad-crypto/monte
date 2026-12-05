@@ -199,6 +199,7 @@ impl Session {
         }
         // Refuse what queued while reconnecting, as settling refused the rest.
         while let Ok(command) = self.commands.try_recv() {
+            self.output.answered_locally(&command);
             self.on_recovery_command(command);
         }
         self.last_frame = Instant::now();

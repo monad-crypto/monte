@@ -1830,6 +1830,10 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     let socket = MockSocket::start();
     let api = MockApi::start();
     let (mut venue, o1) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(5));
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
 
     // While the connection is down, 0.001 more fills; the cancel-all then
     // cancels the rest, which order status shows a poll later.
@@ -1885,6 +1889,11 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
         "{settled:?}"
     );
     assert!(venue.check_health().is_ok());
+    // The command drained at the end of recover() is timed as locally answered.
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o2".to_owned(), false)]
+    );
 
     // The quote after recovery trades.
     let mut placed = None;
@@ -1904,6 +1913,54 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     assert!(venue.check_health().is_ok());
 }
 
+/// Commands queued while reconnecting and drained by `try_recv()` at the end
+/// of `recover()` are timed as locally answered so no action record leaks.
+#[test]
+fn commands_queued_during_recovery_are_timed() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let (mut venue, o1) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(5));
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
+    // Order settles on the very first poll (no `idle()` call), so a command
+    // queued while reconnecting is drained by `try_recv()` at the end of `recover()`.
+    let status = update(o1, 77, "canceled", "0.003", "0.002")["data"][0].clone();
+    api.reply(
+        "orderStatus",
+        json!({"status": "order", "order": status}),
+    );
+    api.reply(
+        "userFillsByTime",
+        json!([fill_json(77, 1, "B", "0.001", false)]),
+    );
+    api.reply(
+        "clearinghouseState",
+        json!({"assetPositions": [{"type": "oneWay", "position": {"coin": "BTC", "szi": "0.001"}}]}),
+    );
+    socket.close();
+    socket.expect("orderUpdates");
+    venue
+        .submit(submit("o2", Side::Buy, 60_000.0, 0.001))
+        .unwrap();
+    socket.expect("cancelByCloid");
+    let settled = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(
+        settled.iter().any(|event| matches!(
+            event,
+            OrderEvent::Rejected { internal_order_id, reason, .. }
+                if internal_order_id.as_str() == "o2"
+                    && matches!(reason, RejectReason::NotSent(text) if text.contains("reconnecting"))
+        )),
+        "{settled:?}"
+    );
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o2".to_owned(), false)]
+    );
+}
+
 /// A cancel-all the exchange refuses leaves the orders resting, so recovery
 /// reconnects and sends it again rather than settling as if it went through.
 #[test]
@@ -1911,6 +1968,10 @@ fn a_refused_cancel_all_is_sent_again() {
     let socket = MockSocket::start();
     let api = MockApi::start();
     let (mut venue, o1) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(5));
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
     let status = update(o1, 77, "canceled", "0.003", "0.002")["data"][0].clone();
     api.reply("orderStatus", json!({"status": "order", "order": status}));
     api.reply(
