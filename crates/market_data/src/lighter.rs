@@ -359,9 +359,11 @@ impl App {
                 .map(|value| timestamp_ms_to_ns(VENUE, value))
                 .transpose()?)
             .unwrap_or(received_timestamp_ns);
-        if timestamp_ns < self.min_event_timestamp_ns {
-            return Ok(());
-        }
+        // Unlike trades, book snapshots and updates are not dropped as older
+        // than the lookback: a consumer applies each update to the book the
+        // records before it built, and dropping the initial snapshot would
+        // leave `book_initialized` false and promote the next delta to a
+        // snapshot.
         let source_sequence = message.order_book.nonce;
         let offset = message.order_book.offset.or(message.offset);
         let begin_nonce = message.order_book.begin_nonce;

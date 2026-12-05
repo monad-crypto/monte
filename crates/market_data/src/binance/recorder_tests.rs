@@ -270,3 +270,71 @@ fn reloading_config_does_not_reclaim_the_archive() {
         },
     );
 }
+
+/// Partial-depth book snapshots older than `min_event_timestamp_ns` must not
+/// be dropped, while stale trades older than the lookback are still filtered.
+#[test]
+fn partial_depth_older_than_lookback_is_not_dropped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let old_ms = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    let stale_depth = json!({
+        "stream": "dogeusdt@depth20@100ms",
+        "data": {
+            "e": "depthUpdate",
+            "E": old_ms,
+            "T": old_ms,
+            "s": "DOGEUSDT",
+            "U": 10,
+            "u": 11,
+            "pu": 9,
+            "b": [["0.2", "5"]],
+            "a": [["0.2001", "6"]]
+        }
+    });
+    let stale_trade = json!({
+        "stream": "dogeusdt@trade",
+        "data": {
+            "e": "trade",
+            "E": old_ms,
+            "T": old_ms,
+            "s": "DOGEUSDT",
+            "t": 1,
+            "p": "0.20005",
+            "q": "10",
+            "m": false,
+            "X": "MARKET"
+        }
+    });
+    let usdm = runtime.block_on(scripted_socket(0, vec![stale_depth, stale_trade]));
+    with_binance(
+        &runtime,
+        "binance_lookback",
+        &[("perp", "DOGEUSDT")],
+        ("ws://unused", &usdm.url),
+        Some("perp"),
+        |root| {
+            run_until_done(&runtime, run_from_env).expect_err("closed");
+            let files = segment_files(&root.join("market_data/binance/usdm/events/DOGEUSDT"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let reader = apache_avro::Reader::new(std::fs::File::open(&files[0]).unwrap()).unwrap();
+            let event_types: Vec<String> = reader
+                .map(|row| match row.unwrap() {
+                    apache_avro::types::Value::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == "eventType")
+                        .and_then(|(_, value)| match value {
+                            apache_avro::types::Value::Enum(_, label) => Some(label),
+                            _ => None,
+                        })
+                        .expect("eventType enum"),
+                    other => panic!("expected record, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                event_types,
+                vec!["Snapshot".to_string()],
+                "partial-depth snapshot must be kept even when older than the lookback, while stale trade is dropped"
+            );
+        },
+    );
+}

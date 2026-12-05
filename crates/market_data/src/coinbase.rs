@@ -352,12 +352,12 @@ impl App {
             let Some(market) = self.markets.get_mut(&product_id) else {
                 continue;
             };
+            // Unlike trades, book snapshots and updates are not dropped as
+            // older than the lookback: a consumer applies each update to the
+            // book the records before it built.
             match l2_event.event_type.as_str() {
                 "snapshot" => {
                     let timestamp_ns = envelope_timestamp_ns.unwrap_or(received_timestamp_ns);
-                    if timestamp_ns < self.min_event_timestamp_ns {
-                        continue;
-                    }
                     let (bids, asks) = coinbase_snapshot_levels(l2_event.updates)?;
                     market.append_event(CoinbaseEvent {
                         timestamp_ns,
@@ -372,9 +372,6 @@ impl App {
                         &l2_event.updates,
                         envelope_timestamp_ns.unwrap_or(received_timestamp_ns),
                     )?;
-                    if timestamp_ns < self.min_event_timestamp_ns {
-                        continue;
-                    }
                     market.append_event(CoinbaseEvent {
                         timestamp_ns,
                         received_timestamp_ns,

@@ -296,3 +296,75 @@ fn reloading_config_does_not_reclaim_the_archive() {
         },
     );
 }
+
+/// Book snapshots and updates older than `min_event_timestamp_ns` must not be
+/// dropped, while stale trades older than the lookback are still filtered.
+#[test]
+fn book_messages_older_than_lookback_are_not_dropped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let old_ms = (chrono::Utc::now().timestamp_millis() - 3_600_000).to_string();
+    let old_update_ms = (chrono::Utc::now().timestamp_millis() - 3_599_900).to_string();
+    let snapshot = json!({
+        "arg": {"channel": "books", "instId": "BTC-USDT-SWAP"},
+        "action": "snapshot",
+        "data": [{
+            "asks": [["50001", "3", "0", "1"]],
+            "bids": [["50000", "2", "0", "1"]],
+            "ts": old_ms,
+            "seqId": 7
+        }]
+    });
+    let update = json!({
+        "arg": {"channel": "books", "instId": "BTC-USDT-SWAP"},
+        "action": "update",
+        "data": [{
+            "asks": [],
+            "bids": [["50000", "4", "0", "1"]],
+            "ts": old_update_ms,
+            "seqId": 8
+        }]
+    });
+    let stale_trade = json!({
+        "arg": {"channel": "trades", "instId": "BTC-USDT-SWAP"},
+        "data": [{
+            "instId": "BTC-USDT-SWAP",
+            "tradeId": "1",
+            "px": "50000.5",
+            "sz": "1",
+            "side": "buy",
+            "ts": old_ms
+        }]
+    });
+    let socket = runtime.block_on(scripted_socket(1, vec![snapshot, update, stale_trade]));
+    with_okx(
+        &runtime,
+        "okx_lookback",
+        &["BTC-USDT-SWAP"],
+        &socket.url,
+        Some("perp"),
+        |root| {
+            run_until_done(&runtime, run_from_env).expect_err("closed");
+            let files = segment_files(&root.join("market_data/okx/swap/events/BTC-USDT-SWAP"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let reader = apache_avro::Reader::new(fs_file(&files[0])).unwrap();
+            let event_types: Vec<String> = reader
+                .map(|row| match row.unwrap() {
+                    apache_avro::types::Value::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == "eventType")
+                        .and_then(|(_, value)| match value {
+                            apache_avro::types::Value::Enum(_, label) => Some(label),
+                            _ => None,
+                        })
+                        .expect("eventType enum"),
+                    other => panic!("expected record, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                event_types,
+                vec!["Snapshot".to_string(), "L2Update".to_string()],
+                "book snapshot and update must be kept even when older than the lookback, while stale trade is dropped"
+            );
+        },
+    );
+}

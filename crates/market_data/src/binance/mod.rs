@@ -482,9 +482,9 @@ impl CategoryApp {
             .map(|value| timestamp_ms_to_ns(VENUE, value))
             .transpose()?
             .unwrap_or(received_timestamp_ns);
-        if timestamp_ns < self.min_event_timestamp_ns {
-            return Ok(());
-        }
+        // Unlike trades, partial-depth book snapshots are not dropped as older
+        // than the lookback: a quiet market's initial snapshot may carry an
+        // older venue timestamp, and dropping it leaves the book unseeded.
         let Some(market) = self.markets.get_mut(&symbol) else {
             return Ok(());
         };

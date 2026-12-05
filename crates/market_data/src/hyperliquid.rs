@@ -325,9 +325,9 @@ impl App {
             return Ok(());
         };
         let timestamp_ns = timestamp_ms_to_ns(VENUE, data.time)?;
-        if timestamp_ns < self.min_event_timestamp_ns {
-            return Ok(());
-        }
+        // Unlike trades, book snapshots are not dropped as older than the
+        // lookback: a quiet market's initial l2Book may carry an older venue
+        // timestamp, and dropping it leaves the book unseeded.
         let event = HyperliquidEvent {
             timestamp_ns,
             received_timestamp_ns,
@@ -357,9 +357,9 @@ impl App {
             return Ok(());
         };
         let timestamp_ns = timestamp_ms_to_ns(VENUE, data.time)?;
-        if timestamp_ns < self.min_event_timestamp_ns {
-            return Ok(());
-        }
+        // Unlike trades, bbo updates are not dropped as older than the
+        // lookback: a consumer applies each update to the book the records
+        // before it built.
         let event = HyperliquidEvent {
             timestamp_ns,
             received_timestamp_ns,

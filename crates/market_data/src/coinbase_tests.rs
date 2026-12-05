@@ -260,3 +260,91 @@ fn recorded_events_match_the_schema() {
         assert!(value.validate(&schema), "{value:?}");
     }
 }
+
+/// Book snapshots and updates older than `min_event_timestamp_ns` must not be
+/// dropped, while stale trades older than the lookback are still filtered.
+#[test]
+fn book_messages_older_than_lookback_are_not_dropped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let old_time = (chrono::Utc::now() - chrono::Duration::hours(1))
+        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+    let old_update_time = (chrono::Utc::now() - chrono::Duration::hours(1)
+        + chrono::Duration::milliseconds(100))
+    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+    let old_snapshot = json!({
+        "channel": "l2_data",
+        "timestamp": old_time,
+        "sequence_num": 1,
+        "events": [{
+            "type": "snapshot",
+            "product_id": "AAVE-USD",
+            "updates": [
+                {"side": "bid", "event_time": old_time, "price_level": "101.5", "new_quantity": "2.25"},
+                {"side": "offer", "event_time": old_time, "price_level": "101.75", "new_quantity": "1.5"}
+            ]
+        }]
+    });
+    let old_update = json!({
+        "channel": "l2_data",
+        "timestamp": old_update_time,
+        "sequence_num": 2,
+        "events": [{
+            "type": "update",
+            "product_id": "AAVE-USD",
+            "updates": [
+                {"side": "bid", "event_time": old_update_time, "price_level": "101.5", "new_quantity": "3.0"}
+            ]
+        }]
+    });
+    let stale_trade = json!({
+        "channel": "market_trades",
+        "timestamp": old_time,
+        "sequence_num": 3,
+        "events": [{
+            "type": "update",
+            "trades": [{
+                "trade_id": "1",
+                "product_id": "AAVE-USD",
+                "price": "101.6",
+                "size": "0.5",
+                "side": "BUY",
+                "time": old_time
+            }]
+        }]
+    });
+    let socket = runtime.block_on(scripted_socket(
+        3,
+        vec![old_snapshot, old_update, stale_trade],
+    ));
+    with_recorder_env(
+        &runtime,
+        "coinbase_lookback",
+        &["AAVE-USD"],
+        &[("COINBASE_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            record_one_snapshot(&runtime, root);
+            let files = segment_files(&root.join("market_data/coinbase/events/AAVE-USD"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let reader =
+                apache_avro::Reader::new(std::fs::File::open(&files[0]).unwrap()).unwrap();
+            let event_types: Vec<String> = reader
+                .map(|row| match row.unwrap() {
+                    apache_avro::types::Value::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == "eventType")
+                        .and_then(|(_, value)| match value {
+                            apache_avro::types::Value::Enum(_, label) => Some(label),
+                            _ => None,
+                        })
+                        .expect("eventType enum"),
+                    other => panic!("expected record, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                event_types,
+                vec!["Snapshot".to_string(), "L2Update".to_string()],
+                "book snapshot and update must be kept even when older than the lookback, while stale trade is dropped"
+            );
+        },
+    );
+}

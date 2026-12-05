@@ -376,9 +376,9 @@ impl CategoryApp {
                 continue;
             };
             let timestamp_ns = timestamp_ms_str_to_ns(&book.timestamp_ms)?;
-            if timestamp_ns < self.min_event_timestamp_ns {
-                continue;
-            }
+            // Unlike trades, book snapshots and updates are not dropped as
+            // older than the lookback: a consumer applies each update to the
+            // book the records before it built.
             market.append_event(OkxEvent {
                 timestamp_ns,
                 received_timestamp_ns,

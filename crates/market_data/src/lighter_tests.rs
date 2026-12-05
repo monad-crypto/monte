@@ -273,3 +273,88 @@ fn recorded_events_match_the_schema() {
         assert!(value.validate(&schema), "{value:?}");
     }
 }
+
+/// Book snapshots and updates older than `min_event_timestamp_ns` must not be
+/// dropped: dropping the initial snapshot would leave `book_initialized` false
+/// and promote the next `update/order_book` delta to a full `Snapshot`.
+/// Trades older than the lookback are still filtered.
+#[test]
+fn book_messages_older_than_lookback_are_not_dropped_or_promoted() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let old_ms = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    let snapshot = json!({
+        "channel": "order_book:4510",
+        "type": "subscribed/order_book",
+        "timestamp": old_ms,
+        "order_book": {
+            "bids": [{"price": "4012.50", "size": "1.2500"}],
+            "asks": [{"price": "4013.00", "size": "0.7500"}],
+            "nonce": 1
+        }
+    });
+    let delta = json!({
+        "channel": "order_book:4510",
+        "type": "update/order_book",
+        "timestamp": old_ms + 100,
+        "order_book": {
+            "bids": [{"price": "4012.50", "size": "2.0000"}],
+            "asks": [],
+            "nonce": 2,
+            "begin_nonce": 1
+        }
+    });
+    let stale_trade = json!({
+        "channel": "trade:4510",
+        "type": "update/trade",
+        "trades": [{
+            "trade_id": 1,
+            "tx_hash": "0xabc",
+            "type": "trade",
+            "price": "4012.75",
+            "size": "0.5000",
+            "is_maker_ask": true,
+            "timestamp": old_ms
+        }]
+    });
+    let socket = runtime.block_on(scripted_socket(2, vec![snapshot, delta, stale_trade]));
+    with_recorder_env(
+        &runtime,
+        "lighter_lookback",
+        &[4510],
+        &[("LIGHTER_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+            let files = segment_files(&root.join("market_data/lighter/spot/events/WEETHUSDC"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let reader =
+                apache_avro::Reader::new(std::fs::File::open(&files[0]).unwrap()).unwrap();
+            let event_types: Vec<String> = reader
+                .map(|row| match row.unwrap() {
+                    apache_avro::types::Value::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == "eventType")
+                        .and_then(|(_, value)| match value {
+                            apache_avro::types::Value::Enum(_, label) => Some(label),
+                            _ => None,
+                        })
+                        .expect("eventType enum"),
+                    other => panic!("expected record, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                event_types,
+                vec!["Snapshot".to_string(), "L2Update".to_string()],
+                "initial snapshot and delta must both be kept without promoting the delta, while the stale trade is dropped"
+            );
+        },
+    );
+}

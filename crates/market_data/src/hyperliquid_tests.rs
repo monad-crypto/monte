@@ -343,3 +343,87 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         assert_eq!(live.concat(), replayed);
     });
 }
+
+/// `l2Book` and `bbo` messages older than `min_event_timestamp_ns` must not be
+/// dropped, while stale trades older than the lookback are still filtered.
+#[test]
+fn book_and_bbo_older_than_lookback_are_not_dropped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let old_ms = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    let book = json!({
+        "channel": "l2Book",
+        "data": {
+            "coin": "xyz:ANT",
+            "time": old_ms,
+            "levels": [
+                [{"px": "101.5", "sz": "2.25", "n": 3}],
+                [{"px": "101.75", "sz": "1.5", "n": 1}]
+            ]
+        }
+    });
+    let bbo = json!({
+        "channel": "bbo",
+        "data": {
+            "coin": "xyz:ANT",
+            "time": old_ms + 100,
+            "bbo": [
+                {"px": "101.55", "sz": "2.0", "n": 2},
+                {"px": "101.75", "sz": "1.5", "n": 1}
+            ]
+        }
+    });
+    let stale_trade = json!({
+        "channel": "trades",
+        "data": [{
+            "coin": "xyz:ANT",
+            "side": "B",
+            "px": "101.75",
+            "sz": "0.5",
+            "time": old_ms,
+            "hash": "0xabc",
+            "tid": 1,
+            "users": ["0x1", "0x2"]
+        }]
+    });
+    let socket = runtime.block_on(scripted_socket(3, vec![book, bbo, stale_trade]));
+    with_recorder_env(
+        &runtime,
+        "hyperliquid_lookback",
+        &["xyz:ANT"],
+        &[("HYPERLIQUID_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+            let files = segment_files(&root.join("market_data/hyperliquid/events/xyz:ANT"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let reader =
+                apache_avro::Reader::new(std::fs::File::open(&files[0]).unwrap()).unwrap();
+            let event_types: Vec<String> = reader
+                .map(|row| match row.unwrap() {
+                    apache_avro::types::Value::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == "eventType")
+                        .and_then(|(_, value)| match value {
+                            apache_avro::types::Value::Enum(_, label) => Some(label),
+                            _ => None,
+                        })
+                        .expect("eventType enum"),
+                    other => panic!("expected record, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                event_types,
+                vec!["L2Book".to_string(), "Bbo".to_string()],
+                "l2Book and bbo must be kept even when older than the lookback, while stale trade is dropped"
+            );
+        },
+    );
+}
