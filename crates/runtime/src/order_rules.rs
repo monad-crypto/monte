@@ -1,11 +1,11 @@
 //! Each venue's size rules, as the strategy sizes reducing orders by them,
 //! from the market parameters the venue reads at startup.
 //!
-//! Only venues whose rules are known exactly set them. Crystal and
-//! HelloTrade set none yet, which leaves their sizes as the strategy
-//! computes them; Hyperliquid sets only its minimum value.
+//! Only venues whose rules are known exactly set them. Crystal sets none yet,
+//! which leaves its sizes as the strategy computes them.
 
 use algo_mm_strategy::OrderSizeRules;
+use algo_mm_venues::hellotrade::Instrument as HelloTradeInstrument;
 use algo_mm_venues::kuru::KuruOrderBookParams;
 use algo_mm_venues::perpl::PerplMarketParams;
 
@@ -32,15 +32,41 @@ pub fn perpl_order_rules(params: &PerplMarketParams) -> OrderSizeRules {
     }
 }
 
-/// Hyperliquid: an order must be worth at least 10 USDC, which the venue
-/// refuses as a local check would, so a reducing order under it is not sent
-/// at all. Strategy simulation applies the same minimum. Its size grid (`10^-szDecimals`) is read at venue startup and not
-/// modelled yet; the venue refuses an off-grid size before sending it.
-pub fn hyperliquid_order_rules() -> OrderSizeRules {
+/// Hyperliquid: whole lots of `10^-sz_decimals`, and an order must be worth
+/// at least 10 USDC, which the venue refuses as a local check would, so a
+/// reducing order under it is not sent at all. Strategy simulation applies
+/// the same minimum and size grid.
+pub fn hyperliquid_order_rules(sz_decimals: u32) -> OrderSizeRules {
     OrderSizeRules {
-        size_units: None,
+        size_units: Some(10f64.powi(sz_decimals as i32)),
         min_notional: algo_mm_venues::hyperliquid::MIN_ORDER_NOTIONAL,
         min_quantity: 0.0,
+    }
+}
+
+/// HelloTrade: whole steps of `quantity_increment` (or `10^-quantity_precision`
+/// when no increment is given), and at least `min_quantity`, matching the
+/// checks order entry enforces before signing and what simulation reads from
+/// the recorded market definition.
+pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> OrderSizeRules {
+    let size_units = match instrument.quantity_increment {
+        Some(step) => {
+            let units = 1.0 / step;
+            let whole = units.round();
+            (step > 0.0 && whole >= 1.0 && (units - whole).abs() <= whole * 1e-9).then_some(whole)
+        }
+        None => {
+            (instrument.quantity_precision >= 0).then(|| 10f64.powi(instrument.quantity_precision))
+        }
+    };
+    let min_quantity = instrument
+        .min_quantity
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(0.0);
+    OrderSizeRules {
+        size_units,
+        min_notional: 0.0,
+        min_quantity,
     }
 }
 
@@ -90,15 +116,62 @@ mod tests {
     }
 
     /// A 0.0001 BTC position near 60,000 is worth 6 USDC, under the minimum,
-    /// so the strategy sends no order to reduce it.
+    /// so the strategy sends no order to reduce it. Sizes snap to `10^-sz_decimals`.
     #[test]
-    fn hyperliquid_orders_must_be_worth_ten_usdc() {
-        let rules = hyperliquid_order_rules();
+    fn hyperliquid_orders_must_be_worth_ten_usdc_and_on_size_grid() {
+        let rules = hyperliquid_order_rules(5);
+        assert_eq!(rules.size_units, Some(100_000.0));
         assert!(!rules.meets_minimum(0.0001, 60_000.0));
         assert!(rules.meets_minimum(0.0002, 60_000.0));
-        assert_eq!(
-            rules.on_grid(0.00009000000000000021),
-            0.00009000000000000021
-        );
+        assert_eq!(rules.on_grid(0.00009000000000000021), 0.00009);
+    }
+
+    #[test]
+    fn hellotrade_rules_use_increment_precision_and_min_quantity() {
+        let base = HelloTradeInstrument {
+            id: 1,
+            activity_status: "ACTIVE".to_owned(),
+            quote_currency: "USDC".to_owned(),
+            price_precision: 2,
+            quantity_precision: 8,
+            min_quantity: Some(0.001),
+            max_quantity: None,
+            quantity_increment: Some(0.0001),
+            max_order_value: None,
+            max_depth: None,
+            funding_max: None,
+            funding_min: None,
+            interest_rate: None,
+            max_leverage: Some(20.0),
+            stork_mark: None,
+            stork_index: None,
+        };
+        let rules = hellotrade_order_rules(&base);
+        assert_eq!(rules.size_units, Some(10_000.0));
+        assert_eq!(rules.min_quantity, 0.001);
+        assert_eq!(rules.min_notional, 0.0);
+        assert_eq!(rules.on_grid(0.00129), 0.0012);
+        assert!(!rules.meets_minimum(0.0009, 60_000.0));
+        assert!(rules.meets_minimum(0.001, 60_000.0));
+
+        // Without quantity_increment, falls back to 10^quantity_precision.
+        let no_increment = HelloTradeInstrument {
+            quantity_increment: None,
+            min_quantity: None,
+            ..base.clone()
+        };
+        let rules = hellotrade_order_rules(&no_increment);
+        assert_eq!(rules.size_units, Some(1e8));
+        assert_eq!(rules.min_quantity, 0.0);
+
+        // Non-unit-fraction quantity_increment must NOT fall back to 10^quantity_precision.
+        for bad_step in [0.3, 10.0] {
+            let non_unit = HelloTradeInstrument {
+                quantity_increment: Some(bad_step),
+                ..base.clone()
+            };
+            let rules = hellotrade_order_rules(&non_unit);
+            assert_eq!(rules.size_units, None, "step {bad_step} should not fall back");
+        }
     }
 }

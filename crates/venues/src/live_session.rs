@@ -27,17 +27,18 @@ const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LAST_RETRY: Duration = Duration::from_secs(5);
 
 /// Start the venue's worker thread on a current-thread runtime of its own.
-/// `start` runs there first and returns the session to run; the venue is
-/// returned once it succeeds, or its error once it fails or `startup_limit`
-/// passes.
-pub(crate) fn spawn_session<F>(
+/// `start` runs there first and returns startup metadata `T` alongside the
+/// session to run; `(venue, info)` is returned once it succeeds, or its error
+/// once it fails or `startup_limit` passes.
+pub(crate) fn spawn_session_with<T, F>(
     name: &'static str,
     thread_name: &str,
     commands: impl CommandQueue + 'static,
     startup_limit: Duration,
-    start: impl FnOnce(&Runtime, WorkerOutput) -> Result<F, String> + Send + 'static,
-) -> Result<WorkerVenue, ExecutionError>
+    start: impl FnOnce(&Runtime, WorkerOutput) -> Result<(T, F), String> + Send + 'static,
+) -> Result<(WorkerVenue, T), ExecutionError>
 where
+    T: Send + 'static,
     F: Future<Output = ()>,
 {
     let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
@@ -53,8 +54,8 @@ where
             }
         };
         match start(&runtime, output) {
-            Ok(session) => {
-                let _ = ready_tx.send(Ok(()));
+            Ok((info, session)) => {
+                let _ = ready_tx.send(Ok(info));
                 runtime.block_on(session);
             }
             Err(error) => {
@@ -63,10 +64,30 @@ where
         }
     })?;
     match ready_rx.recv_timeout(startup_limit) {
-        Ok(Ok(())) => Ok(venue),
+        Ok(Ok(info)) => Ok((venue, info)),
         Ok(Err(error)) => Err(ExecutionError::new(format!("startup failed: {error}"))),
         Err(_) => Err(ExecutionError::new("startup timed out")),
     }
+}
+
+/// Start the venue's worker thread on a current-thread runtime of its own.
+/// `start` runs there first and returns the session to run; the venue is
+/// returned once it succeeds, or its error once it fails or `startup_limit`
+/// passes.
+pub(crate) fn spawn_session<F>(
+    name: &'static str,
+    thread_name: &str,
+    commands: impl CommandQueue + 'static,
+    startup_limit: Duration,
+    start: impl FnOnce(&Runtime, WorkerOutput) -> Result<F, String> + Send + 'static,
+) -> Result<WorkerVenue, ExecutionError>
+where
+    F: Future<Output = ()>,
+{
+    spawn_session_with(name, thread_name, commands, startup_limit, move |rt, out| {
+        start(rt, out).map(|session| ((), session))
+    })
+    .map(|(venue, ())| venue)
 }
 
 /// Why a trading session ended.

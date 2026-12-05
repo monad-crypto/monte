@@ -92,6 +92,7 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "KURU1" | "KURU" => ("kuru/incremental", kuru_rules),
         "CRYSTAL" => ("crystal/incremental", crystal_rules),
         "HELLOTRADE" => ("hellotrade/events", hellotrade_rules),
+        "HYPERLIQUID" => ("hyperliquid/events", hyperliquid_rules),
         "LIGHTER" if algo_mm_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
         "LIGHTER" => ("lighter/spot/events", lighter_rules),
         _ => return Ok(None),
@@ -168,7 +169,8 @@ fn crystal_rules(definition: &Value) -> Result<RecordedSizeRules> {
     })
 }
 
-/// Whole steps of `quantity_increment`, and `min_quantity`, both decimal text.
+/// Whole steps of `quantity_increment` (or `10^-quantity_precision` when no
+/// increment is recorded), and `min_quantity`, both decimal text.
 fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
     let number = |field: &str| -> Result<Option<f64>> {
         definition[field]
@@ -183,12 +185,29 @@ fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
         Some(step) => Some(units_per_step(step).with_context(|| {
             format!("quantity_increment {step} is not one over a whole number")
         })?),
-        None => None,
+        None => match definition["quantity_precision"].as_i64() {
+            Some(precision) if precision >= 0 => Some(10f64.powi(i32::try_from(precision)?)),
+            _ => None,
+        },
     };
     Ok(RecordedSizeRules {
         size_units,
         min_notional: None,
         min_quantity: number("min_quantity")?,
+    })
+}
+
+/// Whole lots of `10^-sz_decimals`. A sidecar written before Hyperliquid
+/// definitions carries none.
+fn hyperliquid_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let size_units = match definition["sz_decimals"].as_u64() {
+        Some(decimals) => Some(10f64.powi(i32::try_from(decimals)?)),
+        None => None,
+    };
+    Ok(RecordedSizeRules {
+        size_units,
+        min_notional: None,
+        min_quantity: None,
     })
 }
 
@@ -357,6 +376,49 @@ mod tests {
             assert_eq!(rules.min_notional.or(rules.min_quantity), None);
         }
         assert!(hellotrade_rules(&json!({"quantity_increment": "0.3"})).is_err());
+        // When quantity_increment is absent, falls back to 10^quantity_precision.
+        assert_eq!(
+            hellotrade_rules(&json!({"quantity_precision": 8, "min_quantity": "0.001"})).unwrap(),
+            RecordedSizeRules {
+                size_units: Some(1e8),
+                min_notional: None,
+                min_quantity: Some(0.001),
+            }
+        );
+    }
+
+    #[test]
+    fn a_hyperliquid_definition_gives_its_size_grid() {
+        assert_eq!(
+            hyperliquid_rules(&json!({"sz_decimals": 5})).unwrap(),
+            RecordedSizeRules {
+                size_units: Some(1e5),
+                min_notional: None,
+                min_quantity: None,
+            }
+        );
+        assert_eq!(
+            hyperliquid_rules(&json!({"coin": "BTC"})).unwrap(),
+            RecordedSizeRules::default()
+        );
+        let root = scratch("hyperliquid_size_rules");
+        let stream = root.join("hyperliquid/events");
+        write_legacy_market(
+            &stream.join("BTC"),
+            "hyperliquid",
+            "HYPERLIQUID.BTCUSDCP",
+            json!({"coin": "BTC", "sz_decimals": 5}),
+            json!({}),
+        );
+        assert_eq!(
+            recorded_size_rules(&root, "HYPERLIQUID.BTCUSDCP").unwrap(),
+            Some(RecordedSizeRules {
+                size_units: Some(1e5),
+                min_notional: None,
+                min_quantity: None,
+            })
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

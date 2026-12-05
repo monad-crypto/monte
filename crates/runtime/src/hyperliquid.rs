@@ -11,8 +11,10 @@
 //! leverage at startup.
 
 use crate::RuntimeBuildError;
+use crate::order_rules::hyperliquid_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{HyperliquidNetworkConfig, HyperliquidVenueConfig, VenueConfig};
+use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::hyperliquid::{
     HyperliquidLiveConfig, HyperliquidNetwork, connect_hyperliquid_live_venue,
 };
@@ -62,7 +64,7 @@ pub fn hyperliquid_account(venue: &HyperliquidVenueConfig, key_address: &str) ->
 /// order.
 pub fn build_hyperliquid_live_venue(
     venue_config: &VenueConfig,
-) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
+) -> Result<(WorkerLiveExecutionVenue, OrderSizeRules), RuntimeBuildError> {
     let venue = hyperliquid_venue_config(venue_config)?;
     let instrument = venue
         .instrument
@@ -88,7 +90,7 @@ pub fn build_hyperliquid_live_venue(
     crate::wallet_lock::claim(&key_address)?;
     crate::wallet_lock::claim_hyperliquid_account(&account)?;
 
-    let live = connect_hyperliquid_live_venue(HyperliquidLiveConfig {
+    let (live, sz_decimals) = connect_hyperliquid_live_venue(HyperliquidLiveConfig {
         instrument,
         coin,
         tick_size,
@@ -100,10 +102,13 @@ pub fn build_hyperliquid_live_venue(
         leverage,
     })
     .map_err(|error| venue_error(error.to_string()))?;
-    Ok(guard(
-        live,
-        venue.max_order_quantity,
-        venue.max_order_quote_notional,
+    Ok((
+        guard(
+            live,
+            venue.max_order_quantity,
+            venue.max_order_quote_notional,
+        ),
+        hyperliquid_order_rules(sz_decimals),
     ))
 }
 

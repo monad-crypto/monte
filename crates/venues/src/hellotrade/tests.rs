@@ -1615,7 +1615,7 @@ fn live_deployment_reports_each_order_a_cancel_all_removes() {
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
     config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
-    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    let (mut venue, _) = super::connect_hellotrade_live_venue(config).unwrap();
 
     for (name, price) in [("cancel-all-1", 1000.0), ("cancel-all-2", 1001.0)] {
         venue.submit(submit(name, Side::Buy, price, 0.01)).unwrap();
@@ -1671,7 +1671,7 @@ fn live_deployment_round_trips_an_order_through_the_venue() {
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
     config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
-    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    let (mut venue, _) = super::connect_hellotrade_live_venue(config).unwrap();
 
     venue
         .submit(submit("live-venue-check", Side::Buy, 1000.0, 0.01))
@@ -1737,7 +1737,7 @@ fn live_deployment_rejects_a_crossing_post_only_order() {
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
     config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
-    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    let (mut venue, _) = super::connect_hellotrade_live_venue(config).unwrap();
     venue
         .submit(submit("live-cross-check", Side::Buy, ask, quantity))
         .unwrap();

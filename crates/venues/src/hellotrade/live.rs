@@ -27,8 +27,8 @@ use super::signing::HelloTradeSigner;
 use crate::evm::eip712::Eip712Domain;
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
-    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, spawn_session,
-    within,
+    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json,
+    spawn_session_with, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
@@ -79,7 +79,7 @@ pub struct HelloTradeLiveConfig {
 /// Check the account, open the session, and start the venue. Sends no order.
 pub fn connect_hellotrade_live_venue(
     config: HelloTradeLiveConfig,
-) -> Result<WorkerVenue, ExecutionError> {
+) -> Result<(WorkerVenue, Instrument), ExecutionError> {
     let signer = HelloTradeSigner::new(&config.private_key_hex, &config.vault_domain)
         .map_err(ExecutionError::new)?;
     cancel_resting_at_startup(
@@ -89,24 +89,16 @@ pub fn connect_hellotrade_live_venue(
         },
         "HelloTrade",
     )?;
-    spawn_live_venue(config, signer)
+    spawn_live_venue_with_instrument(config, signer, RecoveryLimits::default())
 }
 
-/// Start the worker and wait for its session to open.
-pub(crate) fn spawn_live_venue(
-    config: HelloTradeLiveConfig,
-    signer: HelloTradeSigner,
-) -> Result<WorkerVenue, ExecutionError> {
-    spawn_live_venue_with(config, signer, RecoveryLimits::default())
-}
-
-pub(crate) fn spawn_live_venue_with(
+fn spawn_live_venue_with_instrument(
     config: HelloTradeLiveConfig,
     signer: HelloTradeSigner,
     limits: RecoveryLimits,
-) -> Result<WorkerVenue, ExecutionError> {
+) -> Result<(WorkerVenue, Instrument), ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
-    spawn_session(
+    spawn_session_with(
         VENUE,
         "hellotrade-oe",
         commands,
@@ -114,9 +106,27 @@ pub(crate) fn spawn_live_venue_with(
         move |runtime, output| {
             runtime
                 .block_on(start(config, signer, limits, command_rx, output))
-                .map(Session::run)
+                .map(|(session, instrument)| (instrument, session.run()))
         },
     )
+}
+
+/// Start the worker and wait for its session to open.
+#[cfg(test)]
+pub(crate) fn spawn_live_venue(
+    config: HelloTradeLiveConfig,
+    signer: HelloTradeSigner,
+) -> Result<WorkerVenue, ExecutionError> {
+    spawn_live_venue_with(config, signer, RecoveryLimits::default())
+}
+
+#[cfg(test)]
+pub(crate) fn spawn_live_venue_with(
+    config: HelloTradeLiveConfig,
+    signer: HelloTradeSigner,
+    limits: RecoveryLimits,
+) -> Result<WorkerVenue, ExecutionError> {
+    spawn_live_venue_with_instrument(config, signer, limits).map(|(venue, _)| venue)
 }
 
 /// Everything before the session trades. See the module docs.
@@ -126,8 +136,8 @@ async fn start(
     limits: RecoveryLimits,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
-) -> Result<Session, String> {
-    let (rest, orders, socket) = async {
+) -> Result<(Session, Instrument), String> {
+    let (rest, orders, socket, instrument) = async {
         let rest = Rest::new(&config.api_url, signer.account_hex().to_ascii_lowercase())?;
         let instrument = fetch_instrument(&config.market_data_url, &config.native_id).await?;
         let units = OrderUnits::new(&config.native_id, &instrument)?;
@@ -153,21 +163,24 @@ async fn start(
         // session opens.
         orders.set_position(rest.position(&orders).await?);
         let socket = open_session(&config.trading_url, &mut orders, true).await?;
-        Ok::<_, String>((rest, orders, socket))
+        Ok::<_, String>((rest, orders, socket, instrument))
     }
     .await?;
-    Ok(Session {
-        trading_url: config.trading_url,
-        rest,
-        limits,
-        orders,
-        socket,
-        commands,
-        output,
-        outbox: VecDeque::new(),
-        untimed: UntimedRequests::default(),
-        last_frame: Instant::now(),
-    })
+    Ok((
+        Session {
+            trading_url: config.trading_url,
+            rest,
+            limits,
+            orders,
+            socket,
+            commands,
+            output,
+            outbox: VecDeque::new(),
+            untimed: UntimedRequests::default(),
+            last_frame: Instant::now(),
+        },
+        instrument,
+    ))
 }
 
 struct Session {

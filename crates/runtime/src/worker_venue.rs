@@ -2,7 +2,7 @@
 //! HelloTrade, Hyperliquid, Lighter): the one type the live runner drives for all of
 //! them, and the size limits each sits behind.
 
-use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, lighter, order_rules, perpl};
+use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, lighter, perpl};
 use algo_mm_config::VenueConfig;
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_strategy::OrderSizeRules;
@@ -14,7 +14,7 @@ pub type WorkerLiveExecutionVenue = GuardedExecutionVenue<WorkerVenue>;
 
 /// Connect `config`'s venue and start it, with how long graceful shutdown
 /// should wait for its cancels and the size rules the strategy sizes
-/// reducing orders by (none yet for Crystal and HelloTrade).
+/// reducing orders by (none yet for Crystal).
 pub fn build_worker_live_venue(
     config: &VenueConfig,
 ) -> Result<(WorkerLiveExecutionVenue, Duration, OrderSizeRules), RuntimeBuildError> {
@@ -28,16 +28,22 @@ pub fn build_worker_live_venue(
             let (live, order_rules) = perpl::build_perpl_live_venue(config)?;
             Ok((live, perpl::perpl_shutdown_grace(venue), order_rules))
         }
-        VenueConfig::HelloTrade(venue) => Ok((
-            hellotrade::build_hellotrade_live_venue(config)?,
-            hellotrade::hellotrade_shutdown_grace(venue),
-            OrderSizeRules::default(),
-        )),
-        VenueConfig::Hyperliquid(venue) => Ok((
-            hyperliquid::build_hyperliquid_live_venue(config)?,
-            hyperliquid::hyperliquid_shutdown_grace(venue),
-            order_rules::hyperliquid_order_rules(),
-        )),
+        VenueConfig::HelloTrade(venue) => {
+            let (live, order_rules) = hellotrade::build_hellotrade_live_venue(config)?;
+            Ok((
+                live,
+                hellotrade::hellotrade_shutdown_grace(venue),
+                order_rules,
+            ))
+        }
+        VenueConfig::Hyperliquid(venue) => {
+            let (live, order_rules) = hyperliquid::build_hyperliquid_live_venue(config)?;
+            Ok((
+                live,
+                hyperliquid::hyperliquid_shutdown_grace(venue),
+                order_rules,
+            ))
+        }
         VenueConfig::Lighter(venue) => {
             let (live, order_rules) = lighter::build_lighter_live_venue(config)?;
             Ok((live, lighter::lighter_shutdown_grace(venue), order_rules))

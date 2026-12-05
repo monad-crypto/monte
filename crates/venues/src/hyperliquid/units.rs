@@ -34,6 +34,10 @@ impl OrderUnits {
         }
     }
 
+    pub(crate) fn sz_decimals(&self) -> u32 {
+        self.sz_decimals
+    }
+
     /// `price` as the exchange takes it, or why it is off the price grid.
     pub(crate) fn price(&self, price: f64) -> Result<String, String> {
         let raw = to_raw(price, self.max_price_decimals)

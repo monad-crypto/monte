@@ -8,10 +8,12 @@
 //! venue trades cross margin and sets the instrument's leverage at startup.
 
 use crate::RuntimeBuildError;
+use crate::order_rules::hellotrade_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{HelloTradeNetworkConfig, HelloTradeVenueConfig, VenueConfig};
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::FeeBps;
+use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::fees::default_fee_bps;
 use algo_mm_venues::hellotrade::{
     HelloTradeLiveConfig, HelloTradeNetwork, connect_hellotrade_live_venue,
@@ -72,7 +74,7 @@ fn hellotrade_fees(
 
 pub fn build_hellotrade_live_venue(
     venue_config: &VenueConfig,
-) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
+) -> Result<(WorkerLiveExecutionVenue, OrderSizeRules), RuntimeBuildError> {
     let venue = hellotrade_venue_config(venue_config)?;
     let instrument = venue
         .instrument
@@ -100,7 +102,7 @@ pub fn build_hellotrade_live_venue(
     let address = strategy_key::address(&private_key_hex).map_err(venue_error)?;
     crate::wallet_lock::claim(&address)?;
 
-    let live = connect_hellotrade_live_venue(HelloTradeLiveConfig {
+    let (live, instrument_meta) = connect_hellotrade_live_venue(HelloTradeLiveConfig {
         instrument,
         native_id,
         tick_size,
@@ -113,10 +115,13 @@ pub fn build_hellotrade_live_venue(
         leverage,
     })
     .map_err(|error| venue_error(error.to_string()))?;
-    Ok(guard(
-        live,
-        venue.max_order_quantity,
-        venue.max_order_quote_notional,
+    Ok((
+        guard(
+            live,
+            venue.max_order_quantity,
+            venue.max_order_quote_notional,
+        ),
+        hellotrade_order_rules(&instrument_meta),
     ))
 }
 
