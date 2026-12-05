@@ -8,6 +8,7 @@ deploy/research-host.json
 deploy/production-services.json
 deploy/rclone.conf
 .venv/
+.docker-data/
 .venv311/
 node_modules/
 

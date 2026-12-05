@@ -1,0 +1,7 @@
+{
+  "instruments": [
+    { "product_id": "BTC-USD" },
+    { "product_id": "ETH-USD" },
+    { "product_id": "MON-USD" }
+  ]
+}

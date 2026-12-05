@@ -1,0 +1,71 @@
+# Local live market-data & LiveViewer sandbox.
+#
+# Starts:
+#   - nats              : local Core NATS message bus (127.0.0.1:4222)
+#   - coinbase-recorder : records public Coinbase spot feeds to Avro + NATS
+#   - kraken-recorder   : records public Kraken spot feeds to Avro + NATS
+#   - live-viewer       : real-time browser order-book ladders (http://127.0.0.1:8787)
+#
+# Usage:
+#   docker compose up --build
+#   # Open http://127.0.0.1:8787 to watch live order books.
+#   # Recorded Avro segments are written to ./.docker-data/market_data/
+#   # and can be replayed locally with MARKET_DATA_ROOT=./.docker-data/market_data.
+
+services:
+  nats:
+    image: nats:2.10-alpine
+    command: ["-m", "8222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    restart: unless-stopped
+
+  coinbase-recorder:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: algo-trading-sandbox:local
+    command: ["coinbase_recorder"]
+    depends_on:
+      - nats
+    environment:
+      NATS_URL: nats://nats:4222
+      MARKET_DATA_ROOT: /data/market_data
+      MARKET_DATA_SEGMENT_SPOOL: none
+      MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
+      SEGMENT_SECONDS: "900"
+    volumes:
+      - ./docker/instruments/coinbase.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+    restart: unless-stopped
+
+  kraken-recorder:
+    image: algo-trading-sandbox:local
+    command: ["kraken_recorder"]
+    depends_on:
+      - nats
+      - coinbase-recorder
+    environment:
+      NATS_URL: nats://nats:4222
+      MARKET_DATA_ROOT: /data/market_data
+      MARKET_DATA_SEGMENT_SPOOL: none
+      MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
+      SEGMENT_SECONDS: "900"
+    volumes:
+      - ./docker/instruments/kraken.json:/config/instruments.json:ro
+      - ${MARKET_DATA_DIR:-./.docker-data/market_data}:/data/market_data
+    restart: unless-stopped
+
+  live-viewer:
+    image: algo-trading-sandbox:local
+    command: ["live_viewer"]
+    depends_on:
+      - nats
+      - coinbase-recorder
+    environment:
+      NATS_URL: nats://nats:4222
+      LIVE_VIEWER_BIND: 0.0.0.0:8787
+    ports:
+      - "127.0.0.1:8787:8787"
+    restart: unless-stopped
