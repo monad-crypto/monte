@@ -43,7 +43,8 @@ use super::units::MarketUnits;
 use super::{MarketDefinition, MarketKind};
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
-    SessionEnd, Socket, connect, disconnected, next_json, send_json, spawn_session, within,
+    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, spawn_session,
+    within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
@@ -364,7 +365,7 @@ impl Session {
                     }
                 }
                 frame = self.socket.next() => {
-                    if let Err(end) = self.on_frame(frame) {
+                    if let Err(end) = self.on_frame(frame).await {
                         self.abort_in_flight(&mut in_flight_send);
                         return end;
                     }
@@ -472,23 +473,16 @@ impl Session {
         }
     }
 
-    fn on_frame(
+    async fn on_frame(
         &mut self,
         frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
     ) -> Result<(), SessionEnd> {
         self.last_frame = Instant::now();
-        let text = match frame {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Close(frame))) => {
-                return Err(disconnected(format!(
-                    "Lighter closed the connection: {frame:?}"
-                )));
-            }
-            Some(Ok(_)) => return Ok(()),
-            Some(Err(error)) => {
-                return Err(disconnected(format!("Lighter connection failed: {error}")));
-            }
-            None => return Err(disconnected("Lighter connection ended".to_owned())),
+        let Some(text) = read_frame(&mut self.socket, frame, VENUE)
+            .await
+            .map_err(disconnected)?
+        else {
+            return Ok(());
         };
         let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
             error: ExecutionError::new(format!("Lighter sent invalid JSON ({error}): {text}")),
