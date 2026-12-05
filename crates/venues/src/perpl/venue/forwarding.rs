@@ -318,6 +318,26 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         events
     }
 
+    /// Time each request still waiting for an API order ID as never sent once
+    /// the venue is unhealthy: polling no longer settles it, so it never
+    /// will be sent.
+    pub(super) fn time_abandoned_waits(&mut self) {
+        if self.health.is_none() {
+            return;
+        }
+        let Some(forwarding) = self.forwarding.as_mut() else {
+            return;
+        };
+        for (key, _) in std::mem::take(&mut forwarding.waiting) {
+            if let Some(pending) = self.state.pending.get(&key) {
+                self.timings.push(TimedActionLifecycle::new(
+                    pending.id.clone(),
+                    ActionLifecycleTimestamps::default(),
+                ));
+            }
+        }
+    }
+
     /// After polling: send what waited for an API order ID, and reject what
     /// can no longer execute.
     pub(super) fn settle_forwarded(&mut self) -> Vec<OrderEvent> {

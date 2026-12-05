@@ -286,6 +286,7 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
     /// action records. A replace is timed under its new order.
     pub fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {
         self.collect_timings();
+        self.time_abandoned_waits();
         std::mem::take(&mut self.timings)
     }
 

@@ -1094,3 +1094,25 @@ fn forwarded_requests_are_timed_exactly_once_on_every_path() {
     assert_eq!(fake.sent().len(), 2);
     assert!(venue.take_action_timings().is_empty());
 }
+
+/// A request still waiting for its API order ID when the venue turns fatal is
+/// never sent, and is timed as such, once.
+#[test]
+fn a_request_waiting_at_a_fatal_is_timed_as_not_sent() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded_without_api_oid(&mut venue, &fake);
+    venue.cancel(cancel("test-order")).unwrap();
+    assert!(venue.take_action_timings().is_empty());
+    fake.report(ForwardReport::Account {
+        forwarding: false,
+        last_forwarded: 0,
+    });
+    venue.poll();
+    assert!(venue.check_health().is_err());
+    let timings = venue.take_action_timings();
+    assert_eq!(timings.len(), 1);
+    assert_eq!(timings[0].internal_order_id.as_str(), "test-order");
+    assert_eq!(timings[0].timing.send_start_ts, None);
+    venue.poll();
+    assert!(venue.take_action_timings().is_empty());
+}
