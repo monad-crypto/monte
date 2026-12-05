@@ -33,7 +33,9 @@ pub struct RecordedSizeRules {
 /// - Perpl: its lot size;
 /// - Kuru: its size grid, and its minimum order size;
 /// - Crystal: its minimum order value;
-/// - HelloTrade: its quantity step and minimum quantity;
+/// - HelloTrade: its quantity step (else `10^-quantity_precision`) and
+///   minimum quantity;
+/// - Hyperliquid: its size decimals;
 /// - Lighter: its size decimals, and, from definition schema 2, its minimum
 ///   quantity and minimum order value.
 ///

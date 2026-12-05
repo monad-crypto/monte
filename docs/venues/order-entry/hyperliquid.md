@@ -92,8 +92,9 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
   Hyperliquid refuses an order worth less than 10 USDC, or priced off its
   tick, the same way every time, so these count as local checks: three in a
   row stop the strategy. The strategy sizes no reducing order under 10 USDC,
-  so a position too small to close does not trip it. Strategy simulation
-  applies the same minimum.
+  so a position too small to close does not trip it, and sizes reducing
+  orders in whole lots of `10^-szDecimals`, read at startup. Strategy
+  simulation applies the same minimum and lots.
 - **Send times**: each action record carries when its post was written to
   the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
