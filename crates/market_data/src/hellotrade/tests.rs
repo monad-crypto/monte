@@ -533,3 +533,60 @@ fn a_replay_inside_a_segment_seeds_from_its_opening_checkpoint() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn live_envelope_uses_venue_timestamp_for_event_ts_ns() {
+    crate::test_env::with_env(&[("MARKET_DATA_SEGMENT_SPOOL", Some("none"))], || {
+        let root = env::temp_dir().join(format!(
+            "hellotrade-event-ts-{}-{}",
+            std::process::id(),
+            now_ns()
+        ));
+        let mut recording =
+            Recording::new(&fixture_markets(), root.clone(), 900, true, 1_000_000_000).unwrap();
+
+        // Book message has venue timeStamp = 10 ms (= 10_000_000 ns) and receive time = 1_100_000_000 ns.
+        recording
+            .on_message(
+                book(
+                    json!([{"price":"99","quantity":"2"}]),
+                    json!([{"price":"101","quantity":"3"}]),
+                ),
+                1_100_000_000,
+            )
+            .unwrap();
+        assert_eq!(
+            recording.markets["BTC"].live.pending_timestamps(),
+            Some((10_000_000, 1_100_000_000)),
+            "book envelope event_ts_ns must use venue source_timestamp_ns, received_ts_ns must use receive time"
+        );
+
+        // Trade message has venue timestamp = 11 ms (= 11_000_000 ns) and receive time = 1_200_000_000 ns.
+        recording.on_message(trade("0"), 1_200_000_000).unwrap();
+        assert_eq!(
+            recording.markets["BTC"].live.pending_timestamps(),
+            Some((11_000_000, 1_200_000_000)),
+            "trade envelope event_ts_ns must use venue source_timestamp_ns, received_ts_ns must use receive time"
+        );
+
+        // Instrument message has source_timestamp_ns == 0 and falls back to receive time.
+        let instrument_msg: Value = serde_json::from_str(
+            include_str!("../../../../tests/fixtures/hellotrade/messages.jsonl")
+                .lines()
+                .find(|l| l.contains("activityStatus") && l.contains("\"symbol\":\"BTC\""))
+                .unwrap(),
+        )
+        .unwrap();
+        recording
+            .on_message(instrument_msg["message"].clone(), 1_300_000_000)
+            .unwrap();
+        assert_eq!(
+            recording.markets["BTC"].live.pending_timestamps(),
+            Some((1_300_000_000, 1_300_000_000)),
+            "instrument message with zero source_timestamp_ns falls back to receive time"
+        );
+
+        recording.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}

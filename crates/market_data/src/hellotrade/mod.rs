@@ -327,9 +327,14 @@ impl Recording {
         //
         // Added before it is archived, so the live stream never waits on
         // the archive.
+        let event_ts_ns = if event.source_timestamp_ns > 0 {
+            event.source_timestamp_ns
+        } else {
+            event.timestamp_ns
+        };
         market
             .live
-            .add(event.timestamp_ns, event.timestamp_ns, None, updates);
+            .add(event_ts_ns, event.timestamp_ns, None, updates);
         // Every message is archived, including snapshot boundaries and
         // cancellation messages.
         market.archive(event, self.recording_start_ns, self.segment_ns)?;

@@ -144,6 +144,13 @@ impl LiveBatcher {
             .as_ref()
             .map(|pending| pending.updates.as_slice())
     }
+
+    #[cfg(test)]
+    pub(crate) fn pending_timestamps(&self) -> Option<(i64, i64)> {
+        self.pending
+            .as_ref()
+            .map(|pending| (pending.event_ts_ns, pending.received_ts_ns))
+    }
 }
 
 /// The status that separates two events' book deltas in one envelope.
