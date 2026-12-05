@@ -74,6 +74,7 @@ pub struct NatsClient {
     writer: TcpStream,
     pending_line: String,
     payload_read_timeout: Duration,
+    current_read_timeout: Option<Option<Duration>>,
 }
 
 impl NatsClient {
@@ -98,6 +99,7 @@ impl NatsClient {
             writer,
             pending_line: String::new(),
             payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
+            current_read_timeout: None,
         };
         let info = client.read_info_line()?;
         let server = nats_auth::read_server_info(&info).map_err(|error| anyhow!(error))?;
@@ -148,13 +150,12 @@ impl NatsClient {
     }
 
     pub fn next_message(&mut self) -> Result<NatsMessage> {
-        self.next_message_inner(false)
+        self.next_message_inner(None)
             .map(|message| message.expect("blocking NATS read cannot idle-timeout"))
     }
 
     pub fn next_message_timeout(&mut self, timeout: Duration) -> Result<Option<NatsMessage>> {
-        self.set_read_timeout(Some(timeout))?;
-        self.next_message_inner(true)
+        self.next_message_inner(Some(timeout))
     }
 
     /// Wait for the next message until `deadline` by spinning on the socket
@@ -258,40 +259,61 @@ impl NatsClient {
             .context("NATS connection failed")
     }
 
-    fn next_message_inner(&mut self, allow_idle_timeout: bool) -> Result<Option<NatsMessage>> {
+    fn next_message_inner(
+        &mut self,
+        idle_timeout: Option<Duration>,
+    ) -> Result<Option<NatsMessage>> {
         loop {
+            if let Some(timeout) = idle_timeout
+                && !self.reader.buffer().contains(&b'\n')
+            {
+                self.set_read_timeout(Some(timeout))?;
+            }
             let bytes = match self.reader.read_line(&mut self.pending_line) {
                 Ok(bytes) => bytes,
-                Err(error) if allow_idle_timeout && is_timeout_error(&error) => return Ok(None),
+                Err(error) if idle_timeout.is_some() && is_timeout_error(&error) => {
+                    return Ok(None);
+                }
                 Err(error) => return Err(error).context("failed to read NATS protocol line"),
             };
             if bytes == 0 {
                 bail!("NATS connection closed");
             }
-            let line = std::mem::take(&mut self.pending_line);
-            let line = line.trim_end_matches(['\r', '\n']);
+            let line = self.pending_line.trim_end_matches(['\r', '\n']);
             if line == "PING" {
+                self.pending_line.clear();
                 self.write_line("PONG")?;
                 self.flush()?;
                 continue;
             }
             if line == "PONG" || line == "+OK" || line.starts_with("INFO ") {
+                self.pending_line.clear();
                 continue;
             }
-            if allow_idle_timeout && line.starts_with("MSG ") {
-                self.set_read_timeout(Some(self.payload_read_timeout))?;
-            }
-            if let Some(message) = self.read_message(line)? {
-                return Ok(Some(message));
+            match parse_msg_header(line) {
+                Ok(Some(header)) => {
+                    self.pending_line.clear();
+                    return self
+                        .read_message_payload(header, idle_timeout.is_some())
+                        .map(Some);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.pending_line.clear();
+                    return Err(error);
+                }
             }
             if line.starts_with("-ERR") {
                 // The server refused one publish or subscription and kept
                 // the connection; the caller decides what that means for it.
-                if let Some(violation) = PermissionsViolation::from_err_line(line) {
-                    return Err(anyhow::Error::new(violation));
-                }
-                bail!(nats_auth::server_error_message(line));
+                let error = match PermissionsViolation::from_err_line(line) {
+                    Some(violation) => anyhow::Error::new(violation),
+                    None => anyhow!(nats_auth::server_error_message(line)),
+                };
+                self.pending_line.clear();
+                return Err(error);
             }
+            self.pending_line.clear();
         }
     }
 
@@ -319,10 +341,15 @@ impl NatsClient {
     }
 
     pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> Result<()> {
+        if self.current_read_timeout == Some(timeout) {
+            return Ok(());
+        }
         self.reader
             .get_ref()
             .set_read_timeout(timeout)
-            .context("failed to set NATS read timeout")
+            .context("failed to set NATS read timeout")?;
+        self.current_read_timeout = Some(timeout);
+        Ok(())
     }
 
     fn read_info_line(&mut self) -> Result<String> {
@@ -350,25 +377,15 @@ impl NatsClient {
         self.writer.flush().context("failed to flush NATS client")
     }
 
-    fn read_message(&mut self, line: &str) -> Result<Option<NatsMessage>> {
-        let parts = line.split_whitespace().collect::<Vec<_>>();
-        if parts.first().copied() != Some("MSG") {
-            return Ok(None);
+    fn read_message_payload(
+        &mut self,
+        header: MsgHeader,
+        allow_idle_timeout: bool,
+    ) -> Result<NatsMessage> {
+        if allow_idle_timeout && self.reader.buffer().len() < header.size.saturating_add(2) {
+            self.set_read_timeout(Some(self.payload_read_timeout))?;
         }
-        if parts.len() != 4 && parts.len() != 5 {
-            bail!("invalid NATS MSG line: {line}");
-        }
-        let subject = parts[1].to_owned();
-        let reply = if parts.len() == 5 {
-            Some(parts[3].to_owned())
-        } else {
-            None
-        };
-        let size_index = parts.len() - 1;
-        let size = parts[size_index]
-            .parse::<usize>()
-            .with_context(|| format!("invalid NATS message size in {line}"))?;
-        let mut payload = vec![0_u8; size];
+        let mut payload = vec![0_u8; header.size];
         self.reader
             .read_exact(&mut payload)
             .context("failed to read NATS payload")?;
@@ -379,13 +396,48 @@ impl NatsClient {
         if terminator != *b"\r\n" {
             bail!("invalid NATS payload terminator");
         }
-        Ok(Some(NatsMessage {
-            subscription_id: parts[2].parse().context("invalid NATS subscription ID")?,
-            subject,
-            reply,
+        Ok(NatsMessage {
+            subscription_id: header.subscription_id,
+            subject: header.subject,
+            reply: header.reply,
             payload,
-        }))
+        })
     }
+}
+
+struct MsgHeader {
+    subject: String,
+    subscription_id: u64,
+    reply: Option<String>,
+    size: usize,
+}
+
+fn parse_msg_header(line: &str) -> Result<Option<MsgHeader>> {
+    let mut parts = line.split_whitespace();
+    if parts.next() != Some("MSG") {
+        return Ok(None);
+    }
+    let (Some(subject), Some(sid_str), Some(third)) = (parts.next(), parts.next(), parts.next())
+    else {
+        bail!("invalid NATS MSG line: {line}");
+    };
+    let (reply, size_str) = match (parts.next(), parts.next()) {
+        (None, _) => (None, third),
+        (Some(size_str), None) => (Some(third.to_owned()), size_str),
+        (Some(_), Some(_)) => bail!("invalid NATS MSG line: {line}"),
+    };
+    let size = size_str
+        .parse::<usize>()
+        .with_context(|| format!("invalid NATS message size in {line}"))?;
+    let subscription_id = sid_str
+        .parse::<u64>()
+        .context("invalid NATS subscription ID")?;
+    Ok(Some(MsgHeader {
+        subject: subject.to_owned(),
+        subscription_id,
+        reply,
+        size,
+    }))
 }
 
 /// Whether bytes have arrived that are not read yet, buffered or on the
@@ -1060,6 +1112,7 @@ mod busy_poll_tests {
             writer: stream,
             pending_line: String::new(),
             payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
+            current_read_timeout: None,
         };
         (client, server)
     }
@@ -1268,6 +1321,64 @@ mod busy_poll_tests {
         let error = poll(&mut client).unwrap_err();
         assert!(PermissionsViolation::find(&error).is_none());
         assert!(error.to_string().contains("Stale Connection"), "{error:#}");
+    }
+
+    #[test]
+    fn buffered_messages_avoid_timeout_switches_and_reuse_line_buffer() {
+        let (mut client, mut server) = connected();
+        let idle = Duration::from_millis(50);
+        // Send two complete messages together so both land in BufReader's buffer.
+        server
+            .write_all(b"MSG md.a 1 5\r\nhello\r\nMSG md.b 2 _INBOX.1 5\r\nworld\r\n")
+            .unwrap();
+
+        let first = client.next_message_timeout(idle).unwrap().unwrap();
+        assert_eq!(first.subject, "md.a");
+        assert_eq!(first.subscription_id, 1);
+        assert_eq!(first.reply, None);
+        assert_eq!(first.payload, b"hello");
+        // Both payload and terminator were already buffered, so timeout stayed at `idle`.
+        assert_eq!(client.current_read_timeout, Some(Some(idle)));
+        let cap_after_first = client.pending_line.capacity();
+        assert!(cap_after_first > 0);
+
+        let second = client.next_message_timeout(idle).unwrap().unwrap();
+        assert_eq!(second.subject, "md.b");
+        assert_eq!(second.subscription_id, 2);
+        assert_eq!(second.reply.as_deref(), Some("_INBOX.1"));
+        assert_eq!(second.payload, b"world");
+        assert_eq!(client.current_read_timeout, Some(Some(idle)));
+        assert!(client.pending_line.capacity() >= cap_after_first);
+        assert!(client.pending_line.is_empty());
+
+        // A split payload switches to payload_read_timeout, then switches back
+        // once the buffer is drained.
+        server.write_all(b"MSG md.c 3 6\r\nab").unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            server.write_all(b"cdef\r\n").unwrap();
+            server
+        });
+        let third = client
+            .next_message_timeout(BUSY_POLL_READ_TIMEOUT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(third.payload, b"abcdef");
+        assert_eq!(
+            client.current_read_timeout,
+            Some(Some(client.payload_read_timeout))
+        );
+        let _server = sender.join().unwrap();
+
+        // Next read with an empty buffer switches back to the requested idle timeout.
+        let none = client
+            .next_message_timeout(Duration::from_millis(5))
+            .unwrap();
+        assert_eq!(none, None);
+        assert_eq!(
+            client.current_read_timeout,
+            Some(Some(Duration::from_millis(5)))
+        );
     }
 }
 
@@ -1548,5 +1659,35 @@ mod tests {
             market_data_subject_for_instrument(&InstrumentId::from("OKX.XAUUSDTP"), "default"),
             "md.okx.xauusdtp.default"
         );
+    }
+
+    #[test]
+    fn parses_nats_msg_headers() {
+        let four = parse_msg_header("MSG md.binance.btcusdtp.default 7 128")
+            .unwrap()
+            .unwrap();
+        assert_eq!(four.subject, "md.binance.btcusdtp.default");
+        assert_eq!(four.subscription_id, 7);
+        assert_eq!(four.reply, None);
+        assert_eq!(four.size, 128);
+
+        let five = parse_msg_header("MSG md.a 2 _INBOX.9 42").unwrap().unwrap();
+        assert_eq!(five.subject, "md.a");
+        assert_eq!(five.subscription_id, 2);
+        assert_eq!(five.reply.as_deref(), Some("_INBOX.9"));
+        assert_eq!(five.size, 42);
+
+        assert!(parse_msg_header("PING").unwrap().is_none());
+        assert!(parse_msg_header("MSGX a 1 2").unwrap().is_none());
+
+        for bad in [
+            "MSG",
+            "MSG md.a 1",
+            "MSG md.a 1 reply 5 extra",
+            "MSG md.a notanumber 5",
+            "MSG md.a 1 notanumber",
+        ] {
+            assert!(parse_msg_header(bad).is_err(), "{bad}");
+        }
     }
 }
