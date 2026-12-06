@@ -322,6 +322,7 @@ These are account balances, not funds allocated only to this strategy.
 | `--allowed-origin ORIGIN` (repeatable) | `LIVE_VIEWER_ALLOWED_ORIGINS`, comma-separated | Browser origins allowed to call `/events`, `/state.json`, `/strategy-log`, and `/strategy-control` with credentials. |
 | `--ui-from-source` | | Serve the page from the source tree; see [Develop the UI Against Live Data](development.md#develop-the-ui-against-live-data). |
 | `--read-only` | | Refuse strategy control requests. |
+| `--default-query QUERY` | `LIVE_VIEWER_DEFAULT_QUERY` | Redirect bare `/` requests to `/?QUERY`, for example to pre-open ladders and charts in a local sandbox. |
 
 For example, `--clear-subjects --subject 'md.kuru.*.*'` allows only Kuru
 ladders.

@@ -8,11 +8,11 @@ This directory provides an optional, self-contained Docker Compose sandbox for t
 
 - **`nats`** — Local Core NATS bus (`127.0.0.1:4222`, monitoring on `127.0.0.1:8222`)
 - **`coinbase-recorder`** — `COINBASE.MONUSD`
-- **`binance-perp-recorder`** — `BINANCE.MONUSDTP`
-- **`binance-spot-recorder`** — `BINANCE.MONUSDT`
 - **`hyperliquid-recorder`** — `HYPERLIQUID.MONUSDCP`
+- **`kraken-recorder`** — `KRAKEN.MONUSD`
 - **`kuru2-recorder`** — `KURU2.MONUSDC` (Monad on-chain CLOB; uses `ALLOW_EMPTY_BOOK_START=true` for immediate local startup)
-- **`live-viewer`** — Real-time browser order-book ladders at [http://127.0.0.1:8787](http://127.0.0.1:8787)
+- **`lighter-recorder`** — `LIGHTER.MONUSDCP`
+- **`live-viewer`** — Real-time browser order-book ladders and ladder-aligned price charts at [http://127.0.0.1:8787](http://127.0.0.1:8787)
 
 ## Usage
 
@@ -22,7 +22,7 @@ From the repository root:
 docker compose -f docker/docker-compose.yml up --build
 ```
 
-Open [http://127.0.0.1:8787](http://127.0.0.1:8787) to add live order-book ladders.
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787) — it redirects directly to all five MON order-book ladders (with the empty Strategies panel collapsed; click **Chart** on any ladder or **Both** to expand price charts).
 
 - **Recorded segments:** Finalized 15-minute Avro segments are written to `./.docker-data/market_data` (gitignored) and can be replayed locally with `MARKET_DATA_ROOT=./.docker-data/market_data`.
 - **Customize instruments:** Edit the JSON files in `docker/instruments/`.
