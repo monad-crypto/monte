@@ -9,6 +9,22 @@ recording on a cloud server, then fit a valuation and run it as a strategy. The
 example trades `KURU2.MONUSDC`, predicting `COINBASE.MONUSD` from signals on
 other MON markets.
 
+## Before You Start
+
+| Requirement | Minimum setup | Notes |
+| --- | --- | --- |
+| **Recording / trading server** | 1 Debian or Ubuntu server with SSH access | Hetzner Server Auction (~$30/mo) works well; mount a data volume at `/data`. |
+| **Postgres database** | 1 managed Postgres DB (e.g. Neon) | Stores the segment index and hourly stats for the Data Dashboard. |
+| **Private control repo** | 1 empty private Git repo | Holds your host and services configs (`deploy/colos.csv`, `production-host.json`, `production-services.json`); never committed to `algo-trading`. |
+| **Object storage** *(optional)* | S3-compatible bucket + `rclone.conf` | Needed only if you want remote backups or a separate research host. |
+| **Local tools** | Git, Rust `1.95+`, Python `3.10+` (`3.12` for notebooks), Node.js (for Dashboard) | — |
+
+> **Manual vs. AI-assisted steps:** Blockquoted prompts in steps 3, 6, 8, 9,
+> and 10 can be pasted into an AI coding tool (Claude Code, Codex, Cursor,
+> Antigravity) to automate the setup, or you can run the linked manual guides
+> directly ([Deployment](deployment.md), [Fitting a Model](../core-workflow/fitting-a-model.md),
+> [Running Live Strategies](live-strategies.md)).
+
 ## Contents
 
 - [What runs where](#what-runs-where)

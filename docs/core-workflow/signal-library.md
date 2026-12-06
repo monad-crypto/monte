@@ -1,5 +1,11 @@
 # Signal Library
 
+Use this page to pick and compose built-in Signals in Python (without writing
+Rust) for fair-value models, book/trade features, and regime guards. New to how
+Signals work? Read [Signals](../concepts/signals.md) first.
+
+Key rules:
+
 - **Compose building blocks when they fit, or write a Rust Signal when
   needed.** Both workflows are first-class; composing simple library Signals is
   usually cleaner when existing pieces express the idea.

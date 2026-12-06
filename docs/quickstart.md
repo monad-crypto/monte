@@ -247,6 +247,7 @@ fit together:
 
 ## Where to go next
 
+- **Try writing your own local experiment:** [Your First Custom Experiment (Local)](core-workflow/first-experiment.md) — build a custom Signal and sweep `baseline_edge_bps` on these same bundled fixtures.
 - New to trading concepts? Read the [Trading & Market-Making Primer](trading-primer.md).
 - Understand the core abstractions: [Market Data](concepts/market-data.md) →
   [Signals](concepts/signals.md) → [Actors](concepts/actors/README.md) →
