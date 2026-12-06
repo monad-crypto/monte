@@ -753,7 +753,8 @@ fn binance_spot_balances(response: &Value, base: &str, quote: &str) -> Result<Ve
     ])
 }
 
-/// A Binance USD-M Futures `/fapi/v2/account`: `totalMarginBalance` as
+/// A Binance USD-M Futures `/fapi/v2/account`: `totalWalletBalance` (wallet
+/// collateral excluding unrealized PnL, matching Hyperliquid and Lighter) as
 /// `"deposited collateral"`, and `symbol`'s `positionAmt` (`positionSide=BOTH`)
 /// as `"position"`.
 fn binance_perp_balances(
@@ -762,10 +763,10 @@ fn binance_perp_balances(
     base: &str,
     quote: &str,
 ) -> Result<Vec<WalletBalance>> {
-    let collateral = response["totalMarginBalance"]
+    let collateral = response["totalWalletBalance"]
         .as_str()
         .filter(|text| text.parse::<f64>().is_ok_and(f64::is_finite))
-        .ok_or_else(|| EvmError::new("Binance USD-M totalMarginBalance invalid"))?;
+        .ok_or_else(|| EvmError::new("Binance USD-M totalWalletBalance invalid"))?;
     let position =
         crate::binance::parse_perp_position_amt(response, symbol).map_err(EvmError::new)?;
     Ok(vec![

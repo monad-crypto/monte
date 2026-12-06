@@ -165,6 +165,7 @@ fn start(
         .await
     })?;
 
+    let now = Instant::now();
     Ok((
         definition,
         Session {
@@ -179,7 +180,8 @@ fn start(
             commands,
             output,
             untimed: UntimedRequests::default(),
-            last_frame: Instant::now(),
+            last_ws_api_frame: now,
+            last_user_stream_frame: now,
             session_start_ms,
         },
     ))
@@ -278,7 +280,8 @@ struct Session {
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
     untimed: UntimedRequests,
-    last_frame: Instant,
+    last_ws_api_frame: Instant,
+    last_user_stream_frame: Instant,
     session_start_ms: u64,
 }
 
@@ -317,10 +320,14 @@ impl Session {
     }
 
     async fn trade(&mut self) -> SessionEnd {
+        const MAX_KEEPALIVE_FAILURES: u8 = 3;
+
         let mut heartbeat = interval(HEARTBEAT_INTERVAL);
         heartbeat.tick().await;
         let mut keepalive = interval(LISTEN_KEY_KEEPALIVE_INTERVAL);
         keepalive.tick().await;
+        let mut keepalive_needed = false;
+        let mut keepalive_failures: u8 = 0;
 
         loop {
             tokio::select! {
@@ -335,13 +342,13 @@ impl Session {
                 frame = self.ws_api.next() => {
                     match read_frame(&mut self.ws_api, frame, VENUE).await {
                         Ok(Some(text)) => {
-                            self.last_frame = Instant::now();
+                            self.last_ws_api_frame = Instant::now();
                             if let Some(end) = self.handle_ws_api_text(&text).await {
                                 return end;
                             }
                         }
                         Ok(None) => {
-                            self.last_frame = Instant::now();
+                            self.last_ws_api_frame = Instant::now();
                         }
                         Err(reason) => return disconnected(reason),
                     }
@@ -350,20 +357,25 @@ impl Session {
                     let socket = self.user_stream.as_mut().expect("guarded by is_some");
                     match read_frame(socket, frame, VENUE).await {
                         Ok(Some(text)) => {
-                            self.last_frame = Instant::now();
+                            self.last_user_stream_frame = Instant::now();
                             if let Some(end) = self.handle_user_stream_text(&text) {
                                 return end;
                             }
                         }
                         Ok(None) => {
-                            self.last_frame = Instant::now();
+                            self.last_user_stream_frame = Instant::now();
                         }
                         Err(reason) => return disconnected(reason),
                     }
                 }
                 _ = heartbeat.tick() => {
-                    if self.last_frame.elapsed() >= SILENCE_LIMIT {
-                        return disconnected("Binance connection silent".to_owned());
+                    if self.last_ws_api_frame.elapsed() >= SILENCE_LIMIT {
+                        return disconnected("Binance ws_api connection silent".to_owned());
+                    }
+                    if self.user_stream.is_some()
+                        && self.last_user_stream_frame.elapsed() >= SILENCE_LIMIT
+                    {
+                        return disconnected("Binance user stream connection silent".to_owned());
                     }
                     if let Err(e) = self.ws_api.send(Message::Ping(Vec::new().into())).await {
                         return disconnected(format!("Binance ws_api ping failed: {e}"));
@@ -373,10 +385,38 @@ impl Session {
                     {
                         return disconnected(format!("Binance user stream ping failed: {e}"));
                     }
+                    if keepalive_needed {
+                        match self.rest.keepalive_listen_key().await {
+                            Ok(()) => {
+                                keepalive_needed = false;
+                                keepalive_failures = 0;
+                            }
+                            Err(error) => {
+                                keepalive_failures += 1;
+                                if keepalive_failures >= MAX_KEEPALIVE_FAILURES {
+                                    return disconnected(error);
+                                }
+                                eprintln!(
+                                    "Binance listenKey keepalive retry {keepalive_failures}/\
+                                     {MAX_KEEPALIVE_FAILURES} failed: {error}"
+                                );
+                            }
+                        }
+                    }
                 }
                 _ = keepalive.tick(), if self.category == Category::Perp => {
-                    if let Err(error) = self.rest.keepalive_listen_key().await {
-                        return disconnected(error);
+                    match self.rest.keepalive_listen_key().await {
+                        Ok(()) => {
+                            keepalive_needed = false;
+                            keepalive_failures = 0;
+                        }
+                        Err(error) => {
+                            keepalive_needed = true;
+                            keepalive_failures = 1;
+                            eprintln!(
+                                "Binance listenKey keepalive failed (will retry): {error}"
+                            );
+                        }
                     }
                 }
             }

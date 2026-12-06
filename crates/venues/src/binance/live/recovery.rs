@@ -12,6 +12,7 @@ use super::{Session, open_sockets};
 use crate::live_session::{Interrupt, position_confirmed, retry_until};
 use crate::worker::now_timestamp_ns;
 use algo_mm_execution::{ExecutionError, RejectReason};
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::{Instant, sleep};
 
 impl Session {
@@ -19,7 +20,7 @@ impl Session {
         eprintln!("Binance: connection lost ({reason}); recovering");
         self.orders.clear_inflight();
         self.untimed.drain(&self.output);
-        self.reject_queued_commands();
+        self.reject_queued_commands()?;
 
         let reconnect_deadline = Instant::now() + self.limits.reconnect;
         let (ws_api, user_stream) = retry_until(reconnect_deadline, "Binance reconnect", || async {
@@ -37,7 +38,9 @@ impl Session {
 
         self.ws_api = ws_api;
         self.user_stream = user_stream;
-        self.last_frame = Instant::now();
+        let now = Instant::now();
+        self.last_ws_api_frame = now;
+        self.last_user_stream_frame = now;
 
         let settle_deadline = Instant::now() + self.limits.settle;
 
@@ -55,11 +58,12 @@ impl Session {
         // Poll order statuses and trade history until every tracked order is
         // terminal and the account position/balance matches.
         loop {
-            self.reject_queued_commands();
+            self.reject_queued_commands()?;
             let now_ns = now_timestamp_ns();
 
             let open = self.orders.open_order_client_ids();
             let mut queried = Vec::with_capacity(open.len());
+            let mut all_queries_ok = true;
             for (internal_id, cloid, _) in &open {
                 match self.rest.query_order(cloid).await {
                     Ok(status) => {
@@ -69,6 +73,7 @@ impl Session {
                         queried.push((internal_id.clone(), status));
                     }
                     Err(error) => {
+                        all_queries_ok = false;
                         if Instant::now() >= settle_deadline {
                             return Err(Interrupt::Failed(ExecutionError::new(format!(
                                 "Binance recovery order query failed: {error}"
@@ -78,23 +83,30 @@ impl Session {
                 }
             }
 
-            // Settle trades before closing orders so any fill that raced the
-            // cancel is applied first.
-            match self.rest.user_trades(self.session_start_ms).await {
-                Ok(trades) => {
-                    let events = self
-                        .orders
-                        .settle_trades(&trades, now_ns)
-                        .map_err(Interrupt::Failed)?;
-                    if !events.is_empty() {
-                        self.output.emit_all(events);
+            // Settle trades only when every open order's `orderId` was
+            // resolved, so a transient `query_order` failure never causes
+            // `settle_trades` to treat one of our own fills as foreign.
+            if all_queries_ok {
+                let from_id = self
+                    .orders
+                    .last_trade_id()
+                    .and_then(|id| id.checked_add(1));
+                match self.rest.user_trades(self.session_start_ms, from_id).await {
+                    Ok(trades) => {
+                        let events = self
+                            .orders
+                            .settle_trades(&trades, now_ns)
+                            .map_err(Interrupt::Failed)?;
+                        if !events.is_empty() {
+                            self.output.emit_all(events);
+                        }
                     }
-                }
-                Err(error) => {
-                    if Instant::now() >= settle_deadline {
-                        return Err(Interrupt::Failed(ExecutionError::new(format!(
-                            "Binance recovery trade history failed: {error}"
-                        ))));
+                    Err(error) => {
+                        if Instant::now() >= settle_deadline {
+                            return Err(Interrupt::Failed(ExecutionError::new(format!(
+                                "Binance recovery trade history failed: {error}"
+                            ))));
+                        }
                     }
                 }
             }
@@ -122,8 +134,9 @@ impl Session {
                     }
                     crate::binance::Category::Spot => {
                         let expected = self.orders.expected_spot_base_balance();
+                        let tolerance = self.orders.units.step_size() * 0.25;
                         match self.rest.read_spot_base_balance(&self.orders.base).await {
-                            Ok(actual) if (actual - expected).abs() <= 1e-7 => true,
+                            Ok(actual) if (actual - expected).abs() <= tolerance => true,
                             Ok(actual) if past_deadline => {
                                 return Err(Interrupt::Failed(ExecutionError::new(format!(
                                     "Binance spot {} balance is {actual}, but fills add up to \
@@ -159,15 +172,22 @@ impl Session {
     }
 
     /// Reject and time any commands queued while disconnected so no action
-    /// record is ever left untimed.
-    fn reject_queued_commands(&mut self) {
-        while let Ok(command) = self.commands.try_recv() {
-            let events = command.rejected(
-                now_timestamp_ns(),
-                RejectReason::NotSent("Binance connection lost; recovering".to_owned()),
-            );
-            self.output.answered_locally(&command);
-            self.output.emit_all(events);
+    /// record is ever left untimed, and return `Interrupt::Shutdown` if the
+    /// strategy has dropped the venue.
+    fn reject_queued_commands(&mut self) -> Result<(), Interrupt> {
+        loop {
+            match self.commands.try_recv() {
+                Ok(command) => {
+                    let events = command.rejected(
+                        now_timestamp_ns(),
+                        RejectReason::NotSent("Binance connection lost; recovering".to_owned()),
+                    );
+                    self.output.answered_locally(&command);
+                    self.output.emit_all(events);
+                }
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Err(Interrupt::Shutdown),
+            }
         }
     }
 }

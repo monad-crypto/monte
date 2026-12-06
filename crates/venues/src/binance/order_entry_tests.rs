@@ -304,7 +304,8 @@ async fn handle_rest(mut stream: TcpStream, state: Arc<Mutex<FakeState>>) {
             (
                 "200 OK",
                 json!({
-                    "totalMarginBalance": "50000.0",
+                    "totalWalletBalance": "50000.0",
+                    "totalMarginBalance": "50123.45",
                     "positions": [{"symbol": "BTCUSDT", "positionSide": "BOTH", "positionAmt": pos}]
                 }),
             )
@@ -314,6 +315,7 @@ async fn handle_rest(mut stream: TcpStream, state: Arc<Mutex<FakeState>>) {
             (
                 "200 OK",
                 json!({
+                    "uid": 424242u64,
                     "balances": [
                         {"asset": "BTC", "free": s.spot_base_balance, "locked": "0"},
                         {"asset": "USDT", "free": s.spot_quote_balance, "locked": "0"}
@@ -1056,4 +1058,317 @@ fn every_request_is_timed_sent_or_not() {
     assert_eq!(timings[3].internal_order_id.as_str(), "t_unknown_cxl");
     assert!(timings[3].timing.send_start_ts.is_none());
     assert_eq!(venue.name(), "Binance");
+}
+
+#[test]
+fn perp_modify_sends_total_orig_qty_and_handles_racing_pre_modify_fills() {
+    use super::orders::{BinanceOrders, classify_reject};
+    use super::signing::BinanceSigner;
+    use super::units::OrderUnits;
+    use super::MarketDefinition;
+
+    let def = MarketDefinition {
+        schema_version: 2,
+        instrument: "BINANCE.BTCUSDTP".into(),
+        category: Category::Perp,
+        symbol: "BTCUSDT".into(),
+        base: "BTC".into(),
+        quote: "USDT".into(),
+        tick_size: "0.10".into(),
+        step_size: "0.001".into(),
+        min_qty: Some("0.001".into()),
+        min_notional: Some("100".into()),
+    };
+    let units = OrderUnits::from_definition(&def).unwrap();
+    let signer = BinanceSigner::new("k".into(), "s".into()).unwrap();
+    let mut orders = BinanceOrders::new(
+        InstrumentId::from("BINANCE.BTCUSDTP"),
+        Category::Perp,
+        "BTCUSDT".into(),
+        "BTC".into(),
+        "USDT".into(),
+        units,
+        signer,
+        42,
+    );
+
+    // 1. Place p1 for 0.010 BTC and accept.
+    let place_req = orders
+        .prepare_submit(
+            &submit("p1", "BINANCE.BTCUSDTP", Side::Buy, 80000.0, 0.010, true),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_json: Value = serde_json::from_str(&place_req.payload).unwrap();
+    let cloid = place_json["params"]["newClientOrderId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = orders
+        .on_ws_reply(
+            &json!({"id": place_json["id"], "status": 200, "result": {"orderId": 500, "updateTime": 1_700_000_000_001u64}}),
+            2_000,
+        )
+        .unwrap();
+
+    // 2. Partial fill of 0.003 arrives on p1 before modify.
+    let _ = orders
+        .on_perp_stream_event(
+            &json!({
+                "e": "ORDER_TRADE_UPDATE",
+                "o": {
+                    "s": "BTCUSDT", "c": cloid, "i": 500, "x": "TRADE", "X": "PARTIALLY_FILLED",
+                    "l": "0.003", "L": "80000.0", "z": "0.003", "n": "0.048", "N": "USDT",
+                    "m": true, "t": 101, "T": 1_700_000_000_010u64
+                }
+            }),
+            3_000,
+        )
+        .unwrap();
+
+    // 3. Replace p1 -> p2 with requested remaining quantity 0.005.
+    //    USD-M `order.modify` must send total origQty = 0.003 + 0.005 = 0.008.
+    let mod_req = orders
+        .prepare_replace(
+            &ReplaceOrderRequest {
+                cancel: cancel("p1", "BINANCE.BTCUSDTP", Side::Buy),
+                submit: submit("p2", "BINANCE.BTCUSDTP", Side::Buy, 80001.0, 0.005, true),
+            },
+            4_000,
+            1_700_000_000_020,
+        )
+        .unwrap();
+    let mod_json: Value = serde_json::from_str(&mod_req.payload).unwrap();
+    assert_eq!(mod_json["method"], "order.modify");
+    assert_eq!(mod_json["params"]["quantity"], "0.008");
+
+    // 4. A racing pre-modify fill of 0.002 arrives on p1 BEFORE the WS modify reply.
+    let _ = orders
+        .on_perp_stream_event(
+            &json!({
+                "e": "ORDER_TRADE_UPDATE",
+                "o": {
+                    "s": "BTCUSDT", "c": cloid, "i": 500, "x": "TRADE", "X": "PARTIALLY_FILLED",
+                    "l": "0.002", "L": "80000.0", "z": "0.005", "n": "0.032", "N": "USDT",
+                    "m": true, "t": 102, "T": 1_700_000_000_025u64
+                }
+            }),
+            5_000,
+        )
+        .unwrap();
+
+    // 5. Modify reply arrives reporting origQty=0.008, executedQty=0.006 (a 3rd
+    //    fill of 0.001 already executed on the exchange but is delayed on fstream).
+    let mod_evs = orders
+        .on_ws_reply(
+            &json!({
+                "id": mod_json["id"],
+                "status": 200,
+                "result": {
+                    "orderId": 500,
+                    "origQty": "0.008",
+                    "executedQty": "0.006",
+                    "status": "PARTIALLY_FILLED",
+                    "updateTime": 1_700_000_000_030u64
+                }
+            }),
+            6_000,
+        )
+        .unwrap();
+    assert!(matches!(
+        &mod_evs[0].event,
+        OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "p1"
+    ));
+    assert!(matches!(
+        &mod_evs[1].event,
+        OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "p2"
+    ));
+
+    // 6. Cancel p2: cancel reply reports executedQty=0.006 while cum_filled is
+    //    still 0.005, so CancelAccepted must wait for the delayed 0.001 fill.
+    let cxl_req = orders
+        .prepare_cancel(
+            &cancel("p2", "BINANCE.BTCUSDTP", Side::Buy),
+            7_000,
+            1_700_000_000_040,
+        )
+        .unwrap();
+    let cxl_json: Value = serde_json::from_str(&cxl_req.payload).unwrap();
+    let cxl_evs = orders
+        .on_ws_reply(
+            &json!({
+                "id": cxl_json["id"],
+                "status": 200,
+                "result": {
+                    "orderId": 500,
+                    "executedQty": "0.006",
+                    "updateTime": 1_700_000_000_045u64
+                }
+            }),
+            8_000,
+        )
+        .unwrap();
+    assert!(cxl_evs.is_empty(), "CancelAccepted should wait for delayed fill");
+
+    // 7. Delayed 0.001 fill arrives on fstream: routes to p2, brings cum_filled
+    //    to 0.006, emits Filled AND flushes CancelAccepted on p2 without stalling.
+    let fill_evs = orders
+        .on_perp_stream_event(
+            &json!({
+                "e": "ORDER_TRADE_UPDATE",
+                "o": {
+                    "s": "BTCUSDT", "c": cloid, "i": 500, "x": "TRADE", "X": "PARTIALLY_FILLED",
+                    "l": "0.001", "L": "80000.0", "z": "0.006", "n": "0.016", "N": "USDT",
+                    "m": true, "t": 103, "T": 1_700_000_000_028u64
+                }
+            }),
+            9_000,
+        )
+        .unwrap();
+    assert_eq!(fill_evs.len(), 2);
+    assert!(matches!(
+        &fill_evs[0].event,
+        OrderEvent::Filled { internal_order_id, .. } if internal_order_id.as_str() == "p2"
+    ));
+    assert!(matches!(
+        &fill_evs[1].event,
+        OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "p2"
+    ));
+    assert!(!orders.has_open_orders());
+    assert_eq!(orders.last_trade_id(), Some(103));
+
+    // Also verify extra USD-M reject code mappings.
+    assert!(matches!(classify_reject(-4013, "min price", false), RejectReason::InvalidPrice(_)));
+    assert!(matches!(classify_reject(-4004, "min qty", false), RejectReason::InvalidSize(_)));
+    assert!(matches!(classify_reject(-4023, "max qty", false), RejectReason::InvalidSize(_)));
+    assert!(matches!(classify_reject(-1111, "precision", false), RejectReason::InvalidSize(_)));
+}
+
+#[test]
+fn perp_in_flight_modify_during_recovery_queries_parent_only_and_rejects_child() {
+    use super::orders::{BinanceOrders, RestOrderStatus};
+    use super::signing::BinanceSigner;
+    use super::units::OrderUnits;
+    use super::MarketDefinition;
+
+    let def = MarketDefinition {
+        schema_version: 2,
+        instrument: "BINANCE.BTCUSDTP".into(),
+        category: Category::Perp,
+        symbol: "BTCUSDT".into(),
+        base: "BTC".into(),
+        quote: "USDT".into(),
+        tick_size: "0.10".into(),
+        step_size: "0.001".into(),
+        min_qty: Some("0.001".into()),
+        min_notional: Some("100".into()),
+    };
+    let units = OrderUnits::from_definition(&def).unwrap();
+    let signer = BinanceSigner::new("k".into(), "s".into()).unwrap();
+    let mut orders = BinanceOrders::new(
+        InstrumentId::from("BINANCE.BTCUSDTP"),
+        Category::Perp,
+        "BTCUSDT".into(),
+        "BTC".into(),
+        "USDT".into(),
+        units,
+        signer,
+        77,
+    );
+
+    let place_req = orders
+        .prepare_submit(
+            &submit("p1", "BINANCE.BTCUSDTP", Side::Buy, 80000.0, 0.010, true),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_json: Value = serde_json::from_str(&place_req.payload).unwrap();
+    let _ = orders
+        .on_ws_reply(
+            &json!({"id": place_json["id"], "status": 200, "result": {"orderId": 600, "updateTime": 1_700_000_000_001u64}}),
+            2_000,
+        )
+        .unwrap();
+
+    // Send modify p1 -> p2, then disconnect before reply arrives.
+    let _ = orders
+        .prepare_replace(
+            &ReplaceOrderRequest {
+                cancel: cancel("p1", "BINANCE.BTCUSDTP", Side::Buy),
+                submit: submit("p2", "BINANCE.BTCUSDTP", Side::Buy, 80001.0, 0.010, true),
+            },
+            3_000,
+            1_700_000_000_010,
+        )
+        .unwrap();
+
+    let open = orders.open_order_client_ids();
+    assert_eq!(open.len(), 1, "shadowed unaccepted child must not be queried");
+    assert_eq!(open[0].0.as_str(), "p1");
+
+    let settled = orders.settle_order(
+        &InternalOrderId::from("p1"),
+        Some(&RestOrderStatus {
+            order_id: 600,
+            status: "CANCELED".into(),
+            update_time_ms: Some(1_700_000_000_020),
+        }),
+        4_000,
+    );
+    assert_eq!(settled.len(), 2);
+    assert!(matches!(
+        &settled[0].event,
+        OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "p1"
+    ));
+    assert!(matches!(
+        &settled[1].event,
+        OrderEvent::Rejected {
+            internal_order_id,
+            reason: RejectReason::NotSent(_),
+            ..
+        } if internal_order_id.as_str() == "p2"
+    ));
+    assert!(!orders.has_open_orders());
+}
+
+#[test]
+fn bnb_commission_falls_back_to_default_fee_schedule_and_spot_uid_is_fetched() {
+    use super::orders::BinanceOrders;
+    use super::signing::BinanceSigner;
+    use super::units::OrderUnits;
+    use super::{MarketDefinition, fetch_spot_account_uid};
+
+    let def = MarketDefinition {
+        schema_version: 2,
+        instrument: "BINANCE.BTCUSDT".into(),
+        category: Category::Spot,
+        symbol: "BTCUSDT".into(),
+        base: "BTC".into(),
+        quote: "USDT".into(),
+        tick_size: "0.01".into(),
+        step_size: "0.00001".into(),
+        min_qty: Some("0.00001".into()),
+        min_notional: Some("5".into()),
+    };
+    let units = OrderUnits::from_definition(&def).unwrap();
+    let signer = BinanceSigner::new("k".into(), "s".into()).unwrap();
+    let mut orders = BinanceOrders::new(
+        InstrumentId::from("BINANCE.BTCUSDT"),
+        Category::Spot,
+        "BTCUSDT".into(),
+        "BTC".into(),
+        "USDT".into(),
+        units,
+        signer,
+        88,
+    );
+    // Spot BTCUSDT default fee is 10 bps: 80_000 * 0.01 * 10 / 10_000 = 0.80 USDT.
+    let fee = orders.fee_in_quote(0.001, Some("BNB"), 80_000.0, 0.01, true);
+    assert!((fee - 0.80).abs() < 1e-9, "expected 0.80 fallback fee, got {fee}");
+
+    let fake = FakeBinance::start(Category::Spot);
+    let uid = fetch_spot_account_uid(&fake.rest_url, "test_key", "test_secret").unwrap();
+    assert_eq!(uid, Some(424242));
 }

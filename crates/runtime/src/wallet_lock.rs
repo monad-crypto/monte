@@ -156,6 +156,18 @@ pub fn claim_binance_api_key(key_hash: &str) -> Result<(), RuntimeBuildError> {
     claim_api_key("Binance", "binance-key", key_hash)
 }
 
+/// Claim a Binance account (by category and numeric `uid`) for this process
+/// until it exits so two strategies with different API keys cannot share one
+/// Binance account.
+pub fn claim_binance_account(category: &str, uid: u64) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("binance-{category}-account-{uid}"), |holder| {
+        format!(
+            "Binance {category} account {uid} is already trading under {holder}. Each strategy \
+             needs its own account; give this one a separate account or stop the other first."
+        )
+    })
+}
+
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {

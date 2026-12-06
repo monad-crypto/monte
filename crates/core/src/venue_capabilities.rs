@@ -246,12 +246,15 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             fills_report_fees: true,
             cancel_all: false,
         },
-        // Orders carry a client order ID (`newClientOrderId`) assigned before
-        // sending, and cancels and modifies name it (`origClientOrderId`). Spot
-        // modifies via `order.cancelReplace` (`STOP_ON_FAILURE`) and USD-M
-        // perps via `order.modify`; on both, a post-only replacement that would
-        // cross (`LIMIT_MAKER` / `GTX`) cancels the old order and rests
-        // nothing. Resting orders need not be post-only. Every fill reports its
+        // Established from Binance Spot and USD-M Futures API documentation
+        // (pending live testnet confirmation for `-5022` /
+        // `rejected_modify_keeps_parent: false`). Orders carry a client order
+        // ID (`newClientOrderId`) assigned before sending, and cancels and
+        // modifies name it (`origClientOrderId`). Spot modifies via
+        // `order.cancelReplace` (`STOP_ON_FAILURE`) and USD-M perps via
+        // `order.modify`; on both, a post-only replacement that would cross
+        // (`LIMIT_MAKER` / `GTX`) cancels the old order and rests nothing.
+        // Resting orders need not be post-only. Every fill reports its
         // commission and commission asset. Both Spot (`openOrders.cancelAll`)
         // and USD-M perps (`DELETE /fapi/v1/allOpenOrders`) cancel every open
         // order on one symbol and emit a cancel report for each.

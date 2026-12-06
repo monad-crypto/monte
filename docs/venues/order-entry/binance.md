@@ -36,8 +36,11 @@ and User Data Streams.
     parent is cancelled and the child is rejected with `PostOnlyWouldCross`.
   - **USD-M perpetuals** send `order.modify` in place, keeping the parent's
     `orderId` and `clientOrderId` and transferring them to the child on
-    acceptance. If a `GTX` modify would cross (`-5022`), Binance cancels the
-    parent and rejects the child with `PostOnlyWouldCross`.
+    acceptance. Because Binance's `order.modify` `quantity` is the order's
+    total `origQty` (including already-filled quantity), the adapter sends
+    cumulative fills plus the requested remaining size. If a `GTX` modify would
+    cross (`-5022`), Binance cancels the parent and rejects the child with
+    `PostOnlyWouldCross`.
 - **Local filter checks:** prices, quantities, and quote notionals are checked
   against `PRICE_FILTER`, `LOT_SIZE`, and `NOTIONAL` / `MIN_NOTIONAL` from
   `exchangeInfo` before signing, rejecting locally as `InvalidPrice`,
@@ -53,8 +56,15 @@ and User Data Streams.
   / `/fapi/v1/userTrades`), deduplicated by Binance trade ID (`t` / `id`).
 - Commissions denominated in the quote asset are recorded directly;
   commissions denominated in the base asset (standard on Spot buy fills) are
-  converted to quote at the fill price. Disable BNB fee discounts on strategy
-  accounts so fees are always denominated in base or quote.
+  converted to quote at the fill price. On Spot buys, base-asset commissions
+  reduce the account's actual base balance relative to `Filled.quantity`, so
+  the strategy's tracked inventory drifts slightly above exchange balance over
+  long sessions (recovery accounts for base-asset commissions when verifying
+  Spot balance, and restarting re-seeds from the actual balance).
+- Disable BNB fee discounts on strategy accounts so fees are always denominated
+  in base or quote. If a fill still reports commission in a third asset (such
+  as `BNB`), the adapter logs a warning and falls back to the venue's default
+  fee schedule rather than silently booking zero fees.
 - Because Binance fills report their own fees (`fills_report_fees: true`),
   `maker_fee_bps` and `taker_fee_bps` are rejected in `runtime.json`.
 
@@ -68,14 +78,15 @@ and User Data Streams.
   Hedge mode) and sets the configured `leverage` via `POST /fapi/v1/leverage`.
 - Wallet telemetry polls the same endpoints every 30 seconds and reports
   `[base, quote]` (`deposited`) on Spot and `[collateral, position]`
-  (`deposited collateral` / `position`) on USD-M.
+  (`deposited collateral` from `totalWalletBalance` / `position`) on USD-M.
 
 ## Startup And Shutdown
 
 At startup, before trading:
 
-1. Claims an exclusive process lock on the API key's SHA-256 hash so two live
-   strategies cannot share one key.
+1. Claims an exclusive process lock on the API key's SHA-256 hash—and, on Spot,
+   on the account's numeric `uid` from `/api/v3/account`—so two live strategies
+   cannot share one key or Spot account.
 2. Fetches `exchangeInfo`, verifies `status == "TRADING"`, confirms the
    configured `instrument` matches Binance's naming rule, and confirms
    `tick_size` is a whole multiple of `PRICE_FILTER.tickSize`.
@@ -95,15 +106,17 @@ a final REST cancel-all sweep for the symbol.
 
 - **Rate limits:** `-1003`, `-1015`, HTTP `429`, and HTTP `418` map to
   `RejectReason::RateLimited`, handled by the strategy's rate-limit backoff.
-- **Disconnects and silence:** WebSocket pings run every 20 s; 60 s of silence,
-  a socket close, `listenKeyExpired`, or `eventStreamTerminated` /
+- **Disconnects and silence:** WebSocket pings run every 20 s, with independent
+  60 s silence timers on the order WebSocket API and the USD-M User Data
+  Stream; silence on either socket, a socket close, repeated `listenKey`
+  keepalive failures, `listenKeyExpired`, or `eventStreamTerminated` /
   `serverShutdown` triggers reconnect recovery:
   1. Reconnects the WebSocket API (and re-subscribes Spot User Data Stream or
      creates a fresh USD-M `listenKey` + User Data Stream).
   2. Cancels all open orders on the symbol over REST.
   3. Queries every tracked open order (`/api/v3/order` or `/fapi/v1/order`) and
-     trade history since session start (`/api/v3/myTrades` or
-     `/fapi/v1/userTrades`), emitting any missed fills (deduplicated by trade
+     pages trade history forward via `fromId` (`limit=1000`, `/api/v3/myTrades`
+     or `/fapi/v1/userTrades`), emitting any missed fills (deduplicated by trade
      ID) and closing terminal orders.
   4. Confirms the account's perp position or spot base balance matches startup
      plus fills (accounting for base-denominated Spot commissions). Any

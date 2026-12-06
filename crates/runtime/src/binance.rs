@@ -122,6 +122,17 @@ pub fn build_binance_live_venue(
 
     // Claim an exclusive lock on this API key so two strategies cannot share it.
     crate::wallet_lock::claim_binance_api_key(&api_key_hash(&api_key))?;
+    let rest_url = network.rest_url(category).to_owned();
+    if category == Category::Spot
+        && let Some(uid) = algo_mm_venues::binance::fetch_spot_account_uid(
+            &rest_url,
+            &api_key,
+            &api_secret,
+        )
+        .map_err(venue_error)?
+    {
+        crate::wallet_lock::claim_binance_account("spot", uid)?;
+    }
 
     let (live, definition) = connect_binance_live_venue(BinanceLiveConfig {
         instrument,
@@ -129,7 +140,7 @@ pub fn build_binance_live_venue(
         symbol,
         tick_size,
         leverage,
-        rest_url: network.rest_url(category).to_owned(),
+        rest_url,
         ws_api_url: network.ws_api_url(category).to_owned(),
         usdm_user_stream_url: (category == Category::Perp)
             .then(|| network.usdm_user_stream_url().to_owned()),

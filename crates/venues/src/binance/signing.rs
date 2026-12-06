@@ -80,7 +80,7 @@ impl BinanceSigner {
             .collect();
         parts.push(format!("timestamp={timestamp_ms}"));
         let payload = parts.join("&");
-        let signature = self.sign_payload(&payload);
+        let signature = percent_encode_signature(&self.sign_payload(&payload));
         format!("{payload}&signature={signature}")
     }
 
@@ -108,6 +108,21 @@ fn ws_param_str(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         other => other.to_string(),
     }
+}
+
+/// Percent-encode `+`, `/`, and `=` in base64 Ed25519 signatures for REST URL
+/// query strings (a no-op for hex HMAC-SHA256 signatures).
+fn percent_encode_signature(sig: &str) -> String {
+    let mut out = String::with_capacity(sig.len() + 12);
+    for ch in sig.chars() {
+        match ch {
+            '+' => out.push_str("%2B"),
+            '/' => out.push_str("%2F"),
+            '=' => out.push_str("%3D"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// RFC 2104 HMAC-SHA256 using `sha2::Sha256`.
@@ -242,5 +257,48 @@ mod tests {
         let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
         let vk = SigningKey::from_bytes(&seed).verifying_key();
         vk.verify(payload.as_bytes(), &sig).unwrap();
+    }
+
+    #[test]
+    fn ed25519_rest_signed_query_percent_encodes_signature() {
+        use ed25519_dalek::Verifier as _;
+        let seed = [7u8; 32];
+        let mut der = vec![
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        der.extend_from_slice(&seed);
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            BASE64.encode(&der)
+        );
+        let signer = BinanceSigner::new("ed_key".into(), pem).unwrap();
+        // Find a timestamp whose raw base64 signature contains both '+' and '/'.
+        let ts = (1_700_000_000_000u64..1_700_000_001_000)
+            .find(|&t| {
+                let raw = signer.sign_payload(&format!("symbol=BTCUSDT&timestamp={t}"));
+                raw.contains('+') && raw.contains('/') && raw.contains('=')
+            })
+            .expect("expected a signature containing '+', '/', and '='");
+        let query = signer.signed_query(&[("symbol", "BTCUSDT".into())], ts);
+        let (payload, encoded_sig) = query
+            .split_once("&signature=")
+            .expect("query has signature");
+        assert!(!encoded_sig.contains('+'), "raw '+' in {encoded_sig}");
+        assert!(!encoded_sig.contains('/'), "raw '/' in {encoded_sig}");
+        assert!(!encoded_sig.contains('='), "raw '=' in {encoded_sig}");
+        assert!(encoded_sig.contains("%2B"));
+        assert!(encoded_sig.contains("%2F"));
+        assert!(encoded_sig.contains("%3D"));
+        let decoded = encoded_sig
+            .replace("%2B", "+")
+            .replace("%2F", "/")
+            .replace("%3D", "=");
+        let sig_bytes: [u8; 64] = BASE64.decode(&decoded).unwrap().try_into().unwrap();
+        let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
+        SigningKey::from_bytes(&seed)
+            .verifying_key()
+            .verify(payload.as_bytes(), &sig)
+            .unwrap();
     }
 }

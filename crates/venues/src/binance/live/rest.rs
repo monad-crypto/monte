@@ -205,59 +205,102 @@ impl Rest {
         }
     }
 
-    /// Fetch account trades for `self.symbol` since `start_time_ms`.
-    pub(super) async fn user_trades(&self, start_time_ms: u64) -> Result<Vec<RestTrade>, String> {
+    /// Fetch account trades for `self.symbol`, paging forward with `fromId`
+    /// (`limit=1000`) so sessions with more than 500 trades never miss fills.
+    ///
+    /// When `from_id` is `Some(id)`, starts at `fromId = id` (without
+    /// `startTime`, which Binance rejects alongside `fromId`). Otherwise starts
+    /// from `start_time_ms` (clamped inside Binance's 24 h Spot / 7 d USD-M
+    /// query window) and switches to `fromId` for any subsequent pages.
+    pub(super) async fn user_trades(
+        &self,
+        start_time_ms: u64,
+        from_id: Option<u64>,
+    ) -> Result<Vec<RestTrade>, String> {
+        const PAGE_LIMIT: usize = 1000;
+        const SPOT_MAX_WINDOW_MS: u64 = 23 * 3600 * 1000;
+        const PERP_MAX_WINDOW_MS: u64 = 6 * 86_400 * 1000;
+
         let path = match self.category {
             Category::Spot => "/api/v3/myTrades",
             Category::Perp => "/fapi/v1/userTrades",
         };
-        let params = [
-            ("symbol", self.symbol.clone()),
-            ("startTime", start_time_ms.to_string()),
-        ];
-        let json = self
-            .signed_request(reqwest::Method::GET, path, &params)
-            .await?;
-        let list = json
-            .as_array()
-            .ok_or_else(|| format!("Binance trades response is not an array: {json}"))?;
-        let mut trades = Vec::with_capacity(list.len());
-        for item in list {
-            let trade_id = item["id"]
-                .as_u64()
-                .ok_or_else(|| format!("Binance trade missing id: {item}"))?;
-            let order_id = item["orderId"]
-                .as_u64()
-                .ok_or_else(|| format!("Binance trade missing orderId: {item}"))?;
-            let price: f64 = item["price"]
-                .as_str()
-                .unwrap_or("0")
-                .parse()
-                .map_err(|e| format!("Binance trade price: {e}"))?;
-            let qty_str = item["qty"].as_str().unwrap_or("0").to_owned();
-            let commission: f64 = item["commission"]
-                .as_str()
-                .unwrap_or("0")
-                .parse()
-                .unwrap_or(0.0);
-            let commission_asset = item["commissionAsset"].as_str().map(str::to_owned);
-            let is_maker = item["isMaker"]
-                .as_bool()
-                .or_else(|| item["maker"].as_bool())
-                .unwrap_or(false);
-            let time_ms = item["time"].as_u64().unwrap_or(0);
-            trades.push(RestTrade {
-                trade_id,
-                order_id,
-                price,
-                qty_str,
-                commission,
-                commission_asset,
-                is_maker,
-                time_ms,
-            });
+        let max_window_ms = match self.category {
+            Category::Spot => SPOT_MAX_WINDOW_MS,
+            Category::Perp => PERP_MAX_WINDOW_MS,
+        };
+        let effective_start_ms = start_time_ms.max(Self::now_ms().saturating_sub(max_window_ms));
+
+        let mut all_trades = Vec::new();
+        let mut cursor_from_id = from_id;
+        loop {
+            let params = match cursor_from_id {
+                Some(id) => vec![
+                    ("symbol", self.symbol.clone()),
+                    ("fromId", id.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+                None => vec![
+                    ("symbol", self.symbol.clone()),
+                    ("startTime", effective_start_ms.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+            };
+            let json = self
+                .signed_request(reqwest::Method::GET, path, &params)
+                .await?;
+            let list = json
+                .as_array()
+                .ok_or_else(|| format!("Binance trades response is not an array: {json}"))?;
+            let mut max_id = None::<u64>;
+            for item in list {
+                let trade_id = item["id"]
+                    .as_u64()
+                    .ok_or_else(|| format!("Binance trade missing id: {item}"))?;
+                let order_id = item["orderId"]
+                    .as_u64()
+                    .ok_or_else(|| format!("Binance trade missing orderId: {item}"))?;
+                let price: f64 = item["price"]
+                    .as_str()
+                    .unwrap_or("0")
+                    .parse()
+                    .map_err(|e| format!("Binance trade price: {e}"))?;
+                let qty_str = item["qty"].as_str().unwrap_or("0").to_owned();
+                let commission: f64 = item["commission"]
+                    .as_str()
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap_or(0.0);
+                let commission_asset = item["commissionAsset"].as_str().map(str::to_owned);
+                let is_maker = item["isMaker"]
+                    .as_bool()
+                    .or_else(|| item["maker"].as_bool())
+                    .unwrap_or(false);
+                let time_ms = item["time"].as_u64().unwrap_or(0);
+                max_id = Some(max_id.map_or(trade_id, |prev| prev.max(trade_id)));
+                all_trades.push(RestTrade {
+                    trade_id,
+                    order_id,
+                    price,
+                    qty_str,
+                    commission,
+                    commission_asset,
+                    is_maker,
+                    time_ms,
+                });
+            }
+            if list.len() < PAGE_LIMIT {
+                break;
+            }
+            let Some(next_id) = max_id.and_then(|id| id.checked_add(1)) else {
+                break;
+            };
+            if cursor_from_id.is_some_and(|prev| next_id <= prev) {
+                break;
+            }
+            cursor_from_id = Some(next_id);
         }
-        Ok(trades)
+        Ok(all_trades)
     }
 
     /// USD-M Futures: create a listenKey (`POST /fapi/v1/listenKey`).

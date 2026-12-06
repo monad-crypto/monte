@@ -196,7 +196,6 @@ impl BinanceOrders {
                 if order.terminal {
                     return Ok(events);
                 }
-                let venue_filled = cum_steps.saturating_sub(order.prior_filled_steps);
                 let kind = if order.cancel != CancelState::None || order.pending_replace.is_some() {
                     EndKind::Cancelled
                 } else {
@@ -204,7 +203,7 @@ impl BinanceOrders {
                 };
                 order.ending = Some(Ending {
                     kind,
-                    venue_filled,
+                    venue_filled: cum_steps,
                     at: stamp,
                 });
                 if let Some(ended) = self.maybe_flush_ending(&internal_order_id) {
@@ -231,10 +230,9 @@ impl BinanceOrders {
                     }));
                     return Ok(events);
                 }
-                let venue_filled = cum_steps.saturating_sub(order.prior_filled_steps);
                 order.ending = Some(Ending {
                     kind: EndKind::Expired,
-                    venue_filled,
+                    venue_filled: cum_steps,
                     at: stamp,
                 });
                 if let Some(ended) = self.maybe_flush_ending(&internal_order_id) {

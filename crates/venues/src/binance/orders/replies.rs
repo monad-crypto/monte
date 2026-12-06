@@ -93,24 +93,28 @@ impl BinanceOrders {
         msg: &Value,
         now_ns: Timestamp,
     ) -> Vec<VenueEvent> {
-        let Some(order) = self.orders.get_mut(internal_order_id) else {
-            return Vec::new();
+        let cloid = {
+            let Some(order) = self.orders.get(internal_order_id) else {
+                return Vec::new();
+            };
+            if order.terminal {
+                return Vec::new();
+            }
+            order.client_order_id.clone()
         };
-        if order.terminal {
-            return Vec::new();
-        }
         if status == 200 {
             let result = &msg["result"];
             let venue_ms = result["transactTime"]
                 .as_u64()
                 .or_else(|| result["updateTime"].as_u64());
             let stamp = Stamp::from_ms(venue_ms, now_ns);
+            let cum_filled = self.cum_filled_for(&cloid);
             let venue_filled = result["executedQty"]
                 .as_str()
                 .and_then(|s| self.units.qty_from_str(s).ok())
-                .map(|q| q.saturating_sub(order.prior_filled_steps))
-                .unwrap_or(order.filled_steps);
-            if order.filled_steps >= venue_filled {
+                .unwrap_or(cum_filled);
+            let order = self.orders.get_mut(internal_order_id).expect("checked above");
+            if cum_filled >= venue_filled {
                 order.terminal = true;
                 order.ending = None;
                 return vec![stamp.event(OrderEvent::CancelAccepted {
@@ -126,6 +130,7 @@ impl BinanceOrders {
             });
             return Vec::new();
         }
+        let order = self.orders.get_mut(internal_order_id).expect("checked above");
         let (code, err_msg) = parse_error(msg, status);
         // Cancel sent before placement ack raced ahead of the placement: defer
         // until the placement ack arrives.
@@ -261,6 +266,12 @@ impl BinanceOrders {
                 if let Some(oid) = oid {
                     child.order_id = Some(oid);
                 }
+                if let Some(orig_qty) = result["origQty"]
+                    .as_str()
+                    .and_then(|s| self.units.qty_from_str(s).ok())
+                {
+                    child.quantity_steps = orig_qty;
+                }
                 if !child.accepted && !child.terminal {
                     child.accepted = true;
                     let venue_order_id = oid
@@ -273,6 +284,29 @@ impl BinanceOrders {
                         venue_order_id,
                         transaction_hash: None,
                     }));
+                }
+            }
+            // If racing fills already reached the modified total quantity,
+            // Binance immediately marks the order FILLED.
+            if result["status"].as_str() == Some("FILLED")
+                && let Some(cloid) = self.orders.get(child_id).map(|o| o.client_order_id.clone())
+            {
+                let cum_filled = self.cum_filled_for(&cloid);
+                let venue_filled = result["executedQty"]
+                    .as_str()
+                    .and_then(|s| self.units.qty_from_str(s).ok())
+                    .unwrap_or(cum_filled);
+                if let Some(child) = self.orders.get_mut(child_id)
+                    && !child.terminal
+                {
+                    child.ending = Some(Ending {
+                        kind: EndKind::Expired,
+                        venue_filled,
+                        at: stamp,
+                    });
+                }
+                if let Some(ended) = self.maybe_flush_ending(child_id) {
+                    events.push(ended);
                 }
             }
             return events;
@@ -393,23 +427,27 @@ impl BinanceOrders {
         now_ns: Timestamp,
         events: &mut Vec<VenueEvent>,
     ) {
-        let Some(parent) = self.orders.get_mut(parent_id) else {
-            return;
+        let cloid = {
+            let Some(parent) = self.orders.get_mut(parent_id) else {
+                return;
+            };
+            parent.pending_replace = None;
+            if parent.terminal {
+                return;
+            }
+            parent.client_order_id.clone()
         };
-        parent.pending_replace = None;
-        if parent.terminal {
-            return;
-        }
         let venue_ms = resp["transactTime"]
             .as_u64()
             .or_else(|| resp["updateTime"].as_u64());
         let stamp = Stamp::from_ms(venue_ms, now_ns);
+        let cum_filled = self.cum_filled_for(&cloid);
         let venue_filled = resp["executedQty"]
             .as_str()
             .and_then(|s| self.units.qty_from_str(s).ok())
-            .map(|q| q.saturating_sub(parent.prior_filled_steps))
-            .unwrap_or(parent.filled_steps);
-        if parent.filled_steps >= venue_filled {
+            .unwrap_or(cum_filled);
+        let parent = self.orders.get_mut(parent_id).expect("checked above");
+        if cum_filled >= venue_filled {
             parent.terminal = true;
             parent.ending = None;
             events.push(stamp.event(OrderEvent::CancelAccepted {

@@ -440,6 +440,33 @@ pub fn fetch_definition_blocking(
     resolve_trading_symbol(&info, category, symbol)
 }
 
+/// Read the Spot account's numeric `uid` from `GET /api/v3/account` so startup
+/// can lock the account itself in addition to the API key (preventing two
+/// different API keys on the same Spot account from running concurrently).
+/// Returns `Ok(None)` if the response omits `uid`.
+pub fn fetch_spot_account_uid(
+    rest_url: &str,
+    api_key: &str,
+    api_secret: &str,
+) -> Result<Option<u64>, String> {
+    let signer = signing::BinanceSigner::new(api_key.to_owned(), api_secret.to_owned())?;
+    let now_ms = crate::worker::now_timestamp_ns() / 1_000_000;
+    let query = signer.signed_query(&[], now_ms);
+    let url = format!("{}/api/v3/account?{query}", rest_url.trim_end_matches('/'));
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Binance HTTP client: {e}"))?;
+    let body: serde_json::Value = client
+        .get(&url)
+        .header("X-MBX-APIKEY", signer.api_key())
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(reqwest::blocking::Response::json)
+        .map_err(|e| format!("Binance /api/v3/account: {}", e.without_url()))?;
+    Ok(body["uid"].as_u64())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,6 +546,51 @@ mod tests {
             }
         );
         assert_eq!(definition.instrument_symbol(), "MONUSDTP");
+    }
+
+    #[test]
+    fn definition_reads_min_notional_from_spot_and_perp_filters() {
+        let spot_info: ExchangeInfo = serde_json::from_value(json!({
+            "symbols": [{
+                "symbol": "BTCUSDT",
+                "status": "TRADING",
+                "baseAsset": "BTC",
+                "quoteAsset": "USDT",
+                "filters": [
+                    {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"},
+                    {"filterType": "LOT_SIZE", "stepSize": "0.00001000", "minQty": "0.00001000"},
+                    {"filterType": "NOTIONAL", "minNotional": "5.00000000"}
+                ]
+            }]
+        }))
+        .unwrap();
+        let perp_info: ExchangeInfo = serde_json::from_value(json!({
+            "symbols": [{
+                "symbol": "BTCUSDT",
+                "status": "TRADING",
+                "contractType": "PERPETUAL",
+                "baseAsset": "BTC",
+                "quoteAsset": "USDT",
+                "marginAsset": "USDT",
+                "filters": [
+                    {"filterType": "PRICE_FILTER", "tickSize": "0.10"},
+                    {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001"},
+                    {"filterType": "MIN_NOTIONAL", "notional": "100"}
+                ]
+            }]
+        }))
+        .unwrap();
+        let defs = resolve(
+            &[
+                market(Category::Spot, "BTCUSDT"),
+                market(Category::Perp, "BTCUSDT"),
+            ],
+            &spot_info,
+            &perp_info,
+        )
+        .unwrap();
+        assert_eq!(defs[0].min_notional.as_deref(), Some("5.00000000"));
+        assert_eq!(defs[1].min_notional.as_deref(), Some("100"));
     }
 
     #[test]

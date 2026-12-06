@@ -54,9 +54,9 @@ pub(crate) enum EndKind {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ending {
     pub(crate) kind: EndKind,
-    /// Cumulative filled quantity (in steps, relative to this order) reported
-    /// by Binance when the order ended; the terminal event waits until fills
-    /// catch up.
+    /// Cumulative filled quantity (in steps, across the exchange order's
+    /// lifetime) reported by Binance when the order ended; the terminal event
+    /// waits until cumulative fills for that `clientOrderId` catch up.
     pub(crate) venue_filled: u64,
     pub(crate) at: Stamp,
 }
@@ -67,6 +67,8 @@ pub(crate) struct Order {
     pub(crate) client_order_id: String,
     pub(crate) side: Side,
     pub(crate) post_only: bool,
+    /// Exchange order's total `origQty` in steps (for USD-M `order.modify`
+    /// children this includes fills already executed before the modify).
     pub(crate) quantity_steps: u64,
     pub(crate) order_id: Option<u64>,
     pub(crate) placing: bool,
@@ -74,9 +76,6 @@ pub(crate) struct Order {
     pub(crate) cancel: CancelState,
     pub(crate) cancel_early: bool,
     pub(crate) pending_replace: Option<InternalOrderId>,
-    /// Cumulative fills already executed on an ancestor before an in-place
-    /// USD-M `order.modify` transferred this order's `clientOrderId`.
-    pub(crate) prior_filled_steps: u64,
     pub(crate) filled_steps: u64,
     pub(crate) ending: Option<Ending>,
     pub(crate) terminal: bool,
@@ -132,6 +131,12 @@ pub(crate) struct BinanceOrders {
     pub(crate) by_oid: HashMap<u64, InternalOrderId>,
     pub(crate) inflight: HashMap<String, InflightRequest>,
     pub(crate) seen_trades: HashSet<u64>,
+    /// Cumulative filled steps per `clientOrderId`, across in-place USD-M
+    /// `order.modify` transitions so WS API / `fstream` reordering never
+    /// double-counts or stalls terminal events.
+    pub(crate) cum_filled_by_cloid: HashMap<String, u64>,
+    /// Highest trade ID seen in this session, for `fromId` pagination on recovery.
+    pub(crate) last_trade_id: Option<u64>,
     /// Expected position in steps (for Perp) or net base delta in steps (for Spot).
     pub(crate) expected_position_steps: i128,
     /// Starting base balance for Spot (in base units, `f64`).
@@ -170,6 +175,8 @@ impl BinanceOrders {
             by_oid: HashMap::new(),
             inflight: HashMap::new(),
             seen_trades: HashSet::new(),
+            cum_filled_by_cloid: HashMap::new(),
+            last_trade_id: None,
             expected_position_steps: 0,
             spot_starting_base_balance: 0.0,
             spot_base_balance_delta: 0.0,
@@ -194,14 +201,37 @@ impl BinanceOrders {
         self.spot_starting_base_balance + self.spot_base_balance_delta
     }
 
+    pub(crate) fn cum_filled_for(&self, cloid: &str) -> u64 {
+        self.cum_filled_by_cloid.get(cloid).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn last_trade_id(&self) -> Option<u64> {
+        self.last_trade_id
+    }
+
     pub(crate) fn has_open_orders(&self) -> bool {
         self.orders.values().any(|order| !order.terminal)
     }
 
     pub(crate) fn open_order_client_ids(&self) -> Vec<(InternalOrderId, String, Option<u64>)> {
-        self.orders
+        // On USD-M, an in-flight `order.modify` shares the parent's
+        // `clientOrderId`. Query only the parent during recovery so we never
+        // overwrite `by_oid` with the unaccepted child; settling the parent
+        // resolves the child cleanly.
+        let shadowed_children: HashSet<&InternalOrderId> = self
+            .orders
             .values()
             .filter(|order| !order.terminal)
+            .filter_map(|parent| {
+                let child_id = parent.pending_replace.as_ref()?;
+                let child = self.orders.get(child_id)?;
+                (!child.accepted && child.client_order_id == parent.client_order_id)
+                    .then_some(child_id)
+            })
+            .collect();
+        self.orders
+            .values()
+            .filter(|order| !order.terminal && !shadowed_children.contains(&order.internal_order_id))
             .map(|order| {
                 (
                     order.internal_order_id.clone(),
@@ -341,7 +371,6 @@ impl BinanceOrders {
             cancel: CancelState::None,
             cancel_early: false,
             pending_replace: None,
-            prior_filled_steps: 0,
             filled_steps: 0,
             ending: None,
             terminal: false,
@@ -459,7 +488,7 @@ impl BinanceOrders {
 
         let parent_cloid = parent.client_order_id.clone();
         let parent_oid = parent.order_id;
-        let parent_prior = parent.prior_filled_steps + parent.filled_steps;
+        let prior_cum_filled = self.cum_filled_for(&parent_cloid);
 
         if let Some(parent_mut) = self.orders.get_mut(&parent_id) {
             parent_mut.cancel = CancelState::Sent;
@@ -507,7 +536,6 @@ impl BinanceOrders {
                     cancel: CancelState::None,
                     cancel_early: false,
                     pending_replace: None,
-                    prior_filled_steps: 0,
                     filled_steps: 0,
                     ending: None,
                     terminal: false,
@@ -528,15 +556,19 @@ impl BinanceOrders {
             }
             Category::Perp => {
                 // USD-M `order.modify` amends the order in place, keeping the
-                // parent's `clientOrderId` and `orderId`. The child inherits
-                // them once the modify succeeds.
+                // parent's `clientOrderId` and `orderId`. Binance expects
+                // `quantity` to be the order's total `origQty` (including
+                // quantity already filled), whereas `request.submit.quantity`
+                // is the desired remaining size.
+                let total_orig_steps = prior_cum_filled.saturating_add(qty_steps);
+                let total_qty_str = self.units.qty_to_string(total_orig_steps);
                 let mut params = BTreeMap::new();
                 params.insert("symbol".into(), Value::String(self.symbol.clone()));
                 params.insert(
                     "side".into(),
                     Value::String(binance_side(request.submit.side).into()),
                 );
-                params.insert("quantity".into(), Value::String(qty_str));
+                params.insert("quantity".into(), Value::String(total_qty_str));
                 params.insert("price".into(), Value::String(price_str));
                 params.insert(
                     "origClientOrderId".into(),
@@ -548,14 +580,13 @@ impl BinanceOrders {
                     client_order_id: parent_cloid,
                     side: request.submit.side,
                     post_only: request.submit.post_only,
-                    quantity_steps: qty_steps,
+                    quantity_steps: total_orig_steps,
                     order_id: parent_oid,
                     placing: true,
                     accepted: false,
                     cancel: CancelState::None,
                     cancel_early: false,
                     pending_replace: None,
-                    prior_filled_steps: parent_prior,
                     filled_steps: 0,
                     ending: None,
                     terminal: false,
@@ -655,15 +686,39 @@ impl BinanceOrders {
     /// deduplicating by trade ID, updating position and Spot base balance
     /// tracking, and flushing any deferred terminal event once fills catch up.
     pub(crate) fn apply_fill(&mut self, fill: FillInput<'_>) -> EventResult {
-        if fill.trade_id > 0 && !self.seen_trades.insert(fill.trade_id) {
-            return Ok(Vec::new());
+        if fill.trade_id > 0 {
+            if !self.seen_trades.insert(fill.trade_id) {
+                return Ok(Vec::new());
+            }
+            self.last_trade_id = Some(
+                self.last_trade_id
+                    .map_or(fill.trade_id, |prev| prev.max(fill.trade_id)),
+            );
         }
         let steps = self
             .units
             .qty_from_str(fill.qty_str)
             .map_err(ExecutionError::new)?;
         let qty_f64 = self.units.qty_to_f64(steps);
-        let fee_quote = self.fee_in_quote(fill.commission, fill.commission_asset, fill.price);
+        let fee_quote = self.fee_in_quote(
+            fill.commission,
+            fill.commission_asset,
+            fill.price,
+            qty_f64,
+            fill.is_maker,
+        );
+
+        let cloid = self
+            .orders
+            .get(fill.internal_order_id)
+            .expect("order looked up by caller")
+            .client_order_id
+            .clone();
+        let cum_filled = {
+            let entry = self.cum_filled_by_cloid.entry(cloid).or_insert(0);
+            *entry = entry.saturating_add(steps);
+            *entry
+        };
 
         let (side, left_book) = {
             let order = self
@@ -672,7 +727,7 @@ impl BinanceOrders {
                 .expect("order looked up by caller");
             order.placing = false;
             order.filled_steps = order.filled_steps.saturating_add(steps);
-            let filled_all = fill.reported_filled || order.filled_steps >= order.quantity_steps;
+            let filled_all = fill.reported_filled || cum_filled >= order.quantity_steps;
             if filled_all {
                 order.terminal = true;
                 order.ending = None;
@@ -726,7 +781,18 @@ impl BinanceOrders {
     }
 
     /// Convert a fill's commission into quote currency.
-    pub(crate) fn fee_in_quote(&mut self, commission: f64, asset: Option<&str>, price: f64) -> f64 {
+    ///
+    /// If the commission is paid in a third asset (such as BNB when BNB fee
+    /// burn is enabled on the account), falls back to the venue's default fee
+    /// schedule rather than silently booking zero fees.
+    pub(crate) fn fee_in_quote(
+        &mut self,
+        commission: f64,
+        asset: Option<&str>,
+        price: f64,
+        qty: f64,
+        is_maker: bool,
+    ) -> f64 {
         if !commission.is_finite() || commission == 0.0 {
             return 0.0;
         }
@@ -735,15 +801,22 @@ impl BinanceOrders {
             Some(a) if a.eq_ignore_ascii_case(&self.quote) => commission,
             Some(a) if a.eq_ignore_ascii_case(&self.base) => commission * price,
             Some(other) => {
+                let fallback = crate::fees::default_fee_bps(self.instrument.as_str())
+                    .map(|fees| {
+                        let bps = if is_maker { fees.maker } else { fees.taker };
+                        price * qty * bps / 10_000.0
+                    })
+                    .unwrap_or(0.0);
                 if !self.warned_foreign_fee_asset {
                     self.warned_foreign_fee_asset = true;
                     eprintln!(
                         "Binance {}: fill commission reported in {other} (neither {} nor {}); \
-                         recording 0 quote fee — disable BNB fee discount on the strategy account",
-                        self.symbol, self.base, self.quote
+                         falling back to default fee schedule ({fallback:.6} {}) — disable BNB \
+                         fee discount on the strategy account",
+                        self.symbol, self.base, self.quote, self.quote
                     );
                 }
-                0.0
+                fallback
             }
         }
     }
@@ -754,19 +827,23 @@ impl BinanceOrders {
         self.inflight.clear();
     }
 
-    /// Flush a deferred `Ending` on `order_id` once its fills have caught up.
+    /// Flush a deferred `Ending` on `order_id` once cumulative fills for its
+    /// `clientOrderId` have caught up with Binance's reported `executedQty`.
     pub(crate) fn maybe_flush_ending(
         &mut self,
         internal_order_id: &InternalOrderId,
     ) -> Option<VenueEvent> {
+        let (cloid, ending) = {
+            let order = self.orders.get(internal_order_id)?;
+            if order.terminal {
+                return None;
+            }
+            (order.client_order_id.clone(), order.ending?)
+        };
+        if self.cum_filled_for(&cloid) < ending.venue_filled {
+            return None;
+        }
         let order = self.orders.get_mut(internal_order_id)?;
-        if order.terminal {
-            return None;
-        }
-        let ending = order.ending?;
-        if order.filled_steps < ending.venue_filled {
-            return None;
-        }
         order.ending = None;
         order.terminal = true;
         let event = match ending.kind {
@@ -814,8 +891,8 @@ pub(crate) fn classify_reject(code: i64, msg: &str, is_cancel: bool) -> RejectRe
                 RejectReason::InvalidOrder(detail)
             }
         }
-        -4001 | -4002 | -4014 => RejectReason::InvalidPrice(detail),
-        -4003 | -4005 => RejectReason::InvalidSize(detail),
+        -4001 | -4002 | -4013 | -4014 => RejectReason::InvalidPrice(detail),
+        -4003 | -4004 | -4005 | -4023 | -1111 => RejectReason::InvalidSize(detail),
         -4164 => RejectReason::BelowMinimumValue(detail),
         -2011 | -2013 => {
             if is_cancel {

@@ -168,8 +168,17 @@ impl OrderUnits {
         Ok((value / self.step_size).round() as i128)
     }
 
+    pub(crate) fn step_size(&self) -> f64 {
+        self.step_size
+    }
+
     pub(crate) fn qty_to_f64(&self, steps: u64) -> f64 {
         steps as f64 * self.step_size
+    }
+
+    pub(crate) fn qty_to_string(&self, steps: u64) -> String {
+        let raw = u128::from(steps) * u128::from(self.step_units);
+        decimal_text(raw, self.qty_decimals)
     }
 
     pub(crate) fn signed_qty_to_string(&self, steps: i128) -> String {
