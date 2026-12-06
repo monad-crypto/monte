@@ -611,8 +611,9 @@ fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
         // Pre-window resting orders: seeded into the initial snapshot at write_start.
         mbo(seed_start + 1_000, 1, b'A', b'B', 1001, 500_000_000_000, 100),
         mbo(seed_start + 2_000, 2, b'A', b'A', 1002, 500_020_000_000, 200),
-        // In-window Add at a second bid level.
-        mbo(write_start + 10_000, 3, b'A', b'B', 1003, 499_990_000_000, 50),
+        // In-window Add right at write_start (sequence 0) must not be skipped
+        // by the pre-window seed snapshot at write_start (sequence -1).
+        mbo(write_start, 3, b'A', b'B', 1003, 499_990_000_000, 50),
         // In-window Modify moving order 1003 up to 500.00 with size 75.
         mbo(write_start + 20_000, 4, b'M', b'B', 1003, 500_000_000_000, 75),
         // In-window Trade + Fill + partial Cancel against resting ask 1002 (50 shares).
@@ -716,4 +717,84 @@ fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
             assert_eq!(feed.sell_book().levels()[0].quantity(), 150.0);
         },
     );
+}
+
+/// Live MBO snapshot seeding (`F_SNAPSHOT` .. `F_SNAPSHOT | F_LAST`) emits one
+/// `BookSnapshot` when `F_LAST` arrives and does not duplicate it with a second
+/// `RecorderBookSnapshot` in the same envelope.
+#[test]
+fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
+    let root = std::env::temp_dir().join(format!("databento_live_mbo_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let definition = algo_mm_venues::databento::define_with_schema(
+        &["SPY".to_owned()],
+        "XNAS.ITCH",
+        Some(BookSchema::Mbo),
+    )
+    .unwrap()
+    .remove(0);
+    let market = MarketConfig::new(definition).unwrap();
+    let schema = parse_event_schema().unwrap();
+    let mut runtime = MarketRuntime {
+        writer: new_background(schema, Codec::Null, root.clone(), &market, 0, None).unwrap(),
+        instrument: InstrumentId::from("DB.XNASMBO.SPY"),
+        config: market,
+        live: LiveBatcher::new(
+            BestEffortNatsPublisher::disabled(),
+            LiveEnvelopeHeader::for_market("DB", "XNASMBO.SPY", Some("equity"), "test"),
+        ),
+        snapshot_writer: None,
+        mbo_book: Some(MboBookState::default()),
+        next_snapshot_ns: None,
+        side_inferer: DatabentoTradeSideInferer::default(),
+    };
+
+    let f_snapshot = databento::dbn::flags::SNAPSHOT;
+    let f_last = databento::dbn::flags::LAST;
+    let make_mbo = |ts: i64, order_id: &str, side: Side, price: f64, flags: u8| DatabentoEvent {
+        ts_event_ns: ts,
+        ts_recv_ns: ts,
+        publisher_id: 2,
+        instrument_id: 42,
+        raw_symbol: "SPY".to_owned(),
+        source_sequence: Some(1),
+        payload: DatabentoPayload::Mbo {
+            action: "A".to_owned(),
+            side: Some(side),
+            order_id: order_id.to_owned(),
+            price,
+            size: 100.0,
+            flags,
+        },
+    };
+
+    // First snapshot record (without F_LAST): buffers silently.
+    let (updates, due, emitted) =
+        runtime.process_event(&make_mbo(1_000, "1", Side::Buy, 500.0, f_snapshot));
+    assert!(updates.is_empty());
+    assert!(!due);
+    assert!(!emitted);
+
+    // Final snapshot record (F_SNAPSHOT | F_LAST): emits the book snapshot and
+    // marks emitted_snapshot = true so append_event does not append a duplicate.
+    let (updates, due, emitted) = runtime.process_event(&make_mbo(
+        1_000,
+        "2",
+        Side::Sell,
+        500.02,
+        f_snapshot | f_last,
+    ));
+    assert_eq!(updates.len(), 1);
+    assert!(due);
+    assert!(emitted);
+
+    // Subsequent live event 61s later: periodic snapshot is due and emitted_snapshot is false.
+    let (updates, due, emitted) =
+        runtime.process_event(&make_mbo(61_000_001_000, "3", Side::Buy, 500.01, f_last));
+    assert_eq!(updates.len(), 1);
+    assert!(due);
+    assert!(!emitted);
+
+    runtime.writer.close().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
 }

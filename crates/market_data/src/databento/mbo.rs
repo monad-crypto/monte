@@ -77,7 +77,8 @@ struct RestingOrder {
 #[derive(Default)]
 pub(crate) struct MboBookState {
     orders: HashMap<String, RestingOrder>,
-    level_totals: HashMap<(u8, u64), f64>,
+    bid_totals: BTreeMap<OrderedPrice, f64>,
+    ask_totals: BTreeMap<OrderedPrice, f64>,
     next_insertion_seq: u64,
     in_snapshot: bool,
     seeded: bool,
@@ -499,7 +500,8 @@ impl MboBookState {
 
     fn clear_orders(&mut self) {
         self.orders.clear();
-        self.level_totals.clear();
+        self.bid_totals.clear();
+        self.ask_totals.clear();
     }
 
     fn alloc_seq(&mut self) -> u64 {
@@ -525,18 +527,34 @@ impl MboBookState {
         );
     }
 
+    fn side_totals(&self, side: Side) -> &BTreeMap<OrderedPrice, f64> {
+        match side {
+            Side::Buy => &self.bid_totals,
+            Side::Sell => &self.ask_totals,
+        }
+    }
+
+    fn side_totals_mut(&mut self, side: Side) -> &mut BTreeMap<OrderedPrice, f64> {
+        match side {
+            Side::Buy => &mut self.bid_totals,
+            Side::Sell => &mut self.ask_totals,
+        }
+    }
+
     fn level_total(&self, side: Side, price_key: u64) -> f64 {
-        self.level_totals
-            .get(&(side_key(side), price_key))
+        self.side_totals(side)
+            .get(&OrderedPrice(f64::from_bits(price_key)))
             .copied()
             .unwrap_or(0.0)
     }
 
     fn set_level_total(&mut self, side: Side, price_key: u64, total: f64) {
+        let key = OrderedPrice(f64::from_bits(price_key));
+        let totals = self.side_totals_mut(side);
         if total <= 0.0 {
-            self.level_totals.remove(&(side_key(side), price_key));
+            totals.remove(&key);
         } else {
-            self.level_totals.insert((side_key(side), price_key), total);
+            totals.insert(key, total);
         }
     }
 
@@ -546,30 +564,12 @@ impl MboBookState {
     }
 
     fn refresh_bbo(&mut self) {
-        let buy = side_key(Side::Buy);
-        let sell = side_key(Side::Sell);
-        let best_bid = self
-            .level_totals
-            .keys()
-            .filter(|(side, _)| *side == buy)
-            .map(|(_, key)| f64::from_bits(*key))
-            .fold(f64::NEG_INFINITY, f64::max);
-        let best_ask = self
-            .level_totals
-            .keys()
-            .filter(|(side, _)| *side == sell)
-            .map(|(_, key)| f64::from_bits(*key))
-            .fold(f64::INFINITY, f64::min);
-        if best_bid.is_finite() && best_ask.is_finite() {
-            self.side_inferer.observe_bbo(best_bid, best_ask);
+        if let (Some(best_bid), Some(best_ask)) = (
+            self.bid_totals.keys().next_back(),
+            self.ask_totals.keys().next(),
+        ) {
+            self.side_inferer.observe_bbo(best_bid.0, best_ask.0);
         }
-    }
-}
-
-fn side_key(side: Side) -> u8 {
-    match side {
-        Side::Buy => 0,
-        Side::Sell => 1,
     }
 }
 

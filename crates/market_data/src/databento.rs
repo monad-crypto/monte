@@ -607,9 +607,11 @@ impl BackfillApp {
 
         let mut sequence_number = 0i64;
         let mut next_snapshot_ns = if book.is_seeded() {
+            // Sequence -1 marks the pre-window seed snapshot so an in-window
+            // event at write_start_ns (sequence 0) is never skipped by replay.
             snapshot_writer.append(
                 self.config.write_start_ns,
-                book.to_snapshot_avro(self.config.write_start_ns, 0, &market.raw_symbol),
+                book.to_snapshot_avro(self.config.write_start_ns, -1, &market.raw_symbol),
             )?;
             Some(self.config.write_start_ns.saturating_add(SNAPSHOT_INTERVAL_NS))
         } else {
@@ -846,35 +848,29 @@ impl MarketRuntime {
     fn append_event(&mut self, event: DatabentoEvent) -> Result<()> {
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.ts_recv_ns;
-        let (mut live_updates, snapshot_due) = self.process_event(&event);
-        let sequence_number = if snapshot_due {
-            if let (Some(book), Ok(ts)) = (&self.mbo_book, Timestamp::try_from(timestamp_ns)) {
-                live_updates.extend(live_updates_from_market_data_updates(vec![
-                    MarketDataUpdate::recorder_book_snapshot(
-                        book.to_book_snapshot(ts, self.instrument.clone()),
-                    ),
-                ]));
-            }
-            self.live.add(
-                event.ts_event_ns,
-                event.ts_recv_ns,
-                event.source_sequence,
-                live_updates,
-            )
-        } else {
-            // Batch for the live stream first: it should not wait on the archive
-            // row. Records of one receive time share an envelope, as replay
-            // merges them into one packet, and every row records its sequence.
-            // An envelope goes out even when there is nothing to normalize, as a
-            // trade whose side cannot be inferred leaves: a consumer watching
-            // publisher_sequence for lost messages has to see every number.
-            self.live.add(
-                event.ts_event_ns,
-                event.ts_recv_ns,
-                event.source_sequence,
-                live_updates,
-            )
-        };
+        let (mut live_updates, snapshot_due, emitted_snapshot) = self.process_event(&event);
+        if snapshot_due
+            && !emitted_snapshot
+            && let (Some(book), Ok(ts)) = (&self.mbo_book, Timestamp::try_from(timestamp_ns))
+        {
+            live_updates.extend(live_updates_from_market_data_updates(vec![
+                MarketDataUpdate::recorder_book_snapshot(
+                    book.to_book_snapshot(ts, self.instrument.clone()),
+                ),
+            ]));
+        }
+        // Batch for the live stream first: it should not wait on the archive
+        // row. Records of one receive time share an envelope, as replay
+        // merges them into one packet, and every row records its sequence.
+        // An envelope goes out even when there is nothing to normalize, as a
+        // trade whose side cannot be inferred leaves: a consumer watching
+        // publisher_sequence for lost messages has to see every number.
+        let sequence_number = self.live.add(
+            event.ts_event_ns,
+            event.ts_recv_ns,
+            event.source_sequence,
+            live_updates,
+        );
         if snapshot_due
             && let (Some(snapshot_writer), Some(book)) =
                 (&mut self.snapshot_writer, &self.mbo_book)
@@ -892,7 +888,10 @@ impl MarketRuntime {
         Ok(())
     }
 
-    fn process_event(&mut self, event: &DatabentoEvent) -> (Vec<LiveMarketDataUpdate>, bool) {
+    fn process_event(
+        &mut self,
+        event: &DatabentoEvent,
+    ) -> (Vec<LiveMarketDataUpdate>, bool, bool) {
         if let DatabentoPayload::Mbo {
             action,
             side,
@@ -903,7 +902,7 @@ impl MarketRuntime {
         } = &event.payload
         {
             let Some(book) = &mut self.mbo_book else {
-                return (Vec::new(), false);
+                return (Vec::new(), false, false);
             };
             let updates = book.apply_record(
                 &self.instrument,
@@ -917,6 +916,7 @@ impl MarketRuntime {
                     flags: *flags,
                 },
             );
+            let emitted_snapshot = updates.iter().any(|u| u.as_book_snapshot().is_some());
             let live_updates = live_updates_from_market_data_updates(updates);
             let snapshot_due = book.is_seeded()
                 && self
@@ -925,9 +925,9 @@ impl MarketRuntime {
             if snapshot_due {
                 self.next_snapshot_ns = Some(event.ts_recv_ns.saturating_add(SNAPSHOT_INTERVAL_NS));
             }
-            return (live_updates, snapshot_due);
+            return (live_updates, snapshot_due, emitted_snapshot);
         }
-        (self.live_updates_for_event(event), false)
+        (self.live_updates_for_event(event), false, false)
     }
 
     fn live_updates_for_event(&mut self, event: &DatabentoEvent) -> Vec<LiveMarketDataUpdate> {
