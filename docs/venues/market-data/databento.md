@@ -117,9 +117,10 @@
 
 - **No queue model.** `QueueModel::for_instrument` returns none for
   `SourceExchange::Other`, so a simulation cannot place orders on a
-  Databento instrument. It sends only its best level, so an order of ours
-  off the touch would always be out of view; see
-  [Enabling another venue](../../concepts/simulator-fill-model/level-venue-measurements.md#enabling-another-venue).
+  Databento instrument. (Level feeds `EQUS.MINI` and `XNAS.BASIC` send only
+  the best level, while `XNAS.ITCH` provides 10 levels or full MBO depth,
+  but Databento has no live trading adapter or queue model wired in; see
+  [Enabling another venue](../../concepts/simulator-fill-model/level-venue-measurements.md#enabling-another-venue).)
   Databento instruments still drive signals in signal sampling and
   simulation.
 
@@ -135,9 +136,15 @@
 
 ## Gaps and Validity
 
-- **Seeding:** none needed. Every book message is a whole top of book, so a
-  live feed is complete within milliseconds. See
-  [How each venue seeds](../../architecture/market-data-feeds.md#how-each-venue-seeds).
+- **Seeding:**
+  - `MBP-1`, `CMBP-1`, and `MBP-10` feeds need no seeding: every book
+    message is a full top-1 or top-10 image, so a live feed is complete
+    within milliseconds.
+  - `MBO` feeds seed on connect via Databento's `use_snapshot(true)` stream,
+    and publish a `RecorderBookSnapshot` (and write to `snapshots/`) every
+    minute so a live consumer joining mid-session or a historical replay
+    seeds within a minute. See
+    [How each venue seeds](../../architecture/market-data-feeds.md#how-each-venue-seeds).
 - **Backfill fills gaps.** A stopped recorder's gap can be backfilled from
   Databento's historical API; see [Backfill](#backfill).
 - **No `EQUS.MINI` session starts from Sunday 09:30 to Monday 06:00 UTC.**

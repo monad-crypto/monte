@@ -421,6 +421,7 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
         snapshot_writer: None,
         mbo_book: None,
         next_snapshot_ns: None,
+        pending_snapshot: None,
         side_inferer: DatabentoTradeSideInferer::default(),
     };
     let trade = |publisher_id: i32, price: f64| DatabentoEvent {
@@ -746,6 +747,7 @@ fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
         snapshot_writer: None,
         mbo_book: Some(MboBookState::default()),
         next_snapshot_ns: None,
+        pending_snapshot: None,
         side_inferer: DatabentoTradeSideInferer::default(),
     };
 
@@ -797,4 +799,99 @@ fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
 
     runtime.writer.close().unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Clearing an MBO book (`"R"`) empties the feed; the next `"A"` emits a
+/// non-empty `BookSnapshot` so `Feed::is_valid()` becomes true again, and
+/// `queue_sequence` preserves FIFO order even when string `order_id`s cross a
+/// digit-length boundary (`"999"` ahead of `"1000"`).
+#[test]
+fn mbo_clear_revalidates_on_next_add_and_preserves_fifo_queue_sequence() {
+    let instrument = InstrumentId::from("DB.XNASMBO.SPY");
+    let mut book = MboBookState::default();
+    let mut feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
+    let apply = |updates: Vec<MarketDataUpdate>, feed: &mut algo_mm_feed::Feed| {
+        for update in updates {
+            match update.payload {
+                MarketDataUpdatePayload::Snapshot(
+                    algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                ) => {
+                    *feed = algo_mm_feed::Feed::from_levels(
+                        snap.instrument,
+                        snap.bids,
+                        snap.asks,
+                    );
+                }
+                MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
+                    algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                ))
+                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
+                    algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                ))
+                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
+                    algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                )) => feed.apply_order_book_update(&order),
+                other => panic!("unexpected update: {other:?}"),
+            }
+        }
+    };
+
+    // Clear emits an empty BookSnapshot -> feed is invalid.
+    apply(
+        book.apply_record(
+            &instrument,
+            &MboRecord {
+                timestamp_ns: 1,
+                action: "R",
+                side: None,
+                order_id: "0",
+                price: f64::NAN,
+                size: 0.0,
+                flags: 0,
+            },
+        ),
+        &mut feed,
+    );
+    assert!(!feed.is_valid());
+
+    // First Add after Clear emits a non-empty BookSnapshot -> feed becomes valid.
+    apply(
+        book.apply_record(
+            &instrument,
+            &MboRecord {
+                timestamp_ns: 2,
+                action: "A",
+                side: Some(Side::Buy),
+                order_id: "999",
+                price: 500.0,
+                size: 100.0,
+                flags: 0,
+            },
+        ),
+        &mut feed,
+    );
+    assert!(feed.is_valid());
+
+    // Second Add with lexicographically smaller ID "1000" stays behind "999".
+    apply(
+        book.apply_record(
+            &instrument,
+            &MboRecord {
+                timestamp_ns: 3,
+                action: "A",
+                side: Some(Side::Buy),
+                order_id: "1000",
+                price: 500.0,
+                size: 50.0,
+                flags: 0,
+            },
+        ),
+        &mut feed,
+    );
+    let ids: Vec<&str> = feed.buy_book().levels()[0]
+        .orders()
+        .iter()
+        .map(|o| o.order_id.as_ref().unwrap().as_str())
+        .collect();
+    assert_eq!(ids, vec!["999", "1000"]);
 }

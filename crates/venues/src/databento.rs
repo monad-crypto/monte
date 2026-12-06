@@ -228,14 +228,16 @@ pub fn define_with_schema(
                 schema.as_str()
             ));
         }
+        let mut names = Vec::new();
+        for entry in DATASETS {
+            if !names.contains(&entry.name) {
+                names.push(entry.name);
+            }
+        }
         return Err(format!(
             "Databento dataset {dataset} is not a US equity dataset the recorder records: \
              one of {}",
-            DATASETS
-                .iter()
-                .map(|dataset| dataset.name)
-                .collect::<Vec<_>>()
-                .join(", ")
+            names.join(", ")
         ));
     };
     let mut names = crate::market_rest::DistinctNames::new("Databento symbols");

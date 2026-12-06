@@ -48,6 +48,57 @@ pub(crate) struct ArchivedMboSnapshot {
     pub(crate) orders: Vec<ArchivedSnapshotOrder>,
 }
 
+/// Lightweight resting order captured on the feed thread so Avro `Value`
+/// construction can run on the background writer thread.
+#[derive(Clone, Debug)]
+pub(crate) struct SnapshotOrderData {
+    side: Side,
+    price: f64,
+    order_id: String,
+    size: f64,
+    insertion_seq: u64,
+}
+
+/// Encode captured [`SnapshotOrderData`] as a `DatabentoOrderBookSnapshot` Avro
+/// record. Called on the background writer thread during live recording.
+pub(crate) fn encode_snapshot_avro(
+    snapshot_ts_ns: i64,
+    sequence_number: i64,
+    raw_symbol: &str,
+    mut orders: Vec<SnapshotOrderData>,
+) -> Value {
+    orders.sort_by(|a, b| {
+        side_rank(a.side)
+            .cmp(&side_rank(b.side))
+            .then(OrderedPrice(a.price).cmp(&OrderedPrice(b.price)))
+            .then(a.insertion_seq.cmp(&b.insertion_seq))
+    });
+    let avro_orders = orders
+        .into_iter()
+        .map(|order| {
+            let side_val = match order.side {
+                Side::Buy => Value::Enum(0, "Buy".to_string()),
+                Side::Sell => Value::Enum(1, "Sell".to_string()),
+            };
+            Value::Record(vec![
+                ("side".to_string(), side_val),
+                ("price".to_string(), Value::Double(order.price)),
+                ("orderId".to_string(), Value::String(order.order_id)),
+                ("size".to_string(), Value::Double(order.size)),
+            ])
+        })
+        .collect();
+    Value::Record(vec![
+        (
+            "snapshotTimestampNs".to_string(),
+            Value::Long(snapshot_ts_ns),
+        ),
+        ("sequenceNumber".to_string(), Value::Long(sequence_number)),
+        ("rawSymbol".to_string(), Value::String(raw_symbol.to_owned())),
+        ("orders".to_string(), Value::Array(avro_orders)),
+    ])
+}
+
 /// One MBO event record, whether decoded live from DBN or read from Avro.
 #[derive(Clone, Debug)]
 pub(crate) struct MboRecord<'a> {
@@ -82,6 +133,10 @@ pub(crate) struct MboBookState {
     next_insertion_seq: u64,
     in_snapshot: bool,
     seeded: bool,
+    /// True after an empty `BookSnapshot` (from `Clear` or an empty seed
+    /// snapshot): the next resting order emits a non-empty `BookSnapshot` so
+    /// `Feed::from_levels` marks the feed valid.
+    needs_non_empty_snapshot: bool,
     side_inferer: DatabentoTradeSideInferer,
 }
 
@@ -89,6 +144,11 @@ impl MboBookState {
     /// Whether this book has been seeded (by a snapshot or a Clear/Add).
     pub(crate) fn is_seeded(&self) -> bool {
         self.seeded
+    }
+
+    /// Whether a Databento `F_SNAPSHOT` stream is currently being accumulated.
+    pub(crate) fn in_snapshot(&self) -> bool {
+        self.in_snapshot
     }
 
     /// Seed the book from an archived 1-minute snapshot.
@@ -107,6 +167,7 @@ impl MboBookState {
         }
         self.in_snapshot = false;
         self.seeded = true;
+        self.needs_non_empty_snapshot = self.orders.is_empty();
         self.refresh_bbo();
     }
 
@@ -126,7 +187,10 @@ impl MboBookState {
         if flags.is_snapshot() {
             self.in_snapshot = true;
             match record.action {
-                "R" => self.clear_orders(),
+                "R" => {
+                    self.clear_orders();
+                    self.side_inferer = DatabentoTradeSideInferer::default();
+                }
                 "A" => {
                     if let Some(side) = record.side
                         && record.price.is_finite()
@@ -146,6 +210,7 @@ impl MboBookState {
             if flags.is_last() {
                 self.in_snapshot = false;
                 self.seeded = true;
+                self.needs_non_empty_snapshot = self.orders.is_empty();
                 self.refresh_bbo();
                 updates.push(MarketDataUpdate::book_snapshot(
                     self.to_book_snapshot(timestamp, instrument.clone()),
@@ -159,6 +224,7 @@ impl MboBookState {
         if self.in_snapshot {
             self.in_snapshot = false;
             self.seeded = true;
+            self.needs_non_empty_snapshot = self.orders.is_empty();
             self.refresh_bbo();
             updates.push(MarketDataUpdate::book_snapshot(
                 self.to_book_snapshot(timestamp, instrument.clone()),
@@ -168,7 +234,9 @@ impl MboBookState {
         match record.action {
             "R" => {
                 self.clear_orders();
+                self.side_inferer = DatabentoTradeSideInferer::default();
                 self.seeded = true;
+                self.needs_non_empty_snapshot = true;
                 updates.push(MarketDataUpdate::book_snapshot(
                     self.to_book_snapshot(timestamp, instrument.clone()),
                 ));
@@ -179,12 +247,13 @@ impl MboBookState {
                     && record.price > 0.0
                     && record.size > 0.0
                 {
-                    if let Some(prev) = self.orders.remove(record.order_id) {
-                        self.subtract_level(prev.side, prev.price_key, prev.size);
-                    }
                     let price_key = normalize_price_key(record.price);
                     let qty_before = self.level_total(side, price_key);
-                    self.insert_order(
+                    let prev = self.orders.remove(record.order_id);
+                    if let Some(prev_order) = &prev {
+                        self.subtract_level(prev_order.side, prev_order.price_key, prev_order.size);
+                    }
+                    let seq = self.insert_order(
                         record.order_id.to_owned(),
                         side,
                         record.price,
@@ -193,14 +262,29 @@ impl MboBookState {
                     let qty_after = self.level_total(side, price_key);
                     self.seeded = true;
                     self.refresh_bbo();
-                    updates.push(MarketDataUpdate::order_added(
-                        instrument.clone(),
-                        OrderBookUpdate::new(
+                    if self.needs_non_empty_snapshot {
+                        self.needs_non_empty_snapshot = false;
+                        updates.push(MarketDataUpdate::book_snapshot(
+                            self.to_book_snapshot(timestamp, instrument.clone()),
+                        ));
+                    } else {
+                        let mut order_update = OrderBookUpdate::new(
                             BookUpdate::new(timestamp, side, record.price, qty_before, qty_after),
                             record.order_id,
                             record.size,
-                        ),
-                    ));
+                        );
+                        order_update.queue_sequence = Some(seq);
+                        if let Some(prev_order) = prev
+                            && (prev_order.side != side || prev_order.price_key != price_key)
+                        {
+                            order_update = order_update
+                                .with_previous_order_location(prev_order.side, prev_order.price);
+                        }
+                        updates.push(MarketDataUpdate::order_added(
+                            instrument.clone(),
+                            order_update,
+                        ));
+                    }
                 }
             }
             "M" => {
@@ -239,63 +323,7 @@ impl MboBookState {
                                 },
                             );
                             self.refresh_bbo();
-                            updates.push(MarketDataUpdate::order_changed(
-                                instrument.clone(),
-                                OrderBookUpdate::new(
-                                    BookUpdate::new(
-                                        timestamp,
-                                        side,
-                                        record.price,
-                                        qty_before,
-                                        qty_after,
-                                    ),
-                                    record.order_id,
-                                    record.size,
-                                ),
-                            ));
-                        } else {
-                            self.subtract_level(prev.side, prev.price_key, prev.size);
-                            let qty_before = self.level_total(side, new_key);
-                            self.insert_order(
-                                record.order_id.to_owned(),
-                                side,
-                                record.price,
-                                record.size,
-                            );
-                            let qty_after = self.level_total(side, new_key);
-                            self.refresh_bbo();
-                            updates.push(MarketDataUpdate::order_changed(
-                                instrument.clone(),
-                                OrderBookUpdate::new(
-                                    BookUpdate::new(
-                                        timestamp,
-                                        side,
-                                        record.price,
-                                        qty_before,
-                                        qty_after,
-                                    ),
-                                    record.order_id,
-                                    record.size,
-                                )
-                                .with_previous_order_location(prev.side, prev.price),
-                            ));
-                        }
-                    } else {
-                        // Unknown order id on Modify: treat as Add.
-                        let price_key = normalize_price_key(record.price);
-                        let qty_before = self.level_total(side, price_key);
-                        self.insert_order(
-                            record.order_id.to_owned(),
-                            side,
-                            record.price,
-                            record.size,
-                        );
-                        let qty_after = self.level_total(side, price_key);
-                        self.seeded = true;
-                        self.refresh_bbo();
-                        updates.push(MarketDataUpdate::order_added(
-                            instrument.clone(),
-                            OrderBookUpdate::new(
+                            let mut order_update = OrderBookUpdate::new(
                                 BookUpdate::new(
                                     timestamp,
                                     side,
@@ -305,8 +333,77 @@ impl MboBookState {
                                 ),
                                 record.order_id,
                                 record.size,
-                            ),
-                        ));
+                            );
+                            order_update.queue_sequence = Some(insertion_seq);
+                            updates.push(MarketDataUpdate::order_changed(
+                                instrument.clone(),
+                                order_update,
+                            ));
+                        } else {
+                            self.subtract_level(prev.side, prev.price_key, prev.size);
+                            let qty_before = self.level_total(side, new_key);
+                            let seq = self.insert_order(
+                                record.order_id.to_owned(),
+                                side,
+                                record.price,
+                                record.size,
+                            );
+                            let qty_after = self.level_total(side, new_key);
+                            self.refresh_bbo();
+                            let mut order_update = OrderBookUpdate::new(
+                                BookUpdate::new(
+                                    timestamp,
+                                    side,
+                                    record.price,
+                                    qty_before,
+                                    qty_after,
+                                ),
+                                record.order_id,
+                                record.size,
+                            )
+                            .with_previous_order_location(prev.side, prev.price);
+                            order_update.queue_sequence = Some(seq);
+                            updates.push(MarketDataUpdate::order_changed(
+                                instrument.clone(),
+                                order_update,
+                            ));
+                        }
+                    } else {
+                        // Unknown order id on Modify: treat as Add.
+                        let price_key = normalize_price_key(record.price);
+                        let qty_before = self.level_total(side, price_key);
+                        let seq = self.insert_order(
+                            record.order_id.to_owned(),
+                            side,
+                            record.price,
+                            record.size,
+                        );
+                        let qty_after = self.level_total(side, price_key);
+                        self.seeded = true;
+                        self.refresh_bbo();
+                        if self.needs_non_empty_snapshot {
+                            self.needs_non_empty_snapshot = false;
+                            updates.push(MarketDataUpdate::book_snapshot(
+                                self.to_book_snapshot(timestamp, instrument.clone()),
+                            ));
+                        } else {
+                            let mut order_update = OrderBookUpdate::new(
+                                BookUpdate::new(
+                                    timestamp,
+                                    side,
+                                    record.price,
+                                    qty_before,
+                                    qty_after,
+                                ),
+                                record.order_id,
+                                record.size,
+                            );
+                            order_update.queue_sequence = Some(seq);
+                            updates.push(MarketDataUpdate::order_added(
+                                instrument.clone(),
+                                order_update,
+                            ));
+                        }
                     }
                 }
             }
@@ -365,7 +462,11 @@ impl MboBookState {
                     price.0,
                     orders
                         .into_iter()
-                        .map(|(_, id, size)| BookOrder::new(id, size))
+                        .map(|(seq, id, size)| {
+                            let mut order = BookOrder::new(id, size);
+                            order.queue_sequence = Some(seq);
+                            order
+                        })
                         .collect::<Vec<_>>(),
                 )
             })
@@ -379,13 +480,32 @@ impl MboBookState {
                     price.0,
                     orders
                         .into_iter()
-                        .map(|(_, id, size)| BookOrder::new(id, size))
+                        .map(|(seq, id, size)| {
+                            let mut order = BookOrder::new(id, size);
+                            order.queue_sequence = Some(seq);
+                            order
+                        })
                         .collect::<Vec<_>>(),
                 )
             })
             .collect();
 
         BookSnapshot::new(timestamp, instrument, bids, asks)
+    }
+
+    /// Capture a lightweight copy of all resting orders so Avro encoding can
+    /// run off the live feed thread.
+    pub(crate) fn snapshot_orders(&self) -> Vec<SnapshotOrderData> {
+        self.orders
+            .iter()
+            .map(|(order_id, order)| SnapshotOrderData {
+                side: order.side,
+                price: order.price,
+                order_id: order_id.clone(),
+                size: order.size,
+                insertion_seq: order.insertion_seq,
+            })
+            .collect()
     }
 
     /// Encode the current resting book as a `DatabentoOrderBookSnapshot` Avro
@@ -396,50 +516,12 @@ impl MboBookState {
         sequence_number: i64,
         raw_symbol: &str,
     ) -> Value {
-        let mut ordered: Vec<(u8, OrderedPrice, u64, &str, &RestingOrder)> = self
-            .orders
-            .iter()
-            .map(|(id, order)| {
-                let side_rank = match order.side {
-                    Side::Buy => 0,
-                    Side::Sell => 1,
-                };
-                (
-                    side_rank,
-                    OrderedPrice(order.price),
-                    order.insertion_seq,
-                    id.as_str(),
-                    order,
-                )
-            })
-            .collect();
-        ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-
-        let orders = ordered
-            .into_iter()
-            .map(|(_, _, _, order_id, order)| {
-                let side_val = match order.side {
-                    Side::Buy => Value::Enum(0, "Buy".to_string()),
-                    Side::Sell => Value::Enum(1, "Sell".to_string()),
-                };
-                Value::Record(vec![
-                    ("side".to_string(), side_val),
-                    ("price".to_string(), Value::Double(order.price)),
-                    ("orderId".to_string(), Value::String(order_id.to_owned())),
-                    ("size".to_string(), Value::Double(order.size)),
-                ])
-            })
-            .collect();
-
-        Value::Record(vec![
-            (
-                "snapshotTimestampNs".to_string(),
-                Value::Long(snapshot_ts_ns),
-            ),
-            ("sequenceNumber".to_string(), Value::Long(sequence_number)),
-            ("rawSymbol".to_string(), Value::String(raw_symbol.to_owned())),
-            ("orders".to_string(), Value::Array(orders)),
-        ])
+        encode_snapshot_avro(
+            snapshot_ts_ns,
+            sequence_number,
+            raw_symbol,
+            self.snapshot_orders(),
+        )
     }
 
     fn cancel_order(
@@ -462,38 +544,42 @@ impl MboBookState {
         if remaining <= 0.0 {
             self.orders.remove(order_id);
             self.refresh_bbo();
+            let mut order_update = OrderBookUpdate::new(
+                BookUpdate::new(
+                    timestamp,
+                    existing.side,
+                    existing.price,
+                    qty_before,
+                    qty_after,
+                ),
+                order_id,
+                0.0,
+            );
+            order_update.queue_sequence = Some(existing.insertion_seq);
             Some(MarketDataUpdate::order_canceled(
                 instrument.clone(),
-                OrderBookUpdate::new(
-                    BookUpdate::new(
-                        timestamp,
-                        existing.side,
-                        existing.price,
-                        qty_before,
-                        qty_after,
-                    ),
-                    order_id,
-                    0.0,
-                ),
+                order_update,
             ))
         } else {
             if let Some(entry) = self.orders.get_mut(order_id) {
                 entry.size = remaining;
             }
             self.refresh_bbo();
+            let mut order_update = OrderBookUpdate::new(
+                BookUpdate::new(
+                    timestamp,
+                    existing.side,
+                    existing.price,
+                    qty_before,
+                    qty_after,
+                ),
+                order_id,
+                remaining,
+            );
+            order_update.queue_sequence = Some(existing.insertion_seq);
             Some(MarketDataUpdate::order_changed(
                 instrument.clone(),
-                OrderBookUpdate::new(
-                    BookUpdate::new(
-                        timestamp,
-                        existing.side,
-                        existing.price,
-                        qty_before,
-                        qty_after,
-                    ),
-                    order_id,
-                    remaining,
-                ),
+                order_update,
             ))
         }
     }
@@ -510,7 +596,10 @@ impl MboBookState {
         seq
     }
 
-    fn insert_order(&mut self, order_id: String, side: Side, price: f64, size: f64) {
+    fn insert_order(&mut self, order_id: String, side: Side, price: f64, size: f64) -> u64 {
+        if let Some(prev) = self.orders.remove(&order_id) {
+            self.subtract_level(prev.side, prev.price_key, prev.size);
+        }
         let price_key = normalize_price_key(price);
         let insertion_seq = self.alloc_seq();
         let total = self.level_total(side, price_key) + size;
@@ -525,6 +614,7 @@ impl MboBookState {
                 insertion_seq,
             },
         );
+        insertion_seq
     }
 
     fn side_totals(&self, side: Side) -> &BTreeMap<OrderedPrice, f64> {
@@ -570,6 +660,13 @@ impl MboBookState {
         ) {
             self.side_inferer.observe_bbo(best_bid.0, best_ask.0);
         }
+    }
+}
+
+fn side_rank(side: Side) -> u8 {
+    match side {
+        Side::Buy => 0,
+        Side::Sell => 1,
     }
 }
 

@@ -455,6 +455,49 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
         self.assertEqual([e for e in errors if "both record" in e], [])
 
+        # Implicit (omitted) and explicit mbp-10 on XNAS.ITCH collide.
+        dup_config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "recorders": [
+                    {
+                        "name": "databento-xnasi-default",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH"},
+                    },
+                    {
+                        "name": "databento-xnasi-explicit",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp10"},
+                    },
+                ],
+            }
+        )
+        dup_errors = validate_deployment(dup_config, repo_root=".")
+        self.assertIn(
+            "databento-xnasi-explicit and databento-xnasi-default both record "
+            "databento_recorder XNAS.ITCH:mbp-10",
+            dup_errors,
+        )
+
+        # Unsupported DATABENTO_SCHEMA for a dataset is rejected.
+        with self.assertRaisesRegex(ValueError, "not supported for EQUS.MINI"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm", "colo": "fal",
+                    "recorders": [
+                        {
+                            "name": "databento-bad-schema",
+                            "binary": "databento_recorder",
+                            "instruments": [{"raw_symbol": "SPY"}],
+                            "extra_env": {"DATABENTO_DATASET": "EQUS.MINI", "DATABENTO_SCHEMA": "mbo"},
+                        }
+                    ],
+                }
+            )
+
     def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
         recorder = {"name": "coinbase", "binary": "coinbase_recorder"}
         for instruments in (

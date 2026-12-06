@@ -2,7 +2,10 @@ use super::continuation::ReplayContinuation;
 use super::recorded_markets::market_dir_name;
 use super::segments::Segments;
 use crate::avro_decode::read_rows_while;
-use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
+use crate::avro_files::{
+    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_start,
+    ensure_partition_covers_end,
+};
 use crate::databento::{
     ArchivedMboSnapshot, DatabentoTradeSideInferer, MboBookState, MboRecord, carries_trade,
 };
@@ -66,6 +69,7 @@ impl DatabentoHistoricalSource {
             start_ns_i64,
             end_ns_i64,
             instrument.as_str(),
+            None,
             require_end_coverage,
             &mut raw_events,
         )?;
@@ -119,6 +123,9 @@ impl DatabentoHistoricalSource {
         let event_read_start = seed_snapshot
             .as_ref()
             .map_or(start_ns_i64, |snap| snap.snapshot_timestamp_ns.min(start_ns_i64));
+        let require_start_coverage = seed_snapshot
+            .as_ref()
+            .map(|snap| snap.snapshot_timestamp_ns);
 
         let mut raw_events = Vec::new();
         #[cfg(feature = "profiling")]
@@ -136,6 +143,7 @@ impl DatabentoHistoricalSource {
             event_read_start,
             end_ns_i64,
             instrument.as_str(),
+            require_start_coverage,
             require_end_coverage,
             &mut raw_events,
         )?;
@@ -243,10 +251,14 @@ impl DatabentoHistoricalSource {
         start_ns: i64,
         end_ns: i64,
         dataset_name: &str,
+        require_start_coverage_ns: Option<i64>,
         require_end_coverage: bool,
         events: &mut Vec<DatabentoRawEvent>,
     ) -> Result<()> {
         let paths = discover_avro_files(partition_root, start_ns, end_ns)?;
+        if let Some(cover_start_ns) = require_start_coverage_ns {
+            ensure_avro_files_cover_start(&paths, cover_start_ns, dataset_name)?;
+        }
         if require_end_coverage {
             ensure_partition_covers_end(partition_root, &paths, end_ns, dataset_name)?;
         }
@@ -314,9 +326,9 @@ fn find_seed_snapshot(
     if !snapshots_dir.exists() {
         return Ok(None);
     }
-    let before_paths = discover_avro_files(snapshots_dir, 0, start_ns.saturating_add(1))?;
+    let before_paths = discover_avro_files_at_or_before(snapshots_dir, start_ns)?;
     let mut latest_before: Option<ArchivedMboSnapshot> = None;
-    for path in before_paths.iter().rev() {
+    for path in &before_paths {
         read_rows_while(path, |row: ArchivedMboSnapshot| {
             if row.snapshot_timestamp_ns <= start_ns {
                 latest_before = Some(row);

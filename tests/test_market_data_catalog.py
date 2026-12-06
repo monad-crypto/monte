@@ -350,15 +350,16 @@ class MarketDataCatalogTests(unittest.TestCase):
         # Coinbase, Kraken, Lighter, Databento, and HelloTrade recorders name
         # each market themselves and write its definition into every segment.
         cases = [
-            (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD"),
-            (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD"),
-            (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC"),
-            (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL"),
-            (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP"),
+            (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD", "events"),
+            (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD", "events"),
+            (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC", "events"),
+            (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL", "events"),
+            (("db", "xnasmbo", "snapshots", "SPY"), "DB.XNASMBO.SPY", "snapshots"),
+            (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP", "events"),
         ]
         with TemporaryDirectory() as tmp:
-            for prefix, instrument in cases:
-                with self.subTest(instrument=instrument):
+            for prefix, instrument, expected_stream in cases:
+                with self.subTest(instrument=instrument, stream=expected_stream):
                     path = self._write_avro(
                         Path(tmp).joinpath(*prefix, "2026", "06", "02", "100_200.avro"),
                         _avro_header(
@@ -367,7 +368,7 @@ class MarketDataCatalogTests(unittest.TestCase):
                     )
                     key, stream = classify_partition(prefix, segment_path=path)
                     self.assertEqual(f"{key.exchange}.{key.instrument}", instrument)
-                    self.assertEqual(stream, "events")
+                    self.assertEqual(stream, expected_stream)
                     with self.assertRaises(UnresolvedMarketError):
                         classify_partition(prefix)
     def test_onchain_markets_resolve_from_the_segment_header(self) -> None:

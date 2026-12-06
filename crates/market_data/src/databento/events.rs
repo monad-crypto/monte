@@ -115,6 +115,11 @@ impl DatabentoEvent {
                 }
             }
         }
+        let event_price = if msg.price == UNDEF_PRICE {
+            f64::NAN
+        } else {
+            msg.price_f64()
+        };
         Ok(Self {
             ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
             ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
@@ -125,7 +130,7 @@ impl DatabentoEvent {
             payload: DatabentoPayload::Book {
                 action: dbn_action_code(msg.action()?),
                 side: side_from_dbn(msg.side()?),
-                event_price: msg.price_f64(),
+                event_price,
                 event_size: f64::from(msg.size),
                 bids,
                 asks,
