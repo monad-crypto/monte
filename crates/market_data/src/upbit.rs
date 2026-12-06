@@ -2,7 +2,8 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelPayload};
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveMarketDataUpdate,
+    live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
@@ -11,8 +12,9 @@ use crate::recorder_common::{
     run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
+use crate::replay::level_archive::{LevelEvent, LevelEventKind};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::Side;
+use algo_mm_core::{InstrumentId, Side};
 use algo_mm_venues::upbit::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
@@ -79,6 +81,8 @@ impl App {
                     market.market.clone(),
                     MarketRuntime {
                         symbol: market.symbol.clone(),
+                        instrument: market.instrument(),
+                        last_orderbook_timestamp_ns: None,
                         live: LiveBatcher::new(
                             publisher.clone(),
                             LiveEnvelopeHeader::for_market(
@@ -271,6 +275,8 @@ impl App {
             market.market.clone(),
             MarketRuntime {
                 symbol: market.symbol.clone(),
+                instrument: market.instrument(),
+                last_orderbook_timestamp_ns: None,
                 live: LiveBatcher::new(
                     self.publisher.clone(),
                     LiveEnvelopeHeader::for_market(
@@ -343,6 +349,16 @@ impl App {
             return Ok(());
         };
         let timestamp_ns = timestamp_ms_to_ns(VENUE, ob.timestamp)?;
+        // Hot-reloading a subscription causes Upbit to send a SNAPSHOT frame
+        // for already-subscribed markets that can be older than the last
+        // REALTIME orderbook; ignore any orderbook older than what we applied.
+        if market
+            .last_orderbook_timestamp_ns
+            .is_some_and(|last| timestamp_ns < last)
+        {
+            return Ok(());
+        }
+        market.last_orderbook_timestamp_ns = Some(timestamp_ns);
         let mut bids = Vec::with_capacity(ob.orderbook_units.len());
         let mut asks = Vec::with_capacity(ob.orderbook_units.len());
         for unit in ob.orderbook_units {
@@ -436,6 +452,10 @@ impl App {
 
 struct MarketRuntime {
     symbol: String,
+    instrument: InstrumentId,
+    /// Venue timestamp (ns) of the most recent orderbook applied for this
+    /// market, used to ignore older SNAPSHOT frames sent on re-subscribe.
+    last_orderbook_timestamp_ns: Option<i64>,
     /// The live envelope the events of the current socket read gather in.
     live: LiveBatcher,
     writer: BackgroundAvroWriter,
@@ -457,13 +477,52 @@ impl MarketRuntime {
     /// Adds `event` to the live envelope of its socket read and returns the
     /// envelope's sequence number, which its archive row records.
     fn publish_live_event(&mut self, event: &UpbitEvent) -> i64 {
-        let updates = event.payload.live_updates(TRADE_SIDE);
+        let updates = self.live_updates(event);
         self.live.add(
             event.timestamp_ns,
             event.received_timestamp_ns,
             event.source_sequence,
             updates,
         )
+    }
+
+    /// Builds `MarketDataUpdate`s through the same normalizer replay uses
+    /// (`LevelEvent::into_updates`) and wraps them for the live envelope, so
+    /// the live stream matches replay identically.
+    fn live_updates(&self, event: &UpbitEvent) -> Vec<LiveMarketDataUpdate> {
+        let normalized = LevelEvent {
+            timestamp_ns: event.received_timestamp_ns,
+            venue_timestamp_ns: crate::replay::venue_time(
+                event.timestamp_ns,
+                event.received_timestamp_ns,
+            ),
+            kind: match &event.payload {
+                LevelPayload::Snapshot { bids, asks } => LevelEventKind::Snapshot {
+                    bids: bids.clone(),
+                    asks: asks.clone(),
+                },
+                LevelPayload::L2Update { changes } => LevelEventKind::L2Update {
+                    changes: changes.clone(),
+                },
+                LevelPayload::Trade {
+                    side, price, size, ..
+                } => LevelEventKind::Trade {
+                    side: TRADE_SIDE.aggressor_side(*side),
+                    price: *price,
+                    size: *size,
+                    book_trade: true,
+                },
+            },
+        };
+        match normalized.into_updates(self.instrument.clone()) {
+            Ok(updates) => live_updates_from_market_data_updates(updates),
+            Err(error) => {
+                eprintln!("{error:#}");
+                vec![LiveMarketDataUpdate::Status {
+                    message: format!("{error:#}"),
+                }]
+            }
+        }
     }
 }
 
@@ -545,6 +604,7 @@ fn recorded_markets() -> Result<Vec<String>> {
 struct MarketConfig {
     market: String,
     symbol: String,
+    instrument: String,
     /// The market's definition, as each segment's `market_definition` header
     /// holds it.
     definition_json: String,
@@ -555,9 +615,14 @@ impl MarketConfig {
         Ok(Self {
             market: definition.market.clone(),
             symbol: definition.symbol().to_owned(),
+            instrument: definition.instrument.clone(),
             definition_json: serde_json::to_string(&definition)
                 .context("failed to encode an Upbit market definition")?,
         })
+    }
+
+    fn instrument(&self) -> InstrumentId {
+        InstrumentId::from(self.instrument.as_str())
     }
 }
 

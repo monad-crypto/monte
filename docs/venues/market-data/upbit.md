@@ -90,8 +90,9 @@
 - Venue time (`timestampNs`) records Upbit's millisecond timestamp:
   `timestamp` on `orderbook` snapshots, and `trade_timestamp` (matching-engine
   execution time, rather than the ~46 ms-later message publish `timestamp`) on
-  `trade` messages. Replay exposes it as `MarketUpdateHeader::venue_timestamp_ns`;
-  live envelopes carry it in `LiveEnvelopeMeta::event_ts_ns`.
+  `trade` messages. Both replay and the live stream normalize through
+  `LevelEvent::into_updates`, so both expose it as
+  `MarketUpdateHeader::venue_timestamp_ns`.
 
 ## Gaps and Validity
 
@@ -101,8 +102,9 @@
   (`SourceExchange::feed_waits_for_a_snapshot = true`) wait for the first
   venue snapshot on the live stream.
 - **Idle keepalive:** Upbit closes idle WebSocket connections after 120 seconds
-  with no traffic; the recorder sends a WebSocket ping every 30 seconds so
-  quiet markets stay connected.
+  with no traffic; the recorder sends a WebSocket ping every 30 seconds and
+  exits after 90 seconds of silence so quiet markets stay connected and
+  half-open sockets restart promptly.
 - **A disconnect or restart is a gap.** Upbit is live-only: the recorder exits
   with an error when the connection closes or returns an error frame, and the
   service manager restarts it.
@@ -116,9 +118,15 @@
   Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **Subscriptions:** `orderbook` (`{code}.30`) and `trade`
-  (`is_only_realtime: true`). Because Upbit replaces a connection's
-  subscription on each request, hot-reloading new markets from
-  `MARKET_DATA_RECORDED_INSTRUMENTS` re-sends the full list of active markets.
+  (`is_only_realtime: true`). Verified live against
+  `wss://api.upbit.com/websocket/v1` (2026-12-06): sending a new subscription
+  array on an open connection replaces the previous subscription (subscribing
+  to a new code alone stops delivery of earlier codes, while re-sending the
+  combined list keeps earlier codes without doubling updates). Because Upbit
+  emits a fresh `SNAPSHOT` orderbook frame for already-subscribed markets on
+  re-subscribe that can be older than the latest `REALTIME` orderbook, the
+  recorder ignores any orderbook whose venue `timestamp` is older than the
+  last applied orderbook for that market.
 - **Recorded instruments:** the file `MARKET_DATA_RECORDED_INSTRUMENTS` names
   lists Upbit market codes (`QUOTE-BASE`), and nothing else:
 

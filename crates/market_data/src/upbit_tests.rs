@@ -498,3 +498,149 @@ fn hot_reload_resubscribes_with_all_active_markets() {
     });
 }
 
+/// The live stream builds `MarketDataUpdate`s through the same normalizer
+/// replay uses (`LevelEvent::into_updates` + `live_updates_from_market_data_updates`),
+/// so live and replay match update-for-update (including `venue_timestamp_ns`
+/// and empty-update envelopes for zero-size trades).
+#[test]
+fn live_updates_are_what_replay_builds_from_the_recording() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_recorder_env(&runtime, "upbit_live_replay_parity", &["KRW-BTC"], &[], |root| {
+        let config = runtime.block_on(Config::from_env()).unwrap();
+        let market = config.markets[0].clone();
+        let schema = Box::leak(Box::new(
+            Schema::parse_str(include_str!("../schemas/upbit_market_event.avsc")).unwrap(),
+        ));
+        let mut recorder = MarketRuntime {
+            symbol: market.symbol.clone(),
+            instrument: market.instrument(),
+            last_orderbook_timestamp_ns: None,
+            live: LiveBatcher::new(
+                BestEffortNatsPublisher::disabled(),
+                LiveEnvelopeHeader::for_market(upbit::VENUE, &market.symbol, Some("spot"), "test"),
+            ),
+            writer: new_background(
+                schema,
+                Codec::Null,
+                config.data_dir.clone(),
+                &market,
+                0,
+                None,
+            )
+            .unwrap(),
+        };
+
+        let start_ns = now_timestamp_ns().unwrap();
+        let events = [
+            UpbitEvent {
+                timestamp_ns: start_ns - 5_000_000,
+                received_timestamp_ns: start_ns,
+                market: market.market.clone(),
+                symbol: market.symbol.clone(),
+                source_sequence: None,
+                payload: UpbitPayload::Snapshot {
+                    bids: vec![Level { price: 63677000.0, size: 1.25 }],
+                    asks: vec![Level { price: 63700000.0, size: 0.5 }],
+                },
+            },
+            UpbitEvent {
+                timestamp_ns: start_ns + 10_000_000,
+                received_timestamp_ns: start_ns + 56_000_000,
+                market: market.market.clone(),
+                symbol: market.symbol.clone(),
+                source_sequence: Some(101),
+                payload: UpbitPayload::Trade {
+                    side: Side::Buy,
+                    price: 63700000.0,
+                    size: 0.25,
+                    trade_id: "101".to_owned(),
+                    extra: (),
+                },
+            },
+            // Zero-size trade: archived and numbered, produces no update in live or replay.
+            UpbitEvent {
+                timestamp_ns: start_ns + 20_000_000,
+                received_timestamp_ns: start_ns + 65_000_000,
+                market: market.market.clone(),
+                symbol: market.symbol.clone(),
+                source_sequence: Some(102),
+                payload: UpbitPayload::Trade {
+                    side: Side::Sell,
+                    price: 63677000.0,
+                    size: 0.0,
+                    trade_id: "102".to_owned(),
+                    extra: (),
+                },
+            },
+        ];
+
+        let mut live = Vec::new();
+        for event in events {
+            let updates = recorder.live_updates(&event);
+            live.push(
+                updates
+                    .into_iter()
+                    .map(|update| match update {
+                        LiveMarketDataUpdate::Update(update) => *update,
+                        other => panic!("not a normalized update: {other:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let sequence_number = recorder.live.sequence_for(event.received_timestamp_ns);
+            recorder
+                .writer
+                .hold_with(event.received_timestamp_ns, move || {
+                    event.to_avro(sequence_number)
+                });
+        }
+        recorder.writer.release().unwrap();
+        recorder.writer.close().unwrap();
+
+        assert_eq!(live.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0]);
+
+        let reader =
+            crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
+        let replayed: Vec<_> = reader
+            .load_packets(
+                &market.instrument(),
+                (start_ns - 1_000_000_000) as u64,
+                (start_ns + 1_000_000_000) as u64,
+            )
+            .unwrap()
+            .into_iter()
+            .flat_map(|packet| packet.into_updates())
+            .collect();
+        assert_eq!(live.concat(), replayed);
+    });
+}
+
+/// On hot-reload re-subscribe, Upbit can emit a SNAPSHOT orderbook older than
+/// the last REALTIME orderbook already applied; it must be ignored.
+#[test]
+fn older_orderbook_snapshots_from_resubscribe_are_ignored() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let base_ms = now_ms();
+    let socket = runtime.block_on(scripted_socket(
+        1,
+        vec![
+            orderbook_msg("KRW-BTC", base_ms),
+            orderbook_msg("KRW-BTC", base_ms - 500),
+            orderbook_msg("KRW-BTC", base_ms + 100),
+        ],
+    ));
+    with_recorder_env(
+        &runtime,
+        "upbit_stale_resub_ob",
+        &["KRW-BTC"],
+        &[("UPBIT_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            record_until_close(&runtime, root);
+            let files = segment_files(&root.join("market_data/upbit/events/KRW-BTC"));
+            assert_eq!(files.len(), 1);
+            // The older snapshot (base_ms - 500) must be dropped, leaving 2 rows.
+            assert_eq!(segment_rows(&files[0]), 2);
+        },
+    );
+}
+
+

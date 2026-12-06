@@ -13,7 +13,7 @@ pub(crate) mod hellotrade;
 pub(crate) mod hyperliquid;
 mod kraken;
 mod kuru;
-mod level_archive;
+pub(crate) mod level_archive;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
