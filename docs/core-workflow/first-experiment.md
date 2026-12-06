@@ -3,57 +3,93 @@
 You just ran [Quickstart](../quickstart.md) (`examples/local_quickstart.py`).
 Before setting up a cloud server or Postgres database, you can use the repo's
 bundled 30-minute multi-venue fixtures (`tests/fixtures/market_data`) as a fast
-local sandbox to write your own Signal, sweep strategy parameters, and inspect
-fills.
+local sandbox to compare fair-value Signals, sweep strategy parameters, and
+inspect fills.
 
 ## What You'll Build
 
-A 60-line Python script (stdlib only) that:
-1. Builds a custom cross-venue fair-value `Signal` using `Microprice` and
-   `PriceForSize`.
-2. Runs **four `Quoter` parameterizations in a single pass** with
-   `StrategySimulationBatch`, sweeping `baseline_edge_bps` (`2`, `4`, `6`, `8`
-   bps) with inventory skew enabled.
-3. Prints a comparison table and saves `fills.csv` and `actions.csv` for
-   inspection.
+[`examples/first_experiment.py`](../../examples/first_experiment.py) (stdlib
+only) tests **both core levers** of quant research in a single
+`StrategySimulationBatch` pass:
+
+1. **Part 1 — Compare five fair-value Signals** (holding `Quoter` fixed at
+   `4 bps`, no skew):
+   - `local_midpoint`: `Midpoint("KURU2.MONUSDC")` baseline.
+   - `cex_midpoints`: equal blend of Coinbase, Binance, and Bybit midpoints.
+   - `cex_microprice_depth`: size-aware `Microprice` + `PriceForSize(25k)` blend.
+   - `spread_guarded`: gates `cex_microprice_depth` with `Cond(..., Invalid())`
+     whenever the local spread exceeds `30 bps` (demonstrating Signal validity).
+   - `anchored_blend`: blends `70%` local midpoint + `30%` cross-venue depth to
+     reduce raw cross-venue basis offset.
+2. **Part 2 — Sweep `Quoter` edge (`2`, `4`, `6`, `8` bps)** with inventory
+   skew (`prop_skew_entry=0.3`, `prop_skew_exit=0.15`) on `anchored_blend`.
 
 ## 1. Run the experiment script
 
-The full script is checked in at [`examples/first_experiment.py`](../../examples/first_experiment.py). Run it from the repo root:
+Run it directly from the repo root:
 
 ```sh
 python3 examples/first_experiment.py
 ```
 
-Here is the core of what it does (copy and modify it for your own experiments):
+It replays the 15-minute held-out fixture window once for all 9 cases and prints
+both tables:
+
+```text
+=== Part 1: Valuation Comparison (4 bps, no skew) ===
+Case                        PnL ($)   Fills     Pass Vol    End Pos
+-------------------------------------------------------------------
+local_midpoint                -0.71      22       60,192    -16,599
+cex_midpoints                -13.40      13        5,425   -104,031
+cex_microprice_depth         -10.16      20       15,425   -101,488
+spread_guarded                -9.06      20       15,425   -101,488
+anchored_blend                -2.35      17       55,468    -49,985
+
+=== Part 2: Edge Sweep on anchored_blend (with skew) ===
+Case                        PnL ($)   Fills     Pass Vol    End Pos
+-------------------------------------------------------------------
+skew_edge_2bps                -3.74      31       75,468    -75,516
+skew_edge_4bps                -2.84      14       55,615    -50,131
+skew_edge_6bps                -1.05      10       36,035    -10,897
+skew_edge_8bps                -0.67       8       16,035    -10,897
+```
+
+> **Tip:** Prefix with `ALGO_MM_CARGO_PROFILE=release` when running larger
+> datasets (5–7× faster, identical output).
+
+### What the numbers teach you
+
+- **Watch out for cross-venue basis:** `cex_midpoints` lost `$13.40` and piled
+  up `-104,031` short inventory because Coinbase quotes in USD and
+  Binance/Bybit perps trade at a basis relative to spot `KURU2.MONUSDC`.
+  Blending raw cross-venue prices without adjusting for basis skews your quotes
+  to one side — which is why real valuations either anchor/fit weights
+  (as in `examples/local_quickstart.py`) or use ratio-adjusted recipes like
+  `AutoRatioRelativePriceFitSignal` ([Fitting A Model](fitting-a-model.md)).
+- **Validity guards work live and in sim:** `spread_guarded` uses
+  `Cond(spread_ok, valuation, Invalid())` so the Quoter automatically pulls its
+  quotes whenever the local spread widens past `30 bps`.
+- **Edge trades volume for safety:** in Part 2, widening `baseline_edge_bps`
+  from `2` to `8` bps cuts `Pass Vol` from `75,468` to `16,035`, shrinks ending
+  inventory from `-75,516` to `-10,897`, and improves PnL from `-$3.74` to
+  `-$0.67`.
+
+## 2. How the valuations are built
 
 ```python
-from pathlib import Path
-
-from algo_trading.signals import LinearCombination, Microprice, Midpoint, PriceForSize
-from algo_trading.strategy import (
-    Quoter,
-    SimulationCase,
-    SimulationOutput,
-    SimulatorConfig,
-    Strategy,
-    StrategySimulationBatch,
+from algo_trading.signals import (
+    BookField,
+    Cond,
+    Expression,
+    Invalid,
+    LinearCombination,
+    Microprice,
+    Midpoint,
+    PriceForSize,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-MARKET_DATA_ROOT = REPO_ROOT / "tests" / "fixtures" / "market_data"
-OUT_DIR = Path("/tmp/my_first_experiment")
-
-# Held-out 15-minute test window from the bundled fixtures (with 1-min warmup)
-INIT_NS = 1_796_396_340_000_000_000
-START_NS = 1_796_396_400_000_000_000
-END_NS = 1_796_397_299_000_000_000
-
-TRADED = "KURU2.MONUSDC"
-REFS = ["COINBASE.MONUSD", "BINANCE.MONUSDTP", "BYBIT.MONUSDTP", "BYBIT.MONUSDT"]
-
-# 1. Build a custom valuation Signal (compose building blocks in Python; Rust runs it)
-fair_value = LinearCombination(
+local_midpoint = Midpoint("KURU2.MONUSDC")
+cex_microprice_depth = LinearCombination(
     weights=[0.5, 0.3, 0.2],
     signals=[
         Microprice("COINBASE.MONUSD"),
@@ -61,72 +97,22 @@ fair_value = LinearCombination(
         Midpoint("BYBIT.MONUSDTP"),
     ],
 )
-pnl_mark = Midpoint(TRADED)
 
-# 2. Sweep baseline_edge_bps in a single replay pass
-cases = []
-case_names = []
-for edge_bps in (2.0, 4.0, 6.0, 8.0):
-    name = f"edge_{int(edge_bps)}bps"
-    case_names.append(name)
-    strategy = Strategy(
-        actors=[
-            Quoter(
-                instrument=TRADED,
-                valuation=fair_value,
-                quantity=10_000,
-                baseline_edge_bps=edge_bps,
-                price_change_mode="cancel_and_submit",
-                prop_maintain=0.2,
-                prop_skew_entry=0.3,   # widen the side that grows inventory
-                prop_skew_exit=0.15,   # tighten the side that shrinks inventory
-                iterations_widen=5,
-                iterations_max=10,
-            )
-        ],
-        pnl_mark_signal=pnl_mark,
-        pnl_monitor_params={"drawdown_reduce": 4000, "drawdown_shutdown": 5000},
-    )
-    cases.append(
-        SimulationCase(
-            name=name,
-            strategy=strategy,
-            output=SimulationOutput(OUT_DIR / name, csvs=("fills", "actions")),
-        )
-    )
+bid = BookField("KURU2.MONUSDC", side="bid", field="price")
+ask = BookField("KURU2.MONUSDC", side="ask", field="price")
+spread_ok = Expression("10000 * (s1 - s0) / ((s1 + s0) / 2) <= 30.0", [bid, ask])
 
-batch = StrategySimulationBatch(
-    cases=cases,
-    market_data_root=MARKET_DATA_ROOT,
-    init_ns=INIT_NS,
-    start_ns=START_NS,
-    end_ns=END_NS,
-    simulator=SimulatorConfig(
-        instrument=TRADED,
-        submit_latency_to_md_ms=400,
-        cancel_latency_to_md_ms=400,
-    ),
-    instruments=[*REFS, TRADED],
-    tick_sizes={TRADED: 0.000001},
+anchored_blend = Cond(
+    spread_ok,
+    LinearCombination(weights=[0.7, 0.3], signals=[local_midpoint, cex_microprice_depth]),
+    Invalid(),
 )
-
-result = batch.run(REPO_ROOT)
-
-print(f"{'Case':<12s} {'PnL ($)':>10s} {'Fills':>7s} {'Pass Vol':>12s} {'End Pos':>10s}")
-print("-" * 55)
-for name in case_names:
-    summary = result.summary["strategies"][name]
-    stats = summary["instr_stats"][TRADED]
-    print(
-        f"{name:<12s} {summary['pnl']:>10.2f} {stats['num_fills']:>7d} "
-        f"{stats['pass_volume']:>12,.0f} {stats['ending_position']:>10,.0f}"
-    )
 ```
 
-> **Tip:** Prefix with `ALGO_MM_CARGO_PROFILE=release` when running larger
-> datasets (5–7× faster, identical output).
+Open [`examples/first_experiment.py`](../../examples/first_experiment.py) to
+see the full script, including `StrategySimulationBatch` setup.
 
-## 2. Inspect the outputs
+## 3. Inspect the outputs
 
 Each case writes its own directory under `/tmp/my_first_experiment/<case>/`:
 
@@ -134,21 +120,22 @@ Each case writes its own directory under `/tmp/my_first_experiment/<case>/`:
   resulting position.
 - `actions.csv` — every order submit/cancel decision and the fair-value signal
   that produced it.
-- `result.json` — summary PnL, volumes, and order counts.
+- `summary.json` — summary PnL, volumes, and order counts.
 
 To evaluate whether your fills were profitable *after* the fill (markout
 analysis) and see which files answer which debugging questions, see
 [Post-Trade Analysis](post-trade-analysis.md).
 
-## 3. Ideas to try next
+## 4. Ideas to try next
 
-- **Compare Signals:** swap `Microprice` for `SpreadFilteredMidpointFitSignal`
-  or add a `TradeFlowImbalance` term from the [Signal Library](signal-library.md).
-- **Try an `Aggressor`:** add an [Aggressor](../concepts/actors/aggressor.md)
-  alongside `Quoter` inside `Strategy(actors=[...])` so the strategy takes
-  liquidity when the book crosses far enough through `fair_value`.
-- **Fit weights instead of guessing them:** use `examples/build_strategy.ipynb`
-  and [Fitting A Model](fitting-a-model.md) to sample features and fit optimal
-  weights on the first 15 minutes, then test on the second 15 minutes.
+- **Remove the basis offset properly:** try `AutoRatioRelativePriceFitSignal`
+  from `algo_trading.fit_signals` or fit weights on the first 15 minutes using
+  `examples/build_strategy.ipynb` and [Fitting A Model](fitting-a-model.md).
+- **Add an `Aggressor`:** pair an [Aggressor](../concepts/actors/aggressor.md)
+  with `Quoter` inside `Strategy(actors=[...])` so the strategy takes liquidity
+  when the book crosses far enough through `fair_value`.
+- **Browse more Signals:** see the [Signal Library](signal-library.md) for
+  `TradeFlowImbalance`, `TopOfBookImbalance`, `VolumeClockedEMA`, and
+  `BollingerBand`.
 - **Scale up to real recorded data:** set up a cloud host with
   [Production Setup](../operations/production-setup.md).
