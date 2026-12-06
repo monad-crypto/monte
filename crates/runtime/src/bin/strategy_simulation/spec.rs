@@ -561,24 +561,23 @@ mod tests {
                 min_quantity: 0.0,
             }
         );
-        // Recorded before KURU2 definitions carried the minimum.
         assert_eq!(
             recorded[&InstrumentId::from("KURU2.MONUSDC")],
             OrderSizeRules {
                 size_units: Some(1e10),
-                min_notional: 0.0,
+                min_notional: 10.0,
                 min_quantity: 0.0,
             }
         );
 
         let given = spec(
-            r#""min_order_notionals": {"KURU2.MONUSDC": 10}, "size_steps": {"PERPL.MONAUSDP": 0.1},"#,
+            r#""min_order_notionals": {"KURU2.MONUSDC": 25}, "size_steps": {"PERPL.MONAUSDP": 0.1},"#,
         );
         assert_eq!(
             given[&InstrumentId::from("KURU2.MONUSDC")],
             OrderSizeRules {
                 size_units: Some(1e10),
-                min_notional: 10.0,
+                min_notional: 25.0,
                 min_quantity: 0.0,
             }
         );
