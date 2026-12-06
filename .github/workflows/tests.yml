@@ -17,21 +17,38 @@ jobs:
     name: Rust and Python tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v4
+      - name: Install mold linker
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold
       - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py3.12-pandas-pytest-xdist
       # The suite needs only the standard library; pandas un-skips the one
-      # regression test that builds a DataFrame.
-      - run: python -m pip install pandas
+      # regression test that builds a DataFrame, and pytest-xdist runs the
+      # unittest suite across all runner cores.
+      - run: python -m pip install --quiet pandas pytest pytest-xdist
       - name: Rust tests
-        run: cargo test --workspace --locked
-      # Signal replay tests build and run the recorder and signal_sampling
-      # binaries, so Rust changes can break them.
+        run: |
+          cargo nextest run --workspace --locked
+          cargo test --workspace --doc --locked
+      # Signal replay and simulation tests invoke these binaries; pre-building
+      # them once avoids parallel pytest workers contending on Cargo's lock.
+      - name: Build binaries for Python tests
+        run: |
+          cargo build --locked \
+            -p algo-mm-signal-sampling --bin signal_sampling \
+            -p algo-mm-runtime --bin strategy_simulation
       - name: Python tests
-        run: python -m unittest discover -s tests
+        run: python -m pytest -n auto --dist loadscope tests
         env:
           PYTHONPATH: src

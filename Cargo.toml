@@ -78,10 +78,14 @@ tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 zeroize = "1"
 zstd = "0.13"
 
-# Keep debug builds small: a full `cargo test --workspace` build was ~12 GB,
-# mostly debuginfo. Backtraces keep file:line; debuggers lose locals.
+# Keep debug builds small and test runs fast: a full `cargo test --workspace`
+# build was ~12 GB, mostly debuginfo, and unoptimized dependencies (Avro, zstd,
+# serde, crypto) slowed down dev-mode tests. Workspace crates stay at
+# opt-level = 0 with overflow checks and debug_assert! intact; backtraces keep
+# file:line while debuggers lose locals.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
