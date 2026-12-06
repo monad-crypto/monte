@@ -143,7 +143,7 @@ infers the strategy, time window, traded instrument, market-data root, and
 simulation CSV overlays:
 
 ```sh
-PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 --port 8765
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru2_monusdc_20261204 --port 8765
 ```
 
 - Accepts a fixture name under `tests/fixtures/simulations` or a path to a
@@ -157,10 +157,10 @@ PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc
 List simulation events to find IDs before focusing a trace:
 
 ```sh
-PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru2_monusdc_20261204 \
   --list-actions --list-limit 20
 
-PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru2_monusdc_20261204 \
   --list-fills --list-limit 20
 ```
 
@@ -172,8 +172,8 @@ Focus the trace around an action, fill, or timestamp. The original simulation
 start stays the `init` time so stateful Signals warm up first:
 
 ```sh
-PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
-  --around-fill 51 --before 1s --after 250ms --port 8765
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru2_monusdc_20261204 \
+  --around-fill 44 --before 1s --after 250ms --port 8765
 ```
 
 The viewer reads the simulation `actions.csv`, `responses.csv`, and

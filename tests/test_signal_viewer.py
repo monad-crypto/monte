@@ -1240,14 +1240,14 @@ class SignalViewerTests(unittest.TestCase):
 
             actions_csv = (
                 self.FIXTURES
-                / "simulations/kuru_coinbase_2026-06-29_010000_011457/actions.csv"
+                / "simulations/kuru2_coinbase_2026-12-04_150000_151459/actions.csv"
             )
-            signal = PriceForSize("KURU1.MONUSDC", target_qty=10000, metric="mean")
+            signal = PriceForSize("KURU2.MONUSDC", target_qty=10000, metric="mean")
             server = build_signal_viewer(
-                "KURU1.MONUSDC",
+                "KURU2.MONUSDC",
                 [signal],
-                "2026-06-29 01:00:00Z",
-                "2026-06-29 01:01:00Z",
+                "2026-12-04 15:00:00Z",
+                "2026-12-04 15:01:00Z",
                 binary_path=[sys.executable, fake_signal_sampling],
                 book_depth=2,
                 actions_csv=actions_csv,
@@ -1268,22 +1268,22 @@ class SignalViewerTests(unittest.TestCase):
                 actions = trace["simulation_actions"]
                 responses = trace["simulation_responses"]
                 fills = trace["simulation_fills"]
-                self.assertEqual(len(actions), 303)
-                self.assertEqual(len(responses), 301)
-                self.assertEqual(len(fills), 41)
+                self.assertEqual(len(actions), 5108)
+                self.assertEqual(len(responses), 5100)
+                self.assertEqual(len(fills), 62)
 
                 first = actions[0]
-                self.assertEqual(first["timestamp_ns"], 1782694800976586299)
-                self.assertEqual(first["timestamp"], "2026-06-29T01:00:00.976586299Z")
+                self.assertEqual(first["timestamp_ns"], 1796396400026230876)
+                self.assertEqual(first["timestamp"], "2026-12-04T15:00:00.026230876Z")
                 self.assertEqual(first["strategy_id"], "Strategy:default")
                 self.assertEqual(first["actor_type"], "Quoter")
                 self.assertEqual(first["action_type"], "submit")
-                self.assertEqual(first["instrument"], "KURU1.MONUSDC")
+                self.assertEqual(first["instrument"], "KURU2.MONUSDC")
                 self.assertEqual(first["side"], "buy")
-                self.assertAlmostEqual(first["price"], 0.018759)
-                self.assertEqual(first["quantity"], 1000.0)
+                self.assertAlmostEqual(first["price"], 0.008091)
+                self.assertEqual(first["quantity"], 2000.0)
                 self.assertTrue(first["fair_value_is_valid"])
-                self.assertAlmostEqual(first["fair_value"], 0.01876)
+                self.assertAlmostEqual(first["fair_value"], 0.0080915)
                 self.assertEqual(first["frame_index"], 1)
                 self.assertEqual(first["packet_index"], 0)
 
@@ -1291,19 +1291,19 @@ class SignalViewerTests(unittest.TestCase):
                     action for action in actions if action["action_type"] == "cancel"
                 )
                 self.assertEqual(cancel["side"], "buy")
-                self.assertAlmostEqual(cancel["price"], 0.018759)
-                self.assertEqual(cancel["quantity"], 1000.0)
+                self.assertAlmostEqual(cancel["price"], 0.008091)
+                self.assertEqual(cancel["quantity"], 2000.0)
                 self.assertEqual(cancel["frame_index"], 1)
                 self.assertEqual(cancel["packet_index"], 0)
 
                 first_response = responses[0]
-                self.assertEqual(first_response["timestamp_ns"], 1782694801376586299)
+                self.assertEqual(first_response["timestamp_ns"], 1796396400426230876)
                 self.assertEqual(first_response["response_type"], "accepted")
                 self.assertEqual(first_response["internal_order_id"], "1")
                 self.assertEqual(first_response["side"], "buy")
-                self.assertAlmostEqual(first_response["price"], 0.018759)
-                self.assertEqual(first_response["quantity"], 1000.0)
-                self.assertEqual(first_response["remaining_quantity"], 1000.0)
+                self.assertAlmostEqual(first_response["price"], 0.008091)
+                self.assertEqual(first_response["quantity"], 2000.0)
+                self.assertEqual(first_response["remaining_quantity"], 2000.0)
                 self.assertEqual(first_response["frame_index"], 1)
                 self.assertEqual(first_response["packet_index"], 0)
 
@@ -1313,16 +1313,16 @@ class SignalViewerTests(unittest.TestCase):
                     if response["response_type"] == "cancel_accepted"
                 )
                 self.assertEqual(cancel_ack["internal_order_id"], "1")
-                self.assertAlmostEqual(cancel_ack["price"], 0.018759)
-                self.assertEqual(cancel_ack["quantity"], 1000.0)
+                self.assertAlmostEqual(cancel_ack["price"], 0.008091)
+                self.assertEqual(cancel_ack["quantity"], 2000.0)
 
                 first_fill = fills[0]
-                self.assertEqual(first_fill["timestamp_ns"], 1782694801376586299)
+                self.assertEqual(first_fill["timestamp_ns"], 1796396404676225342)
                 self.assertEqual(first_fill["fill_id"], "sim-fill-1")
-                self.assertEqual(first_fill["internal_order_id"], "2")
+                self.assertEqual(first_fill["internal_order_id"], "18")
                 self.assertEqual(first_fill["side"], "sell")
-                self.assertAlmostEqual(first_fill["price"], 0.018766)
-                self.assertEqual(first_fill["quantity"], 1000.0)
+                self.assertAlmostEqual(first_fill["price"], 0.008084)
+                self.assertEqual(first_fill["quantity"], 2000.0)
                 self.assertEqual(first_fill["remaining_quantity"], 0.0)
                 self.assertEqual(first_fill["frame_index"], 1)
                 self.assertEqual(first_fill["packet_index"], 0)
@@ -1332,8 +1332,8 @@ class SignalViewerTests(unittest.TestCase):
                 _assert_viewer_shell(
                     self,
                     html,
-                    "Signal viewer: KURU1.MONUSDC "
-                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)",
+                    "Signal viewer: KURU2.MONUSDC "
+                    "PriceForSize(KURU2.MONUSDC, qty=10000, metric=mean)",
                 )
                 _assert_order_book_ladder_shell(self, html)
                 self.assertIn("Simulation Events", html)
@@ -1515,7 +1515,7 @@ class SignalViewerTests(unittest.TestCase):
         fixture = (
             self.FIXTURES
             / "simulations"
-            / "kuru_perpl_coinbase_global_post_only_2026-06-29_010000_011457"
+            / "kuru2_perpl_coinbase_global_post_only_2026-12-04_150000_151459"
         )
         with TemporaryDirectory() as root:
             root_path = Path(root)
@@ -1540,16 +1540,16 @@ class SignalViewerTests(unittest.TestCase):
                 trace = json.loads(server.trace_path.read_text())
                 self.assertEqual(
                     trace["viewer_instruments"],
-                    ["KURU1.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
+                    ["KURU2.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
                 )
                 self.assertEqual(
                     trace["traded_instruments"],
-                    ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
+                    ["KURU2.MONUSDC", "PERPL.MONAUSDP"],
                 )
                 self.assertEqual(
                     trace["book_depths"],
                     {
-                        "KURU1.MONUSDC": 20,
+                        "KURU2.MONUSDC": 20,
                         "PERPL.MONAUSDP": 20,
                         "COINBASE.MONUSD": 8,
                     },
@@ -1557,22 +1557,20 @@ class SignalViewerTests(unittest.TestCase):
                 first_books = {
                     book["instrument"]: book for book in trace["frames"][0]["books"]
                 }
-                self.assertEqual(len(first_books["KURU1.MONUSDC"]["bids"]), 20)
+                self.assertEqual(len(first_books["KURU2.MONUSDC"]["bids"]), 20)
                 self.assertEqual(len(first_books["PERPL.MONAUSDP"]["bids"]), 20)
                 self.assertEqual(len(first_books["COINBASE.MONUSD"]["bids"]), 8)
                 self.assertTrue(
-                    {"KURU1.MONUSDC", "PERPL.MONAUSDP"}.issubset(
+                    {"KURU2.MONUSDC", "PERPL.MONAUSDP"}.issubset(
                         {
                             action["instrument"]
                             for action in trace["simulation_actions"]
                         }
                     )
                 )
-                # Only the KURU1 Quoter fills in this run; the Perpl one rests
-                # post-only throughout, and its book is still marked traded.
                 self.assertEqual(
                     {fill["instrument"] for fill in trace["simulation_fills"]},
-                    {"KURU1.MONUSDC"},
+                    {"KURU2.MONUSDC", "PERPL.MONAUSDP"},
                 )
             finally:
                 server.shutdown()
@@ -1779,6 +1777,7 @@ _FAKE_SIGNAL_SAMPLING = """\
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 
@@ -1815,12 +1814,28 @@ def book(instrument):
         "best_ask": {"price": 1.1, "quantity": 10000.0},
     }
 
+def _parse_ts_ns(raw):
+    if isinstance(raw, int):
+        return raw
+    text = str(raw).strip()
+    if text.endswith(" GMT"):
+        text = text[:-4] + "+00:00"
+    elif text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1_000_000_000)
+
+start_ns = _parse_ts_ns(spec["start_ts"])
+end_ns = _parse_ts_ns(spec["end_ts"])
+
 trace = {
     "schema_version": 1,
     "viewer_instrument": viewer_instrument,
     "viewer_instruments": args.viewer_instrument,
-    "start_ns": 1782694800000000000,
-    "end_ns": 1782694860000000000,
+    "start_ns": start_ns,
+    "end_ns": end_ns,
     "start": spec["start_ts"],
     "end": spec["end_ts"],
     "book_depth": args.book_depth,
@@ -1833,7 +1848,7 @@ trace = {
             "packet_index": 0,
             "packet_update_index": 0,
             "packet_update_count": 1,
-            "timestamp_ns": 1782694800000000000,
+            "timestamp_ns": start_ns,
             "timestamp": spec["start_ts"],
             "update": {
                 "update_type": "book",
@@ -1857,7 +1872,7 @@ trace = {
             "packet_index": 0,
             "packet_update_index": None,
             "packet_update_count": 1,
-            "timestamp_ns": 1782694800000000000,
+            "timestamp_ns": start_ns,
             "timestamp": spec["start_ts"],
             "update": {
                 "update_type": "end_of_packet",

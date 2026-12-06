@@ -2,8 +2,8 @@
 simulation before any market data is replayed, naming the key and where it is.
 Before, a misspelt optional key was ignored and the run used its default.
 
-Runs the `strategy_simulation` binary on the recorded KURU1.MONUSDC fixture
-(Kuru, Coinbase, Binance and Bybit segments under `tests/fixtures/market_data`),
+Runs the `strategy_simulation` binary on the recorded KURU2.MONUSDC fixture
+(Kuru2, Coinbase, Binance and Bybit segments under `tests/fixtures/market_data`),
 with its committed strategy config edited one key at a time.
 """
 
@@ -21,7 +21,7 @@ from algo_trading.strategy.simulation import run_strategy_simulation_binary
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FIXTURE_DIR = FIXTURES / "simulations/kuru_monusdc_20260628"
+FIXTURE_DIR = FIXTURES / "simulations/kuru2_monusdc_20261204"
 
 StrategyEdit = Callable[[dict[str, Any]], None]
 
@@ -92,7 +92,7 @@ class StrategyConfigUnknownKeyTests(unittest.TestCase):
         completed, tmp_path = self.run_fixture()
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        stats = json.loads(completed.stdout)["instr_stats"]["KURU1.MONUSDC"]
+        stats = json.loads(completed.stdout)["instr_stats"]["KURU2.MONUSDC"]
         self.assertGreater(stats["num_fills"], 0)
         self.assertTrue((tmp_path / "actions.csv").exists())
 

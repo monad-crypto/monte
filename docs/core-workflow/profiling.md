@@ -53,7 +53,7 @@ cargo run -q \
   -p algo-mm-runtime \
   --features profiling \
   --bin strategy_simulation -- \
-  --config tests/fixtures/simulations/kuru_monusdc_20260628/simulation.json \
+  --config tests/fixtures/simulations/kuru2_monusdc_20261204/simulation.json \
   --profile
 ```
 

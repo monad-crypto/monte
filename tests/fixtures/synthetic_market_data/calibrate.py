@@ -330,11 +330,18 @@ def basis(series: list[tuple[int, float]], anchor: list[tuple[int, float]], memb
 
 
 def main() -> None:
+    missing_only = "--missing" in sys.argv[1:]
     windows = groups(discover(SYNTHETIC_VENUES + REAL_VENUES))
     (SYNTHETIC / "anchors").mkdir(exist_ok=True)
-    params: dict[str, dict] = {}
-    change_counts: dict[str, str] = {}
+    params_path = SYNTHETIC / "params.json"
+    counts_path = SYNTHETIC / "change_counts.json"
+    params: dict[str, dict] = json.loads(params_path.read_text()) if missing_only and params_path.exists() else {}
+    change_counts: dict[str, str] = (
+        json.loads(counts_path.read_text()) if missing_only and counts_path.exists() else {}
+    )
     for group in windows:
+        if missing_only and group.key in params:
+            continue
         anchor = group.anchor()
         mids = midpoints(group)
         if len(mids[anchor]) < 2:
@@ -358,37 +365,38 @@ def main() -> None:
             print(f"{group.key} {instrument}: tick {measured['tick']} depth {measured['snapshot_depth']} "
                   f"basis {measured['basis']:.5f} spread {measured['spread'][:3]}")
         params[group.key] = entry
-    for name in kraken_messages.CAPTURES:
-        messages = kraken_messages.read(name)
-        for symbol in kraken_messages.symbols(messages):
-            # Each pair of a capture is a window of its own, anchored on its
-            # own midpoint: no other recording covers those seconds.
-            rows = kraken_messages.rows(messages, symbol)
-            instrument = kraken_messages.instrument_of(symbol)
-            key = f"{asset(instrument)}_{rows[0]['timestampNs'] // 1_000_000_000}_capture"
-            with (SYNTHETIC / "anchors" / f"{key}.csv").open("w", newline="") as handle:
-                writer = csv.writer(handle)
-                writer.writerow(["timestamp", "midpoint"])
-                for ts, value in kraken_messages.midpoints(rows):
-                    writer.writerow([ts, f"{value:.10g}"])
-            measured = measure(instrument, rows)
-            if sum(row["eventType"] == "Trade" for row in rows) < SIZE_QUANTILES:
-                # Too few trades to draw sizes from without repeating one:
-                # draw them as the pair's archived recording traded, or
-                # failing one, from the sizes the touch showed.
-                archived = [
-                    entry["instruments"][instrument]
-                    for entry in params.values()
-                    if instrument in entry["instruments"] and "capture" not in entry["instruments"][instrument]
-                ]
-                touch = next(level for level in measured["levels"] if level["bucket"] == 0)
-                measured["trade_log_size_quantiles"] = (
-                    archived[0]["trade_log_size_quantiles"] if archived else touch["log_size_quantiles"]
-                )
-            measured.update(basis=1.0, capture=name, symbol=symbol)
-            change_counts[f"kraken/{name}#{symbol}"] = encode_counts(update_counts(rows))
-            params[key] = {"anchor": instrument, "instruments": {instrument: measured}}
-            print(f"{key} {instrument}: tick {measured['tick']} spread {measured['spread'][:3]}")
+    if not missing_only:
+        for name in kraken_messages.CAPTURES:
+            messages = kraken_messages.read(name)
+            for symbol in kraken_messages.symbols(messages):
+                # Each pair of a capture is a window of its own, anchored on its
+                # own midpoint: no other recording covers those seconds.
+                rows = kraken_messages.rows(messages, symbol)
+                instrument = kraken_messages.instrument_of(symbol)
+                key = f"{asset(instrument)}_{rows[0]['timestampNs'] // 1_000_000_000}_capture"
+                with (SYNTHETIC / "anchors" / f"{key}.csv").open("w", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(["timestamp", "midpoint"])
+                    for ts, value in kraken_messages.midpoints(rows):
+                        writer.writerow([ts, f"{value:.10g}"])
+                measured = measure(instrument, rows)
+                if sum(row["eventType"] == "Trade" for row in rows) < SIZE_QUANTILES:
+                    # Too few trades to draw sizes from without repeating one:
+                    # draw them as the pair's archived recording traded, or
+                    # failing one, from the sizes the touch showed.
+                    archived = [
+                        entry["instruments"][instrument]
+                        for entry in params.values()
+                        if instrument in entry["instruments"] and "capture" not in entry["instruments"][instrument]
+                    ]
+                    touch = next(level for level in measured["levels"] if level["bucket"] == 0)
+                    measured["trade_log_size_quantiles"] = (
+                        archived[0]["trade_log_size_quantiles"] if archived else touch["log_size_quantiles"]
+                    )
+                measured.update(basis=1.0, capture=name, symbol=symbol)
+                change_counts[f"kraken/{name}#{symbol}"] = encode_counts(update_counts(rows))
+                params[key] = {"anchor": instrument, "instruments": {instrument: measured}}
+                print(f"{key} {instrument}: tick {measured['tick']} spread {measured['spread'][:3]}")
     (SYNTHETIC / "params.json").write_text(json.dumps(params, indent=1, sort_keys=True) + "\n")
     (SYNTHETIC / "change_counts.json").write_text(json.dumps(change_counts, indent=1, sort_keys=True) + "\n")
 

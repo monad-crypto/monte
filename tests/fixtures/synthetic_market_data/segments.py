@@ -18,8 +18,8 @@ MARKET_DATA = SYNTHETIC.parent / "market_data"
 SYNTHETIC_VENUES = ("binance", "bybit", "okx", "coinbase", "kraken", "hyperliquid", "lighter")
 # Recordings that stay real, and so anchor any window they share: on-chain
 # venues, whose data is public, first.
-REAL_VENUES = ("kuru", "perpl", "hellotrade")
-REAL_ANCHORS = ("KURU1", "PERPL", "HELLOTRADE")
+REAL_VENUES = ("kuru", "kuru2", "perpl", "hellotrade")
+REAL_ANCHORS = ("KURU2", "KURU1", "PERPL", "HELLOTRADE")
 # Among synthetic instruments, the one that anchors a window with no real
 # one: the most liquid first. Each entry is a venue and whether it is a perp.
 SYNTHETIC_ANCHOR_ORDER = (
@@ -46,6 +46,7 @@ VENUE_LAG_NS = {
     "LIGHTER": 120_000_000,
     "HYPERLIQUID": 250_000_000,
     "KURU1": 1_000_000_000,
+    "KURU2": 1_000_000_000,
     "PERPL": 1_000_000_000,
     "HELLOTRADE": 1_000_000_000,
 }
