@@ -67,7 +67,16 @@ pub fn live_segment_start_for(
 /// clock the file was segmented on, which for off-chain venues is receive
 /// time, not the exchange's event time.
 pub fn finalize_avro_file_at(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBuf>> {
-    finalize_to(path, start_ns, stop_ns)
+    finalize_avro_file_at_with_spool(path, start_ns, stop_ns, segment_spool_from_env().as_deref())
+}
+
+fn finalize_avro_file_at_with_spool(
+    path: &Path,
+    start_ns: i64,
+    stop_ns: i64,
+    spool: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    finalize_to(path, start_ns, stop_ns, spool)
 }
 
 pub fn finalize_avro_file(
@@ -78,7 +87,7 @@ pub fn finalize_avro_file(
     let Some(stop_ns) = last_avro_timestamp_ns(path, timestamp_fields)? else {
         return Ok(None);
     };
-    finalize_to(path, start_ns, stop_ns)
+    finalize_to(path, start_ns, stop_ns, segment_spool_from_env().as_deref())
 }
 
 /// The fields a row's own clock may be in, searched in order so the first a
@@ -107,6 +116,20 @@ pub fn recover_unfinalized_avro_file(
     start_ns: i64,
     codec: Codec,
 ) -> Result<Option<PathBuf>> {
+    recover_unfinalized_avro_file_with_spool(
+        path,
+        start_ns,
+        codec,
+        segment_spool_from_env().as_deref(),
+    )
+}
+
+fn recover_unfinalized_avro_file_with_spool(
+    path: &Path,
+    start_ns: i64,
+    codec: Codec,
+    spool: Option<&Path>,
+) -> Result<Option<PathBuf>> {
     let readable = readable_rows(path)?;
     let Some(stop_ns) = readable.last_timestamp_ns else {
         fs::remove_file(path).with_context(|| format!("failed to remove {}", path.display()))?;
@@ -115,7 +138,7 @@ pub fn recover_unfinalized_avro_file(
     if readable.torn {
         rewrite_readable_rows(path, readable.rows, codec)?;
     }
-    finalize_to(path, start_ns, stop_ns)
+    finalize_to(path, start_ns, stop_ns, spool)
 }
 
 struct ReadableRows {
@@ -193,7 +216,12 @@ fn rewrite_readable_rows(path: &Path, rows: usize, codec: Codec) -> Result<()> {
     })
 }
 
-fn finalize_to(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBuf>> {
+fn finalize_to(
+    path: &Path,
+    start_ns: i64,
+    stop_ns: i64,
+    spool: Option<&Path>,
+) -> Result<Option<PathBuf>> {
     let finalized_path = finalized_avro_file_path(path, start_ns, stop_ns)?;
     if finalized_path == path {
         return Ok(Some(finalized_path));
@@ -216,7 +244,10 @@ fn finalize_to(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBu
     // for its stop must have been announced. If the spool refuses the event,
     // the file goes back to its open name, for recovery to finish once the
     // spool works.
-    if let Err(error) = write_finalized_segment_event(&finalized_path, start_ns, stop_ns) {
+    if let Some(spool_root) = spool
+        && let Err(error) =
+            write_segment_spool_event(spool_root, &finalized_path, start_ns, stop_ns)
+    {
         if let Err(undo) = fs::rename(&finalized_path, path) {
             return Err(error.context(format!(
                 "and {} could not be renamed back to {} ({undo}): register it by hand",
@@ -227,13 +258,6 @@ fn finalize_to(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBu
         return Err(error);
     }
     Ok(Some(finalized_path))
-}
-
-fn write_finalized_segment_event(path: &Path, start_ns: i64, stop_ns: i64) -> Result<()> {
-    match segment_spool_from_env() {
-        Some(spool_root) => write_segment_spool_event(&spool_root, path, start_ns, stop_ns),
-        None => Ok(()),
-    }
 }
 
 /// How much a writer buffers before it compresses and flushes a block.
@@ -267,13 +291,17 @@ pub const NO_SEGMENT_SPOOL: &str = "none";
 /// has to be said out loud either way. A backfill that registers its files
 /// afterwards sets `none`.
 pub fn require_segment_spool() -> Result<Option<PathBuf>> {
-    let spool_root = env::var("MARKET_DATA_SEGMENT_SPOOL").map_err(|_| {
-        anyhow!(
+    parse_segment_spool(env::var("MARKET_DATA_SEGMENT_SPOOL").ok().as_deref())
+}
+
+fn parse_segment_spool(raw: Option<&str>) -> Result<Option<PathBuf>> {
+    let Some(spool_root) = raw else {
+        bail!(
             "MARKET_DATA_SEGMENT_SPOOL is required: without it finalized files are never \
              registered for upload. Set it to the spool directory, or to `{NO_SEGMENT_SPOOL}` \
              to record without one on purpose."
-        )
-    })?;
+        );
+    };
     let spool_root = spool_root.trim();
     ensure!(
         !spool_root.is_empty(),
@@ -717,33 +745,27 @@ pub fn dated_partition_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
 
-    fn with_spool(value: Option<&str>, body: impl FnOnce()) {
-        crate::test_env::with_env(&[("MARKET_DATA_SEGMENT_SPOOL", value)], body);
-    }
-
     /// Unset and blank both mean "nobody said", which is the case that
     /// stranded archives on a recording host. Only the sentinel opts out.
     #[test]
     fn only_the_sentinel_opts_out_of_the_segment_spool() {
         for missing in [None, Some(""), Some("   ")] {
-            with_spool(missing, || {
-                assert!(
-                    require_segment_spool().is_err(),
-                    "{missing:?} must be refused"
-                );
-            });
+            assert!(
+                parse_segment_spool(missing).is_err(),
+                "{missing:?} must be refused"
+            );
         }
         for sentinel in ["none", "NONE", " None "] {
-            with_spool(Some(sentinel), || {
-                assert_eq!(require_segment_spool().unwrap(), None, "{sentinel:?}");
-            });
-        }
-        with_spool(Some(" /data/spool "), || {
             assert_eq!(
-                require_segment_spool().unwrap(),
-                Some(PathBuf::from("/data/spool"))
+                parse_segment_spool(Some(sentinel)).unwrap(),
+                None,
+                "{sentinel:?}"
             );
-        });
+        }
+        assert_eq!(
+            parse_segment_spool(Some(" /data/spool ")).unwrap(),
+            Some(PathBuf::from("/data/spool"))
+        );
     }
 
     use super::*;
@@ -1026,7 +1048,7 @@ mod tests {
         let dir = unique_temp_dir("recover-intact");
         let path = left_open_file(&dir, 100, &[&[110, 120], &[130]]);
 
-        let finalized = recover_unfinalized_avro_file(&path, 100, Codec::Null)
+        let finalized = recover_unfinalized_avro_file_with_spool(&path, 100, Codec::Null, None)
             .expect("recover")
             .expect("finalized");
 
@@ -1050,7 +1072,7 @@ mod tests {
             .set_len(length - 5)
             .expect("truncate");
 
-        let finalized = recover_unfinalized_avro_file(&path, 100, Codec::Null)
+        let finalized = recover_unfinalized_avro_file_with_spool(&path, 100, Codec::Null, None)
             .expect("recover")
             .expect("finalized");
 
@@ -1077,19 +1099,16 @@ mod tests {
         let broken_spool = dir.join("spool");
         fs::write(&broken_spool, b"").expect("write");
 
-        with_spool(Some(broken_spool.to_str().unwrap()), || {
-            assert!(finalize_avro_file_at(&path, 100, 130).is_err());
-        });
+        assert!(finalize_avro_file_at_with_spool(&path, 100, 130, Some(&broken_spool)).is_err());
         assert!(path.exists(), "still named for its start");
         assert!(!dir.join("100_130.avro").exists());
 
         let spool = dir.join("spool-fixed");
-        with_spool(Some(spool.to_str().unwrap()), || {
-            let finalized = recover_unfinalized_avro_file(&path, 100, Codec::Null)
+        let finalized =
+            recover_unfinalized_avro_file_with_spool(&path, 100, Codec::Null, Some(&spool))
                 .expect("recover")
                 .expect("finalized");
-            assert_eq!(finalized, dir.join("100_130.avro"));
-        });
+        assert_eq!(finalized, dir.join("100_130.avro"));
         assert_eq!(fs::read_dir(&spool).expect("spool").count(), 1, "announced");
         fs::remove_dir_all(dir).ok();
     }
@@ -1102,11 +1121,13 @@ mod tests {
         fs::write(&headerless, b"Obj").expect("write");
 
         assert_eq!(
-            recover_unfinalized_avro_file(&empty, 100, Codec::Null).expect("recover"),
+            recover_unfinalized_avro_file_with_spool(&empty, 100, Codec::Null, None)
+                .expect("recover"),
             None
         );
         assert_eq!(
-            recover_unfinalized_avro_file(&headerless, 200, Codec::Null).expect("recover"),
+            recover_unfinalized_avro_file_with_spool(&headerless, 200, Codec::Null, None)
+                .expect("recover"),
             None
         );
         assert!(!empty.exists());
