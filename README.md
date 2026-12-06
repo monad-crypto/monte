@@ -4,8 +4,10 @@ An open-source Rust and Python framework for recording market data, researching 
 
 **One code path from tick replay to live trading:** signal sampling, strategy simulation, shadow live, and live execution all run the same Rust packet loop, `MarketDataEngine`, `SignalGraph`, and `StrategyEngine`. Python builds deterministic JSON configurations, runs research and model fitting, and analyzes post-trade results.
 
+**[Documentation](https://algo-trading-docs.vercel.app)** · **[Interactive Signal Viewer Demo](https://algo-trading-docs.vercel.app/demo/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
+
 ![Signal Viewer stepping through multi-venue order books, a fitted valuation signal tree, and simulated submits, cancels, and fills on KURU2.MONUSDC](docs/assets/signal-viewer-demo.png)
-*Signal Viewer replaying real Rust `signal_sampling` packets and `strategy_simulation` order/fill overlays across five venues (`demo/`).*
+*Signal Viewer replaying real Rust `signal_sampling` packets and `strategy_simulation` order/fill overlays across five venues — [try it live](https://algo-trading-docs.vercel.app/demo/).*
 
 ---
 
@@ -146,6 +148,7 @@ Follow the full [Quickstart Guide](docs/quickstart.md) to deploy recorders, insp
 | :--- | :--- |
 | `crates/` | Rust workspace: market data, feeds, signals, engine, actors, strategy, simulator, execution, venues, recorders, `signal_sampling`, `live_viewer`, and `runtime`. See [crates/README.md](crates/README.md). |
 | `src/algo_trading/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
+| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([algo-trading-docs.vercel.app](https://algo-trading-docs.vercel.app)). |
 | `apps/live-viewer/` | Real-time browser UI for order-book ladders, strategy status, and operator controls. |
 | `data-dashboard/` | Web dashboard for market-data segment coverage and hourly market statistics. |
 | `docs/` | Comprehensive documentation covering concepts, architecture, venues, workflows, and operations. Start at [docs/README.md](docs/README.md). |
