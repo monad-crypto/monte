@@ -478,7 +478,8 @@ pub(super) fn live_runtime(
             | VenueConfig::Kraken(_)
             | VenueConfig::Lighter(_)
             | VenueConfig::Okx(_)
-            | VenueConfig::Binance(_) => {
+            | VenueConfig::Binance(_)
+            | VenueConfig::Bybit(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;
                 (LiveVenueSlot::Worker(Box::new(venue)), rules, grace)
             }
@@ -514,14 +515,24 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
         return Ok(());
     }
     let mut by_address: BTreeMap<String, Vec<&VenueConfig>> = BTreeMap::new();
-    for venue in config.venues.iter().filter(|venue| venue.signs_with_key()) {
-        let address = if matches!(venue, VenueConfig::Kraken(_)) {
-            algo_mm_runtime::kraken::kraken_account(venue)
-                .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?
-        } else {
-            strategy_key::from_env_named(venue.private_key_env())
+    for venue in &config.venues {
+        let address = match venue {
+            VenueConfig::Kraken(_) => algo_mm_runtime::kraken::kraken_account(venue)
+                .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?,
+            VenueConfig::Okx(okx) => {
+                let key = strategy_key::from_env_named(okx.api_key_env())
+                    .map_err(|error| CliError::Live(format!("Okx: {error}")))?;
+                format!("okx:{}", algo_mm_venues::kraken::api_key_fingerprint(&key))
+            }
+            VenueConfig::Bybit(bybit) => {
+                let key = strategy_key::from_env_named(bybit.api_key_env())
+                    .map_err(|error| CliError::Live(format!("Bybit: {error}")))?;
+                format!("bybit:{}", algo_mm_venues::kraken::api_key_fingerprint(&key))
+            }
+            _ if venue.signs_with_key() => strategy_key::from_env_named(venue.private_key_env())
                 .and_then(|key| strategy_key::address(&key))
-                .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?
+                .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?,
+            _ => continue,
         };
         by_address.entry(address).or_default().push(venue);
     }
@@ -533,6 +544,8 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                 .map(|venue| {
                     let key_env = match venue {
                         VenueConfig::Kraken(kraken) => kraken.api_key_env(),
+                        VenueConfig::Okx(okx) => okx.api_key_env(),
+                        VenueConfig::Bybit(bybit) => bybit.api_key_env(),
                         _ => venue.private_key_env(),
                     };
                     format!("{} ({key_env})", venue.venue_type())
@@ -542,23 +555,6 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                 "{} sign with the same key ({address}), and their nonces would collide; give \
                  each venue that sends its own transactions its own wallet",
                 names.join(" and ")
-            )));
-        }
-    }
-    let mut okx_keys: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for venue in &config.venues {
-        if let VenueConfig::Okx(okx) = venue {
-            let key = strategy_key::from_env_named(okx.api_key_env())
-                .map_err(|error| CliError::Live(format!("Okx: {error}")))?;
-            okx_keys.entry(key).or_default().push(okx.api_key_env());
-        }
-    }
-    for (_, env_names) in okx_keys {
-        if env_names.len() > 1 {
-            return Err(CliError::Live(format!(
-                "Okx venues ({}) resolve to the same OKX API key; give each OKX venue its own \
-                 sub-account and API key",
-                env_names.join(" and ")
             )));
         }
     }

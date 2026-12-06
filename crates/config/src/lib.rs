@@ -221,6 +221,7 @@ pub enum VenueConfig {
     Okx(OkxVenueConfig),
     Perpl(PerplVenueConfig),
     Binance(BinanceVenueConfig),
+    Bybit(BybitVenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -285,6 +286,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Binance(config))
             }
+            "Bybit" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Bybit(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -334,6 +340,7 @@ impl VenueConfig {
             Self::Okx(_) => "Okx",
             Self::Perpl(_) => "Perpl",
             Self::Binance(_) => "Binance",
+            Self::Bybit(_) => "Bybit",
         }
     }
 
@@ -348,6 +355,7 @@ impl VenueConfig {
             Self::Okx(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
             Self::Binance(config) => config.instrument.as_ref(),
+            Self::Bybit(config) => config.instrument.as_ref(),
         }
     }
 
@@ -361,7 +369,14 @@ impl VenueConfig {
             Self::Kraken(venue) => venue.target_base_quantity,
             Self::Okx(venue) => venue.target_base_quantity,
             Self::Binance(venue) => venue.target_base_quantity,
-            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) | Self::Perpl(_) => None,
+            Self::Bybit(venue) if venue.category == Some(BybitCategoryConfig::Spot) => {
+                venue.target_base_quantity
+            }
+            Self::Bybit(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Lighter(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -375,11 +390,10 @@ impl VenueConfig {
     }
 
     /// Whether the venue signs with `private_key_env` (`STRATEGY_PRIVATE_KEY`):
-    /// a Perpl venue whose orders are forwarded, an OKX venue (which uses
-    /// `OKX_API_SECRET`), or a Binance venue (which uses `BINANCE_API_SECRET`)
-    /// holds none.
+    /// a Perpl venue whose orders are forwarded, or an OKX, Binance, or Bybit
+    /// venue (which sign with API keys and secrets), holds none.
     pub fn signs_with_key(&self) -> bool {
-        !matches!(self, Self::Okx(_) | Self::Binance(_))
+        !matches!(self, Self::Okx(_) | Self::Binance(_) | Self::Bybit(_))
             && !matches!(self, Self::Perpl(config) if config.forwarded())
     }
 
@@ -396,7 +410,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Binance(_) => KeyUse::Unshared,
+            | Self::Binance(_)
+            | Self::Bybit(_) => KeyUse::Unshared,
         }
     }
 
@@ -409,7 +424,7 @@ impl VenueConfig {
             Self::Hyperliquid(config) => config.private_key_env.as_deref(),
             Self::Kraken(config) => config.private_key_env.as_deref(),
             Self::Lighter(config) => config.private_key_env.as_deref(),
-            Self::Okx(_) | Self::Binance(_) => None,
+            Self::Okx(_) | Self::Binance(_) | Self::Bybit(_) => None,
             Self::Perpl(config) => config.private_key_env.as_deref(),
         }
     }
@@ -425,6 +440,7 @@ impl VenueConfig {
             Self::Okx(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
             Self::Binance(config) => config.tick_size,
+            Self::Bybit(config) => config.tick_size,
         }
     }
 
@@ -438,7 +454,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -452,7 +469,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -466,7 +484,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -480,7 +499,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -494,7 +514,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Okx(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -508,7 +529,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -522,7 +544,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -536,7 +559,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Bybit(_) => None,
         }
     }
 
@@ -550,7 +574,23 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Bybit(_) => None,
+        }
+    }
+
+    pub fn as_bybit(&self) -> Option<&BybitVenueConfig> {
+        match self {
+            Self::Bybit(config) => Some(config),
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Kraken(_)
+            | Self::Lighter(_)
+            | Self::Okx(_)
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 }
@@ -999,6 +1039,82 @@ impl PerplVenueConfig {
         self.api_secret_env
             .as_deref()
             .unwrap_or(DEFAULT_PERPL_API_SECRET_ENV)
+    }
+}
+
+/// A Bybit spot or linear perpetual market, traded over Bybit V5 websockets
+/// (Private WS + Trade WS) and REST with an HMAC API key and secret.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BybitVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; must be a multiple of Bybit's `tickSize`.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// Product category: `spot` or `linear` (perpetual).
+    #[serde(default)]
+    pub category: Option<BybitCategoryConfig>,
+    /// Bybit's symbol, e.g. `BTCUSDT`.
+    #[serde(default)]
+    pub symbol: Option<String>,
+    /// Linear perpetual only (required for `linear`, refused for `spot`):
+    /// cross-margin leverage, e.g. 5 for 5x. Startup sets it on the account.
+    #[serde(default)]
+    pub leverage: Option<f64>,
+    /// Spot only (required to trade spot live, refused for `linear`): the base
+    /// balance the account holds when flat.
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    /// Defaults to mainnet (production).
+    #[serde(default)]
+    pub network: Option<BybitNetworkConfig>,
+    /// Environment variable holding the Bybit API key; defaults to `BYBIT_API_KEY`.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    /// Environment variable holding the Bybit API secret; defaults to `BYBIT_API_SECRET`.
+    #[serde(default)]
+    pub api_secret_env: Option<String>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BybitCategoryConfig {
+    Spot,
+    Linear,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BybitNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+/// The environment variables a Bybit venue reads its API key and secret from
+/// when its config names none.
+pub const DEFAULT_BYBIT_API_KEY_ENV: &str = "BYBIT_API_KEY";
+pub const DEFAULT_BYBIT_API_SECRET_ENV: &str = "BYBIT_API_SECRET";
+
+impl BybitVenueConfig {
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env
+            .as_deref()
+            .unwrap_or(DEFAULT_BYBIT_API_KEY_ENV)
+    }
+
+    pub fn api_secret_env(&self) -> &str {
+        self.api_secret_env
+            .as_deref()
+            .unwrap_or(DEFAULT_BYBIT_API_SECRET_ENV)
     }
 }
 

@@ -78,6 +78,15 @@ pub enum BalanceSource {
         api_key: String,
         api_secret: String,
     },
+    Bybit {
+        rest_url: String,
+        category: crate::bybit::Category,
+        symbol: String,
+        base: String,
+        quote: String,
+        api_key: String,
+        api_secret: String,
+    },
 }
 
 /// Reads use a separate client and a bounded timeout.
@@ -107,7 +116,7 @@ impl BalanceReader {
                     return Err(EvmError::new("OKX account label empty"));
                 }
             }
-            BalanceSource::Binance { .. } => {}
+            BalanceSource::Binance { .. } | BalanceSource::Bybit { .. } => {}
             _ => {
                 parse_address(&owner)?;
             }
@@ -251,6 +260,18 @@ impl BalanceReader {
                 }
             };
         }
+        if let BalanceSource::Bybit {
+            rest_url,
+            category,
+            symbol,
+            base,
+            quote,
+            api_key,
+            api_secret,
+        } = &self.source
+        {
+            return read_bybit_balances(rest_url, *category, symbol, base, quote, api_key, api_secret);
+        }
         self.rpc
             .as_ref()
             .ok_or_else(|| EvmError::new("Balance RPC is not configured"))?;
@@ -377,7 +398,8 @@ impl BalanceReader {
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
-            | BalanceSource::Binance { .. } => {
+            | BalanceSource::Binance { .. }
+            | BalanceSource::Bybit { .. } => {
                 unreachable!("read over HTTP above")
             }
         }
@@ -828,6 +850,135 @@ fn hyperliquid_balances(response: &Value, coin: &str) -> Result<Vec<WalletBalanc
     ])
 }
 
+fn bybit_signed_get_blocking(
+    client: &reqwest::blocking::Client,
+    rest_url: &str,
+    path: &str,
+    query: &str,
+    signer: &crate::bybit::signing::BybitSigner,
+) -> Result<Value> {
+    let url = format!("{}{path}?{query}", rest_url.trim_end_matches('/'));
+    let mut req = client.get(&url);
+    for (name, val) in signer.rest_headers(crate::bybit::signing::now_unix_ms(), query) {
+        req = req.header(name, val);
+    }
+    let value: Value = req
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(reqwest::blocking::Response::json)
+        .map_err(|e| EvmError::new(format!("Bybit balance request: {}", e.without_url())))?;
+    crate::bybit::check_ret_code(&value, &format!("Bybit {path}")).map_err(EvmError::new)?;
+    Ok(value)
+}
+
+fn read_bybit_balances(
+    rest_url: &str,
+    category: crate::bybit::Category,
+    symbol: &str,
+    base: &str,
+    quote: &str,
+    api_key: &str,
+    api_secret: &str,
+) -> Result<Vec<WalletBalance>> {
+    let signer = crate::bybit::signing::BybitSigner::new(api_key, api_secret)
+        .map_err(EvmError::new)?;
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|e| EvmError::new(format!("Bybit balance client: {e}")))?;
+    match category {
+        crate::bybit::Category::Spot => {
+            let query = format!("accountType=UNIFIED&coin={base},{quote}");
+            let wallet = bybit_signed_get_blocking(
+                &client,
+                rest_url,
+                "/v5/account/wallet-balance",
+                &query,
+                &signer,
+            )?;
+            bybit_spot_balances(&wallet, base, quote)
+        }
+        crate::bybit::Category::Linear => {
+            let wallet_query = format!("accountType=UNIFIED&coin={quote}");
+            let wallet = bybit_signed_get_blocking(
+                &client,
+                rest_url,
+                "/v5/account/wallet-balance",
+                &wallet_query,
+                &signer,
+            )?;
+            let pos_query = format!("category=linear&symbol={symbol}");
+            let positions = bybit_signed_get_blocking(
+                &client,
+                rest_url,
+                "/v5/position/list",
+                &pos_query,
+                &signer,
+            )?;
+            bybit_linear_balances(&wallet, &positions, symbol, base, quote)
+        }
+    }
+}
+
+fn bybit_spot_balances(wallet_response: &Value, base: &str, quote: &str) -> Result<Vec<WalletBalance>> {
+    Ok(vec![
+        WalletBalance {
+            asset: base.into(),
+            amount: crate::bybit::orders::coin_wallet_balance_str(wallet_response, base)
+                .map_err(EvmError::new)?,
+            kind: "deposited".into(),
+        },
+        WalletBalance {
+            asset: quote.into(),
+            amount: crate::bybit::orders::coin_wallet_balance_str(wallet_response, quote)
+                .map_err(EvmError::new)?,
+            kind: "deposited".into(),
+        },
+    ])
+}
+
+fn bybit_linear_balances(
+    wallet_response: &Value,
+    positions_response: &Value,
+    symbol: &str,
+    base: &str,
+    quote: &str,
+) -> Result<Vec<WalletBalance>> {
+    let collateral = crate::bybit::orders::coin_wallet_balance_str(wallet_response, quote)
+        .map_err(EvmError::new)?;
+    let mut size = BigInt::from(0);
+    for (side, raw, _) in crate::bybit::orders::linear_position_rows(positions_response, symbol)
+        .map_err(EvmError::new)?
+    {
+        let magnitude = decimal_units(raw.trim_start_matches('-'))?;
+        match side {
+            "Buy" => size += magnitude,
+            "Sell" => size -= magnitude,
+            "" | "None" => {}
+            other => {
+                return Err(EvmError::new(format!("Bybit position has unknown side {other}")));
+            }
+        }
+    }
+    let amount = decimal_amount(size.magnitude().clone(), 36)?;
+    Ok(vec![
+        WalletBalance {
+            asset: quote.into(),
+            amount: collateral,
+            kind: "deposited collateral".into(),
+        },
+        WalletBalance {
+            asset: base.into(),
+            amount: if size.sign() == Sign::Minus && amount != "0" {
+                format!("-{amount}")
+            } else {
+                amount
+            },
+            kind: "position".into(),
+        },
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1023,7 +1174,6 @@ mod tests {
         let gasless = BalanceReader::new(source, owner.into(), None).unwrap();
         assert_eq!(gasless.native_balance().unwrap(), None);
     }
-
     #[test]
     fn okx_reads_spot_and_perp_balances_including_empty_pos() {
         let spot_bal = json!({
@@ -1058,6 +1208,49 @@ mod tests {
         assert_eq!((perp[0].asset.as_str(), perp[0].amount.as_str(), perp[0].kind.as_str()), ("USDT", "1000.0", "deposited collateral"));
         assert_eq!((perp[1].asset.as_str(), perp[1].kind.as_str()), ("BTC", "position"));
         assert!((perp[1].amount.parse::<f64>().unwrap() + 0.025).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bybit_spot_and_linear_balances_parse_correctly() {
+        let wallet = json!({
+            "retCode": 0,
+            "result": {
+                "list": [{
+                    "accountType": "UNIFIED",
+                    "coin": [
+                        { "coin": "BTC", "walletBalance": "0.25", "equity": "0.25" },
+                        { "coin": "USDT", "walletBalance": "5000.5", "equity": "5000.5" }
+                    ]
+                }]
+            }
+        });
+        let spot = bybit_spot_balances(&wallet, "BTC", "USDT").unwrap();
+        assert_eq!(spot.len(), 2);
+        assert_eq!(spot[0].asset, "BTC");
+        assert_eq!(spot[0].amount, "0.25");
+        assert_eq!(spot[0].kind, "deposited");
+        assert_eq!(spot[1].asset, "USDT");
+        assert_eq!(spot[1].amount, "5000.5");
+        assert_eq!(spot[1].kind, "deposited");
+
+        let positions = json!({
+            "retCode": 0,
+            "result": {
+                "list": [{
+                    "symbol": "BTCUSDT",
+                    "side": "Sell",
+                    "size": "0.015"
+                }]
+            }
+        });
+        let linear = bybit_linear_balances(&wallet, &positions, "BTCUSDT", "BTC", "USDT").unwrap();
+        assert_eq!(linear.len(), 2);
+        assert_eq!(linear[0].asset, "USDT");
+        assert_eq!(linear[0].amount, "5000.5");
+        assert_eq!(linear[0].kind, "deposited collateral");
+        assert_eq!(linear[1].asset, "BTC");
+        assert_eq!(linear[1].amount, "-0.015");
+        assert_eq!(linear[1].kind, "position");
     }
 }
 

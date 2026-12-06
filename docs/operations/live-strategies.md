@@ -245,8 +245,8 @@ are uniform across venues:
 
 A run that terminates without landing its cancels (for example, a fatal venue
 error while RPC is down) can leave orders resting on the book. Before trading on
-KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, or
-Binance, startup:
+KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance,
+or Bybit, startup:
 
 - cancels every order its account rests in the strategy's market;
 - re-reads the account and refuses to start unless it is empty;
@@ -267,7 +267,7 @@ Startup **refuses without cancelling anything** when it detects:
 
 **Graceful shutdown** cancels every open order. Venues with cancel-all support
 (`cancel_all` in `crates/core/src/venue_capabilities.rs`, currently HelloTrade,
-Lighter, and Binance) send one cancel-all per instrument so even untracked orders are
+Lighter, Binance, and Bybit) send one cancel-all per instrument so even untracked orders are
 cleared, while still reporting each order individually.
 
 On **KURU2 through Relay**, graceful shutdown also runs a post-cancel sweep: it
@@ -287,11 +287,11 @@ account read would quote as if flat. After clearing resting orders, startup
 reads the account and initializes position from it (feeding the Quoter's
 position limits, skew, and PnL starting position):
 
-- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter, OKX perps, Binance perps):
-  account position in the instrument.
-- **Spot** (KURU2, Crystal, Kraken, OKX spot, Binance spot): account base
-  balance minus `target_base_quantity` in `runtime.json` (the base balance held
-  when flat):
+- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter, OKX perps, Binance perps,
+  Bybit linear): account position in the instrument.
+- **Spot** (KURU2, Crystal, Kraken, OKX spot, Binance spot, Bybit spot):
+  account base balance minus `target_base_quantity` in `runtime.json` (the base
+  balance held when flat):
   - Fills move base balance by exact fill size, so restarts preserve inventory;
     quote deposits and price moves do not affect it.
   - Base deposits or withdrawals **do** affect it: update `target_base_quantity`
@@ -306,7 +306,8 @@ position limits, skew, and PnL starting position):
 The read uses the same venue queries as wallet balances (HelloTrade
 `account_summary`, Hyperliquid `clearinghouseState`, Kraken `Balance`, Lighter
 `account`, OKX `balance` / `positions`, Binance `/api/v3/account` or
-`/fapi/v2/account`, Perpl `getPosition`, KURU2 AccountCore balances, Crystal
+`/fapi/v2/account`, Bybit `wallet-balance` and `position/list`, Perpl
+`getPosition`, KURU2 AccountCore balances, Crystal
 deposited/wallet balances) and logs the result:
 
 ```text

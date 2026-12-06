@@ -4709,6 +4709,44 @@ mod tests {
         assert_validates_and_dry_runs_offline(&dir, config, &strategy);
     }
 
+    /// Nor a connection to Bybit or API credentials.
+    #[test]
+    fn bybit_config_validates_and_dry_runs_offline() {
+        let linear_dir = test_dir("bybit-linear-dry-run");
+        let linear_config = r#"{
+              "strategy_id": "Strategy:bybit-linear",
+              "venue": {
+                "type": "Bybit",
+                "instrument": "BYBIT.BTCUSDTP",
+                "category": "linear",
+                "symbol": "BTCUSDT",
+                "tick_size": 0.1,
+                "leverage": 5,
+                "max_order_quantity": 0.1,
+                "max_order_quote_notional": 10000
+              }
+            }"#;
+        let linear_strategy = strategy_json().replace("KURU2.XAUT0USDC", "BYBIT.BTCUSDTP");
+        assert_validates_and_dry_runs_offline(&linear_dir, linear_config, &linear_strategy);
+
+        let spot_dir = test_dir("bybit-spot-dry-run");
+        let spot_config = r#"{
+              "strategy_id": "Strategy:bybit-spot",
+              "venue": {
+                "type": "Bybit",
+                "instrument": "BYBIT.BTCUSDT",
+                "category": "spot",
+                "symbol": "BTCUSDT",
+                "tick_size": 0.1,
+                "target_base_quantity": 0.05,
+                "max_order_quantity": 0.1,
+                "max_order_quote_notional": 10000
+              }
+            }"#;
+        let spot_strategy = strategy_json().replace("KURU2.XAUT0USDC", "BYBIT.BTCUSDT");
+        assert_validates_and_dry_runs_offline(&spot_dir, spot_config, &spot_strategy);
+    }
+
     fn assert_validates_and_dry_runs_offline(
         dir: &std::path::Path,
         runtime_json: &str,

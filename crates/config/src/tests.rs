@@ -2682,3 +2682,200 @@ fn okx_spot_and_perp_venue_validation() {
         "{errs3:?}"
     );
 }
+
+#[test]
+fn bybit_spot_and_linear_configs_validate_category_specific_fields() {
+    let linear = serde_json::json!({
+        "strategy_id": "Strategy:bybit_perp",
+        "venue": {
+            "type": "Bybit",
+            "instrument": "BYBIT.BTCUSDTP",
+            "tick_size": 0.1,
+            "category": "linear",
+            "symbol": "BTCUSDT",
+            "leverage": 5,
+            "network": "testnet",
+            "api_key_env": "MY_BYBIT_KEY",
+            "api_secret_env": "MY_BYBIT_SECRET",
+            "shutdown_grace_secs": 15
+        },
+        "strategy": {
+            "actors": [{
+                "id": "Quoter:q",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "BYBIT.BTCUSDTP",
+                "quantity": 0.001,
+                "iterations_widen": 2,
+                "iterations_max": 4,
+                "baseline_edge_bps": 4,
+                "prop_skew_entry": 0.3,
+                "prop_skew_exit": 0.15,
+                "prop_maintain": 0.4,
+                "price_change_mode": "cancel_and_submit"
+            }],
+            "signals": [{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "BYBIT.BTCUSDTP"}],
+            "feeds": [{"instrument": "BYBIT.BTCUSDTP"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let parsed = RuntimeConfig::from_json(&linear.to_string()).unwrap();
+    let bybit = parsed.venues[0].as_bybit().unwrap();
+    assert_eq!(bybit.api_key_env(), "MY_BYBIT_KEY");
+    assert_eq!(bybit.api_secret_env(), "MY_BYBIT_SECRET");
+    assert!(!parsed.venues[0].signs_with_key());
+
+    // Spot config with target_base_quantity and no leverage.
+    let mut spot = linear.clone();
+    spot["venue"] = serde_json::json!({
+        "type": "Bybit",
+        "instrument": "BYBIT.BTCUSDT",
+        "tick_size": 0.1,
+        "category": "spot",
+        "symbol": "BTCUSDT",
+        "target_base_quantity": 0.5
+    });
+    spot["strategy"]["actors"][0]["instrument"] = Value::from("BYBIT.BTCUSDT");
+    spot["strategy"]["signals"][0]["instrument"] = Value::from("BYBIT.BTCUSDT");
+    spot["strategy"]["feeds"][0]["instrument"] = Value::from("BYBIT.BTCUSDT");
+    let parsed_spot = RuntimeConfig::from_json(&spot.to_string()).unwrap();
+    assert_eq!(parsed_spot.venues[0].target_base_quantity(), Some(0.5));
+    assert_eq!(
+        parsed_spot.venues[0].as_bybit().unwrap().api_key_env(),
+        "BYBIT_API_KEY"
+    );
+
+    // Spot with leverage is rejected; linear without leverage or with target_base_quantity is rejected.
+    let mut spot_with_lev = spot.clone();
+    spot_with_lev["venue"]["leverage"] = Value::from(3);
+    assert!(
+        runtime_error_paths(&spot_with_lev)
+            .iter()
+            .any(|(path, _)| path == "venue.leverage")
+    );
+
+    let mut linear_with_target = linear.clone();
+    linear_with_target["venue"]["target_base_quantity"] = Value::from(0.5);
+    assert!(
+        runtime_error_paths(&linear_with_target)
+            .iter()
+            .any(|(path, _)| path == "venue.target_base_quantity")
+    );
+
+    // Mismatched instrument/category is rejected.
+    let mut mismatch = linear.clone();
+    mismatch["venue"]["category"] = Value::from("spot");
+    assert!(
+        runtime_error_paths(&mismatch)
+            .iter()
+            .any(|(path, _)| path == "venue.instrument")
+    );
+
+    // Native modify mode is rejected on Bybit.
+    let mut modify = linear.clone();
+    modify["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    assert!(
+        runtime_error_paths(&modify)
+            .iter()
+            .any(|(path, _)| path == "actors[0].price_change_mode")
+    );
+
+    // Fee config is rejected on Bybit (fills report fees).
+    let mut with_fees = linear.clone();
+    with_fees["venue"]["maker_fee_bps"] = Value::from(2.0);
+    assert!(RuntimeConfig::from_json(&with_fees.to_string()).is_err());
+
+    // Whitespace in symbol and leverage < 1.0 are rejected.
+    let mut bad_sym = linear.clone();
+    bad_sym["venue"]["symbol"] = Value::from(" BTCUSDT ");
+    assert!(
+        runtime_error_paths(&bad_sym)
+            .iter()
+            .any(|(path, _)| path == "venue.symbol")
+    );
+    let mut low_lev = linear;
+    low_lev["venue"]["leverage"] = Value::from(0.5);
+    assert!(
+        runtime_error_paths(&low_lev)
+            .iter()
+            .any(|(path, _)| path == "venue.leverage")
+    );
+}
+
+#[test]
+fn two_bybit_venues_cannot_share_api_key_env() {
+    let mut config = serde_json::json!({
+        "strategy_id": "Strategy:bybit_multi",
+        "venues": [
+            {
+                "type": "Bybit",
+                "instrument": "BYBIT.BTCUSDTP",
+                "tick_size": 0.1,
+                "category": "linear",
+                "symbol": "BTCUSDT",
+                "leverage": 5
+            },
+            {
+                "type": "Bybit",
+                "instrument": "BYBIT.ETHUSDTP",
+                "tick_size": 0.01,
+                "category": "linear",
+                "symbol": "ETHUSDT",
+                "leverage": 5
+            }
+        ],
+        "strategy": {
+            "actors": [
+                {
+                    "id": "Quoter:btc",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:btc",
+                    "instrument": "BYBIT.BTCUSDTP",
+                    "quantity": 0.001,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "cancel_and_submit"
+                },
+                {
+                    "id": "Quoter:eth",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:eth",
+                    "instrument": "BYBIT.ETHUSDTP",
+                    "quantity": 0.01,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "cancel_and_submit"
+                }
+            ],
+            "signals": [
+                {"id": "Midpoint:btc", "type": "Midpoint", "instrument": "BYBIT.BTCUSDTP"},
+                {"id": "Midpoint:eth", "type": "Midpoint", "instrument": "BYBIT.ETHUSDTP"}
+            ],
+            "feeds": [
+                {"instrument": "BYBIT.BTCUSDTP"},
+                {"instrument": "BYBIT.ETHUSDTP"}
+            ],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    assert!(
+        runtime_error_paths(&config)
+            .iter()
+            .any(|(path, msg)| path == "venues[1].api_key_env" && msg.contains("BYBIT_API_KEY")),
+        "expected duplicate api_key_env error, got {:?}",
+        runtime_error_paths(&config)
+    );
+
+    // Distinct api_key_env names succeed.
+    config["venues"][1]["api_key_env"] = Value::from("BYBIT_ETH_KEY");
+    config["venues"][1]["api_secret_env"] = Value::from("BYBIT_ETH_SECRET");
+    RuntimeConfig::from_json(&config.to_string()).unwrap();
+}

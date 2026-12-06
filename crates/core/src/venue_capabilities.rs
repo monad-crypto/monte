@@ -264,6 +264,19 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             cancel_all: true,
             ..NO_ADAPTER
         },
+        // Orders are named by `orderLinkId`, assigned before sending, and
+        // cancels take it (bybit-exchange.github.io/docs/v5/order/cancel-order).
+        // The adapter sends no modify: `order.amend` mutates the order in
+        // place without assigning a new client order ID and answers
+        // asynchronously. Resting orders need not be post-only. UTA fills
+        // report `execFee` and `feeCurrency`. `POST /v5/order/cancel-all`
+        // scoped by `category` and `symbol` cancels everything resting on the
+        // market, and the private `order` stream reports each removed order.
+        "BYBIT" => VenueCapabilities {
+            modify: ModifySupport::Unsupported,
+            cancel_all: true,
+            ..NO_ADAPTER
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -374,6 +387,16 @@ mod tests {
                 false,
                 true,
                 false,
+            ),
+            (
+                "BYBIT",
+                true,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                true,
             ),
             (
                 "BINANCE",

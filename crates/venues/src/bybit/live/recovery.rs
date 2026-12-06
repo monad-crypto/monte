@@ -1,0 +1,268 @@
+//! Reconnect and account reconciliation for a lost Bybit session.
+//!
+//! On a disconnect or silence on either the Private WS or the Trade WS:
+//! 1. Rejects queued unsent requests (`NotSent`).
+//! 2. Reconnects both sockets with backoff (`retry_until`), refusing new
+//!    submits meanwhile.
+//! 3. Cancels every open order on `(category, symbol)` over REST.
+//! 4. Polls `/v5/execution/list` and `/v5/order/realtime` + `/v5/order/history`
+//!    until every open order is settled.
+//! 5. Confirms the account's linear position or spot base balance matches
+//!    `initial + fills`. A mismatch or unrecoverable state is fatal.
+
+use super::{Session, open_private_ws, open_trade_ws};
+use crate::bybit::Category;
+use crate::bybit::signing::now_unix_ms;
+use crate::live_session::{
+    SessionEnd, disconnected, fatal, position_confirmed, read_frame, retry_until,
+};
+use crate::worker::{VenueEvent, now_timestamp_ns};
+use algo_mm_execution::{ExecutionError, RejectReason};
+use futures_util::StreamExt;
+use std::time::Duration;
+use tokio::sync::mpsc::error::TryRecvError;
+use tokio::time::{Instant, sleep_until};
+
+/// Fixed-point scale for comparing positions / balances in `position_confirmed`
+/// (1e8 = 8 decimal places).
+const POSITION_SCALE: f64 = 1e8;
+
+impl Session {
+    pub(super) async fn recover(&mut self, reason: String) -> Result<(), SessionEnd> {
+        eprintln!("Bybit connection lost ({reason}); recovering");
+        let now = now_timestamp_ns();
+        let rejected = self.orders.reject_queued(&reason, now);
+        self.emit(rejected);
+        self.untimed.drain(&self.output);
+
+        let _ = self.trade_ws.close(None).await;
+        let _ = self.private_ws.close(None).await;
+
+        let reconnect_deadline = Instant::now() + self.limits.reconnect;
+        let private_url = self.private_ws_url.clone();
+        let trade_url = self.trade_ws_url.clone();
+        let signer = self.signer.clone();
+        let category = self.category;
+
+        let (private_ws, trade_ws) = retry_until(
+            reconnect_deadline,
+            "Bybit reconnect",
+            async || {
+                let private = open_private_ws(&private_url, &signer, category).await?;
+                let trade = open_trade_ws(&trade_url, &signer).await?;
+                Ok((private, trade))
+            },
+        )
+        .await
+        .map_err(|error| {
+            fatal(ExecutionError::new(format!(
+                "Bybit reconnect failed: {error}"
+            )))
+        })?;
+
+        self.private_ws = private_ws;
+        self.trade_ws = trade_ws;
+        self.last_private_frame = Instant::now();
+        self.last_trade_frame = Instant::now();
+
+        self.reject_pending_commands(&reason)?;
+
+        // Cancel everything resting on our symbol before settling orders.
+        if self.orders.has_open_orders() {
+            let symbol = self.orders.units().symbol.clone();
+            let cancel_deadline = Instant::now() + self.limits.settle;
+            retry_until(cancel_deadline, "Bybit recovery cancel-all", async || {
+                self.rest.cancel_all(category, &symbol).await
+            })
+            .await
+            .map_err(|error| {
+                fatal(ExecutionError::new(format!(
+                    "Bybit recovery cancel-all failed: {error}"
+                )))
+            })?;
+        }
+
+        self.settle_orders_and_position().await?;
+        // Refresh silence timers so a long REST settlement does not trigger
+        // an immediate silence disconnect on the first heartbeat back in trade().
+        self.last_private_frame = Instant::now();
+        self.last_trade_frame = Instant::now();
+        eprintln!("Bybit recovery complete");
+        Ok(())
+    }
+
+    async fn settle_orders_and_position(&mut self) -> Result<(), SessionEnd> {
+        let deadline = Instant::now() + self.limits.settle;
+        let symbol = self.orders.units().symbol.clone();
+        let base = self.orders.units().base.clone();
+        let category = self.category;
+
+        // 1. Settle every open order from execution history and order status.
+        while self.orders.has_open_orders() {
+            self.reject_pending_commands("Bybit is recovering")?;
+            let now = now_timestamp_ns();
+
+            // Pull fills first so terminal order statuses see all fills.
+            // Anchor to the oldest open order (bounded below by started_ms so
+            // we never pull prior runs' fills and stay inside Bybit's 7-day
+            // startTime window).
+            let exec_start_ms = self
+                .orders
+                .oldest_open_ms()
+                .unwrap_or_else(now_unix_ms)
+                .saturating_sub(5_000)
+                .max(self.started_ms);
+            match self
+                .rest
+                .executions_since(category, &symbol, exec_start_ms)
+                .await
+            {
+                Ok(mut fills) => {
+                    // Bybit returns newest first; apply oldest first.
+                    fills.reverse();
+                    let mut events = Vec::new();
+                    for fill in &fills {
+                        self.orders
+                            .apply_execution(fill, now, &mut events)
+                            .map_err(fatal)?;
+                    }
+                    self.emit(events);
+                }
+                Err(error) => {
+                    eprintln!("Bybit recovery execution/list failed (will retry): {error}");
+                }
+            }
+
+            let open = self.orders.open_order_link_ids();
+            for (internal_id, link_id, _) in open {
+                match self
+                    .rest
+                    .order_by_link_id(category, &symbol, &link_id)
+                    .await
+                {
+                    Ok(Some(order_json)) => {
+                        let mut events = Vec::new();
+                        self.orders
+                            .apply_order_update(&order_json, now, &mut events)
+                            .map_err(fatal)?;
+                        self.emit(events);
+                    }
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            let mut events = Vec::new();
+                            self.orders
+                                .settle_never_landed(&internal_id, now, &mut events)
+                                .map_err(fatal)?;
+                            self.emit(events);
+                        }
+                    }
+                    Err(error) => {
+                        if Instant::now() >= deadline {
+                            return Err(fatal(ExecutionError::new(format!(
+                                "Bybit recovery order query failed for {internal_id}: {error}"
+                            ))));
+                        }
+                    }
+                }
+            }
+
+            if !self.orders.has_open_orders() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(fatal(ExecutionError::new(
+                    "Bybit recovery timed out waiting for open orders to settle",
+                )));
+            }
+            self.recover_wait(self.limits.poll).await?;
+        }
+
+        // 2. Confirm account position (linear) or base balance (spot) matches fills.
+        let pos_deadline = Instant::now() + self.limits.settle;
+        let expected = to_scaled(self.orders.expected_position());
+        loop {
+            self.reject_pending_commands("Bybit is recovering")?;
+            let read = match category {
+                Category::Linear => self.rest.linear_position(&symbol).await,
+                Category::Spot => self.rest.spot_base_balance(&base).await,
+            }
+            .map(to_scaled);
+            let past_deadline = Instant::now() >= pos_deadline;
+            let confirmed = position_confirmed("Bybit", read, expected, past_deadline, |scaled| {
+                format!("{:.8}", scaled as f64 / POSITION_SCALE)
+            })
+            .map_err(fatal)?;
+            if confirmed {
+                return Ok(());
+            }
+            self.recover_wait(self.limits.poll).await?;
+        }
+    }
+
+    /// Wait up to `delay` while keeping the reconnected websockets drained
+    /// (answering pings and applying any live updates) and rejecting incoming
+    /// commands or exiting immediately on shutdown.
+    async fn recover_wait(&mut self, delay: Duration) -> Result<(), SessionEnd> {
+        let until = Instant::now() + delay;
+        loop {
+            tokio::select! {
+                _ = sleep_until(until) => return Ok(()),
+                command = self.commands.recv() => {
+                    let Some(command) = command else {
+                        return Err(SessionEnd::Shutdown);
+                    };
+                    self.reject_one_command(command, "Bybit is recovering");
+                }
+                frame = self.private_ws.next() => {
+                    match read_frame(&mut self.private_ws, frame, "Bybit private WS").await {
+                        Ok(Some(text)) => {
+                            self.last_private_frame = Instant::now();
+                            self.handle_private_text(&text)?;
+                        }
+                        Ok(None) => {
+                            self.last_private_frame = Instant::now();
+                        }
+                        Err(reason) => return Err(disconnected(reason)),
+                    }
+                }
+                frame = self.trade_ws.next() => {
+                    match read_frame(&mut self.trade_ws, frame, "Bybit trade WS").await {
+                        Ok(Some(text)) => {
+                            self.last_trade_frame = Instant::now();
+                            self.handle_trade_text(&text)?;
+                        }
+                        Ok(None) => {
+                            self.last_trade_frame = Instant::now();
+                        }
+                        Err(reason) => return Err(disconnected(reason)),
+                    }
+                }
+            }
+        }
+    }
+
+    fn reject_pending_commands(&mut self, reason: &str) -> Result<(), SessionEnd> {
+        loop {
+            match self.commands.try_recv() {
+                Ok(command) => self.reject_one_command(command, reason),
+                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Err(SessionEnd::Shutdown),
+            }
+        }
+    }
+
+    fn reject_one_command(&self, command: crate::worker::WorkerCommand, reason: &str) {
+        let now = now_timestamp_ns();
+        let events: Vec<VenueEvent> = command
+            .rejected(now, RejectReason::NotSent(reason.to_owned()))
+            .into_iter()
+            .map(VenueEvent::local)
+            .collect();
+        self.output.answered_locally(&command);
+        self.emit(events);
+    }
+}
+
+fn to_scaled(value: f64) -> i128 {
+    (value * POSITION_SCALE).round() as i128
+}

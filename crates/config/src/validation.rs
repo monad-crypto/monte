@@ -1,5 +1,6 @@
 use crate::{
-    ActorConfig, ActorFields, BinanceCategoryConfig, BinanceVenueConfig, CrystalVenueConfig,
+    ActorConfig, ActorFields, BinanceCategoryConfig, BinanceVenueConfig, BybitCategoryConfig,
+    BybitVenueConfig, CrystalVenueConfig,
     FeedConfig, FeedSettings, GlobalPositionProjectorConfig, HelloTradeVenueConfig,
     HyperliquidVenueConfig, KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig,
     LookaheadConfig, OkxVenueConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams,
@@ -1061,13 +1062,14 @@ fn validate_separate_signing_keys(
             ),
         ));
     }
-    // HMAC API-key venues (Kraken, OKX) do not hold a wallet key; two venues
-    // on the same exchange in one strategy must not share an API key / account.
+    // HMAC API-key venues (Kraken, OKX, Bybit) do not hold a wallet key; two
+    // venues on the same exchange in one strategy must not share an API key / account.
     let mut by_api_key: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
     for (index, venue) in venues.iter().enumerate() {
         let key = match venue {
             VenueConfig::Kraken(kraken) => Some(("Kraken", kraken.api_key_env())),
             VenueConfig::Okx(okx) => Some(("OKX", okx.api_key_env())),
+            VenueConfig::Bybit(bybit) => Some(("Bybit", bybit.api_key_env())),
             _ => None,
         };
         if let Some(key) = key {
@@ -1108,6 +1110,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Okx(config) => validate_okx_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
         VenueConfig::Binance(config) => validate_binance_venue(config, errors),
+        VenueConfig::Bybit(config) => validate_bybit_venue(config, errors),
     }
 }
 
@@ -1593,6 +1596,101 @@ fn validate_perpl_venue(venue: &PerplVenueConfig, errors: &mut Vec<ValidationErr
             }
         }
     }
+}
+
+fn validate_bybit_venue(venue: &BybitVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "BYBIT.", "Bybit", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    let symbol = venue.symbol.as_deref();
+    match symbol {
+        None | Some("") => errors.push(ValidationError::new(
+            "venue.symbol",
+            "missing non-empty string field",
+        )),
+        Some(sym)
+            if !sym
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) =>
+        {
+            errors.push(ValidationError::new(
+                "venue.symbol",
+                "must be uppercase ASCII letters and digits, e.g. BTCUSDT",
+            ));
+        }
+        Some(_) => {}
+    }
+    match venue.category {
+        None => errors.push(ValidationError::new(
+            "venue.category",
+            "missing string field: spot or linear",
+        )),
+        Some(BybitCategoryConfig::Spot) => {
+            if let (Some(inst), Some(sym)) = (venue.instrument.as_ref(), symbol)
+                && !sym.is_empty()
+            {
+                let expected = format!("BYBIT.{sym}");
+                if inst.as_str() != expected {
+                    errors.push(ValidationError::new(
+                        "venue.instrument",
+                        format!("Bybit spot symbol {sym} must use instrument {expected}"),
+                    ));
+                }
+            }
+            if venue.leverage.is_some() {
+                errors.push(ValidationError::new(
+                    "venue.leverage",
+                    "only used for linear perpetuals, not spot",
+                ));
+            }
+        }
+        Some(BybitCategoryConfig::Linear) => {
+            if let (Some(inst), Some(sym)) = (venue.instrument.as_ref(), symbol)
+                && !sym.is_empty()
+            {
+                let expected = format!("BYBIT.{sym}P");
+                if inst.as_str() != expected {
+                    errors.push(ValidationError::new(
+                        "venue.instrument",
+                        format!("Bybit linear symbol {sym} must use instrument {expected}"),
+                    ));
+                }
+            }
+            if let Some(leverage) = validate_positive_option(venue.leverage, "venue.leverage", errors)
+                && leverage < 1.0
+            {
+                errors.push(ValidationError::new(
+                    "venue.leverage",
+                    "must be at least 1",
+                ));
+            }
+            if venue.target_base_quantity.is_some() {
+                errors.push(ValidationError::new(
+                    "venue.target_base_quantity",
+                    "only used for spot, not linear perpetuals",
+                ));
+            }
+        }
+    }
+    for (name, field) in [
+        (venue.api_key_env.as_deref(), "venue.api_key_env"),
+        (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
+    ] {
+        if name.is_some_and(|name| !is_env_name(name)) {
+            errors.push(ValidationError::new(
+                field,
+                "must name an environment variable: letters, digits, and underscores",
+            ));
+        }
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
 }
 
 fn is_env_name(name: &str) -> bool {

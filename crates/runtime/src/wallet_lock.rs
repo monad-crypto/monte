@@ -169,6 +169,34 @@ pub fn claim_binance_account(category: &str, uid: u64) -> Result<(), RuntimeBuil
     })
 }
 
+/// Claim a Bybit API key for this process until it exits. Uses a SHA-256
+/// fingerprint so the raw API key is never written to `/run/lock`.
+pub fn claim_bybit_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
+    let fp = algo_mm_venues::strategy_key::api_key_fingerprint(api_key);
+    claim_api_key("Bybit", "bybit-key", &fp)
+}
+
+/// Claim Bybit account UID `uid` for this process until it exits. One account
+/// can hold many API keys, so the key's claim alone would let two strategies
+/// trade one account.
+pub fn claim_bybit_account(uid: &str) -> Result<(), RuntimeBuildError> {
+    if uid.is_empty()
+        || !uid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(RuntimeBuildError::Venue(format!(
+            "wallet lock: invalid Bybit account UID {uid:?}"
+        )));
+    }
+    claim_named(&format!("bybit-uid-{uid}"), |holder| {
+        format!(
+            "Bybit account {uid} is already trading under {holder}. Each strategy needs its own \
+             subaccount; give this one a separate subaccount or stop the other first."
+        )
+    })
+}
+
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {

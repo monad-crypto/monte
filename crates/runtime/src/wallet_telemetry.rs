@@ -106,6 +106,7 @@ impl WalletMonitor {
             VenueConfig::Lighter(v) => v.instrument.clone(),
             VenueConfig::Okx(v) => v.instrument.clone(),
             VenueConfig::Binance(v) => v.instrument.clone(),
+            VenueConfig::Bybit(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -271,6 +272,26 @@ pub(crate) fn balance_reader(
                 api_secret,
             }
         }
+        VenueConfig::Bybit(v) => {
+            let category = crate::bybit::bybit_category(
+                v.category.ok_or("Missing Bybit category")?,
+            );
+            let symbol = v.symbol.clone().ok_or("Missing Bybit symbol")?;
+            let rest_url = crate::bybit::bybit_network(v).rest_url().to_owned();
+            let definition =
+                algo_mm_venues::bybit::fetch_definition_blocking(&rest_url, category, &symbol)?;
+            let api_key = algo_mm_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = algo_mm_venues::strategy_key::from_env_named(v.api_secret_env())?;
+            BalanceSource::Bybit {
+                rest_url,
+                category,
+                symbol,
+                base: definition.base,
+                quote: definition.quote,
+                api_key,
+                api_secret,
+            }
+        }
     };
     let rpc_url = if matches!(
         source,
@@ -280,6 +301,7 @@ pub(crate) fn balance_reader(
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
             | BalanceSource::Binance { .. }
+            | BalanceSource::Bybit { .. }
     ) {
         None
     } else {
