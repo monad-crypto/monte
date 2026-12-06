@@ -100,6 +100,8 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "KRAKEN" => ("kraken/events", kraken_rules),
         "OKX" if algo_mm_core::is_perp_symbol(symbol) => ("okx/swap/events", okx_rules),
         "OKX" => ("okx/spot/events", okx_rules),
+        "BINANCE" if algo_mm_core::is_perp_symbol(symbol) => ("binance/usdm/events", binance_rules),
+        "BINANCE" => ("binance/spot/events", binance_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
@@ -274,6 +276,32 @@ fn okx_rules(definition: &Value) -> Result<RecordedSizeRules> {
         size_units,
         min_notional: None,
         min_quantity,
+    })
+}
+
+/// Whole steps of `step_size`, `min_qty`, and `min_notional`, all decimal
+/// text. A sidecar written before Binance definitions carries none of them.
+fn binance_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let number = |field: &str| -> Result<Option<f64>> {
+        definition[field]
+            .as_str()
+            .map(|text| {
+                text.parse::<f64>()
+                    .with_context(|| format!("{field} {text:?} is not a number"))
+            })
+            .transpose()
+    };
+    let size_units = match number("step_size")? {
+        Some(step) => Some(
+            units_per_step(step)
+                .with_context(|| format!("step_size {step} is not one over a whole number"))?,
+        ),
+        None => None,
+    };
+    Ok(RecordedSizeRules {
+        size_units,
+        min_notional: number("min_notional")?,
+        min_quantity: number("min_qty")?,
     })
 }
 

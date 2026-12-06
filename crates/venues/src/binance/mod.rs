@@ -1,6 +1,4 @@
-//! Binance market definitions: what a spot or USD-M perpetual symbol is,
-//! looked up from the venue's `exchangeInfo`, and the instrument ID every
-//! installation gives it.
+//! Binance market definitions and live order entry (Spot and USD-M perpetuals).
 //!
 //! A host names the markets it wants by category and Binance symbol:
 //! `{"category": "spot", "symbol": "BTCUSDT"}`, or `"perp"` for the USD-M
@@ -11,16 +9,94 @@
 //! `P`: spot `BTCUSDT` is `BINANCE.BTCUSDT`, the perpetual `BINANCE.BTCUSDTP`.
 //! A symbol must be uppercase ASCII letters and digits. The rule has no
 //! exceptions; a test pins every market already recorded.
+//!
+//! Order entry lives in the submodules: `live` runs the session on a worker
+//! thread, `orders` holds the pure order state machine, `units` enforces
+//! Binance price/lot/notional filters, and `signing` signs REST and WebSocket
+//! API requests (HMAC-SHA256 or Ed25519).
+
+mod live;
+#[cfg(test)]
+mod order_entry_tests;
+mod orders;
+pub(crate) mod signing;
+mod units;
+
+pub use live::{BinanceLiveConfig, connect_binance_live_venue};
+pub use signing::api_key_hash;
 
 use crate::market_rest::{get_json, is_symbol};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 /// The instrument ID prefix.
 pub const VENUE: &str = "BINANCE";
 pub const DEFAULT_SPOT_REST_URL: &str = "https://api.binance.com";
 pub const DEFAULT_USDM_REST_URL: &str = "https://fapi.binance.com";
+pub const DEFAULT_SPOT_WS_API_URL: &str = "wss://ws-api.binance.com:443/ws-api/v3";
+pub const DEFAULT_USDM_WS_API_URL: &str = "wss://ws-fapi.binance.com/ws-fapi/v1";
+pub const DEFAULT_USDM_USER_STREAM_URL: &str = "wss://fstream.binance.com/private/ws";
 /// Bumped when [`MarketDefinition`] changes shape.
-pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+pub const DEFINITION_SCHEMA_VERSION: u32 = 2;
+
+/// A Binance deployment: mainnet is production.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BinanceNetwork {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+impl BinanceNetwork {
+    pub fn spot_rest_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => DEFAULT_SPOT_REST_URL,
+            Self::Testnet => "https://testnet.binance.vision",
+        }
+    }
+
+    pub fn spot_ws_api_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => DEFAULT_SPOT_WS_API_URL,
+            Self::Testnet => "wss://ws-api.testnet.binance.vision/ws-api/v3",
+        }
+    }
+
+    pub fn usdm_rest_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => DEFAULT_USDM_REST_URL,
+            Self::Testnet => "https://testnet.binancefuture.com",
+        }
+    }
+
+    pub fn usdm_ws_api_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => DEFAULT_USDM_WS_API_URL,
+            Self::Testnet => "wss://testnet.binancefuture.com/ws-fapi/v1",
+        }
+    }
+
+    pub fn usdm_user_stream_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => DEFAULT_USDM_USER_STREAM_URL,
+            Self::Testnet => "wss://fstream.binancefuture.com/private/ws",
+        }
+    }
+
+    pub fn rest_url(self, category: Category) -> &'static str {
+        match category {
+            Category::Spot => self.spot_rest_url(),
+            Category::Perp => self.usdm_rest_url(),
+        }
+    }
+
+    pub fn ws_api_url(self, category: Category) -> &'static str {
+        match category {
+            Category::Spot => self.spot_ws_api_url(),
+            Category::Perp => self.usdm_ws_api_url(),
+        }
+    }
+}
 
 /// Which Binance market a symbol names: spot, or the USD-M perpetual.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -67,6 +143,14 @@ pub struct MarketDefinition {
     pub tick_size: String,
     /// The `LOT_SIZE` step size, in base units on spot and USD-M alike.
     pub step_size: String,
+    /// The `LOT_SIZE` minimum quantity, as Binance writes it. Absent from
+    /// definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_qty: Option<String>,
+    /// The `NOTIONAL` (spot) or `MIN_NOTIONAL` (USD-M) minimum quote value,
+    /// as Binance writes it. Absent from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_notional: Option<String>,
 }
 
 impl MarketDefinition {
@@ -100,6 +184,8 @@ pub struct ExchangeInfo {
 #[serde(rename_all = "camelCase")]
 pub struct SymbolInfo {
     pub symbol: String,
+    #[serde(default)]
+    pub status: Option<String>,
     pub base_asset: String,
     pub quote_asset: String,
     /// USD-M only: `PERPETUAL`, or a delivery contract's quarter.
@@ -114,12 +200,27 @@ pub struct SymbolInfo {
 
 impl SymbolInfo {
     fn filter(&self, filter_type: &str, field: &str) -> Result<String, String> {
+        self.optional_filter(filter_type, field)
+            .ok_or_else(|| format!("Binance {} has no {filter_type} {field}", self.symbol))
+    }
+
+    fn optional_filter(&self, filter_type: &str, field: &str) -> Option<String> {
         self.filters
             .iter()
             .find(|filter| filter["filterType"] == filter_type)
             .and_then(|filter| filter[field].as_str())
             .map(str::to_owned)
-            .ok_or_else(|| format!("Binance {} has no {filter_type} {field}", self.symbol))
+    }
+
+    fn min_notional(&self, category: Category) -> Option<String> {
+        match category {
+            Category::Spot => self
+                .optional_filter("NOTIONAL", "minNotional")
+                .or_else(|| self.optional_filter("MIN_NOTIONAL", "minNotional")),
+            Category::Perp => self
+                .optional_filter("MIN_NOTIONAL", "notional")
+                .or_else(|| self.optional_filter("MIN_NOTIONAL", "minNotional")),
+        }
     }
 }
 
@@ -175,6 +276,8 @@ pub fn resolve(
                 quote: info.quote_asset.clone(),
                 tick_size: info.filter("PRICE_FILTER", "tickSize")?,
                 step_size: info.filter("LOT_SIZE", "stepSize")?,
+                min_qty: info.optional_filter("LOT_SIZE", "minQty"),
+                min_notional: info.min_notional(market.category),
             })
         })
         .collect()
@@ -206,8 +309,6 @@ pub async fn fetch_definitions(
     let spot = if spot_symbols.is_empty() {
         empty.clone()
     } else {
-        // `symbols=["BTCUSDT","ETHUSDT"]`, URL-encoded. Symbols are checked
-        // to be letters and digits above, so need no escaping themselves.
         let list = spot_symbols
             .iter()
             .map(|symbol| format!("%22{symbol}%22"))
@@ -231,6 +332,114 @@ pub async fn fetch_definitions(
     resolve(markets, &spot, &perp)
 }
 
+/// Build the `exchangeInfo` URL for one Binance symbol.
+pub(crate) fn exchange_info_url(rest_url: &str, category: Category, symbol: &str) -> String {
+    match category {
+        Category::Spot => format!(
+            "{}/api/v3/exchangeInfo?symbol={symbol}",
+            rest_url.trim_end_matches('/')
+        ),
+        Category::Perp => format!("{}/fapi/v1/exchangeInfo", rest_url.trim_end_matches('/')),
+    }
+}
+
+/// Resolve one symbol from `exchangeInfo` and verify its status is `TRADING`.
+pub(crate) fn resolve_trading_symbol(
+    info: &ExchangeInfo,
+    category: Category,
+    symbol: &str,
+) -> Result<MarketDefinition, String> {
+    let market = MarketId {
+        category,
+        symbol: symbol.to_owned(),
+    };
+    let empty = ExchangeInfo {
+        symbols: Vec::new(),
+    };
+    let mut defs = match category {
+        Category::Spot => resolve(&[market], info, &empty)?,
+        Category::Perp => resolve(&[market], &empty, info)?,
+    };
+    if let Some(sym_info) = info.symbols.iter().find(|s| s.symbol == symbol)
+        && let Some(status) = sym_info.status.as_deref()
+        && status != "TRADING"
+    {
+        return Err(format!(
+            "Binance {} {} status is {status:?}, not TRADING",
+            category.as_str(),
+            symbol
+        ));
+    }
+    Ok(defs.remove(0))
+}
+
+/// Parse total (`free + locked`) balance for `asset` from a Spot `/api/v3/account` JSON response.
+pub(crate) fn parse_spot_asset_total(account: &serde_json::Value, asset: &str) -> Result<f64, String> {
+    let balances = account["balances"]
+        .as_array()
+        .ok_or_else(|| "Binance spot balances missing".to_owned())?;
+    let Some(entry) = balances.iter().find(|b| b["asset"].as_str() == Some(asset)) else {
+        return Ok(0.0);
+    };
+    let free: f64 = entry["free"]
+        .as_str()
+        .and_then(|s| s.parse().ok())
+        .filter(|v: &f64| v.is_finite())
+        .ok_or_else(|| format!("Binance spot {asset} free balance invalid"))?;
+    let locked: f64 = entry["locked"]
+        .as_str()
+        .and_then(|s| s.parse().ok())
+        .filter(|v: &f64| v.is_finite())
+        .ok_or_else(|| format!("Binance spot {asset} locked balance invalid"))?;
+    Ok(free + locked)
+}
+
+/// Parse `positionAmt` (`positionSide == "BOTH"`) for `symbol` from a USD-M `/fapi/v2/account` JSON response.
+pub(crate) fn parse_perp_position_amt<'a>(
+    account: &'a serde_json::Value,
+    symbol: &str,
+) -> Result<&'a str, String> {
+    let positions = account["positions"]
+        .as_array()
+        .ok_or_else(|| "Binance USD-M positions missing".to_owned())?;
+    let position = positions
+        .iter()
+        .find(|p| {
+            p["symbol"].as_str() == Some(symbol)
+                && p["positionSide"].as_str().unwrap_or("BOTH") == "BOTH"
+        })
+        .and_then(|p| p["positionAmt"].as_str())
+        .unwrap_or("0");
+    if !position.parse::<f64>().is_ok_and(f64::is_finite) {
+        return Err("Binance USD-M positionAmt invalid".to_owned());
+    }
+    Ok(position)
+}
+
+/// Fetch one Binance market's definition synchronously from `exchangeInfo`.
+pub fn fetch_definition_blocking(
+    rest_url: &str,
+    category: Category,
+    symbol: &str,
+) -> Result<MarketDefinition, String> {
+    instrument_id(&MarketId {
+        category,
+        symbol: symbol.to_owned(),
+    })?;
+    let url = exchange_info_url(rest_url, category, symbol);
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Binance HTTP client: {e}"))?;
+    let info: ExchangeInfo = client
+        .get(&url)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(reqwest::blocking::Response::json)
+        .map_err(|e| format!("Binance exchangeInfo: {}", e.without_url()))?;
+    resolve_trading_symbol(&info, category, symbol)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,11 +449,11 @@ mod tests {
     /// symbols and the fields resolution reads. Spot lists no `MONUSDT` or
     /// `HYPEUSDT`.
     fn spot() -> ExchangeInfo {
-        serde_json::from_str(include_str!("testdata/binance_spot_exchange_info.json")).unwrap()
+        serde_json::from_str(include_str!("../testdata/binance_spot_exchange_info.json")).unwrap()
     }
 
     fn perp() -> ExchangeInfo {
-        serde_json::from_str(include_str!("testdata/binance_usdm_exchange_info.json")).unwrap()
+        serde_json::from_str(include_str!("../testdata/binance_usdm_exchange_info.json")).unwrap()
     }
 
     fn market(category: Category, symbol: &str) -> MarketId {
@@ -297,7 +506,7 @@ mod tests {
         assert_eq!(
             definition,
             MarketDefinition {
-                schema_version: 1,
+                schema_version: 2,
                 instrument: "BINANCE.MONUSDTP".to_owned(),
                 category: Category::Perp,
                 symbol: "MONUSDT".to_owned(),
@@ -305,6 +514,8 @@ mod tests {
                 quote: "USDT".to_owned(),
                 tick_size: "0.0000100".to_owned(),
                 step_size: "1".to_owned(),
+                min_qty: Some("1".to_owned()),
+                min_notional: None,
             }
         );
         assert_eq!(definition.instrument_symbol(), "MONUSDTP");

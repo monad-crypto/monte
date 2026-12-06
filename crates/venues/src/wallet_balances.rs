@@ -67,6 +67,17 @@ pub enum BalanceSource {
         inst_id: String,
         credentials: crate::okx::OkxCredentials,
     },
+    /// Spot (`/api/v3/account`) or USD-M perpetual (`/fapi/v2/account`), signed
+    /// with the strategy's Binance API key and secret.
+    Binance {
+        rest_url: String,
+        category: crate::binance::Category,
+        symbol: String,
+        base: String,
+        quote: String,
+        api_key: String,
+        api_secret: String,
+    },
 }
 
 /// Reads use a separate client and a bounded timeout.
@@ -96,6 +107,7 @@ impl BalanceReader {
                     return Err(EvmError::new("OKX account label empty"));
                 }
             }
+            BalanceSource::Binance { .. } => {}
             _ => {
                 parse_address(&owner)?;
             }
@@ -195,6 +207,49 @@ impl BalanceReader {
         } = &self.source
         {
             return read_okx_balances(rest_url, inst_id, credentials);
+        }
+        if let BalanceSource::Binance {
+            rest_url,
+            category,
+            symbol,
+            base,
+            quote,
+            api_key,
+            api_secret,
+        } = &self.source
+        {
+            let signer = crate::binance::signing::BinanceSigner::new(
+                api_key.clone(),
+                api_secret.clone(),
+            )
+            .map_err(EvmError::new)?;
+            let timestamp_ms = crate::worker::now_timestamp_ns() / 1_000_000;
+            let query = signer.signed_query(&[], timestamp_ms);
+            let path = match category {
+                crate::binance::Category::Spot => "/api/v3/account",
+                crate::binance::Category::Perp => "/fapi/v2/account",
+            };
+            let url = format!("{}{path}?{query}", rest_url.trim_end_matches('/'));
+            let response: Value = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .and_then(|client| {
+                    client
+                        .get(&url)
+                        .header("X-MBX-APIKEY", signer.api_key())
+                        .send()
+                })
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .and_then(reqwest::blocking::Response::json)
+                .map_err(|e| {
+                    EvmError::new(format!("Binance balance request: {}", e.without_url()))
+                })?;
+            return match category {
+                crate::binance::Category::Spot => binance_spot_balances(&response, base, quote),
+                crate::binance::Category::Perp => {
+                    binance_perp_balances(&response, symbol, base, quote)
+                }
+            };
         }
         self.rpc
             .as_ref()
@@ -321,7 +376,8 @@ impl BalanceReader {
             | BalanceSource::Hyperliquid { .. }
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
-            | BalanceSource::Okx { .. } => {
+            | BalanceSource::Okx { .. }
+            | BalanceSource::Binance { .. } => {
                 unreachable!("read over HTTP above")
             }
         }
@@ -672,6 +728,55 @@ fn parse_okx_perp_balances(
         WalletBalance {
             asset: base.to_owned(),
             amount: format!("{base_pos}"),
+            kind: "position".into(),
+        },
+    ])
+}
+
+/// A Binance Spot `/api/v3/account`: total (`free + locked`) of `base` then
+/// `quote`, both `"deposited"`.
+fn binance_spot_balances(response: &Value, base: &str, quote: &str) -> Result<Vec<WalletBalance>> {
+    let base_total = crate::binance::parse_spot_asset_total(response, base).map_err(EvmError::new)?;
+    let quote_total =
+        crate::binance::parse_spot_asset_total(response, quote).map_err(EvmError::new)?;
+    Ok(vec![
+        WalletBalance {
+            asset: base.to_owned(),
+            amount: base_total.to_string(),
+            kind: "deposited".into(),
+        },
+        WalletBalance {
+            asset: quote.to_owned(),
+            amount: quote_total.to_string(),
+            kind: "deposited".into(),
+        },
+    ])
+}
+
+/// A Binance USD-M Futures `/fapi/v2/account`: `totalMarginBalance` as
+/// `"deposited collateral"`, and `symbol`'s `positionAmt` (`positionSide=BOTH`)
+/// as `"position"`.
+fn binance_perp_balances(
+    response: &Value,
+    symbol: &str,
+    base: &str,
+    quote: &str,
+) -> Result<Vec<WalletBalance>> {
+    let collateral = response["totalMarginBalance"]
+        .as_str()
+        .filter(|text| text.parse::<f64>().is_ok_and(f64::is_finite))
+        .ok_or_else(|| EvmError::new("Binance USD-M totalMarginBalance invalid"))?;
+    let position =
+        crate::binance::parse_perp_position_amt(response, symbol).map_err(EvmError::new)?;
+    Ok(vec![
+        WalletBalance {
+            asset: quote.to_owned(),
+            amount: collateral.to_owned(),
+            kind: "deposited collateral".into(),
+        },
+        WalletBalance {
+            asset: base.to_owned(),
+            amount: position.to_owned(),
             kind: "position".into(),
         },
     ])

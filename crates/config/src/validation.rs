@@ -1,9 +1,10 @@
 use crate::{
-    ActorConfig, ActorFields, CrystalVenueConfig, FeedConfig, FeedSettings,
-    GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig,
-    KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig, LookaheadConfig, OkxVenueConfig,
-    PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode,
-    QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
+    ActorConfig, ActorFields, BinanceCategoryConfig, BinanceVenueConfig, CrystalVenueConfig,
+    FeedConfig, FeedSettings, GlobalPositionProjectorConfig, HelloTradeVenueConfig,
+    HyperliquidVenueConfig, KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig,
+    LookaheadConfig, OkxVenueConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams,
+    PostTradeConfig, PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig,
+    VenueConfig,
 };
 use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
@@ -1106,6 +1107,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Lighter(config) => validate_lighter_venue(config, errors),
         VenueConfig::Okx(config) => validate_okx_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
+        VenueConfig::Binance(config) => validate_binance_venue(config, errors),
     }
 }
 
@@ -1376,6 +1378,93 @@ fn validate_okx_venue(venue: &OkxVenueConfig, errors: &mut Vec<ValidationError>)
             venue.api_passphrase_env.as_deref(),
             "venue.api_passphrase_env",
         ),
+    ] {
+        if name.is_some_and(|name| !is_env_name(name)) {
+            errors.push(ValidationError::new(
+                field,
+                "must name an environment variable: letters, digits, and underscores",
+            ));
+        }
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn validate_binance_venue(venue: &BinanceVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "BINANCE.", "Binance", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(venue.symbol.as_deref(), "venue.symbol", errors);
+    if let Some(symbol) = venue.symbol.as_deref()
+        && (symbol.is_empty()
+            || !symbol
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+    {
+        errors.push(ValidationError::new(
+            "venue.symbol",
+            "must be uppercase ASCII letters and digits, e.g. BTCUSDT",
+        ));
+    }
+
+    let inferred = venue
+        .instrument
+        .as_ref()
+        .and_then(|id| id.as_str().strip_prefix("BINANCE."))
+        .map(|sym| {
+            if algo_mm_core::is_perp_symbol(sym) {
+                BinanceCategoryConfig::Perp
+            } else {
+                BinanceCategoryConfig::Spot
+            }
+        });
+    if let (Some(explicit), Some(inferred)) = (venue.category, inferred)
+        && explicit != inferred
+    {
+        errors.push(ValidationError::new(
+            "venue.category",
+            "does not match venue.instrument (perp instruments end in P)",
+        ));
+    }
+
+    match venue.resolved_category() {
+        Some(BinanceCategoryConfig::Perp) => {
+            if let Some(leverage) =
+                validate_positive_option(venue.leverage, "venue.leverage", errors)
+                && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX))
+            {
+                errors.push(ValidationError::new(
+                    "venue.leverage",
+                    "must be a whole number, e.g. 5",
+                ));
+            }
+            if venue.target_base_quantity.is_some() {
+                errors.push(ValidationError::new(
+                    "venue.target_base_quantity",
+                    "only used for Binance spot; perps read position from the account",
+                ));
+            }
+        }
+        Some(BinanceCategoryConfig::Spot) => {
+            if venue.leverage.is_some() {
+                errors.push(ValidationError::new(
+                    "venue.leverage",
+                    "only used for Binance perp, not spot",
+                ));
+            }
+        }
+        None => {}
+    }
+
+    for (name, field) in [
+        (venue.api_key_env.as_deref(), "venue.api_key_env"),
+        (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
     ] {
         if name.is_some_and(|name| !is_env_name(name)) {
             errors.push(ValidationError::new(

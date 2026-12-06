@@ -150,6 +150,12 @@ pub fn claim_okx_account(uid: &str) -> Result<(), RuntimeBuildError> {
     })
 }
 
+/// Claim a Binance API key (by its SHA-256 hex hash) for this process until it
+/// exits so two live strategies cannot share one key.
+pub fn claim_binance_api_key(key_hash: &str) -> Result<(), RuntimeBuildError> {
+    claim_api_key("Binance", "binance-key", key_hash)
+}
+
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {

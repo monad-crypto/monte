@@ -1749,6 +1749,95 @@ fn lighter_venue_names_its_market_account_and_key() {
     );
 }
 
+fn binance_runtime_json(instrument: &str, venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            DEFAULT_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Binance\",\n{venue}\n  }}"),
+        )
+        .replace("KURU2.MONUSDC", instrument)
+}
+
+const BINANCE_SPOT_VENUE: &str = r#"    "instrument": "BINANCE.BTCUSDT",
+    "tick_size": 0.01,
+    "symbol": "BTCUSDT",
+    "target_base_quantity": 0.5"#;
+
+const BINANCE_PERP_VENUE: &str = r#"    "instrument": "BINANCE.BTCUSDTP",
+    "tick_size": 0.1,
+    "symbol": "BTCUSDT",
+    "leverage": 5"#;
+
+#[test]
+fn parses_binance_spot_and_perp_venues() {
+    let spot_cfg =
+        RuntimeConfig::from_json(&binance_runtime_json("BINANCE.BTCUSDT", BINANCE_SPOT_VENUE))
+            .unwrap();
+    assert_eq!(spot_cfg.venues[0].venue_type(), "Binance");
+    assert!(!spot_cfg.venues[0].signs_with_key());
+    assert_eq!(spot_cfg.venues[0].target_base_quantity(), Some(0.5));
+    let spot = spot_cfg.venues[0].as_binance().unwrap();
+    assert_eq!(spot.resolved_category(), Some(BinanceCategoryConfig::Spot));
+    assert_eq!(spot.api_key_env(), "BINANCE_API_KEY");
+    assert_eq!(spot.api_secret_env(), "BINANCE_API_SECRET");
+
+    let perp_cfg = RuntimeConfig::from_json(&binance_runtime_json(
+        "BINANCE.BTCUSDTP",
+        &format!("{BINANCE_PERP_VENUE},\n    \"network\": \"testnet\""),
+    ))
+    .unwrap();
+    let perp = perp_cfg.venues[0].as_binance().unwrap();
+    assert_eq!(perp.resolved_category(), Some(BinanceCategoryConfig::Perp));
+    assert_eq!(perp.leverage, Some(5.0));
+    assert_eq!(perp.network, Some(BinanceNetworkConfig::Testnet));
+}
+
+#[test]
+fn validates_binance_venue() {
+    for (instrument, venue, expected) in [
+        (
+            "BINANCE.BTCUSDT",
+            BINANCE_SPOT_VENUE.replace("BTCUSDT", "btcusdt"),
+            "venue.symbol: must be uppercase ASCII letters and digits",
+        ),
+        (
+            "BINANCE.BTCUSDT",
+            format!("{BINANCE_SPOT_VENUE},\n    \"category\": \"perp\""),
+            "venue.category: does not match venue.instrument",
+        ),
+        (
+            "BINANCE.BTCUSDT",
+            format!("{BINANCE_SPOT_VENUE},\n    \"leverage\": 5"),
+            "venue.leverage: only used for Binance perp, not spot",
+        ),
+        (
+            "BINANCE.BTCUSDTP",
+            BINANCE_PERP_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.5"),
+            "venue.leverage: must be a whole number",
+        ),
+        (
+            "BINANCE.BTCUSDTP",
+            format!("{BINANCE_PERP_VENUE},\n    \"target_base_quantity\": 0.1"),
+            "venue.target_base_quantity: only used for Binance spot",
+        ),
+        (
+            "BINANCE.BTCUSDTP",
+            format!("{BINANCE_PERP_VENUE},\n    \"api_key_env\": \"1BAD\""),
+            "venue.api_key_env: must name an environment variable",
+        ),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&binance_runtime_json(instrument, &venue)),
+            expected,
+        );
+    }
+    let venue = format!("{BINANCE_SPOT_VENUE},\n    \"maker_fee_bps\": 0");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&binance_runtime_json("BINANCE.BTCUSDT", &venue)),
+        "venue.maker_fee_bps: Binance fills report their own fee, so it is not configurable",
+    );
+}
+
 /// Fees are configurable only where fills do not report them: elsewhere a
 /// fee setting would change nothing, and whoever set it would think it did.
 #[test]

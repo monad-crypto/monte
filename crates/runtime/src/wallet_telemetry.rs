@@ -105,6 +105,7 @@ impl WalletMonitor {
             VenueConfig::Kraken(v) => v.instrument.clone(),
             VenueConfig::Lighter(v) => v.instrument.clone(),
             VenueConfig::Okx(v) => v.instrument.clone(),
+            VenueConfig::Binance(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -249,6 +250,27 @@ pub(crate) fn balance_reader(
             inst_id: v.native_id.clone().ok_or("Missing OKX native_id")?,
             credentials: crate::okx::okx_credentials(v)?,
         },
+        VenueConfig::Binance(v) => {
+            let category = crate::binance::binance_category(v)?;
+            let symbol = v.symbol.clone().ok_or("Missing Binance symbol")?;
+            let rest_url = crate::binance::binance_network(v)
+                .rest_url(category)
+                .to_owned();
+            let api_key = algo_mm_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = algo_mm_venues::strategy_key::from_env_named(v.api_secret_env())?;
+            let def = algo_mm_venues::binance::fetch_definition_blocking(
+                &rest_url, category, &symbol,
+            )?;
+            BalanceSource::Binance {
+                rest_url,
+                category,
+                symbol,
+                base: def.base,
+                quote: def.quote,
+                api_key,
+                api_secret,
+            }
+        }
     };
     let rpc_url = if matches!(
         source,
@@ -257,6 +279,7 @@ pub(crate) fn balance_reader(
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
+            | BalanceSource::Binance { .. }
     ) {
         None
     } else {

@@ -96,16 +96,16 @@ must not contain `strategy` or `strategy_path`.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, `Kraken`, `Lighter`, or `Okx`. |
+| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, `Kraken`, `Lighter`, `Okx`, or `Binance`. |
 | `venues` | one of `venue`, `venues` | A list of venue configs, for a strategy trading several venues: one per instrument its actors trade. Errors name each as `venues[i]`. See [Several Venues](../operations/live-strategies.md#several-venues). |
 | `onchain_blocks` | no | Which blocks on-chain feeds follow: `finalized` (the default) or `proposed`, on the live stream's proposed channel. See [Proposed Channel](market-data-spec/onchain-engine.md#proposed-channel). |
 | `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
 | `max_feed_silence_seconds` | no | Instrument-to-seconds map: how long a feed may go without an envelope before the live runtime marks it stale, for feeds that should not use the default of 30 s (90 s for an on-chain feed). Each instrument must be one of the strategy's feeds, and each limit positive. See [Silent Feeds](../architecture/feed-validity.md#silent-feeds). |
 
 Every venue type also takes `private_key_env`, the environment variable its
-signing key is read from (default `STRATEGY_PRIVATE_KEY`), except `Okx` (which
-uses HMAC API credentials) and a Perpl venue with `order_entry` `forwarded`,
-which hold no wallet key. Venues may share a
+signing key is read from (default `STRATEGY_PRIVATE_KEY`), except `Okx`,
+`Binance`, and a Perpl venue with `order_entry` `forwarded`, which use API
+key/secret credentials instead of a wallet key. Venues may share a
 key only where their nonces cannot collide: at most one venue per key sends
 its own transactions (Perpl, Crystal, `Kuru2` with `order_entry` `direct`),
 at most one signs Kuru Relay intents (`Kuru2` through Relay), and a
@@ -144,9 +144,16 @@ HelloTrade, Hyperliquid, Kraken, or Lighter venue shares its key with nothing.
   and optionally `network` (`mainnet` or `testnet`), `api_key_env`,
   `api_secret_env`, `api_passphrase_env`, and `shutdown_grace_secs`; see
   [OKX Live](../venues/order-entry/okx.md).
-- `Kuru2`, `Crystal`, `Kraken`, and `Okx` spot also take `target_base_quantity`,
-  the base balance the account holds when flat. Required to trade live: the run
-  starts at the account's base balance minus it. See
+- `Binance`: `instrument`, `tick_size`, `symbol`, optional `category` (`spot`
+  or `perp`, inferred from `instrument` when omitted), `leverage` (perp only),
+  `target_base_quantity` (spot only), and optionally `network`,
+  `shutdown_grace_secs`, `api_key_env` (default `BINANCE_API_KEY`), and
+  `api_secret_env` (default `BINANCE_API_SECRET`); see
+  [Binance Live](../venues/order-entry/binance.md).
+- `Kuru2`, `Crystal`, `Kraken`, `Okx` spot, and `Binance` spot also take
+  `target_base_quantity`, the base balance the account holds when flat.
+  Required to trade live: the run starts at the account's base balance minus
+  it. See
   [Position At Startup](../operations/live-strategies.md#position-at-startup).
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.

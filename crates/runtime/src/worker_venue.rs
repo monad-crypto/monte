@@ -2,7 +2,9 @@
 //! HelloTrade, Hyperliquid, Lighter): the one type the live runner drives for all of
 //! them, and the size limits each sits behind.
 
-use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, kraken, lighter, okx, perpl};
+use crate::{
+    RuntimeBuildError, binance, crystal, hellotrade, hyperliquid, kraken, lighter, okx, perpl,
+};
 use algo_mm_config::VenueConfig;
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_strategy::OrderSizeRules;
@@ -55,6 +57,10 @@ pub fn build_worker_live_venue(
         VenueConfig::Okx(venue) => {
             let (live, order_rules) = okx::build_okx_live_venue(config)?;
             Ok((live, okx::okx_shutdown_grace(venue), order_rules))
+        }
+        VenueConfig::Binance(venue) => {
+            let (live, order_rules) = binance::build_binance_live_venue(config)?;
+            Ok((live, binance::binance_shutdown_grace(venue), order_rules))
         }
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),

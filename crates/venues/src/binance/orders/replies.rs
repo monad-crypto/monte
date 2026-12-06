@@ -1,0 +1,520 @@
+//! Handling Binance WebSocket API replies (`order.place`, `order.cancel`,
+//! `order.cancelReplace`, `order.modify`, `openOrders.cancelAll`).
+
+use super::{
+    BinanceOrders, CancelState, EndKind, Ending, EventResult, InflightRequest, classify_reject,
+};
+use crate::worker::{Stamp, VenueEvent};
+use algo_mm_core::{InternalOrderId, Timestamp, VenueOrderId};
+use algo_mm_execution::{OrderEvent, RejectReason};
+use serde_json::Value;
+
+impl BinanceOrders {
+    /// Apply one Binance WebSocket API response frame (`{"id": ..., "status": ...}`).
+    pub(crate) fn on_ws_reply(&mut self, msg: &Value, now_ns: Timestamp) -> EventResult {
+        let Some(id) = msg["id"].as_str() else {
+            return Ok(Vec::new());
+        };
+        let Some(inflight) = self.inflight.remove(id) else {
+            return Ok(Vec::new());
+        };
+        let status = msg["status"].as_u64().unwrap_or(0);
+        match inflight {
+            InflightRequest::Place { internal_order_id } => {
+                Ok(self.on_place_reply(&internal_order_id, status, msg, now_ns))
+            }
+            InflightRequest::Cancel { internal_order_id } => {
+                Ok(self.on_cancel_reply(&internal_order_id, status, msg, now_ns))
+            }
+            InflightRequest::Modify {
+                parent_id,
+                child_id,
+            } => Ok(self.on_modify_reply(&parent_id, &child_id, status, msg, now_ns)),
+            InflightRequest::CancelAll { internal_order_ids } => {
+                Ok(self.on_cancel_all_reply(&internal_order_ids, status, msg, now_ns))
+            }
+        }
+    }
+
+    fn on_place_reply(
+        &mut self,
+        internal_order_id: &InternalOrderId,
+        status: u64,
+        msg: &Value,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        let Some(order) = self.orders.get_mut(internal_order_id) else {
+            return Vec::new();
+        };
+        order.placing = false;
+        if status == 200 {
+            let result = &msg["result"];
+            let oid = result["orderId"].as_u64();
+            let venue_ms = result["transactTime"]
+                .as_u64()
+                .or_else(|| result["updateTime"].as_u64());
+            let stamp = Stamp::from_ms(venue_ms, now_ns);
+            if let Some(oid) = oid {
+                order.order_id = Some(oid);
+                self.by_oid.insert(oid, internal_order_id.clone());
+            }
+            let mut events = Vec::new();
+            if !order.accepted && !order.terminal {
+                order.accepted = true;
+                let venue_order_id = oid
+                    .map(|id| VenueOrderId::from(id.to_string()))
+                    .unwrap_or_else(|| VenueOrderId::from(order.client_order_id.clone()));
+                events.push(stamp.event(OrderEvent::Accepted {
+                    timestamp: stamp.timestamp(),
+                    internal_order_id: internal_order_id.clone(),
+                    venue_order_id,
+                    transaction_hash: None,
+                }));
+            }
+            return events;
+        }
+        let (code, err_msg) = parse_error(msg, status);
+        if order.terminal || order.accepted {
+            return Vec::new();
+        }
+        order.terminal = true;
+        vec![VenueEvent::local(OrderEvent::Rejected {
+            timestamp: now_ns,
+            internal_order_id: internal_order_id.clone(),
+            reason: classify_reject(code, &err_msg, false),
+            transaction_hash: None,
+        })]
+    }
+
+    fn on_cancel_reply(
+        &mut self,
+        internal_order_id: &InternalOrderId,
+        status: u64,
+        msg: &Value,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        let Some(order) = self.orders.get_mut(internal_order_id) else {
+            return Vec::new();
+        };
+        if order.terminal {
+            return Vec::new();
+        }
+        if status == 200 {
+            let result = &msg["result"];
+            let venue_ms = result["transactTime"]
+                .as_u64()
+                .or_else(|| result["updateTime"].as_u64());
+            let stamp = Stamp::from_ms(venue_ms, now_ns);
+            let venue_filled = result["executedQty"]
+                .as_str()
+                .and_then(|s| self.units.qty_from_str(s).ok())
+                .map(|q| q.saturating_sub(order.prior_filled_steps))
+                .unwrap_or(order.filled_steps);
+            if order.filled_steps >= venue_filled {
+                order.terminal = true;
+                order.ending = None;
+                return vec![stamp.event(OrderEvent::CancelAccepted {
+                    timestamp: stamp.timestamp(),
+                    internal_order_id: internal_order_id.clone(),
+                    transaction_hash: None,
+                })];
+            }
+            order.ending = Some(Ending {
+                kind: EndKind::Cancelled,
+                venue_filled,
+                at: stamp,
+            });
+            return Vec::new();
+        }
+        let (code, err_msg) = parse_error(msg, status);
+        // Cancel sent before placement ack raced ahead of the placement: defer
+        // until the placement ack arrives.
+        if code == -2011 && order.cancel_early && order.placing {
+            order.cancel = CancelState::Deferred;
+            order.cancel_early = false;
+            return Vec::new();
+        }
+        order.cancel = CancelState::None;
+        order.cancel_early = false;
+        vec![VenueEvent::local(OrderEvent::CancelRejected {
+            timestamp: now_ns,
+            internal_order_id: internal_order_id.clone(),
+            reason: classify_reject(code, &err_msg, true),
+            transaction_hash: None,
+        })]
+    }
+
+    fn on_modify_reply(
+        &mut self,
+        parent_id: &InternalOrderId,
+        child_id: &InternalOrderId,
+        status: u64,
+        msg: &Value,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        match self.category {
+            crate::binance::Category::Spot => {
+                self.on_spot_cancel_replace_reply(parent_id, child_id, status, msg, now_ns)
+            }
+            crate::binance::Category::Perp => {
+                self.on_perp_modify_reply(parent_id, child_id, status, msg, now_ns)
+            }
+        }
+    }
+
+    fn on_spot_cancel_replace_reply(
+        &mut self,
+        parent_id: &InternalOrderId,
+        child_id: &InternalOrderId,
+        status: u64,
+        msg: &Value,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        let mut events = Vec::new();
+        if status == 200 {
+            let result = &msg["result"];
+            let cancel_resp = &result["cancelResponse"];
+            let new_resp = &result["newOrderResponse"];
+            self.finish_parent_cancel(parent_id, cancel_resp, now_ns, &mut events);
+            self.accept_child_order(child_id, new_resp, now_ns, &mut events);
+            return events;
+        }
+        let (code, err_msg) = parse_error(msg, status);
+        let data = &msg["error"]["data"];
+        let cancel_result = data["cancelResult"].as_str();
+        let new_result = data["newOrderResult"].as_str();
+
+        if cancel_result == Some("SUCCESS") && new_result == Some("FAILURE") {
+            let cancel_resp = &data["cancelResponse"];
+            let new_resp = &data["newOrderResponse"];
+            let new_code = new_resp["code"].as_i64().unwrap_or(code);
+            let new_msg = new_resp["msg"].as_str().unwrap_or(&err_msg);
+            self.finish_parent_cancel(parent_id, cancel_resp, now_ns, &mut events);
+            self.reject_child_order(
+                child_id,
+                classify_reject(new_code, new_msg, false),
+                now_ns,
+                &mut events,
+            );
+            return events;
+        }
+        if cancel_result == Some("FAILURE") && new_result == Some("NOT_ATTEMPTED") {
+            let cancel_resp = &data["cancelResponse"];
+            let cancel_code = cancel_resp["code"].as_i64().unwrap_or(code);
+            let cancel_msg = cancel_resp["msg"].as_str().unwrap_or(&err_msg);
+            if cancel_code == -2011 || cancel_code == -2013 {
+                // Parent already left the book; leave parent to its stream
+                // event and reject the child as ReplacedOrderGone.
+                if let Some(parent) = self.orders.get_mut(parent_id) {
+                    parent.pending_replace = None;
+                }
+                self.reject_child_order(child_id, RejectReason::ReplacedOrderGone, now_ns, &mut events);
+                return events;
+            }
+            let reason = classify_reject(cancel_code, cancel_msg, true);
+            self.rollback_modify(parent_id, child_id, reason, now_ns, &mut events);
+            return events;
+        }
+        let reason = classify_reject(code, &err_msg, false);
+        self.rollback_modify(parent_id, child_id, reason, now_ns, &mut events);
+        events
+    }
+
+    fn on_perp_modify_reply(
+        &mut self,
+        parent_id: &InternalOrderId,
+        child_id: &InternalOrderId,
+        status: u64,
+        msg: &Value,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        let mut events = Vec::new();
+        if status == 200 {
+            let result = &msg["result"];
+            let oid = result["orderId"].as_u64();
+            let venue_ms = result["updateTime"].as_u64();
+            let stamp = Stamp::from_ms(venue_ms, now_ns);
+            let parent_cloid = self
+                .orders
+                .get(parent_id)
+                .map(|o| o.client_order_id.clone());
+            if let Some(parent) = self.orders.get_mut(parent_id) {
+                parent.pending_replace = None;
+                if !parent.terminal {
+                    parent.terminal = true;
+                    events.push(stamp.event(OrderEvent::CancelAccepted {
+                        timestamp: stamp.timestamp(),
+                        internal_order_id: parent_id.clone(),
+                        transaction_hash: None,
+                    }));
+                }
+            }
+            // Transfer the live `clientOrderId` and `orderId` to the child.
+            if let Some(cloid) = parent_cloid {
+                self.by_cloid.insert(cloid, child_id.clone());
+            }
+            if let Some(oid) = oid {
+                self.by_oid.insert(oid, child_id.clone());
+            }
+            if let Some(child) = self.orders.get_mut(child_id) {
+                child.placing = false;
+                if let Some(oid) = oid {
+                    child.order_id = Some(oid);
+                }
+                if !child.accepted && !child.terminal {
+                    child.accepted = true;
+                    let venue_order_id = oid
+                        .or(child.order_id)
+                        .map(|id| VenueOrderId::from(id.to_string()))
+                        .unwrap_or_else(|| VenueOrderId::from(child.client_order_id.clone()));
+                    events.push(stamp.event(OrderEvent::Accepted {
+                        timestamp: stamp.timestamp(),
+                        internal_order_id: child_id.clone(),
+                        venue_order_id,
+                        transaction_hash: None,
+                    }));
+                }
+            }
+            return events;
+        }
+        let (code, err_msg) = parse_error(msg, status);
+        if code == -5022 {
+            // GTX post-only modify would cross: Binance cancels the order.
+            if let Some(parent) = self.orders.get_mut(parent_id) {
+                parent.pending_replace = None;
+                if !parent.terminal {
+                    parent.terminal = true;
+                    events.push(VenueEvent::local(OrderEvent::CancelAccepted {
+                        timestamp: now_ns,
+                        internal_order_id: parent_id.clone(),
+                        transaction_hash: None,
+                    }));
+                }
+            }
+            self.reject_child_order(
+                child_id,
+                classify_reject(code, &err_msg, false),
+                now_ns,
+                &mut events,
+            );
+            return events;
+        }
+        if code == -2011 || code == -2013 {
+            if let Some(parent) = self.orders.get_mut(parent_id) {
+                parent.pending_replace = None;
+            }
+            self.reject_child_order(child_id, RejectReason::ReplacedOrderGone, now_ns, &mut events);
+            return events;
+        }
+        let reason = classify_reject(code, &err_msg, false);
+        self.rollback_modify(parent_id, child_id, reason, now_ns, &mut events);
+        events
+    }
+
+    fn on_cancel_all_reply(
+        &mut self,
+        internal_order_ids: &[InternalOrderId],
+        status: u64,
+        msg: &Value,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        let mut events = Vec::new();
+        if status == 200 {
+            if let Some(list) = msg["result"].as_array() {
+                for item in list {
+                    let cloid = item["origClientOrderId"]
+                        .as_str()
+                        .or_else(|| item["clientOrderId"].as_str());
+                    if let Some(id) = cloid.and_then(|c| self.by_cloid.get(c)).cloned() {
+                        self.finish_parent_cancel(&id, item, now_ns, &mut events);
+                    }
+                }
+            }
+            return events;
+        }
+        let (code, err_msg) = parse_error(msg, status);
+        // `-2011` on openOrders.cancelAll means no orders were open.
+        if code == -2011 {
+            return events;
+        }
+        let reason = classify_reject(code, &err_msg, true);
+        for id in internal_order_ids {
+            if let Some(order) = self.orders.get_mut(id)
+                && !order.terminal
+            {
+                order.cancel = CancelState::None;
+                events.push(VenueEvent::local(OrderEvent::CancelRejected {
+                    timestamp: now_ns,
+                    internal_order_id: id.clone(),
+                    reason: reason.clone(),
+                    transaction_hash: None,
+                }));
+            }
+        }
+        events
+    }
+
+    /// Handle the REST reply of USD-M `DELETE /fapi/v1/allOpenOrders`.
+    pub(crate) fn on_rest_cancel_all_result(
+        &mut self,
+        internal_order_ids: &[InternalOrderId],
+        result: Result<(), (i64, String)>,
+        now_ns: Timestamp,
+    ) -> Vec<VenueEvent> {
+        match result {
+            // Each cancelled order receives its own `ORDER_TRADE_UPDATE`
+            // (`CANCELED`) on the user data stream.
+            Ok(()) => Vec::new(),
+            Err((code, err_msg)) => {
+                let reason = classify_reject(code, &err_msg, true);
+                let mut events = Vec::new();
+                for id in internal_order_ids {
+                    if let Some(order) = self.orders.get_mut(id)
+                        && !order.terminal
+                    {
+                        order.cancel = CancelState::None;
+                        events.push(VenueEvent::local(OrderEvent::CancelRejected {
+                            timestamp: now_ns,
+                            internal_order_id: id.clone(),
+                            reason: reason.clone(),
+                            transaction_hash: None,
+                        }));
+                    }
+                }
+                events
+            }
+        }
+    }
+
+    fn finish_parent_cancel(
+        &mut self,
+        parent_id: &InternalOrderId,
+        resp: &Value,
+        now_ns: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) {
+        let Some(parent) = self.orders.get_mut(parent_id) else {
+            return;
+        };
+        parent.pending_replace = None;
+        if parent.terminal {
+            return;
+        }
+        let venue_ms = resp["transactTime"]
+            .as_u64()
+            .or_else(|| resp["updateTime"].as_u64());
+        let stamp = Stamp::from_ms(venue_ms, now_ns);
+        let venue_filled = resp["executedQty"]
+            .as_str()
+            .and_then(|s| self.units.qty_from_str(s).ok())
+            .map(|q| q.saturating_sub(parent.prior_filled_steps))
+            .unwrap_or(parent.filled_steps);
+        if parent.filled_steps >= venue_filled {
+            parent.terminal = true;
+            parent.ending = None;
+            events.push(stamp.event(OrderEvent::CancelAccepted {
+                timestamp: stamp.timestamp(),
+                internal_order_id: parent_id.clone(),
+                transaction_hash: None,
+            }));
+        } else {
+            parent.ending = Some(Ending {
+                kind: EndKind::Cancelled,
+                venue_filled,
+                at: stamp,
+            });
+        }
+    }
+
+    fn accept_child_order(
+        &mut self,
+        child_id: &InternalOrderId,
+        resp: &Value,
+        now_ns: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) {
+        let Some(child) = self.orders.get_mut(child_id) else {
+            return;
+        };
+        child.placing = false;
+        let oid = resp["orderId"].as_u64();
+        let venue_ms = resp["transactTime"]
+            .as_u64()
+            .or_else(|| resp["updateTime"].as_u64());
+        let stamp = Stamp::from_ms(venue_ms, now_ns);
+        if let Some(oid) = oid {
+            child.order_id = Some(oid);
+            self.by_oid.insert(oid, child_id.clone());
+        }
+        if !child.accepted && !child.terminal {
+            child.accepted = true;
+            let venue_order_id = oid
+                .map(|id| VenueOrderId::from(id.to_string()))
+                .unwrap_or_else(|| VenueOrderId::from(child.client_order_id.clone()));
+            events.push(stamp.event(OrderEvent::Accepted {
+                timestamp: stamp.timestamp(),
+                internal_order_id: child_id.clone(),
+                venue_order_id,
+                transaction_hash: None,
+            }));
+        }
+    }
+
+    fn reject_child_order(
+        &mut self,
+        child_id: &InternalOrderId,
+        reason: RejectReason,
+        now_ns: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) {
+        if let Some(child) = self.orders.get_mut(child_id) {
+            child.placing = false;
+            if !child.terminal && !child.accepted {
+                child.terminal = true;
+                events.push(VenueEvent::local(OrderEvent::Rejected {
+                    timestamp: now_ns,
+                    internal_order_id: child_id.clone(),
+                    reason,
+                    transaction_hash: None,
+                }));
+            }
+        }
+    }
+
+    fn rollback_modify(
+        &mut self,
+        parent_id: &InternalOrderId,
+        child_id: &InternalOrderId,
+        reason: RejectReason,
+        now_ns: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) {
+        let cancel_reason = match &reason {
+            RejectReason::RateLimited(_) => reason.clone(),
+            _ => RejectReason::BatchRolledBack,
+        };
+        if let Some(parent) = self.orders.get_mut(parent_id) {
+            parent.pending_replace = None;
+            parent.cancel = CancelState::None;
+            if !parent.terminal {
+                events.push(VenueEvent::local(OrderEvent::CancelRejected {
+                    timestamp: now_ns,
+                    internal_order_id: parent_id.clone(),
+                    reason: cancel_reason,
+                    transaction_hash: None,
+                }));
+            }
+        }
+        self.reject_child_order(child_id, reason, now_ns, events);
+    }
+}
+
+fn parse_error(msg: &Value, status: u64) -> (i64, String) {
+    let err = &msg["error"];
+    let code = err["code"].as_i64().unwrap_or(status as i64);
+    let text = err["msg"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("HTTP/WS status {status}"));
+    (code, text)
+}

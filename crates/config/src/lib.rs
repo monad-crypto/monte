@@ -220,6 +220,7 @@ pub enum VenueConfig {
     Lighter(LighterVenueConfig),
     Okx(OkxVenueConfig),
     Perpl(PerplVenueConfig),
+    Binance(BinanceVenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -279,6 +280,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Perpl(config))
             }
+            "Binance" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Binance(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -327,6 +333,7 @@ impl VenueConfig {
             Self::Lighter(_) => "Lighter",
             Self::Okx(_) => "Okx",
             Self::Perpl(_) => "Perpl",
+            Self::Binance(_) => "Binance",
         }
     }
 
@@ -340,6 +347,7 @@ impl VenueConfig {
             Self::Lighter(config) => config.instrument.as_ref(),
             Self::Okx(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
+            Self::Binance(config) => config.instrument.as_ref(),
         }
     }
 
@@ -352,6 +360,7 @@ impl VenueConfig {
             Self::Crystal(venue) => venue.target_base_quantity,
             Self::Kraken(venue) => venue.target_base_quantity,
             Self::Okx(venue) => venue.target_base_quantity,
+            Self::Binance(venue) => venue.target_base_quantity,
             Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) | Self::Perpl(_) => None,
         }
     }
@@ -366,10 +375,12 @@ impl VenueConfig {
     }
 
     /// Whether the venue signs with `private_key_env` (`STRATEGY_PRIVATE_KEY`):
-    /// a Perpl venue whose orders are forwarded, or an OKX venue (which uses
-    /// `OKX_API_SECRET`), holds none.
+    /// a Perpl venue whose orders are forwarded, an OKX venue (which uses
+    /// `OKX_API_SECRET`), or a Binance venue (which uses `BINANCE_API_SECRET`)
+    /// holds none.
     pub fn signs_with_key(&self) -> bool {
-        !matches!(self, Self::Okx(_)) && !matches!(self, Self::Perpl(config) if config.forwarded())
+        !matches!(self, Self::Okx(_) | Self::Binance(_))
+            && !matches!(self, Self::Perpl(config) if config.forwarded())
     }
 
     /// How the venue uses its signing key; see [`KeyUse`].
@@ -384,7 +395,8 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
-            | Self::Okx(_) => KeyUse::Unshared,
+            | Self::Okx(_)
+            | Self::Binance(_) => KeyUse::Unshared,
         }
     }
 
@@ -397,7 +409,7 @@ impl VenueConfig {
             Self::Hyperliquid(config) => config.private_key_env.as_deref(),
             Self::Kraken(config) => config.private_key_env.as_deref(),
             Self::Lighter(config) => config.private_key_env.as_deref(),
-            Self::Okx(_) => None,
+            Self::Okx(_) | Self::Binance(_) => None,
             Self::Perpl(config) => config.private_key_env.as_deref(),
         }
     }
@@ -412,6 +424,7 @@ impl VenueConfig {
             Self::Lighter(config) => config.tick_size,
             Self::Okx(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
+            Self::Binance(config) => config.tick_size,
         }
     }
 
@@ -424,7 +437,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -437,7 +451,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -450,7 +465,8 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
-            | Self::Okx(_) => None,
+            | Self::Okx(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -463,7 +479,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -476,7 +493,8 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Okx(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -489,7 +507,8 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -502,7 +521,8 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
         }
     }
 
@@ -513,6 +533,21 @@ impl VenueConfig {
             | Self::Crystal(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
+            | Self::Lighter(_)
+            | Self::Okx(_)
+            | Self::Perpl(_)
+            | Self::Binance(_) => None,
+        }
+    }
+
+    pub fn as_binance(&self) -> Option<&BinanceVenueConfig> {
+        match self {
+            Self::Binance(config) => Some(config),
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Perpl(_) => None,
@@ -973,6 +1008,105 @@ pub enum HelloTradeNetworkConfig {
     #[default]
     Mainnet,
     Testnet,
+}
+
+/// A Binance Spot or USD-M perpetual market, traded over Binance's WebSocket
+/// API and User Data Stream. Market filters (tick, step, minimums) are read
+/// from `exchangeInfo` at startup.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BinanceVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to: a whole multiple of `PRICE_FILTER.tickSize`.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// `spot` or `perp` (USD-M perpetual). Optional: inferred from `instrument`
+    /// when unset, and checked against `instrument` when set.
+    #[serde(default)]
+    pub category: Option<BinanceCategoryConfig>,
+    /// Binance symbol as the venue spells it, e.g. `BTCUSDT`. Required.
+    #[serde(default)]
+    pub symbol: Option<String>,
+    /// USD-M perpetual only: initial leverage, a whole number such as 5 for 5x.
+    /// Required for `perp`, forbidden for `spot`.
+    #[serde(default)]
+    pub leverage: Option<f64>,
+    /// Spot only: the base balance the account holds when flat. Required for
+    /// `spot` live trading, forbidden for `perp`.
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    /// Defaults to mainnet (production).
+    #[serde(default)]
+    pub network: Option<BinanceNetworkConfig>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+    /// Environment variable holding the Binance API key; defaults to `BINANCE_API_KEY`.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    /// Environment variable holding the Binance API secret (HMAC-SHA256 secret
+    /// or Ed25519 PKCS#8 PEM); defaults to `BINANCE_API_SECRET`.
+    #[serde(default)]
+    pub api_secret_env: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BinanceCategoryConfig {
+    Spot,
+    Perp,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BinanceNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+pub const DEFAULT_BINANCE_API_KEY_ENV: &str = "BINANCE_API_KEY";
+pub const DEFAULT_BINANCE_API_SECRET_ENV: &str = "BINANCE_API_SECRET";
+
+impl BinanceVenueConfig {
+    /// Resolved category: explicit `category`, or inferred from `instrument`
+    /// (`BINANCE.BTCUSDTP` -> `Perp`, `BINANCE.BTCUSDT` -> `Spot`).
+    pub fn resolved_category(&self) -> Option<BinanceCategoryConfig> {
+        if let Some(category) = self.category {
+            return Some(category);
+        }
+        let symbol = self
+            .instrument
+            .as_ref()?
+            .as_str()
+            .strip_prefix("BINANCE.")?;
+        Some(if algo_mm_core::is_perp_symbol(symbol) {
+            BinanceCategoryConfig::Perp
+        } else {
+            BinanceCategoryConfig::Spot
+        })
+    }
+
+    pub fn is_perp(&self) -> bool {
+        self.resolved_category() == Some(BinanceCategoryConfig::Perp)
+    }
+
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env
+            .as_deref()
+            .unwrap_or(DEFAULT_BINANCE_API_KEY_ENV)
+    }
+
+    pub fn api_secret_env(&self) -> &str {
+        self.api_secret_env
+            .as_deref()
+            .unwrap_or(DEFAULT_BINANCE_API_SECRET_ENV)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
