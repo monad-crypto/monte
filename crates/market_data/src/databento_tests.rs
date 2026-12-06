@@ -895,3 +895,312 @@ fn mbo_clear_revalidates_on_next_add_and_preserves_fifo_queue_sequence() {
         .collect();
     assert_eq!(ids, vec!["999", "1000"]);
 }
+
+/// `default_mbo_seed_start_ns` picks the most recent `04:00 UTC` at or before
+/// `write_start_ns`, so winter after-hours runs (`00:30 UTC`) seed from the
+/// previous day's empty `04:00 UTC` rather than mid-session `00:00 UTC`.
+#[test]
+fn default_mbo_seed_start_uses_most_recent_four_am_utc() {
+    let day_ns: i64 = 86_400_000_000_000;
+    let hour_ns: i64 = 3_600_000_000_000;
+    // 2026-01-15T00:00:00Z
+    let jan15_00 = 20_468 * day_ns;
+    // 00:30 UTC (19:30 EST, still in after-hours) -> previous day 04:00 UTC.
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(jan15_00 + hour_ns / 2),
+        jan15_00 - day_ns + 4 * hour_ns
+    );
+    // Exactly 04:00 UTC -> same day 04:00 UTC.
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(jan15_00 + 4 * hour_ns),
+        jan15_00 + 4 * hour_ns
+    );
+    // 14:30 UTC (market open) -> same day 04:00 UTC.
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(jan15_00 + 14 * hour_ns + hour_ns / 2),
+        jan15_00 + 4 * hour_ns
+    );
+}
+
+/// If a live `F_SNAPSHOT` stream ends without `F_LAST`, the first non-snapshot
+/// record flushes the accumulated snapshot before applying itself. Separately,
+/// a bare `"A"` without a prior snapshot or `"R"` leaves `is_complete() == false`
+/// so a mid-session recorder never writes a partial book as a full snapshot.
+#[test]
+fn a_snapshot_without_f_last_flushes_before_next_event_and_bare_add_is_not_complete() {
+    let instrument = InstrumentId::from("DB.XNASMBO.SPY");
+
+    // 1. Bare "A" without prior F_SNAPSHOT or "R" does not mark the book complete.
+    let mut partial = MboBookState::default();
+    let updates = partial.apply_record(
+        &instrument,
+        &MboRecord {
+            timestamp_ns: 1_000,
+            action: "A",
+            side: Some(Side::Buy),
+            order_id: "1",
+            price: 500.0,
+            size: 100.0,
+            flags: 0,
+        },
+    );
+    assert_eq!(updates.len(), 1);
+    assert!(!partial.is_complete());
+
+    // 2. F_SNAPSHOT records without F_LAST flush on the first non-snapshot record.
+    let mut book = MboBookState::default();
+    let f_snapshot = databento::dbn::flags::SNAPSHOT;
+    assert!(book
+        .apply_record(
+            &instrument,
+            &MboRecord {
+                timestamp_ns: 1_000,
+                action: "A",
+                side: Some(Side::Buy),
+                order_id: "1",
+                price: 500.0,
+                size: 100.0,
+                flags: f_snapshot,
+            },
+        )
+        .is_empty());
+    assert!(book.in_snapshot());
+    assert!(!book.is_complete());
+
+    let updates = book.apply_record(
+        &instrument,
+        &MboRecord {
+            timestamp_ns: 2_000,
+            action: "A",
+            side: Some(Side::Sell),
+            order_id: "2",
+            price: 500.02,
+            size: 50.0,
+            flags: 0,
+        },
+    );
+    assert!(!book.in_snapshot());
+    assert!(book.is_complete());
+    assert_eq!(updates.len(), 2);
+    assert!(matches!(
+        updates[0].payload,
+        MarketDataUpdatePayload::Snapshot(algo_mm_engine::SnapshotUpdate::BookSnapshot(_))
+    ));
+    assert!(matches!(
+        updates[1].payload,
+        MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(_))
+    ));
+}
+
+/// Live MBO recording (`MarketRuntime::append_event` + `flush_live` with both
+/// event and snapshot writers) produces archived segments whose replay via
+/// `replay_recent` matches the live `MboBookState` and trades identically.
+#[test]
+fn a_live_mbo_session_matches_replay_over_the_same_records() {
+    let root = std::env::temp_dir().join(format!(
+        "databento_live_mbo_parity_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let definition = algo_mm_venues::databento::define_with_schema(
+        &["SPY".to_owned()],
+        "XNAS.ITCH",
+        Some(BookSchema::Mbo),
+    )
+    .unwrap()
+    .remove(0);
+    let market = MarketConfig::new(definition).unwrap();
+    let event_schema = parse_event_schema().unwrap();
+    let snapshot_schema = parse_snapshot_schema().unwrap();
+    let dataset_root = root.join("db").join("xnasmbo");
+    let mut runtime = MarketRuntime {
+        writer: new_background(
+            event_schema,
+            Codec::Null,
+            dataset_root.clone(),
+            &market,
+            0,
+            None,
+        )
+        .unwrap(),
+        snapshot_writer: Some(
+            new_snapshot_background(
+                snapshot_schema,
+                Codec::Null,
+                dataset_root,
+                &market,
+                0,
+                None,
+            )
+            .unwrap(),
+        ),
+        instrument: InstrumentId::from("DB.XNASMBO.SPY"),
+        config: market,
+        live: LiveBatcher::new(
+            BestEffortNatsPublisher::disabled(),
+            LiveEnvelopeHeader::for_market("DB", "XNASMBO.SPY", Some("equity"), "test"),
+        ),
+        mbo_book: Some(MboBookState::default()),
+        next_snapshot_ns: None,
+        pending_snapshot: None,
+        side_inferer: DatabentoTradeSideInferer::default(),
+    };
+
+    let now_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i64;
+    let base_ns = now_ns - 120_000_000_000;
+    let f_snapshot = databento::dbn::flags::SNAPSHOT;
+    let f_last = databento::dbn::flags::LAST;
+    let make = |ts: i64, action: &str, side: Option<Side>, order_id: &str, price: f64, size: f64, flags: u8| {
+        DatabentoEvent {
+            ts_event_ns: ts,
+            ts_recv_ns: ts,
+            publisher_id: 2,
+            instrument_id: 42,
+            raw_symbol: "SPY".to_owned(),
+            source_sequence: Some(1),
+            payload: DatabentoPayload::Mbo {
+                action: action.to_owned(),
+                side,
+                order_id: order_id.to_owned(),
+                price,
+                size,
+                flags,
+            },
+        }
+    };
+
+    // Batch 1: F_SNAPSHOT .. F_SNAPSHOT | F_LAST seeds the book and writes snapshot #1.
+    runtime
+        .append_event(make(base_ns, "A", Some(Side::Buy), "1001", 500.00, 100.0, f_snapshot))
+        .unwrap();
+    runtime
+        .append_event(make(
+            base_ns,
+            "A",
+            Some(Side::Sell),
+            "1002",
+            500.02,
+            200.0,
+            f_snapshot | f_last,
+        ))
+        .unwrap();
+    runtime.flush_live().unwrap();
+
+    // Batch 2 (65s later, same ts_recv_ns): Trade + Fill + partial Cancel
+    // triggers a deferred snapshot at flush_live() reflecting the post-cancel book.
+    let batch2_ns = base_ns + 65_000_000_000;
+    runtime
+        .append_event(make(batch2_ns, "T", Some(Side::Buy), "0", 500.02, 50.0, 0))
+        .unwrap();
+    runtime
+        .append_event(make(batch2_ns, "F", Some(Side::Sell), "1002", 500.02, 50.0, 0))
+        .unwrap();
+    runtime
+        .append_event(make(
+            batch2_ns,
+            "C",
+            Some(Side::Sell),
+            "1002",
+            500.02,
+            50.0,
+            f_last,
+        ))
+        .unwrap();
+    runtime.flush_live().unwrap();
+
+    // Batch 3 (70s later): Add a new bid and modify order 1001.
+    let batch3_ns = base_ns + 70_000_000_000;
+    runtime
+        .append_event(make(batch3_ns, "A", Some(Side::Buy), "1003", 500.01, 40.0, 0))
+        .unwrap();
+    runtime
+        .append_event(make(
+            batch3_ns,
+            "M",
+            Some(Side::Buy),
+            "1001",
+            500.00,
+            75.0,
+            f_last,
+        ))
+        .unwrap();
+    runtime.flush_live().unwrap();
+
+    // Capture expected live final state before closing writers.
+    let live_book = runtime.mbo_book.as_ref().unwrap();
+    assert!(live_book.is_complete());
+    let live_snapshot = live_book.to_book_snapshot(
+        Timestamp::try_from(batch3_ns).unwrap(),
+        InstrumentId::from("DB.XNASMBO.SPY"),
+    );
+
+    runtime.writer.close().unwrap();
+    runtime.snapshot_writer.take().unwrap().close().unwrap();
+
+    let packets = replay_recent(&root, "DB.XNASMBO.SPY").unwrap();
+    assert!(!packets.is_empty());
+
+    let mut replay_feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
+    let mut replay_trades: Vec<(Side, f64, f64)> = Vec::new();
+    for packet in &packets {
+        for update in packet.updates() {
+            match &update.payload {
+                MarketDataUpdatePayload::Snapshot(
+                    algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                ) => {
+                    replay_feed = algo_mm_feed::Feed::from_levels(
+                        snap.instrument.clone(),
+                        snap.bids.clone(),
+                        snap.asks.clone(),
+                    );
+                }
+                MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
+                    algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                ))
+                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
+                    algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                ))
+                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
+                    algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                )) => replay_feed.apply_order_book_update(order),
+                MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
+                    replay_trades.push((t.side, t.price, t.size));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let live_feed = algo_mm_feed::Feed::from_levels(
+        live_snapshot.instrument,
+        live_snapshot.bids,
+        live_snapshot.asks,
+    );
+    assert!(replay_feed.is_valid());
+    assert_eq!(replay_trades, vec![(Side::Buy, 500.02, 50.0)]);
+    let snapshot_book = |feed: &algo_mm_feed::Feed| -> [Vec<(f64, Vec<(String, f64)>)>; 2] {
+        [feed.buy_book().levels(), feed.sell_book().levels()].map(|levels| {
+            levels
+                .iter()
+                .map(|lvl| {
+                    (
+                        lvl.price,
+                        lvl.orders()
+                            .iter()
+                            .map(|o| {
+                                (o.order_id.as_ref().unwrap().as_str().to_owned(), o.quantity)
+                            })
+                            .collect(),
+                    )
+                })
+                .collect()
+        })
+    };
+    assert_eq!(snapshot_book(&replay_feed), snapshot_book(&live_feed));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+

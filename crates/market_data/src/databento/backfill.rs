@@ -1,6 +1,6 @@
 //! Databento historical backfill (`databento_backfill`), shared across
 //! top-of-book (`mbp-1` / `cmbp-1`), 10-level (`mbp-10`), and order-by-order
-//! (`mbo` + 1-minute `snapshots`) feeds.
+//! (`mbo` + 1-minute `snapshots`) subscriptions.
 
 use super::config::{BackfillConfig, MarketConfig};
 use super::events::{DatabentoEvent, DatabentoPayload};
@@ -17,6 +17,20 @@ use databento::dbn::{
 use std::io::Cursor;
 
 const NANOS_PER_DAY: i64 = 86_400_000_000_000;
+/// 04:00 UTC: Nasdaq TotalView-ITCH is closed and its book is empty from
+/// 20:00 ET (01:00 UTC in EST, 00:00 UTC in EDT) until 04:00 ET (09:00 UTC in
+/// EST, 08:00 UTC in EDT), so 04:00 UTC is empty year-round.
+const MBO_EMPTY_HOUR_UTC_NS: i64 = 4 * 3_600_000_000_000;
+
+pub(super) fn default_mbo_seed_start_ns(write_start_ns: i64) -> i64 {
+    let day_start = write_start_ns - (write_start_ns % NANOS_PER_DAY);
+    let four_am = day_start + MBO_EMPTY_HOUR_UTC_NS;
+    if write_start_ns >= four_am {
+        four_am
+    } else {
+        (four_am - NANOS_PER_DAY).max(0)
+    }
+}
 
 pub(super) struct BackfillApp {
     config: BackfillConfig,
@@ -103,12 +117,15 @@ impl BackfillApp {
             format!("{}.{}", algo_mm_venues::databento::VENUE, market.symbol).as_str(),
         );
         let mut book = MboBookState::default();
+        // Starting from the most recent 04:00 UTC overnight closed window (or
+        // an explicit DATABENTO_MBO_SEED_START_NS pointing at an empty book)
+        // guarantees the book image is complete before applying seed events.
+        book.mark_complete_empty();
 
-        // Seed the order book from UTC midnight (or DATABENTO_MBO_SEED_START_NS)
-        // up to write_start_ns so the first snapshot has every resting order.
-        let seed_start_ns = self.config.mbo_seed_start_ns.unwrap_or_else(|| {
-            self.config.write_start_ns - (self.config.write_start_ns % NANOS_PER_DAY)
-        });
+        let seed_start_ns = self
+            .config
+            .mbo_seed_start_ns
+            .unwrap_or_else(|| default_mbo_seed_start_ns(self.config.write_start_ns));
         let mut seed_chunk_start = seed_start_ns;
         while seed_chunk_start < self.config.write_start_ns {
             let seed_chunk_end = seed_chunk_start
@@ -177,7 +194,7 @@ impl BackfillApp {
         ));
 
         let mut sequence_number = 0i64;
-        let mut next_snapshot_ns = if book.is_seeded() {
+        let mut next_snapshot_ns = if book.is_complete() {
             // Sequence -1 marks the pre-window seed snapshot so an in-window
             // event at write_start_ns (sequence 0) is never skipped by replay.
             snapshot_writer.append(
@@ -237,7 +254,7 @@ impl BackfillApp {
                     );
                 }
                 writer.append(timestamp_ns, event.to_avro(sequence_number))?;
-                if book.is_seeded()
+                if book.is_complete()
                     && !book.in_snapshot()
                     && next_snapshot_ns.is_none_or(|due| timestamp_ns >= due)
                 {

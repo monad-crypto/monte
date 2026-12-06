@@ -741,19 +741,19 @@ _RENAMED_RECORDER_BINARIES = {
 
 
 SPOT_OR_PERP = ("spot", "perp")
-# The (dataset, book_schema) feeds a Databento recorder may record: `DATASETS`
-# in crates/venues/src/databento.rs, which a test keeps this in step with.
-DATABENTO_FEEDS: tuple[tuple[str, str], ...] = (
+# The (dataset, book_schema) subscriptions a Databento recorder may record:
+# `DATASETS` in crates/venues/src/databento.rs, which a test keeps in step.
+DATABENTO_SUBSCRIPTIONS: tuple[tuple[str, str], ...] = (
     ("EQUS.MINI", "mbp-1"),
     ("XNAS.BASIC", "cmbp-1"),
     ("XNAS.ITCH", "mbp-10"),
     ("XNAS.ITCH", "mbo"),
 )
-DATABENTO_DATASETS = tuple(dict.fromkeys(dataset for dataset, _ in DATABENTO_FEEDS))
+DATABENTO_DATASETS = tuple(dict.fromkeys(dataset for dataset, _ in DATABENTO_SUBSCRIPTIONS))
 
 
 def _resolve_databento_schema(dataset: str, raw_schema: object) -> str:
-    allowed = tuple(schema for ds, schema in DATABENTO_FEEDS if ds == dataset)
+    allowed = tuple(schema for ds, schema in DATABENTO_SUBSCRIPTIONS if ds == dataset)
     if raw_schema is None:
         return allowed[0]
     if not isinstance(raw_schema, str):

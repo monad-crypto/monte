@@ -512,7 +512,7 @@ impl MarketRuntime {
     fn flush_live(&mut self) -> Result<()> {
         if let Some(pending) = self.pending_snapshot.take()
             && let Some(book) = &self.mbo_book
-            && book.is_seeded()
+            && book.is_complete()
             && !book.in_snapshot()
         {
             if !pending.emitted_live_snapshot
@@ -581,7 +581,7 @@ impl MarketRuntime {
             );
             let emitted_snapshot = updates.iter().any(|u| u.as_book_snapshot().is_some());
             let live_updates = live_updates_from_market_data_updates(updates);
-            let snapshot_due = book.is_seeded()
+            let snapshot_due = book.is_complete()
                 && !book.in_snapshot()
                 && self
                     .next_snapshot_ns

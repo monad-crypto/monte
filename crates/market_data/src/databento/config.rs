@@ -101,7 +101,7 @@ fn recorded_raw_symbols() -> Result<Vec<String>> {
 #[derive(Clone, Debug)]
 pub(super) struct MarketConfig {
     pub(super) raw_symbol: String,
-    /// The dataset feed it is recorded from, which decides the trades it carries.
+    /// The Databento subscription it is recorded from, which decides the trades it carries.
     pub(super) dataset: &'static definitions::Dataset,
     pub(super) symbol: String,
     /// The market's definition, as each segment's `market_definition` header

@@ -18,7 +18,7 @@ from algo_trading.deployment.services import (
     colo_errors,
     CATEGORY_RECORDERS,
     DATABENTO_DATASETS,
-    DATABENTO_FEEDS,
+    DATABENTO_SUBSCRIPTIONS,
     DeploymentConfig,
     env_example,
     generate_deployment,
@@ -386,7 +386,7 @@ class DeploymentServicesTests(unittest.TestCase):
             schema_names[s]
             for s in re.findall(r"^\s*book_schema: BookSchema::(\w+),$", datasets, re.MULTILINE)
         ]
-        self.assertEqual(tuple(zip(names, schemas, strict=True)), DATABENTO_FEEDS)
+        self.assertEqual(tuple(zip(names, schemas, strict=True)), DATABENTO_SUBSCRIPTIONS)
         self.assertEqual(tuple(dict.fromkeys(names)), DATABENTO_DATASETS)
 
     def test_validate_rejects_two_units_recording_one_category(self) -> None:

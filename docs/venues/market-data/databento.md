@@ -5,17 +5,23 @@
 - **Supported schemas.** Only `MBP-1`, `CMBP-1`, `MBP-10`, `MBO`, and `Trades`
   are parsed. Other DBN schemas (`OHLCV`, `TBBO`, `BBO`, `Imbalance`,
   `Statistics`, `Status`) are not recorded.
-  - `MBP-1` / `CMBP-1` / `MBP-10` feeds subscribe to their book schema plus
-    `Trades`; every book message is a full top-1 or top-10 image.
-  - `MBO` feeds subscribe to `MBO` alone (which carries trades inline) with
+  - `MBP-1`, `CMBP-1`, and `MBP-10` subscriptions stream their book schema
+    plus `Trades`; every book message is a full top-1 or top-10 image.
+  - `MBO` subscriptions stream `MBO` alone (which carries trades inline) with
     live snapshot seeding and write a 1-minute full book snapshot into a
     separate `snapshots` stream for replay seeding.
-- **Each feed (dataset + schema) is its own namespace,** so one share recorded
-  from two feeds is two instruments: `DB.EQUSM.SPY`, `DB.XNASB.SPY`,
-  `DB.XNASI.SPY`, and `DB.XNASMBO.SPY`.
-- **The Engine treats it as a plain book:** not capped by
-  `max_book_depth_bps`, no wait for a book image, and no trade applied to the
-  book.
+- **Each `(dataset, schema)` subscription is its own namespace,** so one share
+  recorded from two subscriptions is two instruments: `DB.EQUSM.SPY`,
+  `DB.XNASB.SPY`, `DB.XNASI.SPY`, and `DB.XNASMBO.SPY`.
+- **Engine handling:** Databento resolves to `SourceExchange::Other`: not
+  capped by `max_book_depth_bps` and no trade applied to the book. For
+  `MBP-1`/`CMBP-1`/`MBP-10`, every book message is a full image so the Feed is
+  valid immediately; for `MBO` (`DB.XNASMBO.*`), order updates do not seed the
+  Feed, so a live consumer joining mid-session waits up to 1 minute for the
+  next `RecorderBookSnapshot` (note: because `DB.XNASMBO.*` resolves to
+  `SourceExchange::Other`, the Engine's order-by-order stale-order cleanup and
+  `algo_mm_bot`'s `without_seeded_recorder_snapshots` /
+  `is_unexpected_snapshot` guards do not yet apply to it).
 - **Trade side can be unknown** (`N`); replay and the live stream infer it.
 - **Backfillable.** Unlike the live-only venues, a gap can be filled from
   Databento's historical API.
@@ -41,7 +47,7 @@
 - **Native ID: the raw symbol** (`raw_symbol`), trimmed and uppercase, such
   as `SPY`.
 - **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
-  `crates/venues/src/databento.rs`. The namespace identifies the feed
+  `crates/venues/src/databento.rs`. The namespace identifies the subscription
   (`EQUSM` for `EQUS.MINI`, `XNASI` for `XNAS.ITCH` `mbp-10`, `XNASMBO` for
   `XNAS.ITCH` `mbo`); the symbol is the raw symbol keeping only letters and
   digits. `BRK.B` in `EQUS.MINI` is `DB.EQUSM.BRKB`. Split an instrument ID
@@ -72,25 +78,27 @@
 - **Venue channels:** `MBP-1` (`EQUS.MINI`), `CMBP-1` (`XNAS.BASIC`),
   `MBP-10` (`XNAS.ITCH`), each paired with `Trades`; or `MBO` (`XNAS.ITCH`,
   which carries trades inline).
-- **Level/BBO feeds (`MBP-1`, `CMBP-1`, `MBP-10`):** every book message is a
-  full image of top-1 or top-10 levels, so every one replays as a
+- **Level/BBO subscriptions (`MBP-1`, `CMBP-1`, `MBP-10`):** every book
+  message is a full image of top-1 or top-10 levels, so every one replays as a
   `BookSnapshot` and the book is complete from the first book packet.
   `CMBP-1` has no sequence number or order counts, so those are recorded as
   absent and zero.
-- **Order-by-order feed (`MBO`):** live recording subscribes with
-  `use_snapshot(true)` to seed the resting book on connect, writes every raw MBO
-  record (`Add`, `Modify`, `Cancel`, `Clear`, `Trade`, `Fill`) to `events/`,
-  and writes a full resting-book snapshot every minute to `snapshots/` (and
-  publishes a `RecorderBookSnapshot` live every minute). Replay seeds from the
-  latest snapshot at or before the start time, fast-forwards to the start, and
-  applies the same `MboBookState` normalizer live uses.
-- **All feeds record events into the same Avro schema**
+- **Order-by-order subscription (`MBO`):** live recording subscribes with
+  `use_snapshot(true)` to seed the resting book on connect, writes every raw
+  MBO record (`Add`, `Modify`, `Cancel`, `Clear`, `Trade`, `Fill`) to
+  `events/`, and writes a full resting-book snapshot every minute to
+  `snapshots/` (and publishes a `RecorderBookSnapshot` live every minute) once
+  the book holds a complete image (`F_SNAPSHOT`→`F_LAST`, `Clear`, or an
+  archived snapshot). Replay seeds from the latest snapshot at or before the
+  start time, fast-forwards to the start, and applies the same `MboBookState`
+  normalizer live uses.
+- **All subscriptions record events into the same Avro schema**
   (`databento_market_event.avsc`), with separate union branches for `Bbo`,
   `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots
   use `databento_orderbook_snapshot.avsc`.
 - **The Engine keeps it all and corrects nothing.** Databento resolves to
-  `SourceExchange::Other`: not capped by `max_book_depth_bps`, does not wait
-  for a book image, and applies no trade to its book. See
+  `SourceExchange::Other`: not capped by `max_book_depth_bps`, and applies no
+  trade to its book. See
   [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps)
   and [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
 
@@ -117,9 +125,9 @@
 
 - **No queue model.** `QueueModel::for_instrument` returns none for
   `SourceExchange::Other`, so a simulation cannot place orders on a
-  Databento instrument. (Level feeds `EQUS.MINI` and `XNAS.BASIC` send only
-  the best level, while `XNAS.ITCH` provides 10 levels or full MBO depth,
-  but Databento has no live trading adapter or queue model wired in; see
+  Databento instrument. (`EQUS.MINI` and `XNAS.BASIC` send only the best
+  level, while `XNAS.ITCH` provides 10 levels or full MBO depth, but Databento
+  has no live trading adapter or queue model wired in; see
   [Enabling another venue](../../concepts/simulator-fill-model/level-venue-measurements.md#enabling-another-venue).)
   Databento instruments still drive signals in signal sampling and
   simulation.
@@ -137,12 +145,12 @@
 ## Gaps and Validity
 
 - **Seeding:**
-  - `MBP-1`, `CMBP-1`, and `MBP-10` feeds need no seeding: every book
-    message is a full top-1 or top-10 image, so a live feed is complete
+  - `MBP-1`, `CMBP-1`, and `MBP-10` subscriptions need no seeding: every book
+    message is a full top-1 or top-10 image, so a live Feed is complete
     within milliseconds.
-  - `MBO` feeds seed on connect via Databento's `use_snapshot(true)` stream,
-    and publish a `RecorderBookSnapshot` (and write to `snapshots/`) every
-    minute so a live consumer joining mid-session or a historical replay
+  - `MBO` subscriptions seed on connect via Databento's `use_snapshot(true)`
+    stream, and publish a `RecorderBookSnapshot` (and write to `snapshots/`)
+    every minute so a live consumer joining mid-session or a historical replay
     seeds within a minute. See
     [How each venue seeds](../../architecture/market-data-feeds.md#how-each-venue-seeds).
 - **Backfill fills gaps.** A stopped recorder's gap can be backfilled from
@@ -162,9 +170,9 @@
 ### Recorder
 
 - **Binary:** `databento_recorder` (`crates/market_data/src/databento.rs`).
-  One recorder records one dataset, over its own live session, so each
-  dataset runs as its own unit (`algo-mm-recorder-<name>`), generated from
-  the production services config. Shared settings are in
+  One recorder records one `(dataset, schema)` subscription, over its own live
+  session, so each runs as its own unit (`algo-mm-recorder-<name>`), generated
+  from the production services config. Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **`DATABENTO_API_KEY`** must be set in the recorder environment.
 - **`DATABENTO_DATASET`** names the dataset (default `EQUS.MINI`). It must be
@@ -191,12 +199,12 @@ MARKET_DATA_ROOT/
       events/
         <raw_symbol>/
           YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
-      snapshots/           # MBO feeds only (1-minute resting-book snapshots)
+      snapshots/           # MBO subscriptions only (1-minute resting-book snapshots)
         <raw_symbol>/
           YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
 ```
 
-- **Each feed's recorder locks only its own namespace directory,** so
+- **Each subscription's recorder locks only its own namespace directory,** so
   `XNASI` (`mbp-10`) and `XNASMBO` (`mbo`) can record side by side.
 - **The live bus source is `DB`,** and the symbol includes the namespace
   (`EQUSM.SPY`, `XNASI.SPY`, `XNASMBO.SPY`).
@@ -208,9 +216,13 @@ range:
 
 - **Range:** `WRITE_START_NS` and `WRITE_END_NS`. For `MBO` backfills, the
   recorder first seeds the resting book from `DATABENTO_MBO_SEED_START_NS`
-  (default: UTC midnight of `WRITE_START_NS`) up to `WRITE_START_NS`, writes
-  an initial snapshot at `WRITE_START_NS`, and writes 1-minute snapshots
-  throughout `[WRITE_START_NS, WRITE_END_NS)`.
+  (default: the most recent `04:00 UTC` at or before `WRITE_START_NS`, when
+  Nasdaq ITCH is closed and empty year-round in both EST and EDT) up to
+  `WRITE_START_NS`, writes an initial snapshot at `WRITE_START_NS`, and writes
+  1-minute snapshots throughout `[WRITE_START_NS, WRITE_END_NS)`. Note that
+  seeding from `04:00 UTC` downloads pre-window MBO volume on metered plans;
+  set `DATABENTO_MBO_SEED_START_NS` explicitly only to a timestamp known to
+  begin on an empty book (or containing a `Clear`).
 - **Symbols:** the raw symbols of the recorded instruments file
   `MARKET_DATA_RECORDED_INSTRUMENTS` names.
 - **Source:** the historical API at `DATABENTO_HISTORICAL_URL` (default

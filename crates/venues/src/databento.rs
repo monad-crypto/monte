@@ -36,7 +36,7 @@ pub const DEFAULT_DATASET: &str = "EQUS.MINI";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 
-/// The DBN schema a Databento feed subscribes for book state.
+/// The DBN schema a Databento subscription uses for book state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BookSchema {
     /// Top-of-book (`mbp-1`) paired with `trades`.
@@ -78,15 +78,15 @@ impl BookSchema {
     }
 }
 
-/// A US equity dataset feed a recorder may record, and the namespace its
-/// markets are named in.
+/// A US equity dataset subscription a recorder may record, and the namespace
+/// its markets are named in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dataset {
     /// Databento's dataset ID, `EQUS.MINI`.
     pub name: &'static str,
     /// The instrument ID namespace, `EQUSM`: uppercase letters and digits.
     pub namespace: &'static str,
-    /// The DBN book schema this feed subscribes.
+    /// The DBN book schema this subscription uses.
     pub book_schema: BookSchema,
     /// The publishers whose trades the instrument carries; empty for all.
     /// Every trade is recorded either way, with its `publisherId`: this
@@ -106,10 +106,10 @@ impl Dataset {
 /// Nasdaq's publisher ID within `XNAS.BASIC` (`XNAS_BASIC_XNAS`).
 pub const XNAS_BASIC_NASDAQ: u16 = 81;
 
-/// Every dataset feed a recorder may record. Add one only after checking
-/// against Databento's catalogue that it is a US equity dataset, whose sizes
-/// are shares, and give it a namespace no other dataset has: a test refuses
-/// two.
+/// Every dataset subscription a recorder may record. Add one only after
+/// checking against Databento's catalogue that it is a US equity dataset,
+/// whose sizes are shares, and give it a namespace no other entry has: a test
+/// refuses two.
 pub const DATASETS: &[Dataset] = &[
     Dataset {
         name: "EQUS.MINI",
@@ -143,13 +143,13 @@ pub const DATASETS: &[Dataset] = &[
     },
 ];
 
-/// The default feed for dataset `name`, if a recorder may record it.
+/// The default subscription for dataset `name`, if a recorder may record it.
 pub fn dataset(name: &str) -> Option<&'static Dataset> {
     DATASETS.iter().find(|dataset| dataset.name == name)
 }
 
-/// The feed for dataset `name` and optional `schema`. When `schema` is `None`,
-/// returns the default feed for `name`.
+/// The subscription for dataset `name` and optional `schema`. When `schema` is
+/// `None`, returns the default subscription for `name`.
 pub fn dataset_with_schema(name: &str, schema: Option<BookSchema>) -> Option<&'static Dataset> {
     match schema {
         Some(schema) => DATASETS
@@ -208,8 +208,9 @@ impl MarketDefinition {
     }
 }
 
-/// The definitions of `raw_symbols` in `dataset`'s default feed, in order.
-/// Refuses a dataset outside [`DATASETS`] and two symbols given one name.
+/// The definitions of `raw_symbols` in `dataset`'s default subscription, in
+/// order. Refuses a dataset outside [`DATASETS`] and two symbols given one
+/// name.
 pub fn define(raw_symbols: &[String], dataset: &str) -> Result<Vec<MarketDefinition>, String> {
     define_with_schema(raw_symbols, dataset, None)
 }
@@ -224,7 +225,7 @@ pub fn define_with_schema(
     let Some(found) = self::dataset_with_schema(dataset, schema) else {
         if let Some(schema) = schema {
             return Err(format!(
-                "Databento dataset {dataset} with schema {} is not a US equity feed the recorder records",
+                "Databento dataset {dataset} with schema {} is not a US equity subscription the recorder records",
                 schema.as_str()
             ));
         }

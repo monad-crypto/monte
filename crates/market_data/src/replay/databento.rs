@@ -113,7 +113,7 @@ impl DatabentoHistoricalSource {
         let mut transient = Segments::transient();
         let seed_snapshot = if !continuation
             .as_deref_mut()
-            .is_some_and(|state| state.book::<MboBookState>().is_seeded())
+            .is_some_and(|state| state.book::<MboBookState>().is_complete())
         {
             find_seed_snapshot(snapshots_dir, start_ns_i64, end_ns_i64)?
         } else {

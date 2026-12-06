@@ -132,7 +132,11 @@ pub(crate) struct MboBookState {
     ask_totals: BTreeMap<OrderedPrice, f64>,
     next_insertion_seq: u64,
     in_snapshot: bool,
-    seeded: bool,
+    /// True only once the book has seen a full image (`F_SNAPSHOT` ending in
+    /// `F_LAST`, `Action::Clear`, an archived snapshot, or an explicit
+    /// known-empty backfill start). Never set by a bare `Add` or `Modify`, so
+    /// a partial book is never archived as a replay seed snapshot.
+    complete: bool,
     /// True after an empty `BookSnapshot` (from `Clear` or an empty seed
     /// snapshot): the next resting order emits a non-empty `BookSnapshot` so
     /// `Feed::from_levels` marks the feed valid.
@@ -141,9 +145,18 @@ pub(crate) struct MboBookState {
 }
 
 impl MboBookState {
-    /// Whether this book has been seeded (by a snapshot or a Clear/Add).
-    pub(crate) fn is_seeded(&self) -> bool {
-        self.seeded
+    /// Whether this book holds a complete image (safe to snapshot for replay).
+    pub(crate) fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Mark an empty book as complete when starting from a point known to have
+    /// no resting orders (for example, the ITCH overnight closed window).
+    pub(crate) fn mark_complete_empty(&mut self) {
+        self.clear_orders();
+        self.in_snapshot = false;
+        self.complete = true;
+        self.needs_non_empty_snapshot = true;
     }
 
     /// Whether a Databento `F_SNAPSHOT` stream is currently being accumulated.
@@ -166,7 +179,7 @@ impl MboBookState {
             );
         }
         self.in_snapshot = false;
-        self.seeded = true;
+        self.complete = true;
         self.needs_non_empty_snapshot = self.orders.is_empty();
         self.refresh_bbo();
     }
@@ -209,7 +222,7 @@ impl MboBookState {
             }
             if flags.is_last() {
                 self.in_snapshot = false;
-                self.seeded = true;
+                self.complete = true;
                 self.needs_non_empty_snapshot = self.orders.is_empty();
                 self.refresh_bbo();
                 updates.push(MarketDataUpdate::book_snapshot(
@@ -223,7 +236,7 @@ impl MboBookState {
         // the accumulated snapshot before applying the first live event.
         if self.in_snapshot {
             self.in_snapshot = false;
-            self.seeded = true;
+            self.complete = true;
             self.needs_non_empty_snapshot = self.orders.is_empty();
             self.refresh_bbo();
             updates.push(MarketDataUpdate::book_snapshot(
@@ -235,7 +248,7 @@ impl MboBookState {
             "R" => {
                 self.clear_orders();
                 self.side_inferer = DatabentoTradeSideInferer::default();
-                self.seeded = true;
+                self.complete = true;
                 self.needs_non_empty_snapshot = true;
                 updates.push(MarketDataUpdate::book_snapshot(
                     self.to_book_snapshot(timestamp, instrument.clone()),
@@ -260,7 +273,6 @@ impl MboBookState {
                         record.size,
                     );
                     let qty_after = self.level_total(side, price_key);
-                    self.seeded = true;
                     self.refresh_bbo();
                     if self.needs_non_empty_snapshot {
                         self.needs_non_empty_snapshot = false;
@@ -379,7 +391,6 @@ impl MboBookState {
                             record.size,
                         );
                         let qty_after = self.level_total(side, price_key);
-                        self.seeded = true;
                         self.refresh_bbo();
                         if self.needs_non_empty_snapshot {
                             self.needs_non_empty_snapshot = false;
