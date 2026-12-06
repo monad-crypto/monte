@@ -36,6 +36,7 @@ export default withMermaid({
           { text: "Quant Workflow", link: "/quant-workflow" },
           { text: "System Overview", link: "/architecture/overview" },
           { text: "Glossary", link: "/glossary" },
+          { text: "Troubleshooting & FAQ", link: "/troubleshooting" },
           { text: "Interactive Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
         ],
       },

@@ -163,6 +163,8 @@ For anyone writing code or configs, whatever the topic.
 - [AGENTS.md](../AGENTS.md): the rules for every change: commit format,
   terminology, tests, and per-area checklists.
 - [Glossary](glossary.md): the canonical terms and the names they replace.
+- [Troubleshooting & FAQ](troubleshooting.md): quick fixes for common local,
+  deployment, and live-trading errors.
 - [CLI Commands](reference/cli-commands.md): common repo commands, by task.
 - [Config Schema](reference/config-schema.md): every field of the JSON
   configs Python writes and Rust reads.
