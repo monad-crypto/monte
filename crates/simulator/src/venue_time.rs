@@ -43,6 +43,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
         | SourceExchange::Univ3
         | SourceExchange::Univ4
         | SourceExchange::HelloTrade
+        | SourceExchange::Upbit
         | SourceExchange::Other(_) => false,
     }
 }

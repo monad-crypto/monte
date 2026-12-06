@@ -355,6 +355,7 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC"),
             (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL"),
             (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP"),
+            (("upbit", "events", "KRW-BTC"), "UPBIT.BTCKRW"),
         ]
         with TemporaryDirectory() as tmp:
             for prefix, instrument in cases:

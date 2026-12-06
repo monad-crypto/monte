@@ -21,6 +21,7 @@ mod receive_time;
 pub(crate) mod recorded_markets;
 pub(crate) mod segments;
 mod size_rules;
+mod upbit;
 
 /// For the Binance recorder's replay-seeding test.
 #[cfg(test)]
@@ -61,6 +62,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
 use receive_time::ReceiveClock;
+use upbit::UpbitHistoricalSource;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
 #[cfg(feature = "profiling")]
@@ -690,6 +692,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "OKX" => OkxHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "UPBIT" => UpbitHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

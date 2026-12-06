@@ -7,8 +7,9 @@ The conclusion from the sampled MON data is:
   `HELLOTRADE`, measured separately on BTC (see
   [HelloTrade](#hellotrade)), and `KRAKEN`, measured on each of USDC/USD,
   BTC/USD and ETH/USD (see [Kraken](#kraken)).
-- Leave it disabled for `COINBASE` and `HYPERLIQUID`, where the observed
-  relationship is less consistently a clean leading-trade pattern.
+- Leave it disabled for `COINBASE`, `HYPERLIQUID`, and `UPBIT` (see
+  [Upbit](#upbit)), where the observed relationship is less consistently a
+  clean leading-trade pattern.
 - It is not needed for order-by-order venues such as `KURU1` and `PERPL`, where
   normalized order events already carry the book-state changes from the source
   event.
@@ -238,3 +239,28 @@ trade and the change leaves the next decrease inexact, so the match is noisier
 there, not the ordering. What would argue against enabling the venue is a
 trade arriving after its change, or against a level already emptied, and
 neither happened once in the three samples.
+
+### Upbit
+
+Upbit was measured live across six active KRW spot markets (`KRW-BTC`,
+`KRW-ETH`, `KRW-XRP`, `KRW-SOL`, `KRW-DOGE`, `KRW-USDT`) over 45 seconds on
+2026-12-06 (463 real-time trades).
+
+- **Book cadence:** Upbit publishes full top-30 `orderbook` snapshots on a
+  100 ms grid (p10 = 100 ms, p50 = 100 ms, p90 = 300 ms).
+- **Trade publish lag:** Upbit `trade` messages carry both `trade_timestamp`
+  (matching-engine execution time) and `timestamp` (message publish time),
+  with a median publish lag of 46 ms (p10 = 35 ms, p50 = 46 ms, p90 = 54 ms).
+- **Ordering against the book:** Of the 463 trades, 249 (53.8%) had
+  `trade_timestamp <= last_book_timestamp` — their execution fell in the ~46 ms
+  before a 100 ms snapshot boundary, so the book snapshot reflecting the fill
+  arrived *before* the trade message (120 of those hit levels already reduced
+  or emptied). The remaining 214 trades (46.2%) arrived before the next 100 ms
+  snapshot (41 isolated exact-size matches had p10 = 7.7 ms, p50 = 30.4 ms,
+  p90 = 50.5 ms until the matching book snapshot).
+
+Because over half of Upbit trades arrive after the book snapshot that already
+reflects them, enabling local leading-trade subtraction would double-subtract
+on those trades. `SourceExchange::trades_lead_the_book` is therefore left
+disabled for `UPBIT`.
+

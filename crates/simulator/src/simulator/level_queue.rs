@@ -55,8 +55,12 @@ impl QueueModel {
                 crossing_spares_canceling: true,
             })),
             // A pool fills an order against its curve, not behind a queue,
-            // and it is recorded for its prices only.
-            SourceExchange::Univ3 | SourceExchange::Univ4 | SourceExchange::Other(_) => None,
+            // and it is recorded for its prices only. Upbit is market-data-only
+            // until its level-queue measurements are established.
+            SourceExchange::Univ3
+            | SourceExchange::Univ4
+            | SourceExchange::Upbit
+            | SourceExchange::Other(_) => None,
         }
     }
 }

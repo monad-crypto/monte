@@ -21,6 +21,7 @@ pub mod strategy_key;
 mod units;
 pub mod univ3;
 pub mod univ4;
+pub mod upbit;
 pub mod wallet_balances;
 mod worker;
 

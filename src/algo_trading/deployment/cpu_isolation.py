@@ -56,6 +56,7 @@ BUSY_POLL_RECORDERS = frozenset(
         "kraken_recorder",
         "lighter_recorder",
         "okx_recorder",
+        "upbit_recorder",
     }
 )
 # Set from `busy_poll_cpu`, so never in a recorder's `extra_env`.

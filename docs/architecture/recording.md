@@ -46,7 +46,7 @@ Databento dataset).
 
 | Kind | Venues | Writer | Can re-fetch the past |
 | --- | --- | --- | --- |
-| Websocket, level-based | Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
+| Websocket, level-based | Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX, Upbit | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
 | Websocket, level-based | HelloTrade | Its own archive writer | No |
 | Market-data API | Databento | `RotatingAvroWriter`; `databento_backfill` for history | Yes, through the historical API |
 | On-chain, order-by-order | Crystal, KURU2, Perpl | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
@@ -137,8 +137,8 @@ book.
   cannot be rebuilt from events alone.
 - **Binance (diff stream), Bybit, and Kraken** recorders keep the book and
   write an image of it every minute into the event stream.
-- **Hyperliquid, Databento, and HelloTrade** receive a full top-N book on
-  every book message, so every message is an image.
+- **Hyperliquid, Databento, HelloTrade, and Upbit** receive a full top-N book
+  on every book message, so every message is an image.
 - **Coinbase, OKX, and Lighter** send one snapshot, on subscribe. Replay
   builds their books from level updates and holds them invalid until enough
   have arrived.

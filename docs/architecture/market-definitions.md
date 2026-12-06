@@ -113,6 +113,7 @@ Venues that resolve their own markets, and the entry each lists:
 | OKX | `{"inst_id": "BTC-USDT-SWAP"}` |
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |
+| Upbit | `{"market": "KRW-BTC"}` |
 | Lighter | `{"market_index": 91}` |
 | Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET`; named `DB.<dataset namespace>.<symbol>` |
 | HelloTrade | `{"native_id": "BTC"}` |
