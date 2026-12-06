@@ -17,10 +17,15 @@ A 60-line Python script (stdlib only) that:
 3. Prints a comparison table and saves `fills.csv` and `actions.csv` for
    inspection.
 
-## 1. Create and run the experiment script
+## 1. Run the experiment script
 
-Save this as `my_experiment.py` at the repo root and run
-`PYTHONPATH=src python3 my_experiment.py`:
+The full script is checked in at [`examples/first_experiment.py`](../../examples/first_experiment.py). Run it from the repo root:
+
+```sh
+python3 examples/first_experiment.py
+```
+
+Here is the core of what it does (copy and modify it for your own experiments):
 
 ```python
 from pathlib import Path
@@ -35,7 +40,7 @@ from algo_trading.strategy import (
     StrategySimulationBatch,
 )
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parents[1]
 MARKET_DATA_ROOT = REPO_ROOT / "tests" / "fixtures" / "market_data"
 OUT_DIR = Path("/tmp/my_first_experiment")
 
@@ -60,7 +65,10 @@ pnl_mark = Midpoint(TRADED)
 
 # 2. Sweep baseline_edge_bps in a single replay pass
 cases = []
+case_names = []
 for edge_bps in (2.0, 4.0, 6.0, 8.0):
+    name = f"edge_{int(edge_bps)}bps"
+    case_names.append(name)
     strategy = Strategy(
         actors=[
             Quoter(
@@ -69,6 +77,7 @@ for edge_bps in (2.0, 4.0, 6.0, 8.0):
                 quantity=10_000,
                 baseline_edge_bps=edge_bps,
                 price_change_mode="cancel_and_submit",
+                prop_maintain=0.2,
                 prop_skew_entry=0.3,   # widen the side that grows inventory
                 prop_skew_exit=0.15,   # tighten the side that shrinks inventory
                 iterations_widen=5,
@@ -80,9 +89,9 @@ for edge_bps in (2.0, 4.0, 6.0, 8.0):
     )
     cases.append(
         SimulationCase(
-            name=f"edge_{int(edge_bps)}bps",
+            name=name,
             strategy=strategy,
-            output=SimulationOutput(OUT_DIR / f"edge_{int(edge_bps)}bps", csvs=("fills", "actions")),
+            output=SimulationOutput(OUT_DIR / name, csvs=("fills", "actions")),
         )
     )
 
@@ -105,11 +114,12 @@ result = batch.run(REPO_ROOT)
 
 print(f"{'Case':<12s} {'PnL ($)':>10s} {'Fills':>7s} {'Pass Vol':>12s} {'End Pos':>10s}")
 print("-" * 55)
-for name, case_result in result.cases.items():
-    s = case_result.summary
+for name in case_names:
+    summary = result.summary["strategies"][name]
+    stats = summary["instr_stats"][TRADED]
     print(
-        f"{name:<12s} {s['pnl']:>10.2f} {s['fills']:>7d} "
-        f"{s['passive_volume']:>12.0f} {s['end_position']:>10.0f}"
+        f"{name:<12s} {summary['pnl']:>10.2f} {stats['num_fills']:>7d} "
+        f"{stats['pass_volume']:>12,.0f} {stats['ending_position']:>10,.0f}"
     )
 ```
 
