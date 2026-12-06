@@ -60,9 +60,11 @@ Market data: [Kraken Market Data](../market-data/kraken.md).
   it and sends it once more at acknowledgment.
 - **Order types and TIF:** `Limit` orders with `Gtc` or `Ioc`. `post_only`
   sets `post_only: true` on `add_order` (cannot be combined with `Ioc`).
-- **Batching:** queued cancels flush together in a single `cancel_order`
-  message carrying `cl_ord_id: [...]`. Each placement sends one `add_order`.
-  Up to 64 requests may await replies at once.
+- **Requests in flight:** each placement sends one `add_order` and each live
+  cancel sends one `cancel_order` carrying a single `cl_ord_id` (so `req_id`
+  unambiguously identifies the order even on error replies without a `result`
+  object). Up to 64 requests may await replies at once. Best-effort
+  shutdown/fatal sweeps batch up to 50 `cl_ord_id`s per `cancel_order`.
 - **Local checks:** prices off `tick_size` (`InvalidPrice`), sizes off
   `10^-lot_decimals` or below `ordermin` (`InvalidSize`), and orders below
   `costmin` (`BelowMinimumValue`) are refused locally before sending, and the
@@ -115,10 +117,10 @@ Shutdown:
 
 - **No pair-scoped cancel-all:** Kraken's `cancel_all` spans the entire
   account, so graceful shutdown cancels the strategy's orders by `cl_ord_id`
-  (batched in `cancel_order`).
+  via `cancel_order`.
 - **`shutdown_grace_secs`** (default 10) bounds the wait.
-- **Dropping the venue with orders still open** sends a `cancel_order` over
-  the socket and sweeps `OpenOrders` over REST.
+- **Dropping the venue with orders still open** sends batched `cancel_order`
+  sweeps over the socket (up to 50 IDs each) and sweeps `OpenOrders` over REST.
 
 ## Failures and Recovery
 
@@ -126,8 +128,8 @@ Shutdown:
   queued orders and newly arriving requests with `NotSent`, fetches a fresh
   WebSocket token, reconnects and re-subscribes to `executions`, cancels
   tracked and resting orders over REST, settles every tracked order from
-  `QueryOrders` and `TradesHistory`, and confirms the spot base balance via
-  `Balance`.
+  `QueryOrders` and `TradesHistory` (`consolidate_taker: false`, cursor
+  paginated), and confirms the spot base balance via `Balance`.
 - **Fatal:** a fill for an order the strategy did not place, a liquidation
   event, a fee in a non-quote currency, an order that cannot be settled within
   the recovery deadline, or a base balance mismatch after recovery. On a fatal

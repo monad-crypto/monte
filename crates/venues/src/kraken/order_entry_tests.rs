@@ -39,6 +39,10 @@ struct FakeState {
     ws_outbound: VecDeque<WsDirective>,
     /// Verified API-Sign headers on every private REST request.
     verified_rest_signatures: usize,
+    /// Recorded request bodies for `/0/private/TradesHistory`.
+    trades_history_bodies: Vec<Value>,
+    /// When true, `/0/private/TradesHistory` always returns a non-empty `cursor.next`.
+    trades_history_always_more: bool,
 }
 
 enum WsDirective {
@@ -316,14 +320,22 @@ fn handle_http(req: &str, state: &Arc<Mutex<FakeState>>) -> (&'static str, Strin
             }
             ("200 OK", json!({"error": [], "result": result}).to_string())
         }
-        "/0/private/TradesHistory" => (
-            "200 OK",
-            json!({
-                "error": [],
-                "result": { "trades": st.trades, "count": st.trades.len() }
-            })
-            .to_string(),
-        ),
+        "/0/private/TradesHistory" => {
+            if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+                st.trades_history_bodies.push(parsed);
+            }
+            let mut result = json!({
+                "trades": st.trades,
+                "count": st.trades.len(),
+            });
+            if st.trades_history_always_more {
+                result["cursor"] = json!({ "next": "cursor-next-page" });
+            }
+            (
+                "200 OK",
+                json!({ "error": [], "result": result }).to_string(),
+            )
+        }
         "/0/private/Balance" => (
             "200 OK",
             json!({
@@ -950,4 +962,171 @@ fn recovery_unrequested_cancel_emits_expired_and_balance_mismatch_is_fatal() {
     let err = venue.check_health().unwrap_err().to_string();
     assert!(err.contains("position"), "{err}");
 }
+
+#[test]
+fn simultaneous_cancels_do_not_cross_contaminate_on_unknown_order() {
+    let fake = FakeKraken::start();
+    let mut venue = fake.connect().unwrap();
+
+    venue
+        .submit(submit_req("sim-a", Side::Buy, 65_000.0, 0.01, false))
+        .unwrap();
+    venue
+        .submit(submit_req("sim-b", Side::Sell, 66_000.0, 0.01, false))
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while fake
+        .state
+        .lock()
+        .unwrap()
+        .ws_received
+        .iter()
+        .filter(|v| v["method"].as_str() == Some("add_order"))
+        .count()
+        < 2
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let adds: Vec<Value> = fake
+        .state
+        .lock()
+        .unwrap()
+        .ws_received
+        .iter()
+        .filter(|v| v["method"].as_str() == Some("add_order"))
+        .cloned()
+        .collect();
+    assert_eq!(adds.len(), 2);
+    let cloid_a = adds[0]["params"]["cl_ord_id"].as_str().unwrap().to_owned();
+    let cloid_b = adds[1]["params"]["cl_ord_id"].as_str().unwrap().to_owned();
+    let add_req_a = adds[0]["req_id"].as_u64().unwrap();
+    let add_req_b = adds[1]["req_id"].as_u64().unwrap();
+
+    fake.push_ws(json!({
+        "method": "add_order",
+        "req_id": add_req_a,
+        "success": true,
+        "result": { "order_id": "O-SIM-A", "cl_ord_id": cloid_a },
+        "time_in": "2026-12-06T12:00:01.000000Z",
+    }));
+    fake.push_ws(json!({
+        "method": "add_order",
+        "req_id": add_req_b,
+        "success": true,
+        "result": { "order_id": "O-SIM-B", "cl_ord_id": cloid_b },
+        "time_in": "2026-12-06T12:00:01.001000Z",
+    }));
+    let _ = poll_events_until(&mut venue, 2);
+
+    // Queue cancels for both orders in the same cycle.
+    venue.cancel(cancel_req("sim-a", None)).unwrap();
+    venue.cancel(cancel_req("sim-b", None)).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while fake
+        .state
+        .lock()
+        .unwrap()
+        .ws_received
+        .iter()
+        .filter(|v| v["method"].as_str() == Some("cancel_order"))
+        .count()
+        < 2
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let cancels: Vec<Value> = fake
+        .state
+        .lock()
+        .unwrap()
+        .ws_received
+        .iter()
+        .filter(|v| v["method"].as_str() == Some("cancel_order"))
+        .cloned()
+        .collect();
+    assert_eq!(cancels.len(), 2);
+    assert_eq!(cancels[0]["params"]["cl_ord_id"], json!([cloid_a]));
+    assert_eq!(cancels[1]["params"]["cl_ord_id"], json!([cloid_b]));
+    let cancel_req_a = cancels[0]["req_id"].as_u64().unwrap();
+    let cancel_req_b = cancels[1]["req_id"].as_u64().unwrap();
+    assert_ne!(cancel_req_a, cancel_req_b);
+
+    // Order A fails with an ID-less Unknown order reply; order B succeeds and cancels.
+    fake.push_ws(json!({
+        "method": "cancel_order",
+        "req_id": cancel_req_a,
+        "success": false,
+        "error": "EOrder:Unknown order",
+        "time_in": "2026-12-06T12:00:02.000000Z",
+    }));
+    fake.push_ws(json!({
+        "method": "cancel_order",
+        "req_id": cancel_req_b,
+        "success": true,
+        "result": { "order_id": "O-SIM-B" },
+        "time_in": "2026-12-06T12:00:02.001000Z",
+    }));
+    fake.push_ws(json!({
+        "channel": "executions",
+        "type": "update",
+        "data": [{
+            "exec_type": "canceled",
+            "order_id": "O-SIM-B",
+            "cl_ord_id": cloid_b,
+            "symbol": "BTC/USD",
+            "cum_qty": 0.0,
+            "timestamp": "2026-12-06T12:00:02.002000Z",
+        }]
+    }));
+
+    let events = poll_events_until(&mut venue, 2);
+    assert!(matches!(
+        &events[0].event,
+        OrderEvent::CancelRejected {
+            internal_order_id,
+            reason: RejectReason::OrderNotLive(_),
+            ..
+        } if internal_order_id.as_str() == "sim-a"
+    ));
+    assert!(matches!(
+        &events[1].event,
+        OrderEvent::CancelAccepted {
+            internal_order_id,
+            ..
+        } if internal_order_id.as_str() == "sim-b"
+    ));
+}
+
+#[test]
+fn trades_history_sends_consolidate_taker_false_and_errors_on_page_cap() {
+    let fake = FakeKraken::start();
+    let creds = KrakenCredentials::new(TEST_API_KEY, TEST_API_SECRET).unwrap();
+    let rest = crate::kraken::rest::Rest::new(&fake.rest_url, creds).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // Normal call sends consolidate_taker: false and succeeds.
+    let trades = runtime
+        .block_on(rest.trades_history("BTC/USD", 1_700_000_000))
+        .unwrap();
+    assert!(trades.is_empty());
+    {
+        let st = fake.state.lock().unwrap();
+        assert_eq!(st.trades_history_bodies.len(), 1);
+        assert_eq!(st.trades_history_bodies[0]["consolidate_taker"], json!(false));
+    }
+
+    // Hitting the pagination cap with cursor.next still set returns an error.
+    fake.state.lock().unwrap().trades_history_always_more = true;
+    let err = runtime
+        .block_on(rest.trades_history("BTC/USD", 1_700_000_000))
+        .unwrap_err();
+    assert!(err.contains("exceeded") && err.contains("pages"), "{err}");
+}
+
 

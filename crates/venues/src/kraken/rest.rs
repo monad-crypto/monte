@@ -284,7 +284,9 @@ impl Rest {
     }
 
     /// Fetch fills for `pair` from `start_secs` (Unix seconds), following
-    /// cursor pagination (`with_cursor: true`, `limit: 100`).
+    /// cursor pagination (`with_cursor: true`, `limit: 100`,
+    /// `consolidate_taker: false`). Returns an error if more than
+    /// `MAX_TRADE_HISTORY_PAGES` pages remain rather than silently truncating.
     pub(crate) async fn trades_history(
         &self,
         pair: &str,
@@ -298,6 +300,7 @@ impl Rest {
             body.insert("start".to_owned(), json!(start_secs));
             body.insert("limit".to_owned(), json!(100));
             body.insert("with_cursor".to_owned(), json!(true));
+            body.insert("consolidate_taker".to_owned(), json!(false));
             if let Some(ref next) = cursor {
                 body.insert("cursor".to_owned(), json!(next));
             }
@@ -334,6 +337,12 @@ impl Rest {
             if cursor.is_none() {
                 break;
             }
+        }
+        if cursor.is_some() {
+            return Err(format!(
+                "Kraken TradesHistory for {pair} from {start_secs} exceeded \
+                 {MAX_TRADE_HISTORY_PAGES} pages with more results remaining"
+            ));
         }
         out.sort_by_key(|t| (t.time_ns, t.exec_id.clone()));
         Ok(out)
