@@ -86,6 +86,7 @@ fn orderbook_msg(code: &str, ts_ms: i64) -> JsonValue {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trade_msg(
     code: &str,
     trade_ts_ms: i64,
@@ -590,7 +591,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
             recorder
                 .writer
                 .hold_with(event.received_timestamp_ns, move || {
-                    event.to_avro(sequence_number)
+                    event.into_avro(sequence_number)
                 });
         }
         recorder.writer.release().unwrap();

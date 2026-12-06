@@ -470,7 +470,7 @@ impl MarketRuntime {
         // Held until the envelope is published (`flush_live`): queueing it
         // wakes the writer thread, which the live stream must not wait on.
         self.writer
-            .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
+            .hold_with(timestamp_ns, move || event.into_avro(sequence_number));
         Ok(())
     }
 
@@ -637,7 +637,7 @@ struct UpbitEvent {
 }
 
 impl UpbitEvent {
-    fn to_avro(self, sequence_number: i64) -> Value {
+    fn into_avro(self, sequence_number: i64) -> Value {
         let event_type = self.payload.event_type();
         let payload = self.payload.to_avro();
         Value::Record(vec![
