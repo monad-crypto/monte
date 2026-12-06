@@ -21,25 +21,26 @@ adapter.
 | [Crystal](crystal.md) | Monad | Spot |
 | [Hyperliquid](hyperliquid.md) | Hyperliquid | Perpetual |
 | [Lighter](lighter.md) | Lighter | Perpetual |
+| [Kraken](kraken.md) | Off-chain | Spot |
 
 ## Comparison
 
-|  | Kuru2 | Perpl | HelloTrade | Crystal | Hyperliquid | Lighter |
-| --- | --- | --- | --- | --- | --- | --- |
-| Product | Spot | Perpetual | Perpetual (cross margin) | Spot | Perpetual, main dex (cross margin) | Perpetual (the account's margin mode) |
-| Order entry | Kuru Relay: signed intents over a websocket, one `kuru2-relay-<n>` thread and socket per trading key (`order_entry` `direct`: the strategy key sends its own transactions) | On chain, `perpl-oe` thread (shares `evm/live.rs` transport code with Crystal); `order_entry` `forwarded`: Perpl's API submits and pays gas | EIP-712 signed, websocket, `hellotrade-oe` thread | On chain, `crystal-oe` thread | Signed L1 actions, websocket, `hyperliquid-oe` thread | Signed transactions (Schnorr, ECgFp5) over REST, one batch in flight, `lighter-oe` thread |
-| Secrets | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL`; forwarded: API key + `RPC_URL`, no wallet key | Key only (no gas) | Key + `RPC_URL` | Key only (no gas); an API wallet for `account_address` | API key's private key only (no gas) |
-| Funds | AccountCore deposit | Perpl account collateral | HelloTrade account | Deposits or wallet (`deposited_balances`) | Account perp balance | Account USDC collateral |
-| Gas limits | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None | Limit/replace 350,000; cancel 250,000; IOC 600,000 | None | None |
-| Modify | Post-only Quoter only: one in-place `replaceBySlotPacked` | One `Change`, same order ID | None: rejected at startup | One `replaceOrder`, same cloid | One `batchModify` by cloid, the new order under its own cloid; supports pipelined modifies (can modify a modify still in flight) | None: rejected at startup |
-| Maker fills | `KURU2` live stream (must be in `feeds`) | Venue log polling | Execution reports | Venue log polling | `userFills` | `account_all_trades` |
-| Taker fills | Receipt, with fee share | One fill per maker, fee split by size | Execution reports | Receipt, applied in chain order by polling | `userFills` | `account_all_trades` |
-| Resting orders at startup | Cancelled (own market only) | Cancelled | Cancelled | Cancelled | Cancelled | Cancelled |
-| Position at startup | Config | Account | Account | Config | Account | Account |
-| `post_only` required | No | Yes | No | Yes | No | No |
-| Shutdown cancels | A cancel per order (packed) | A cancel per order | One `cancelAll` for the instrument | A cancel per order | A cancel per order (one batch) | One `CancelAllOrders` for the market |
-| Resting orders after a fatal error | Relay: cancelled by the shutdown sweep, after this run's last intent expires; direct: left resting until the next start | Cancelled by the worker; forwarded mode first waits, up to 30 s, for requests in flight to expire | `cancelAll` on the socket, else on a new session | Cancelled by the worker from the account's own transactions | Cancelled by the worker: `cancel-all` on the socket, then the account's open orders over REST | `CancelAllOrders` by the worker |
-| Shutdown grace | 5 s | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) |
+|  | Kuru2 | Perpl | HelloTrade | Crystal | Hyperliquid | Lighter | Kraken |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Product | Spot | Perpetual | Perpetual (cross margin) | Spot | Perpetual, main dex (cross margin) | Perpetual (the account's margin mode) | Spot |
+| Order entry | Kuru Relay: signed intents over a websocket, one `kuru2-relay-<n>` thread and socket per trading key (`order_entry` `direct`: the strategy key sends its own transactions) | On chain, `perpl-oe` thread (shares `evm/live.rs` transport code with Crystal); `order_entry` `forwarded`: Perpl's API submits and pays gas | EIP-712 signed, websocket, `hellotrade-oe` thread | On chain, `crystal-oe` thread | Signed L1 actions, websocket, `hyperliquid-oe` thread | Signed transactions (Schnorr, ECgFp5) over REST, one batch in flight, `lighter-oe` thread | Authenticated WS v2 (`ws-auth.kraken.com/v2`), REST v0 HMAC-SHA512 for token/recovery, `kraken-oe` thread |
+| Secrets | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL`; forwarded: API key + `RPC_URL`, no wallet key | Key only (no gas) | Key + `RPC_URL` | Key only (no gas); an API wallet for `account_address` | API key's private key only (no gas) | API key (`KRAKEN_API_KEY`) + base64 API secret (`STRATEGY_PRIVATE_KEY`), no gas |
+| Funds | AccountCore deposit | Perpl account collateral | HelloTrade account | Deposits or wallet (`deposited_balances`) | Account perp balance | Account USDC collateral | Spot account balances |
+| Gas limits | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None | Limit/replace 350,000; cancel 250,000; IOC 600,000 | None | None | None |
+| Modify | Post-only Quoter only: one in-place `replaceBySlotPacked` | One `Change`, same order ID | None: rejected at startup | One `replaceOrder`, same cloid | One `batchModify` by cloid, the new order under its own cloid; supports pipelined modifies (can modify a modify still in flight) | None: rejected at startup | None: rejected at startup |
+| Maker fills | `KURU2` live stream (must be in `feeds`) | Venue log polling | Execution reports | Venue log polling | `userFills` | `account_all_trades` | `executions` channel (`trade`) |
+| Taker fills | Receipt, with fee share | One fill per maker, fee split by size | Execution reports | Receipt, applied in chain order by polling | `userFills` | `account_all_trades` | `executions` channel (`trade`) |
+| Resting orders at startup | Cancelled (own market only) | Cancelled | Cancelled | Cancelled | Cancelled | Cancelled | Cancelled |
+| Position at startup | Config | Account | Account | Config | Account | Account | Config (`target_base_quantity`) |
+| `post_only` required | No | Yes | No | Yes | No | No | No |
+| Shutdown cancels | A cancel per order (packed) | A cancel per order | One `cancelAll` for the instrument | A cancel per order | A cancel per order (one batch) | One `CancelAllOrders` for the market | A cancel per order by `cl_ord_id` (one batch) |
+| Resting orders after a fatal error | Relay: cancelled by the shutdown sweep, after this run's last intent expires; direct: left resting until the next start | Cancelled by the worker; forwarded mode first waits, up to 30 s, for requests in flight to expire | `cancelAll` on the socket, else on a new session | Cancelled by the worker from the account's own transactions | Cancelled by the worker: `cancel-all` on the socket, then the account's open orders over REST | `CancelAllOrders` by the worker | Cancelled by the worker: `cancel_order` on the socket, then `OpenOrders` sweep over REST |
+| Shutdown grace | 5 s | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) |
 
 Every venue takes optional `max_order_quantity` and
 `max_order_quote_notional` order caps in `venue`. A strategy can trade several

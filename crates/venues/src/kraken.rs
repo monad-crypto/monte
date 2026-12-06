@@ -14,6 +14,18 @@
 //! `lot_decimals` are the websocket v2 `price_precision` and
 //! `qty_precision`, the precisions Kraken computes its book checksum at.
 
+mod live;
+#[cfg(test)]
+mod order_entry_tests;
+mod orders;
+mod rest;
+mod signing;
+mod units;
+
+pub use live::{KrakenLiveConfig, connect_kraken_live_venue};
+pub use rest::read_balances_blocking;
+pub use signing::{KrakenCredentials, api_key_fingerprint};
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -21,8 +33,10 @@ use std::collections::BTreeMap;
 pub const VENUE: &str = "KRAKEN";
 /// The production REST API.
 pub const DEFAULT_REST_URL: &str = "https://api.kraken.com";
+/// The production authenticated WebSocket v2 endpoint for spot order entry.
+pub const DEFAULT_WS_AUTH_URL: &str = "wss://ws-auth.kraken.com/v2";
 /// Bumped when [`MarketDefinition`] changes shape.
-pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+pub const DEFINITION_SCHEMA_VERSION: u32 = 2;
 
 /// Everything needed to record and read one Kraken pair, as `AssetPairs`
 /// described it when the market was resolved. Recorders write it into each
@@ -44,6 +58,18 @@ pub struct MarketDefinition {
     pub price_precision: u32,
     /// Decimals of a quantity in base units, `lot_decimals`.
     pub qty_precision: u32,
+    /// Minimum order quantity in base units (`ordermin`), as a decimal string.
+    /// Absent from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_base_amount: Option<String>,
+    /// Minimum order value in quote units (`costmin`), as a decimal string.
+    /// Absent from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_quote_amount: Option<String>,
+    /// Minimum price increment (`tick_size`), as a decimal string. Absent from
+    /// definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_size: Option<String>,
 }
 
 impl MarketDefinition {
@@ -61,6 +87,18 @@ pub struct AssetPair {
     /// `unit`: volume is in base units.
     pub lot: String,
     pub lot_multiplier: u32,
+    #[serde(default)]
+    pub altname: Option<String>,
+    #[serde(default)]
+    pub wsname: Option<String>,
+    #[serde(default)]
+    pub ordermin: Option<String>,
+    #[serde(default)]
+    pub costmin: Option<String>,
+    #[serde(default)]
+    pub tick_size: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 /// An `AssetPairs` response.
@@ -109,6 +147,9 @@ pub fn resolve(
                 quote: quote.to_owned(),
                 price_precision: asset_pair.pair_decimals,
                 qty_precision: asset_pair.lot_decimals,
+                min_base_amount: asset_pair.ordermin.clone(),
+                min_quote_amount: asset_pair.costmin.clone(),
+                tick_size: asset_pair.tick_size.clone(),
             })
         })
         .collect()
@@ -241,7 +282,7 @@ mod tests {
         assert_eq!(
             definition,
             MarketDefinition {
-                schema_version: 1,
+                schema_version: 2,
                 instrument: "KRAKEN.BTCUSD".to_owned(),
                 pair: "BTC/USD".to_owned(),
                 kind: "spot".to_owned(),
@@ -249,6 +290,9 @@ mod tests {
                 quote: "USD".to_owned(),
                 price_precision: 1,
                 qty_precision: 8,
+                min_base_amount: None,
+                min_quote_amount: None,
+                tick_size: Some("0.1".to_owned()),
             }
         );
     }

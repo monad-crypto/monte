@@ -214,6 +214,19 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             cancel_all: true,
             ..NO_ADAPTER
         },
+        // Orders are named by `cl_ord_id` (32-char hex Short UUID), assigned
+        // before sending, and cancelled by it on WS v2 `cancel_order` and REST
+        // `CancelOrder` (docs.kraken.com, Spot WebSocket v2). The adapter sends
+        // no modify: `amend_order` edits in place under the same order ID and
+        // total quantity, while `edit_order` cancels and creates a new order by
+        // Kraken's `order_id` only. Resting orders need not be post-only. Each
+        // trade on the `executions` channel reports its fee in quote currency
+        // (every order sets `fee_preference` to `quote`). No cancel-all:
+        // Kraken's `cancel_all` spans the entire account rather than one pair.
+        "KRAKEN" => VenueCapabilities {
+            modify: ModifySupport::Unsupported,
+            ..NO_ADAPTER
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -306,6 +319,16 @@ mod tests {
                 true,
             ),
             (
+                "KRAKEN",
+                true,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
+            ),
+            (
                 "BINANCE",
                 true,
                 ModifySupport::Supported,
@@ -362,6 +385,8 @@ mod tests {
         assert!(!venue_capabilities("HELLOTRADE").allows_modify(true));
         assert!(!venue_capabilities("LIGHTER").allows_modify(true));
         assert!(venue_capabilities("LIGHTER").cancels_before_ack());
+        assert!(!venue_capabilities("KRAKEN").allows_modify(true));
+        assert!(venue_capabilities("KRAKEN").cancels_before_ack());
         assert!(venue_capabilities("HYPERLIQUID").allows_modify(true));
         assert!(venue_capabilities("HYPERLIQUID").pipelines_modifies());
         // Pipelining needs modifies.

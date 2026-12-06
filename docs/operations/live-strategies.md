@@ -76,15 +76,15 @@ Key guarantees:
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's or Hyperliquid's websocket, or over Lighter's REST API. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's, Hyperliquid's, or Kraken's websocket, or over Lighter's REST API. |
 
 - Both modes share the runtime config, signal graph, actor logic, post-trade
   action records, and `VenueEventLoop::process_live_packet` path; only the
   execution client differs.
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
-  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or
-  `Lighter`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
+  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`,
+  `Kraken`, or `Lighter`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
 
 ## Shadow Mode
 
@@ -245,7 +245,7 @@ are uniform across venues:
 
 A run that terminates without landing its cancels (for example, a fatal venue
 error while RPC is down) can leave orders resting on the book. Before trading on
-KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, or Lighter, startup:
+KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, or Lighter, startup:
 
 - cancels every order its account rests in the strategy's market;
 - re-reads the account and refuses to start unless it is empty;
@@ -288,7 +288,7 @@ position limits, skew, and PnL starting position):
 
 - **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter): account position in the
   instrument.
-- **Spot** (KURU2, Crystal): account base balance minus `target_base_quantity`
+- **Spot** (KURU2, Crystal, Kraken): account base balance minus `target_base_quantity`
   in `runtime.json` (the base balance held when flat):
   - Fills move base balance by exact fill size, so restarts preserve inventory;
     quote deposits and price moves do not affect it.
@@ -302,9 +302,9 @@ position limits, skew, and PnL starting position):
   position.
 
 The read uses the same venue queries as wallet balances (HelloTrade
-`account_summary`, Hyperliquid `clearinghouseState`, Lighter `account`, Perpl
-`getPosition`, KURU2 AccountCore balances, Crystal deposited/wallet balances)
-and logs the result:
+`account_summary`, Hyperliquid `clearinghouseState`, Kraken `Balance`, Lighter
+`account`, Perpl `getPosition`, KURU2 AccountCore balances, Crystal
+deposited/wallet balances) and logs the result:
 
 ```text
 WETH: base balance 0.046 less target_base_quantity 0.04

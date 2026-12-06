@@ -216,6 +216,7 @@ pub enum VenueConfig {
     Crystal(CrystalVenueConfig),
     HelloTrade(HelloTradeVenueConfig),
     Hyperliquid(HyperliquidVenueConfig),
+    Kraken(KrakenVenueConfig),
     Lighter(LighterVenueConfig),
     Perpl(PerplVenueConfig),
 }
@@ -256,6 +257,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
                 Ok(Self::Hyperliquid(config))
+            }
+            "Kraken" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Kraken(config))
             }
             "Lighter" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
@@ -311,6 +317,7 @@ impl VenueConfig {
             Self::Crystal(_) => "Crystal",
             Self::HelloTrade(_) => "HelloTrade",
             Self::Hyperliquid(_) => "Hyperliquid",
+            Self::Kraken(_) => "Kraken",
             Self::Lighter(_) => "Lighter",
             Self::Perpl(_) => "Perpl",
         }
@@ -322,6 +329,7 @@ impl VenueConfig {
             Self::Crystal(config) => config.instrument.as_ref(),
             Self::HelloTrade(config) => config.instrument.as_ref(),
             Self::Hyperliquid(config) => config.instrument.as_ref(),
+            Self::Kraken(config) => config.instrument.as_ref(),
             Self::Lighter(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
         }
@@ -334,6 +342,7 @@ impl VenueConfig {
         match self {
             Self::Kuru2(venue) => venue.target_base_quantity,
             Self::Crystal(venue) => venue.target_base_quantity,
+            Self::Kraken(venue) => venue.target_base_quantity,
             Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) | Self::Perpl(_) => None,
         }
     }
@@ -361,7 +370,9 @@ impl VenueConfig {
                 _ => KeyUse::RelayIntents,
             },
             Self::Crystal(_) | Self::Perpl(_) => KeyUse::AccountNonce,
-            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) => KeyUse::Unshared,
+            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Kraken(_) | Self::Lighter(_) => {
+                KeyUse::Unshared
+            }
         }
     }
 
@@ -372,6 +383,7 @@ impl VenueConfig {
             Self::Crystal(config) => config.private_key_env.as_deref(),
             Self::HelloTrade(config) => config.private_key_env.as_deref(),
             Self::Hyperliquid(config) => config.private_key_env.as_deref(),
+            Self::Kraken(config) => config.private_key_env.as_deref(),
             Self::Lighter(config) => config.private_key_env.as_deref(),
             Self::Perpl(config) => config.private_key_env.as_deref(),
         }
@@ -383,6 +395,7 @@ impl VenueConfig {
             Self::Crystal(config) => config.tick_size,
             Self::HelloTrade(config) => config.tick_size,
             Self::Hyperliquid(config) => config.tick_size,
+            Self::Kraken(config) => config.tick_size,
             Self::Lighter(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
         }
@@ -394,6 +407,7 @@ impl VenueConfig {
             Self::Crystal(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
+            | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Perpl(_) => None,
         }
@@ -405,6 +419,7 @@ impl VenueConfig {
             Self::Kuru2(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
+            | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Perpl(_) => None,
         }
@@ -417,6 +432,7 @@ impl VenueConfig {
             | Self::Crystal(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
+            | Self::Kraken(_)
             | Self::Lighter(_) => None,
         }
     }
@@ -427,6 +443,7 @@ impl VenueConfig {
             Self::Kuru2(_)
             | Self::Crystal(_)
             | Self::Hyperliquid(_)
+            | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Perpl(_) => None,
         }
@@ -439,6 +456,7 @@ impl VenueConfig {
             | Self::Crystal(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
+            | Self::Kraken(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -449,6 +467,19 @@ impl VenueConfig {
             Self::Kuru2(_)
             | Self::Crystal(_)
             | Self::HelloTrade(_)
+            | Self::Kraken(_)
+            | Self::Lighter(_)
+            | Self::Perpl(_) => None,
+        }
+    }
+
+    pub fn as_kraken(&self) -> Option<&KrakenVenueConfig> {
+        match self {
+            Self::Kraken(config) => Some(config),
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
             | Self::Lighter(_)
             | Self::Perpl(_) => None,
         }
@@ -612,6 +643,54 @@ pub enum HyperliquidNetworkConfig {
     #[default]
     Mainnet,
     Testnet,
+}
+
+/// The environment variable holding a Kraken venue's public API key when
+/// `api_key_env` is unset.
+pub const DEFAULT_KRAKEN_API_KEY_ENV: &str = "KRAKEN_API_KEY";
+
+/// A Kraken spot pair, traded over Kraken's authenticated WebSocket v2 with
+/// REST v0 HMAC-SHA512 authentication. Pair precisions, tick size, and
+/// minimums (`ordermin`, `costmin`) are read from `AssetPairs` at startup.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KrakenVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; startup checks that it is a whole
+    /// multiple of the pair's `tick_size` from `AssetPairs`.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// Kraken's websocket v2 pair, e.g. `BTC/USD` or `USDC/USD`. Required.
+    #[serde(default)]
+    pub native_id: Option<String>,
+    /// The base balance the account holds when flat. Required to trade live:
+    /// startup sets the starting position to base balance minus this.
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+    /// The environment variable holding this venue's Kraken public API key;
+    /// defaults to `KRAKEN_API_KEY`.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    /// The environment variable holding this venue's base64 Kraken API secret;
+    /// defaults to `STRATEGY_PRIVATE_KEY`.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
+}
+
+impl KrakenVenueConfig {
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env
+            .as_deref()
+            .unwrap_or(DEFAULT_KRAKEN_API_KEY_ENV)
+    }
 }
 
 /// A Lighter perp, traded with transactions an API key signs, sent over

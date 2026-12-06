@@ -100,6 +100,18 @@ pub fn claim_lighter_account(account_index: i64) -> Result<(), RuntimeBuildError
     })
 }
 
+/// Claim a Kraken API key (by its non-secret SHA-256 fingerprint) for this
+/// process until it exits: its REST nonces and spot balances belong to one
+/// strategy.
+pub fn claim_kraken_api_key(fingerprint: &str) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("kraken-key-{fingerprint}"), |holder| {
+        format!(
+            "Kraken API key ({fingerprint}) is already trading under {holder}. Each strategy \
+             needs its own Kraken API key and account; stop the other first."
+        )
+    })
+}
+
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {

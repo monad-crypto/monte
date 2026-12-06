@@ -2352,3 +2352,72 @@ fn venue_rules_apply_to_the_actors_on_that_venue() {
         "{paths:?}"
     );
 }
+
+#[test]
+fn kraken_venue_config_validates_fields_and_rejects_fees_and_modify() {
+    let valid = serde_json::json!({
+        "strategy_id": "Strategy:kraken_btc",
+        "venue": {
+            "type": "Kraken",
+            "instrument": "KRAKEN.BTCUSD",
+            "tick_size": 0.1,
+            "native_id": "BTC/USD",
+            "target_base_quantity": 0.05,
+            "max_order_quantity": 0.01,
+            "max_order_quote_notional": 1000
+        },
+        "strategy": {
+            "actors": [{
+                "id": "Quoter:q",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "KRAKEN.BTCUSD",
+                "quantity": 0.001,
+                "iterations_widen": 2,
+                "iterations_max": 4,
+                "baseline_edge_bps": 4,
+                "prop_skew_entry": 0.3,
+                "prop_skew_exit": 0.15,
+                "prop_maintain": 0.4,
+                "price_change_mode": "cancel_and_submit"
+            }],
+            "signals": [{
+                "id": "Midpoint:fair",
+                "type": "Midpoint",
+                "instrument": "KRAKEN.BTCUSD"
+            }],
+            "feeds": [{"instrument": "KRAKEN.BTCUSD"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let parsed = RuntimeConfig::from_json(&valid.to_string()).unwrap();
+    let kraken = parsed.venues[0].as_kraken().unwrap();
+    assert_eq!(kraken.native_id.as_deref(), Some("BTC/USD"));
+    assert_eq!(kraken.api_key_env(), DEFAULT_KRAKEN_API_KEY_ENV);
+    assert_eq!(parsed.venues[0].key_use(), KeyUse::Unshared);
+    assert_eq!(parsed.venues[0].target_base_quantity(), Some(0.05));
+
+    // Rejects modify mode on Kraken.
+    let mut with_modify = valid.clone();
+    with_modify["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    assert!(
+        runtime_error_paths(&with_modify)
+            .iter()
+            .any(|(path, _)| path == "actors[0].price_change_mode")
+    );
+
+    // Rejects fee overrides because Kraken fills report fees.
+    let mut with_fee = valid.clone();
+    with_fee["venue"]["maker_fee_bps"] = serde_json::json!(2.0);
+    assert!(RuntimeConfig::from_json(&with_fee.to_string()).is_err());
+
+    // Rejects malformed native_id (missing slash).
+    let mut bad_pair = valid.clone();
+    bad_pair["venue"]["native_id"] = Value::from("BTCUSD");
+    assert!(
+        runtime_error_paths(&bad_pair)
+            .iter()
+            .any(|(path, _)| path == "venue.native_id")
+    );
+}
+

@@ -96,7 +96,7 @@ must not contain `strategy` or `strategy_path`.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or `Lighter`. |
+| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, `Kraken`, or `Lighter`. |
 | `venues` | one of `venue`, `venues` | A list of venue configs, for a strategy trading several venues: one per instrument its actors trade. Errors name each as `venues[i]`. See [Several Venues](../operations/live-strategies.md#several-venues). |
 | `onchain_blocks` | no | Which blocks on-chain feeds follow: `finalized` (the default) or `proposed`, on the live stream's proposed channel. See [Proposed Channel](market-data-spec/onchain-engine.md#proposed-channel). |
 | `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
@@ -108,7 +108,7 @@ venue with `order_entry` `forwarded`, which holds no key. Venues may share a
 key only where their nonces cannot collide: at most one venue per key sends
 its own transactions (Perpl, Crystal, `Kuru2` with `order_entry` `direct`),
 at most one signs Kuru Relay intents (`Kuru2` through Relay), and a
-HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
+HelloTrade, Hyperliquid, Kraken, or Lighter venue shares its key with nothing.
 
 `venue` fields by `type`:
 
@@ -131,12 +131,16 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   [HelloTrade](../venues/order-entry/hellotrade.md), and
   [Hyperliquid](../venues/order-entry/hyperliquid.md) for their venue-specific
   fields.
+- `Kraken`: `instrument`, `tick_size`, `native_id` (WebSocket v2 pair such as
+  `BTC/USD`), `target_base_quantity`, and optional `api_key_env` (default
+  `KRAKEN_API_KEY`) and `shutdown_grace_secs`; see
+  [Kraken Order Entry](../venues/order-entry/kraken.md).
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
   `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see
   [Lighter Live](../venues/order-entry/lighter.md).
-- `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
-  the account holds when flat. Required to trade live: the run starts at the
-  account's base balance minus it. See
+- `Kuru2`, `Crystal`, and `Kraken` also take `target_base_quantity`, the base
+  balance the account holds when flat. Required to trade live: the run starts
+  at the account's base balance minus it. See
   [Position At Startup](../operations/live-strategies.md#position-at-startup).
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.

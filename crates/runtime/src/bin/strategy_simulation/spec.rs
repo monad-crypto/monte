@@ -926,6 +926,7 @@ mod tests {
             "BYBIT.BTCUSDTP",
             "COINBASE.BTCUSD",
             "HYPERLIQUID.BTCUSDCP",
+            "KRAKEN.BTCUSD",
             "LIGHTER.BTCUSDCP",
             "OKX.BTCUSDT",
             "OKX.BTCUSDTP",

@@ -1,9 +1,9 @@
 use crate::{
     ActorConfig, ActorFields, CrystalVenueConfig, FeedConfig, FeedSettings,
-    GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig, KuruVenueConfig,
-    LighterVenueConfig, LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams,
-    PostTradeConfig, PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig,
-    VenueConfig,
+    GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig,
+    KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig, LookaheadConfig, PerplVenueConfig,
+    PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode, QuoterConfig,
+    SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
@@ -1054,8 +1054,34 @@ fn validate_separate_signing_keys(
             format!(
                 "{} all sign with {name}, and their nonces would collide; give each venue \
                  that sends its own transactions (Perpl, Crystal, Kuru2 direct) or trades \
-                 HelloTrade, Hyperliquid or Lighter its own key. A Kuru2 venue through Relay may share \
+                 HelloTrade, Hyperliquid, Kraken or Lighter its own key. A Kuru2 venue through Relay may share \
                  one",
+                paths.join(", ")
+            ),
+        ));
+    }
+
+    let mut by_kraken_api_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, venue) in venues.iter().enumerate() {
+        if let VenueConfig::Kraken(kraken) = venue {
+            by_kraken_api_key
+                .entry(kraken.api_key_env())
+                .or_default()
+                .push(index);
+        }
+    }
+    for (name, indices) in by_kraken_api_key {
+        if indices.len() <= 1 {
+            continue;
+        }
+        let paths: Vec<_> = indices
+            .iter()
+            .map(|&index| venue_path(listed_venues, index))
+            .collect();
+        errors.push(ValidationError::new(
+            format!("{}.api_key_env", paths[paths.len() - 1]),
+            format!(
+                "{} all use Kraken API key {name}; give each Kraken venue its own API key and account",
                 paths.join(", ")
             ),
         ));
@@ -1073,6 +1099,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
         VenueConfig::Hyperliquid(config) => validate_hyperliquid_venue(config, errors),
+        VenueConfig::Kraken(config) => validate_kraken_venue(config, errors),
         VenueConfig::Lighter(config) => validate_lighter_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
     }
@@ -1200,6 +1227,40 @@ fn validate_hyperliquid_venue(venue: &HyperliquidVenueConfig, errors: &mut Vec<V
         errors.push(ValidationError::new(
             "venue.account_address",
             "must be a 0x-prefixed 20-byte hex address",
+        ));
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn validate_kraken_venue(venue: &KrakenVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "KRAKEN.", "Kraken", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(venue.native_id.as_deref(), "venue.native_id", errors);
+    if let Some(pair) = venue.native_id.as_deref()
+        && !pair.trim().is_empty()
+    {
+        let valid_pair = pair
+            .split_once('/')
+            .is_some_and(|(base, quote)| !base.is_empty() && !quote.is_empty() && !quote.contains('/'));
+        if !valid_pair {
+            errors.push(ValidationError::new(
+                "venue.native_id",
+                "must be a Kraken websocket v2 spot pair, such as BTC/USD",
+            ));
+        }
+    }
+    if venue.api_key_env.as_deref().is_some_and(|name| !is_env_name(name)) {
+        errors.push(ValidationError::new(
+            "venue.api_key_env",
+            "must name an environment variable: letters, digits, and underscores",
         ));
     }
     validate_nonzero_options(

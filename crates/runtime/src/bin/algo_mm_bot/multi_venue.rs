@@ -475,6 +475,7 @@ pub(super) fn live_runtime(
             | VenueConfig::Perpl(_)
             | VenueConfig::HelloTrade(_)
             | VenueConfig::Hyperliquid(_)
+            | VenueConfig::Kraken(_)
             | VenueConfig::Lighter(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;
                 (LiveVenueSlot::Worker(Box::new(venue)), rules, grace)
@@ -512,9 +513,14 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
     }
     let mut by_address: BTreeMap<String, Vec<&VenueConfig>> = BTreeMap::new();
     for venue in config.venues.iter().filter(|venue| venue.signs_with_key()) {
-        let address = strategy_key::from_env_named(venue.private_key_env())
-            .and_then(|key| strategy_key::address(&key))
-            .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;
+        let address = if matches!(venue, VenueConfig::Kraken(_)) {
+            algo_mm_runtime::kraken::kraken_account(venue)
+                .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?
+        } else {
+            strategy_key::from_env_named(venue.private_key_env())
+                .and_then(|key| strategy_key::address(&key))
+                .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?
+        };
         by_address.entry(address).or_default().push(venue);
     }
     for (address, venues) in by_address {
@@ -522,7 +528,13 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
         if !KeyUse::can_share(&uses) {
             let names: Vec<_> = venues
                 .iter()
-                .map(|venue| format!("{} ({})", venue.venue_type(), venue.private_key_env()))
+                .map(|venue| {
+                    let key_env = match venue {
+                        VenueConfig::Kraken(kraken) => kraken.api_key_env(),
+                        _ => venue.private_key_env(),
+                    };
+                    format!("{} ({key_env})", venue.venue_type())
+                })
                 .collect();
             return Err(CliError::Live(format!(
                 "{} sign with the same key ({address}), and their nonces would collide; give \

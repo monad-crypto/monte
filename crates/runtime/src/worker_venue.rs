@@ -2,7 +2,7 @@
 //! HelloTrade, Hyperliquid, Lighter): the one type the live runner drives for all of
 //! them, and the size limits each sits behind.
 
-use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, lighter, perpl};
+use crate::{RuntimeBuildError, crystal, hellotrade, hyperliquid, kraken, lighter, perpl};
 use algo_mm_config::VenueConfig;
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_strategy::OrderSizeRules;
@@ -43,6 +43,10 @@ pub fn build_worker_live_venue(
                 hyperliquid::hyperliquid_shutdown_grace(venue),
                 order_rules,
             ))
+        }
+        VenueConfig::Kraken(venue) => {
+            let (live, order_rules) = kraken::build_kraken_live_venue(config)?;
+            Ok((live, kraken::kraken_shutdown_grace(venue), order_rules))
         }
         VenueConfig::Lighter(venue) => {
             let (live, order_rules) = lighter::build_lighter_live_venue(config)?;

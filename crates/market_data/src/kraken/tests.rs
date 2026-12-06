@@ -35,6 +35,9 @@ fn market(pair: &str, symbol: &str, price_precision: u32) -> MarketConfig {
         quote: quote.to_string(),
         price_precision,
         qty_precision: 8,
+        min_base_amount: None,
+        min_quote_amount: None,
+        tick_size: None,
     })
     .unwrap()
 }

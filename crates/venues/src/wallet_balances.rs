@@ -48,6 +48,13 @@ pub enum BalanceSource {
         info_url: String,
         coin: String,
     },
+    /// Spot balances read from Kraken's private `Balance` endpoint (`assetVersion=1`).
+    Kraken {
+        rest_url: String,
+        base: String,
+        quote: String,
+        creds: crate::kraken::KrakenCredentials,
+    },
     /// The owner is the account index.
     Lighter {
         rest_url: String,
@@ -56,7 +63,7 @@ pub enum BalanceSource {
     },
 }
 
-/// Owns no private key. Reads use a separate client and a bounded timeout.
+/// Reads use a separate client and a bounded timeout.
 pub struct BalanceReader {
     rpc: Option<JsonRpc>,
     source: BalanceSource,
@@ -72,6 +79,11 @@ impl BalanceReader {
                 owner
                     .parse::<i64>()
                     .map_err(|_| EvmError::new("Lighter account index invalid"))?;
+            }
+            BalanceSource::Kraken { .. } => {
+                if owner.trim().is_empty() {
+                    return Err(EvmError::new("Kraken account identifier is empty"));
+                }
             }
             _ => {
                 parse_address(&owner)?;
@@ -119,6 +131,29 @@ impl BalanceReader {
                     EvmError::new(format!("Hyperliquid balance request: {}", e.without_url()))
                 })?;
             return hyperliquid_balances(&response, coin);
+        }
+        if let BalanceSource::Kraken {
+            rest_url,
+            base,
+            quote,
+            creds,
+        } = &self.source
+        {
+            let (base_amount, quote_amount) =
+                crate::kraken::read_balances_blocking(rest_url, creds, base, quote)
+                    .map_err(EvmError::new)?;
+            return Ok(vec![
+                WalletBalance {
+                    asset: base.clone(),
+                    amount: base_amount,
+                    kind: "deposited".into(),
+                },
+                WalletBalance {
+                    asset: quote.clone(),
+                    amount: quote_amount,
+                    kind: "deposited".into(),
+                },
+            ]);
         }
         if let BalanceSource::Lighter {
             rest_url,
@@ -265,6 +300,7 @@ impl BalanceReader {
             }
             BalanceSource::HelloTrade { .. }
             | BalanceSource::Hyperliquid { .. }
+            | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. } => {
                 unreachable!("read over HTTP above")
             }

@@ -18,6 +18,7 @@ use algo_mm_venues::kuru::{KuruExecutionLimits, KuruMarket};
 pub mod crystal;
 pub mod hellotrade;
 pub mod hyperliquid;
+pub mod kraken;
 pub mod lighter;
 pub mod markout_mark;
 mod onchain;
@@ -325,6 +326,7 @@ fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
         VenueConfig::Crystal(_) => SourceExchange::Crystal,
         VenueConfig::HelloTrade(_) => SourceExchange::HelloTrade,
         VenueConfig::Hyperliquid(_) => SourceExchange::Hyperliquid,
+        VenueConfig::Kraken(_) => SourceExchange::Kraken,
         VenueConfig::Lighter(_) => SourceExchange::Lighter,
     })
 }

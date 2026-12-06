@@ -102,6 +102,7 @@ impl WalletMonitor {
             VenueConfig::Perpl(v) => v.instrument.clone(),
             VenueConfig::HelloTrade(v) => v.instrument.clone(),
             VenueConfig::Hyperliquid(v) => v.instrument.clone(),
+            VenueConfig::Kraken(v) => v.instrument.clone(),
             VenueConfig::Lighter(v) => v.instrument.clone(),
         };
         let config = config.clone();
@@ -220,6 +221,19 @@ pub(crate) fn balance_reader(
             info_url: crate::hyperliquid::hyperliquid_network(v).info_url(),
             coin: v.native_id.clone().ok_or("Missing Hyperliquid coin")?,
         },
+        VenueConfig::Kraken(v) => {
+            let pair = v.native_id.as_deref().ok_or("Missing Kraken pair")?;
+            let (base, quote) = pair
+                .split_once('/')
+                .ok_or("Invalid Kraken pair (expected BASE/QUOTE)")?;
+            let creds = crate::kraken::kraken_credentials(config)?;
+            BalanceSource::Kraken {
+                rest_url: algo_mm_venues::kraken::DEFAULT_REST_URL.into(),
+                base: base.to_owned(),
+                quote: quote.to_owned(),
+                creds,
+            }
+        }
         VenueConfig::Lighter(v) => BalanceSource::Lighter {
             rest_url: crate::lighter::lighter_network(v).rest_url.into(),
             market_index: v.market_index.ok_or("Missing Lighter market")?,
@@ -234,6 +248,7 @@ pub(crate) fn balance_reader(
         source,
         BalanceSource::HelloTrade { .. }
             | BalanceSource::Hyperliquid { .. }
+            | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
     ) {
         None

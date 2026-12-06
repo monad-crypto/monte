@@ -97,6 +97,7 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "HYPERLIQUID" => ("hyperliquid/events", hyperliquid_rules),
         "LIGHTER" if algo_mm_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
         "LIGHTER" => ("lighter/spot/events", lighter_rules),
+        "KRAKEN" => ("kraken/events", kraken_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
@@ -217,6 +218,17 @@ fn hyperliquid_rules(definition: &Value) -> Result<RecordedSizeRules> {
 /// `min_quote_amount`, the last two decimal text. A sidecar, written before
 /// Lighter definitions, carries none of them.
 fn lighter_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    decimal_and_min_rules(definition, "size_decimals")
+}
+
+/// Whole steps of `10^-qty_precision`, `min_base_amount` (`ordermin`), and
+/// `min_quote_amount` (`costmin`), the last two decimal text. Segments
+/// recorded before schema 2 carry only `qty_precision`.
+fn kraken_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    decimal_and_min_rules(definition, "qty_precision")
+}
+
+fn decimal_and_min_rules(definition: &Value, decimals_field: &str) -> Result<RecordedSizeRules> {
     let number = |field: &str| -> Result<Option<f64>> {
         definition[field]
             .as_str()
@@ -226,7 +238,7 @@ fn lighter_rules(definition: &Value) -> Result<RecordedSizeRules> {
             })
             .transpose()
     };
-    let size_units = match definition["size_decimals"].as_u64() {
+    let size_units = match definition[decimals_field].as_u64() {
         Some(decimals) => Some(10f64.powi(i32::try_from(decimals)?)),
         None => None,
     };

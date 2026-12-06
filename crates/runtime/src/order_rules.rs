@@ -71,6 +71,25 @@ pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> Result<Order
     })
 }
 
+/// Kraken: whole lots of `10^-qty_precision`, at least `min_base_amount`
+/// (`ordermin`), and worth at least `min_quote_amount` (`costmin`), matching
+/// what simulation reads from the recorded market definition.
+pub fn kraken_order_rules(
+    definition: &algo_mm_venues::kraken::MarketDefinition,
+) -> OrderSizeRules {
+    let number = |text: &Option<String>| {
+        text.as_deref()
+            .and_then(|text| text.parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .unwrap_or(0.0)
+    };
+    OrderSizeRules {
+        size_units: Some(10f64.powi(definition.qty_precision as i32)),
+        min_notional: number(&definition.min_quote_amount),
+        min_quantity: number(&definition.min_base_amount),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +196,29 @@ mod tests {
                 "step {bad_step} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn kraken_rules_use_qty_precision_ordermin_and_costmin() {
+        let definition = algo_mm_venues::kraken::MarketDefinition {
+            schema_version: 2,
+            instrument: "KRAKEN.BTCUSD".to_owned(),
+            pair: "BTC/USD".to_owned(),
+            kind: "spot".to_owned(),
+            base: "BTC".to_owned(),
+            quote: "USD".to_owned(),
+            price_precision: 1,
+            qty_precision: 8,
+            min_base_amount: Some("0.0001".to_owned()),
+            min_quote_amount: Some("1.0".to_owned()),
+            tick_size: Some("0.1".to_owned()),
+        };
+        let rules = kraken_order_rules(&definition);
+        assert_eq!(rules.size_units, Some(1e8));
+        assert_eq!(rules.min_quantity, 0.0001);
+        assert_eq!(rules.min_notional, 1.0);
+        assert!(!rules.meets_minimum(0.00005, 65_000.0));
+        assert!(!rules.meets_minimum(0.0001, 5_000.0));
+        assert!(rules.meets_minimum(0.0001, 65_000.0));
     }
 }
