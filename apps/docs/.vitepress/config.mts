@@ -1,6 +1,6 @@
 import { withMermaid } from "vitepress-plugin-mermaid";
 
-export default withMermaid({
+const config = withMermaid({
   title: "Algo Trading",
   description:
     "Open-source Rust & Python market-making framework across CEXs and on-chain order books.",
@@ -33,6 +33,7 @@ export default withMermaid({
           { text: "Overview", link: "/" },
           { text: "Trading Primer (New to Quant?)", link: "/trading-primer" },
           { text: "Quickstart (5-Min Local)", link: "/quickstart" },
+          { text: "First Custom Experiment", link: "/core-workflow/first-experiment" },
           { text: "Quant Workflow", link: "/quant-workflow" },
           { text: "System Overview", link: "/architecture/overview" },
           { text: "Glossary", link: "/glossary" },
@@ -130,3 +131,13 @@ export default withMermaid({
     ],
   },
 });
+
+// vitepress-plugin-mermaid injects "debug" into optimizeDeps.include even though
+// mermaid v11 no longer depends on it, which breaks `vitepress dev`.
+if (config.vite?.optimizeDeps?.include) {
+  config.vite.optimizeDeps.include = config.vite.optimizeDeps.include.filter(
+    (dep: string) => dep !== "debug"
+  );
+}
+
+export default config;
