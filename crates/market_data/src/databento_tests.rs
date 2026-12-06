@@ -2,6 +2,7 @@ use super::*;
 use crate::test_env::{
     replay_recent, segment_definition, segment_files, segment_rows, with_recorder_env,
 };
+use algo_mm_core::Side;
 use algo_mm_engine::{MarketDataUpdatePayload, PublicTradeUpdate};
 use algo_mm_venues::databento::MarketDefinition;
 use databento::dbn::{
@@ -69,7 +70,12 @@ fn with_symbols(
     vars: &[(&str, Option<&str>)],
     body: impl FnOnce(&Path),
 ) {
-    let mut all_vars = vec![("DATABENTO_DATASET", None), ("MARKET_DATA_DATASET", None)];
+    let mut all_vars = vec![
+        ("DATABENTO_DATASET", None),
+        ("MARKET_DATA_DATASET", None),
+        ("DATABENTO_SCHEMA", None),
+        ("MARKET_DATA_SCHEMA", None),
+    ];
     all_vars.extend_from_slice(vars);
     with_recorder_env(name, entries, &all_vars, body);
 }
@@ -140,12 +146,13 @@ fn dbn_body<R: DbnEncodable>(schema: DbnSchema, records: &[R]) -> Vec<u8> {
     body
 }
 
-/// The one top of book a fake historical API serves, in the schema its
+/// The one book a fake historical API serves, in the schema its
 /// dataset offers.
 #[derive(Clone)]
 enum Book {
     Mbp1(Mbp1Msg),
     Cmbp1(Cmbp1Msg),
+    Mbp10(Mbp10Msg),
 }
 
 /// A historical API answering a request for its book's schema with the book,
@@ -165,18 +172,20 @@ async fn fake_historical(book: Book, trades: Vec<TradeMsg>) -> String {
                     let Some(body) = next_form(&mut stream, &mut buffer).await else {
                         return;
                     };
-                    let response = match (
-                        &book,
-                        body.contains("schema=mbp-1"),
-                        body.contains("schema=cmbp-1"),
-                    ) {
-                        (Book::Mbp1(book), true, _) => {
+                    let is_mbp10 = body.contains("schema=mbp-10");
+                    let is_mbp1 = !is_mbp10 && body.contains("schema=mbp-1");
+                    let is_cmbp1 = body.contains("schema=cmbp-1");
+                    let response = match (&book, is_mbp1, is_cmbp1, is_mbp10) {
+                        (Book::Mbp1(book), true, _, _) => {
                             Ok(dbn_body(DbnSchema::Mbp1, std::slice::from_ref(book)))
                         }
-                        (Book::Cmbp1(book), _, true) => {
+                        (Book::Cmbp1(book), _, true, _) => {
                             Ok(dbn_body(DbnSchema::Cmbp1, std::slice::from_ref(book)))
                         }
-                        (_, false, false) => Ok(dbn_body(DbnSchema::Trades, &trades)),
+                        (Book::Mbp10(book), _, _, true) => {
+                            Ok(dbn_body(DbnSchema::Mbp10, std::slice::from_ref(book)))
+                        }
+                        (_, false, false, false) => Ok(dbn_body(DbnSchema::Trades, &trades)),
                         _ => Err(br#"{"detail":{"case":"dataset_schema_not_supported"}}"#.to_vec()),
                     };
                     let (status, response) = match response {
@@ -458,4 +467,101 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
     );
     runtime.writer.close().unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Nasdaq TotalView-ITCH (`XNAS.ITCH`) at `mbp-10` depth records up to 10
+/// levels per side into `db/xnasi/events`, replays the full depth snapshot,
+/// and infers unknown trade sides from the top of book.
+#[test]
+fn a_nasdaq_itch_mbp10_backfill_records_and_replays_depth() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now = now_timestamp_ns().unwrap();
+    let ts = u64::try_from(now - 90_000_000_000).unwrap();
+    let mut book = Mbp10Msg::default();
+    book.hd.ts_event = ts;
+    book.ts_recv = ts;
+    book.hd.instrument_id = 42;
+    book.hd.publisher_id = 2;
+    book.action = b'A' as std::ffi::c_char;
+    book.side = b'B' as std::ffi::c_char;
+    book.price = 500_000_000_000;
+    book.size = 100;
+    for level in &mut book.levels {
+        level.bid_px = databento::dbn::UNDEF_PRICE;
+        level.ask_px = databento::dbn::UNDEF_PRICE;
+    }
+    book.levels[0].bid_px = 500_000_000_000;
+    book.levels[0].bid_sz = 100;
+    book.levels[0].bid_ct = 2;
+    book.levels[1].bid_px = 499_990_000_000;
+    book.levels[1].bid_sz = 250;
+    book.levels[1].bid_ct = 5;
+    book.levels[0].ask_px = 500_020_000_000;
+    book.levels[0].ask_sz = 150;
+    book.levels[0].ask_ct = 3;
+    book.levels[1].ask_px = 500_030_000_000;
+    book.levels[1].ask_sz = 300;
+    book.levels[1].ask_ct = 4;
+
+    let mut trade = TradeMsg::default();
+    trade.hd.ts_event = ts + 10;
+    trade.ts_recv = ts + 10;
+    trade.hd.instrument_id = 42;
+    trade.hd.publisher_id = 2;
+    trade.action = b'T' as std::ffi::c_char;
+    trade.side = b'N' as std::ffi::c_char;
+    trade.price = 500_020_000_000;
+    trade.size = 50;
+
+    let historical_url = runtime.block_on(fake_historical(Book::Mbp10(book), vec![trade]));
+    let start = (now - 120_000_000_000).to_string();
+    let end = (now - 60_000_000_000).to_string();
+    with_symbols(
+        "databento_backfill_xnas_itch_mbp10",
+        &[json!({"raw_symbol": "SPY"})],
+        &[
+            ("DATABENTO_DATASET", Some("XNAS.ITCH")),
+            ("DATABENTO_API_KEY", Some("db-test")),
+            ("DATABENTO_HISTORICAL_URL", Some(historical_url.as_str())),
+            ("WRITE_START_NS", Some(start.as_str())),
+            ("WRITE_END_NS", Some(end.as_str())),
+            ("DATABENTO_BACKFILL_CHUNK_SECONDS", None),
+            ("BACKFILL_CHUNK_SECONDS", None),
+            ("DATABENTO_BACKFILL_REQUEST_PAD_SECONDS", None),
+            ("BACKFILL_REQUEST_PAD_SECONDS", None),
+        ],
+        |root| {
+            runtime.block_on(run_backfill_from_env()).unwrap();
+            let market_data = root.join("market_data");
+            let files = segment_files(&market_data.join("db/xnasi/events/SPY"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let definition: MarketDefinition = segment_definition(&files[0]);
+            assert_eq!(definition.instrument, "DB.XNASI.SPY");
+            assert_eq!(definition.dataset, "XNAS.ITCH");
+            assert_eq!(segment_rows(&files[0]), 2);
+
+            let packets = replay_recent(&market_data, "DB.XNASI.SPY").unwrap();
+            assert_eq!(packets.len(), 2);
+            let snapshot = packets[0].updates()[0]
+                .as_book_snapshot()
+                .expect("expected depth snapshot");
+            assert_eq!(snapshot.bids.len(), 2);
+            assert_eq!(snapshot.bids[0].price, 500.0);
+            assert_eq!(snapshot.bids[0].quantity(), 100.0);
+            assert_eq!(snapshot.bids[1].price, 499.99);
+            assert_eq!(snapshot.bids[1].quantity(), 250.0);
+            assert_eq!(snapshot.asks.len(), 2);
+            assert_eq!(snapshot.asks[0].price, 500.02);
+            assert_eq!(snapshot.asks[0].quantity(), 150.0);
+            assert_eq!(snapshot.asks[1].price, 500.03);
+            assert_eq!(snapshot.asks[1].quantity(), 300.0);
+
+            let replayed_trade = packets[1].updates()[0]
+                .as_trade_update()
+                .expect("expected trade update");
+            assert_eq!(replayed_trade.side, algo_mm_core::Side::Buy);
+            assert_eq!(replayed_trade.price, 500.02);
+            assert_eq!(replayed_trade.size, 50.0);
+        },
+    );
 }

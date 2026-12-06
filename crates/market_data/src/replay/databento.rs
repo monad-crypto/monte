@@ -170,8 +170,25 @@ impl DatabentoRawEvent {
                     )]
                 })
                 .unwrap_or_default()),
+            DatabentoRawEventKind::Book { bids, asks } => {
+                if let (Some(best_bid), Some(best_ask)) = (bids.first(), asks.first()) {
+                    side_inferer.observe_bbo(best_bid.price, best_ask.price);
+                }
+                Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                    timestamp,
+                    instrument,
+                    feed_levels_from_slice(Side::Buy, &bids),
+                    feed_levels_from_slice(Side::Sell, &asks),
+                ))])
+            }
         }
     }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct ArchivedBookLevel {
+    price: f64,
+    size: f64,
 }
 
 /// The archived payload union, read by branch index in declaration order.
@@ -190,6 +207,10 @@ enum DatabentoRawEventKind {
         side: Option<Side>,
         price: f64,
         size: f64,
+    },
+    Book {
+        bids: Vec<ArchivedBookLevel>,
+        asks: Vec<ArchivedBookLevel>,
     },
 }
 
@@ -235,13 +256,25 @@ fn feed_levels(side: Side, price: f64, size: f64) -> Vec<FeedBookLevel> {
     if !price.is_finite() || size <= 0.0 {
         return Vec::new();
     }
-    vec![FeedBookLevel::new(
+    vec![feed_level(side, price, size)]
+}
+
+fn feed_levels_from_slice(side: Side, levels: &[ArchivedBookLevel]) -> Vec<FeedBookLevel> {
+    levels
+        .iter()
+        .filter(|level| level.price.is_finite() && level.size > 0.0)
+        .map(|level| feed_level(side, level.price, level.size))
+        .collect()
+}
+
+fn feed_level(side: Side, price: f64, size: f64) -> FeedBookLevel {
+    FeedBookLevel::new(
         price,
         vec![BookOrder::new(
             format!("databento-{}:{price:.12}", side_name(side)),
             size,
         )],
-    )]
+    )
 }
 
 fn side_name(side: Side) -> &'static str {

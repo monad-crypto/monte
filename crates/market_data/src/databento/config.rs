@@ -24,6 +24,7 @@ const DEFAULT_HISTORICAL_URL: &str = "https://hist.databento.com";
 #[derive(Clone)]
 pub(super) struct Config {
     pub(super) dataset: String,
+    pub(super) book_schema: definitions::BookSchema,
     /// The venue's archive tree, `{MARKET_DATA_ROOT}/db`.
     pub(super) data_dir: PathBuf,
     /// The dataset's directory under it, `equsm`, holding its streams.
@@ -40,20 +41,27 @@ impl Config {
         let raw_symbols = recorded_raw_symbols()?;
         let dataset = env_var_any(&["DATABENTO_DATASET", "MARKET_DATA_DATASET"])
             .unwrap_or_else(|| definitions::DEFAULT_DATASET.to_string());
+        let requested_schema = env_var_any(&["DATABENTO_SCHEMA", "MARKET_DATA_SCHEMA"])
+            .map(|value| {
+                definitions::BookSchema::parse(&value).ok_or_else(|| {
+                    anyhow!("unknown DATABENTO_SCHEMA {value:?}: expected mbp-1, cmbp-1, or mbp-10")
+                })
+            })
+            .transpose()?;
         let market_data_root = market_data_root_env();
         let run_seconds = run_seconds_env()?;
-        let namespace_dir = definitions::dataset(&dataset)
-            .map(definitions::archive_namespace_dir)
-            .unwrap_or_default();
-        let markets = definitions::define(&raw_symbols, &dataset)
+        let markets = definitions::define_with_schema(&raw_symbols, &dataset, requested_schema)
             .map_err(|error| anyhow!(error))?
             .into_iter()
             .map(MarketConfig::new)
             .collect::<Result<Vec<_>>>()?;
+        let resolved = definitions::dataset_with_schema(&dataset, requested_schema)
+            .ok_or_else(|| anyhow!("unknown Databento dataset {dataset}"))?;
         Ok(Self {
             dataset,
+            book_schema: resolved.book_schema,
             data_dir: market_data_root.join(definitions::ARCHIVE_DIR),
-            namespace_dir,
+            namespace_dir: definitions::archive_namespace_dir(resolved),
             run_seconds,
             segment_duration: parse_segment_duration_env()?,
             avro_codec: AvroCodecChoice::from_env()?,
@@ -91,7 +99,7 @@ fn recorded_raw_symbols() -> Result<Vec<String>> {
 #[derive(Clone, Debug)]
 pub(super) struct MarketConfig {
     pub(super) raw_symbol: String,
-    /// The dataset it is recorded from, which decides the trades it carries.
+    /// The dataset feed it is recorded from, which decides the trades it carries.
     pub(super) dataset: &'static definitions::Dataset,
     pub(super) symbol: String,
     /// The market's definition, as each segment's `market_definition` header
@@ -101,7 +109,9 @@ pub(super) struct MarketConfig {
 
 impl MarketConfig {
     pub(super) fn new(definition: MarketDefinition) -> Result<Self> {
-        let dataset = definitions::dataset(&definition.dataset)
+        let dataset = definitions::instrument_namespace(&definition.instrument)
+            .and_then(definitions::dataset_for_namespace)
+            .or_else(|| definitions::dataset(&definition.dataset))
             .ok_or_else(|| anyhow!("unknown Databento dataset {}", definition.dataset))?;
         Ok(Self {
             raw_symbol: definition.raw_symbol.clone(),
@@ -174,6 +184,7 @@ impl SymbolCheck {
 #[derive(Clone)]
 pub(super) struct BackfillConfig {
     pub(super) dataset: String,
+    pub(super) book_schema: definitions::BookSchema,
     pub(super) data_dir: PathBuf,
     pub(super) namespace_dir: String,
     pub(super) api_key: String,
@@ -213,6 +224,7 @@ impl BackfillConfig {
         )?;
         Ok(Self {
             dataset: base.dataset,
+            book_schema: base.book_schema,
             data_dir: base.data_dir,
             namespace_dir: base.namespace_dir,
             api_key,

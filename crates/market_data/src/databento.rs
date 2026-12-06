@@ -1,42 +1,42 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBatcher, LiveBookLevel, LiveEnvelopeHeader, LiveEnvelopeMeta,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveEnvelopeMeta,
     LiveMarketDataUpdate, new_publisher_session_id,
 };
-use crate::recorder_common::{ShutdownSignal, now_timestamp_ns, optional_long_value};
+use crate::recorder_common::{ShutdownSignal, now_timestamp_ns};
 use crate::recorder_websocket::MAX_READY_FRAMES;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::Side;
+use algo_mm_venues::databento::BookSchema;
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Codec, Schema as AvroSchema, types::Value};
+use apache_avro::{Codec, Schema as AvroSchema};
 use chrono::{DateTime, Datelike, Utc, Weekday};
 use config::{BackfillConfig, Config, MarketConfig, SymbolCheck, normalize_raw_symbol};
 use databento::{
     LiveClient,
     dbn::{
-        Action as DbnAction, Cmbp1Msg, Mbp1Msg, PitSymbolMap, SType, Schema as DbnSchema,
-        Side as DbnSide, TradeMsg,
+        Cmbp1Msg, Mbp1Msg, Mbp10Msg, PitSymbolMap, SType, Schema as DbnSchema, TradeMsg,
         decode::{DbnDecoder, DecodeRecord},
     },
     live::Subscription,
 };
 use dotenvy::dotenv;
+use events::{DatabentoEvent, DatabentoPayload, finite_positive_level};
+pub(crate) use events::{DatabentoTradeSideInferer, carries_trade};
 use futures_util::FutureExt;
 use std::{collections::HashMap, io::Cursor, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 
 mod config;
+mod events;
 
 /// How long after the live session starts every raw symbol must be mapped.
 const SYMBOL_MAPPING_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The schema carrying `dataset`'s best bid and ask. Nasdaq Basic offers
-/// only the consolidated `cmbp-1`, whose quotes are Nasdaq's own; the
-/// others offer `mbp-1`.
-fn book_schema(dataset: &str) -> DbnSchema {
-    match dataset {
-        "XNAS.BASIC" => DbnSchema::Cmbp1,
-        _ => DbnSchema::Mbp1,
+fn dbn_book_schema(book_schema: BookSchema) -> DbnSchema {
+    match book_schema {
+        BookSchema::Mbp1 => DbnSchema::Mbp1,
+        BookSchema::Cmbp1 => DbnSchema::Cmbp1,
+        BookSchema::Mbp10 => DbnSchema::Mbp10,
     }
 }
 
@@ -182,21 +182,17 @@ impl App {
             .iter()
             .map(|market| market.raw_symbol.as_str())
             .collect::<Vec<_>>();
+        let book_schema = dbn_book_schema(self.config.book_schema);
         client
             .subscribe(
                 Subscription::builder()
                     .symbols(symbols.clone())
-                    .schema(book_schema(&self.config.dataset))
+                    .schema(book_schema)
                     .stype_in(SType::RawSymbol)
                     .build(),
             )
             .await
-            .with_context(|| {
-                format!(
-                    "failed to subscribe Databento {}",
-                    book_schema(&self.config.dataset)
-                )
-            })?;
+            .with_context(|| format!("failed to subscribe Databento {book_schema}"))?;
         client
             .subscribe(
                 Subscription::builder()
@@ -251,26 +247,30 @@ impl App {
                     let mut next = Some(record);
                     let mut taken = 0;
                     while let Some(record) = next.take() {
-                    let Some(record) = record.context("Databento live stream error")? else {
-                        bail!("Databento live stream closed");
-                    };
-                    if let Some(mbp1) = record.get::<Mbp1Msg>() {
-                        self.handle_mbp1(&symbol_map, mbp1)?;
-                    } else if let Some(cmbp1) = record.get::<Cmbp1Msg>() {
-                        self.handle_cmbp1(&symbol_map, cmbp1)?;
-                    } else if let Some(trade) = record.get::<TradeMsg>() {
-                        self.handle_trade(&symbol_map, trade)?;
-                    } else {
-                        if !symbol_check.is_done() {
-                            symbol_check.on_record(&record)?;
+                        let Some(record) = record.context("Databento live stream error")? else {
+                            bail!("Databento live stream closed");
+                        };
+                        if let Some(mbp1) = record.get::<Mbp1Msg>() {
+                            self.handle_mbp1(&symbol_map, mbp1)?;
+                        } else if let Some(cmbp1) = record.get::<Cmbp1Msg>() {
+                            self.handle_cmbp1(&symbol_map, cmbp1)?;
+                        } else if let Some(mbp10) = record.get::<Mbp10Msg>() {
+                            self.handle_mbp10(&symbol_map, mbp10)?;
+                        } else if let Some(trade) = record.get::<TradeMsg>() {
+                            self.handle_trade(&symbol_map, trade)?;
+                        } else {
+                            if !symbol_check.is_done() {
+                                symbol_check.on_record(&record)?;
+                            }
+                            symbol_map
+                                .on_record(record)
+                                .context("failed to update Databento symbol map")?;
                         }
-                        symbol_map.on_record(record).context("failed to update Databento symbol map")?;
-                    }
-                    if taken >= MAX_READY_FRAMES {
-                        break;
-                    }
-                    next = client.next_record().now_or_never();
-                    taken += 1;
+                        if taken >= MAX_READY_FRAMES {
+                            break;
+                        }
+                        next = client.next_record().now_or_never();
+                        taken += 1;
                     }
                 }
             }
@@ -290,6 +290,12 @@ impl App {
     fn handle_cmbp1(&mut self, symbol_map: &PitSymbolMap, msg: &Cmbp1Msg) -> Result<()> {
         let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
         let event = DatabentoEvent::from_cmbp1(&raw_symbol, msg)?;
+        self.append(&raw_symbol, event)
+    }
+
+    fn handle_mbp10(&mut self, symbol_map: &PitSymbolMap, msg: &Mbp10Msg) -> Result<()> {
+        let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
+        let event = DatabentoEvent::from_mbp10(&raw_symbol, msg)?;
         self.append(&raw_symbol, event)
     }
 
@@ -425,7 +431,7 @@ impl BackfillApp {
             self.fetch_schema_events(
                 client,
                 market,
-                book_schema(&self.config.dataset),
+                dbn_book_schema(self.config.book_schema),
                 chunk_start_ns,
                 chunk_end_ns
             ),
@@ -517,6 +523,17 @@ impl BackfillApp {
                     }
                 }
             }
+            DbnSchema::Mbp10 => {
+                while let Some(msg) = decoder
+                    .decode_record::<Mbp10Msg>()
+                    .context("failed to decode Databento MBP-10 record")?
+                {
+                    let event = DatabentoEvent::from_mbp10(&market.raw_symbol, msg)?;
+                    if event.ts_event_ns >= chunk_start_ns && event.ts_event_ns < chunk_end_ns {
+                        events.push(event);
+                    }
+                }
+            }
             DbnSchema::Trades => {
                 while let Some(msg) = decoder
                     .decode_record::<TradeMsg>()
@@ -586,6 +603,21 @@ impl MarketRuntime {
                     .unwrap_or_default();
                 vec![LiveMarketDataUpdate::BookSnapshot { bids, asks }]
             }
+            DatabentoPayload::Book { bids, asks, .. } => {
+                if let (Some(best_bid), Some(best_ask)) = (bids.first(), asks.first()) {
+                    self.side_inferer
+                        .observe_bbo(best_bid.price, best_ask.price);
+                }
+                let bids = bids
+                    .iter()
+                    .filter_map(|level| finite_positive_level(level.price, level.size))
+                    .collect();
+                let asks = asks
+                    .iter()
+                    .filter_map(|level| finite_positive_level(level.price, level.size))
+                    .collect();
+                vec![LiveMarketDataUpdate::BookSnapshot { bids, asks }]
+            }
             // A trade from a publisher the instrument does not carry (a TRF
             // print in Nasdaq Basic) is archived but not published as an
             // update, nor shown to the side inferer: replay skips it too.
@@ -608,171 +640,6 @@ impl MarketRuntime {
                 .unwrap_or_default(),
         }
     }
-}
-
-#[derive(Clone)]
-struct DatabentoEvent {
-    ts_event_ns: i64,
-    ts_recv_ns: i64,
-    publisher_id: i32,
-    instrument_id: i64,
-    raw_symbol: String,
-    source_sequence: Option<i64>,
-    payload: DatabentoPayload,
-}
-
-impl DatabentoEvent {
-    fn from_mbp1(raw_symbol: &str, msg: &Mbp1Msg) -> Result<Self> {
-        let level = &msg.levels[0];
-        Ok(Self {
-            ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
-            ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
-            publisher_id: i32::from(msg.hd.publisher_id),
-            instrument_id: i64::from(msg.hd.instrument_id),
-            raw_symbol: raw_symbol.to_string(),
-            source_sequence: Some(i64::from(msg.sequence)),
-            payload: DatabentoPayload::Bbo {
-                action: dbn_action_code(msg.action()?),
-                side: side_from_dbn(msg.side()?),
-                event_price: msg.price_f64(),
-                event_size: f64::from(msg.size),
-                bid_price: level.bid_px_f64(),
-                bid_size: f64::from(level.bid_sz),
-                bid_count: i32::try_from(level.bid_ct).context("bid count exceeds i32")?,
-                ask_price: level.ask_px_f64(),
-                ask_size: f64::from(level.ask_sz),
-                ask_count: i32::try_from(level.ask_ct).context("ask count exceeds i32")?,
-            },
-        })
-    }
-
-    /// A consolidated top of book. It has no sequence number and no order
-    /// counts, which are recorded as absent and zero; the venue holding each
-    /// side (`bid_pb`, `ask_pb`) is not recorded.
-    fn from_cmbp1(raw_symbol: &str, msg: &Cmbp1Msg) -> Result<Self> {
-        let level = &msg.levels[0];
-        Ok(Self {
-            ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
-            ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
-            publisher_id: i32::from(msg.hd.publisher_id),
-            instrument_id: i64::from(msg.hd.instrument_id),
-            raw_symbol: raw_symbol.to_string(),
-            source_sequence: None,
-            payload: DatabentoPayload::Bbo {
-                action: dbn_action_code(msg.action()?),
-                side: side_from_dbn(msg.side()?),
-                event_price: msg.price_f64(),
-                event_size: f64::from(msg.size),
-                bid_price: level.bid_px_f64(),
-                bid_size: f64::from(level.bid_sz),
-                bid_count: 0,
-                ask_price: level.ask_px_f64(),
-                ask_size: f64::from(level.ask_sz),
-                ask_count: 0,
-            },
-        })
-    }
-
-    fn from_trade(raw_symbol: &str, msg: &TradeMsg) -> Result<Self> {
-        Ok(Self {
-            ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
-            ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
-            publisher_id: i32::from(msg.hd.publisher_id),
-            instrument_id: i64::from(msg.hd.instrument_id),
-            raw_symbol: raw_symbol.to_string(),
-            source_sequence: Some(i64::from(msg.sequence)),
-            payload: DatabentoPayload::Trade {
-                side: side_from_dbn(msg.side()?),
-                price: msg.price_f64(),
-                size: f64::from(msg.size),
-            },
-        })
-    }
-
-    fn to_avro(self, sequence_number: i64) -> Value {
-        let event_type = match &self.payload {
-            DatabentoPayload::Bbo { .. } => Value::Enum(1, "Bbo".to_string()),
-            DatabentoPayload::Trade { .. } => Value::Enum(2, "Trade".to_string()),
-        };
-        let payload = match self.payload {
-            DatabentoPayload::Bbo {
-                action,
-                side,
-                event_price,
-                event_size,
-                bid_price,
-                bid_size,
-                bid_count,
-                ask_price,
-                ask_size,
-                ask_count,
-            } => Value::Union(
-                0,
-                Box::new(Value::Record(vec![
-                    ("action".to_string(), Value::String(action)),
-                    ("side".to_string(), optional_side_avro_enum(side)),
-                    ("eventPrice".to_string(), Value::Double(event_price)),
-                    ("eventSize".to_string(), Value::Double(event_size)),
-                    ("bidPrice".to_string(), Value::Double(bid_price)),
-                    ("bidSize".to_string(), Value::Double(bid_size)),
-                    ("bidCount".to_string(), Value::Int(bid_count)),
-                    ("askPrice".to_string(), Value::Double(ask_price)),
-                    ("askSize".to_string(), Value::Double(ask_size)),
-                    ("askCount".to_string(), Value::Int(ask_count)),
-                ])),
-            ),
-            DatabentoPayload::Trade { side, price, size } => Value::Union(
-                1,
-                Box::new(Value::Record(vec![
-                    ("side".to_string(), optional_side_avro_enum(side)),
-                    ("price".to_string(), Value::Double(price)),
-                    ("size".to_string(), Value::Double(size)),
-                ])),
-            ),
-        };
-        Value::Record(vec![
-            ("eventType".to_string(), event_type),
-            ("sequenceNumber".to_string(), Value::Long(sequence_number)),
-            (
-                "sourceSequence".to_string(),
-                optional_long_value(self.source_sequence),
-            ),
-            ("tsEventNs".to_string(), Value::Long(self.ts_event_ns)),
-            ("tsRecvNs".to_string(), Value::Long(self.ts_recv_ns)),
-            ("publisherId".to_string(), Value::Int(self.publisher_id)),
-            ("instrumentId".to_string(), Value::Long(self.instrument_id)),
-            ("rawSymbol".to_string(), Value::String(self.raw_symbol)),
-            ("payload".to_string(), payload),
-        ])
-    }
-
-    fn sort_rank(&self) -> i32 {
-        match &self.payload {
-            DatabentoPayload::Bbo { .. } => 0,
-            DatabentoPayload::Trade { .. } => 1,
-        }
-    }
-}
-
-#[derive(Clone)]
-enum DatabentoPayload {
-    Bbo {
-        action: String,
-        side: Option<Side>,
-        event_price: f64,
-        event_size: f64,
-        bid_price: f64,
-        bid_size: f64,
-        bid_count: i32,
-        ask_price: f64,
-        ask_size: f64,
-        ask_count: i32,
-    },
-    Trade {
-        side: Option<Side>,
-        price: f64,
-        size: f64,
-    },
 }
 
 /// How a Databento market's archive files are opened. `dataset_root` is
@@ -830,124 +697,6 @@ fn new_background(
             segment_duration,
         ),
     )
-}
-
-fn ns_u64_to_i64(value: u64, field: &str) -> Result<i64> {
-    i64::try_from(value).with_context(|| format!("Databento {field} exceeds i64"))
-}
-
-fn optional_side_avro_enum(side: Option<Side>) -> Value {
-    match side {
-        Some(Side::Buy) => Value::Enum(1, "Buy".to_string()),
-        Some(Side::Sell) => Value::Enum(2, "Sell".to_string()),
-        None => Value::Enum(3, "Unknown".to_string()),
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct DatabentoBboSideState {
-    bid_price: f64,
-    ask_price: f64,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct DatabentoTradeSideState {
-    price: f64,
-    side: Side,
-}
-
-#[derive(Default)]
-pub(crate) struct DatabentoTradeSideInferer {
-    bbo: Option<DatabentoBboSideState>,
-    last_trade: Option<DatabentoTradeSideState>,
-}
-
-impl DatabentoTradeSideInferer {
-    pub(crate) fn observe_bbo(&mut self, bid_price: f64, ask_price: f64) {
-        if bid_price.is_finite()
-            && ask_price.is_finite()
-            && bid_price > 0.0
-            && ask_price > 0.0
-            && bid_price <= ask_price
-        {
-            self.bbo = Some(DatabentoBboSideState {
-                bid_price,
-                ask_price,
-            });
-        }
-    }
-
-    pub(crate) fn side_for_trade(&mut self, source_side: Option<Side>, price: f64) -> Option<Side> {
-        let side = source_side.or_else(|| self.infer_side(price));
-        if let Some(side) = side {
-            self.last_trade = Some(DatabentoTradeSideState { price, side });
-        }
-        side
-    }
-
-    fn infer_side(&self, price: f64) -> Option<Side> {
-        if !price.is_finite() {
-            return None;
-        }
-        if let Some(bbo) = self.bbo {
-            if price >= bbo.ask_price {
-                return Some(Side::Buy);
-            }
-            if price <= bbo.bid_price {
-                return Some(Side::Sell);
-            }
-        }
-        if let Some(last_trade) = self.last_trade {
-            if price > last_trade.price {
-                return Some(Side::Buy);
-            }
-            if price < last_trade.price {
-                return Some(Side::Sell);
-            }
-            return Some(last_trade.side);
-        }
-        self.bbo.map(|bbo| {
-            if price >= (bbo.bid_price + bbo.ask_price) / 2.0 {
-                Side::Buy
-            } else {
-                Side::Sell
-            }
-        })
-    }
-}
-
-/// Whether a trade archived with `publisher_id` is the market data of an
-/// instrument recorded from `dataset`. Live publishing and replay both ask.
-pub(crate) fn carries_trade(
-    dataset: &algo_mm_venues::databento::Dataset,
-    publisher_id: i32,
-) -> bool {
-    u16::try_from(publisher_id).is_ok_and(|publisher_id| dataset.takes_trade(publisher_id))
-}
-
-fn side_from_dbn(side: DbnSide) -> Option<Side> {
-    match side {
-        DbnSide::Bid => Some(Side::Buy),
-        DbnSide::Ask => Some(Side::Sell),
-        DbnSide::None => None,
-    }
-}
-
-fn dbn_action_code(action: DbnAction) -> String {
-    let code = match action {
-        DbnAction::Add => "A",
-        DbnAction::Cancel => "C",
-        DbnAction::Clear => "R",
-        DbnAction::Fill => "F",
-        DbnAction::Modify => "M",
-        DbnAction::Trade => "T",
-        DbnAction::None => "N",
-    };
-    code.to_string()
-}
-
-fn finite_positive_level(price: f64, size: f64) -> Option<LiveBookLevel> {
-    (price.is_finite() && size > 0.0).then(|| LiveBookLevel::new(price, size))
 }
 
 #[cfg(test)]

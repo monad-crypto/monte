@@ -739,7 +739,7 @@ _RENAMED_RECORDER_BINARIES = {
 SPOT_OR_PERP = ("spot", "perp")
 # The datasets a Databento recorder may record: `DATASETS` in
 # crates/venues/src/databento.rs, which a test keeps this in step with.
-DATABENTO_DATASETS = ("EQUS.MINI", "XNAS.BASIC")
+DATABENTO_DATASETS = ("EQUS.MINI", "XNAS.BASIC", "XNAS.ITCH")
 
 # Recorders that record their categories over separate connections, and the
 # variable that picks the one category a process records, with its values:

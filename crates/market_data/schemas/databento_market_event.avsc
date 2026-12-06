@@ -9,9 +9,9 @@
       "type": {
         "type": "enum",
         "name": "EventType",
-        "symbols": ["Reserved0", "Bbo", "Trade"]
+        "symbols": ["Reserved0", "Bbo", "Trade", "Book"]
       },
-      "doc": "Valid binary enum codes are Bbo=1 and Trade=2. Reserved0 is invalid."
+      "doc": "Valid binary enum codes are Bbo=1, Trade=2, and Book=3. Reserved0 is invalid."
     },
     {
       "name": "sequenceNumber",
@@ -85,6 +85,35 @@
             },
             { "name": "price", "type": "double" },
             { "name": "size", "type": "double" }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "BookPayload",
+          "fields": [
+            { "name": "action", "type": "string" },
+            { "name": "side", "type": "DbnSide" },
+            { "name": "eventPrice", "type": "double" },
+            { "name": "eventSize", "type": "double" },
+            {
+              "name": "bids",
+              "type": {
+                "type": "array",
+                "items": {
+                  "type": "record",
+                  "name": "BookLevel",
+                  "fields": [
+                    { "name": "price", "type": "double" },
+                    { "name": "size", "type": "double" },
+                    { "name": "count", "type": "int" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "asks",
+              "type": { "type": "array", "items": "BookLevel" }
+            }
           ]
         }
       ],
