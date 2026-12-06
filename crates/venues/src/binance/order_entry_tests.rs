@@ -347,6 +347,10 @@ async fn handle_rest(mut stream: TcpStream, state: Arc<Mutex<FakeState>>) {
         }
         ("POST", "/fapi/v1/listenKey") => ("200 OK", json!({"listenKey": "test_listen_key_123"})),
         ("PUT", "/fapi/v1/listenKey") => ("200 OK", json!({})),
+        ("GET", "/api/v3/time") | ("GET", "/fapi/v1/time") => {
+            let now_ms = crate::worker::now_timestamp_ns() / 1_000_000;
+            ("200 OK", json!({"serverTime": now_ms}))
+        }
         _ => ("404 Not Found", json!({"code": -1, "msg": format!("unknown {method} {path}")})),
     };
 

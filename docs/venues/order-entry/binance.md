@@ -106,6 +106,14 @@ a final REST cancel-all sweep for the symbol.
 
 - **Rate limits:** `-1003`, `-1015`, HTTP `429`, and HTTP `418` map to
   `RejectReason::RateLimited`, handled by the strategy's rate-limit backoff.
+- **Clock sync & `recvWindow`:** startup, reconnect recovery, and planned
+  socket rotations sync the local clock offset against `/api/v3/time` (Spot) or
+  `/fapi/v1/time` (USD-M), and signed REST calls include `recvWindow=5000` to
+  avoid `-1021` timestamp rejections.
+- **Planned 24 h rotation:** Binance closes WebSocket connections after 24 h.
+  At 23 h, once no WS API requests are in flight, the worker opens fresh
+  socket(s) before dropping the existing ones so resting orders stay on the
+  book without triggering cancel-all recovery.
 - **Disconnects and silence:** WebSocket pings run every 20 s, with independent
   60 s silence timers on the order WebSocket API and the USD-M User Data
   Stream; silence on either socket, a socket close, repeated `listenKey`

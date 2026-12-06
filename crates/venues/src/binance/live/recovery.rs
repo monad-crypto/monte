@@ -23,6 +23,7 @@ impl Session {
         self.reject_queued_commands()?;
 
         let reconnect_deadline = Instant::now() + self.limits.reconnect;
+        let _ = self.rest.sync_server_time().await;
         let (ws_api, user_stream) = retry_until(reconnect_deadline, "Binance reconnect", || async {
             open_sockets(
                 self.category,

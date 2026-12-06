@@ -44,6 +44,9 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 const LISTEN_KEY_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// Binance closes WebSocket connections after 24 h; proactively rotate sockets
+/// at 23 h when no WS API requests are in flight so resting quotes stay live.
+const PLANNED_RECONNECT_INTERVAL: Duration = Duration::from_secs(23 * 3600);
 
 /// Everything needed to trade one Binance Spot or USD-M perpetual market live.
 #[derive(Clone)]
@@ -100,6 +103,7 @@ fn start(
     let signer_rest = BinanceSigner::new(config.api_key, config.api_secret)?;
     let rest = Rest::new(&config.rest_url, config.category, config.symbol.clone(), signer_rest)?;
 
+    runtime.block_on(rest.sync_server_time())?;
     let definition = runtime.block_on(rest.fetch_definition())?;
     if definition.instrument != config.instrument.as_str() {
         return Err(format!(
@@ -143,7 +147,7 @@ fn start(
         now_timestamp_ns(),
     );
 
-    let session_start_ms = now_timestamp_ns() / 1_000_000;
+    let session_start_ms = rest.adjusted_now_ms();
     let (ws_api, user_stream) = runtime.block_on(async {
         match config.category {
             Category::Perp => {
@@ -199,7 +203,7 @@ async fn open_sockets(
         Category::Spot => {
             // Subscribe to Spot User Data Stream directly over the WS API.
             let mut params = BTreeMap::new();
-            signer.sign_ws_params(&mut params, now_timestamp_ns() / 1_000_000);
+            signer.sign_ws_params(&mut params, rest.adjusted_now_ms());
             let sub_req = json!({
                 "id": "sub_user_data",
                 "method": "userDataStream.subscribe.signature",
@@ -328,6 +332,8 @@ impl Session {
         keepalive.tick().await;
         let mut keepalive_needed = false;
         let mut keepalive_failures: u8 = 0;
+        let mut connected_at = Instant::now();
+        let mut rotate_needed = false;
 
         loop {
             tokio::select! {
@@ -403,6 +409,23 @@ impl Session {
                             }
                         }
                     }
+                    if !rotate_needed && connected_at.elapsed() >= PLANNED_RECONNECT_INTERVAL {
+                        rotate_needed = true;
+                    }
+                    if rotate_needed && self.orders.inflight.is_empty() {
+                        match self.rotate_sockets().await {
+                            Ok(()) => {
+                                connected_at = Instant::now();
+                                rotate_needed = false;
+                                keepalive_needed = false;
+                                keepalive_failures = 0;
+                                eprintln!("Binance: rotated WebSocket session before 24 h limit");
+                            }
+                            Err(error) => {
+                                eprintln!("Binance planned reconnect failed (will retry): {error}");
+                            }
+                        }
+                    }
                 }
                 _ = keepalive.tick(), if self.category == Category::Perp => {
                     match self.rest.keepalive_listen_key().await {
@@ -423,9 +446,29 @@ impl Session {
         }
     }
 
+    /// Open fresh WebSocket connection(s) before dropping the existing ones so
+    /// resting orders stay on the book across Binance's 24 h connection limit.
+    async fn rotate_sockets(&mut self) -> Result<(), String> {
+        let _ = self.rest.sync_server_time().await;
+        let (ws_api, user_stream) = open_sockets(
+            self.category,
+            &self.ws_api_url,
+            self.usdm_user_stream_url.as_deref(),
+            &self.rest,
+            &self.orders.signer,
+        )
+        .await?;
+        self.ws_api = ws_api;
+        self.user_stream = user_stream;
+        let now = Instant::now();
+        self.last_ws_api_frame = now;
+        self.last_user_stream_frame = now;
+        Ok(())
+    }
+
     async fn handle_command(&mut self, command: WorkerCommand) -> Option<SessionEnd> {
         let now_ns = now_timestamp_ns();
-        let timestamp_ms = now_ns / 1_000_000;
+        let timestamp_ms = self.rest.adjusted_now_ms();
         self.untimed.take(&command);
 
         match &command {
@@ -525,7 +568,7 @@ impl Session {
                 Err(error) => return Some(fatal(error)),
             }
             // Re-send any early cancel that was deferred waiting for placement ack.
-            let deferred = self.orders.drain_deferred_cancels(now_ns / 1_000_000);
+            let deferred = self.orders.drain_deferred_cancels(self.rest.adjusted_now_ms());
             for req in deferred {
                 if let Err(error) = send_text(&mut self.ws_api, &req.payload).await {
                     return Some(disconnected(format!(

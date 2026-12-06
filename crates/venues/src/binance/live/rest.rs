@@ -10,9 +10,11 @@ use super::super::{
 };
 use crate::worker::now_timestamp_ns;
 use serde_json::Value;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_RECV_WINDOW_MS: u64 = 5_000;
 
 pub(super) struct Rest {
     client: reqwest::Client,
@@ -20,6 +22,7 @@ pub(super) struct Rest {
     category: Category,
     symbol: String,
     signer: BinanceSigner,
+    clock_offset_ms: AtomicI64,
 }
 
 impl Rest {
@@ -39,6 +42,7 @@ impl Rest {
             category,
             symbol,
             signer,
+            clock_offset_ms: AtomicI64::new(0),
         })
     }
 
@@ -50,8 +54,51 @@ impl Rest {
         &self.symbol
     }
 
-    fn now_ms() -> u64 {
+    fn local_now_ms() -> u64 {
         now_timestamp_ns() / 1_000_000
+    }
+
+    /// Current Unix timestamp in milliseconds adjusted by the synced Binance
+    /// server-time offset so local clock skew does not trigger `-1021`.
+    pub(super) fn adjusted_now_ms(&self) -> u64 {
+        let offset = self.clock_offset_ms.load(Ordering::Relaxed);
+        Self::local_now_ms().saturating_add_signed(offset)
+    }
+
+    /// Fetch Binance server time (`/api/v3/time` or `/fapi/v1/time`) and
+    /// record the midpoint clock offset.
+    pub(super) async fn sync_server_time(&self) -> Result<i64, String> {
+        let path = match self.category {
+            Category::Spot => "/api/v3/time",
+            Category::Perp => "/fapi/v1/time",
+        };
+        let url = format!("{}{path}", self.base_url);
+        let t0 = Self::local_now_ms();
+        let resp = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Binance {path}: {}", e.without_url()))?;
+        let t1 = Self::local_now_ms();
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("Binance {path} body: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("Binance {path} refused ({status}): {text}"));
+        }
+        let json: Value =
+            serde_json::from_str(&text).map_err(|e| format!("Binance {path} JSON: {e}"))?;
+        let server_ms = json["serverTime"]
+            .as_u64()
+            .ok_or_else(|| format!("Binance {path} missing serverTime: {json}"))?;
+        let midpoint = t0 + (t1.saturating_sub(t0)) / 2;
+        let offset = (server_ms as i128 - midpoint as i128)
+            .clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        self.clock_offset_ms.store(offset, Ordering::Relaxed);
+        Ok(offset)
     }
 
     /// Fetch `exchangeInfo` and validate that `symbol` is listed and `TRADING`.
@@ -229,7 +276,8 @@ impl Rest {
             Category::Spot => SPOT_MAX_WINDOW_MS,
             Category::Perp => PERP_MAX_WINDOW_MS,
         };
-        let effective_start_ms = start_time_ms.max(Self::now_ms().saturating_sub(max_window_ms));
+        let effective_start_ms =
+            start_time_ms.max(self.adjusted_now_ms().saturating_sub(max_window_ms));
 
         let mut all_trades = Vec::new();
         let mut cursor_from_id = from_id;
@@ -366,7 +414,12 @@ impl Rest {
         path: &str,
         params: &[(&str, String)],
     ) -> Result<Value, (i64, String)> {
-        let query = self.signer.signed_query(params, Self::now_ms());
+        let mut signed_params = Vec::with_capacity(params.len() + 1);
+        signed_params.extend_from_slice(params);
+        signed_params.push(("recvWindow", DEFAULT_RECV_WINDOW_MS.to_string()));
+        let query = self
+            .signer
+            .signed_query(&signed_params, self.adjusted_now_ms());
         let url = format!("{}{path}?{query}", self.base_url);
         let resp = self
             .client
