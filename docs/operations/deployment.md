@@ -447,6 +447,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Hyperliquid | `hyperliquid_recorder` | `{"coin": "MON"}` or `{"coin": "xyz:ANT"}` | Hot-reloads |
 | Binance | `binance_recorder` | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` | Must match unit's `BINANCE_CATEGORY`; hot-reloads |
 | Bybit | `bybit_recorder` | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` | Must match unit's `BYBIT_CATEGORY`; hot-reloads |
+| Gate | `gate_recorder` | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` | Must match unit's `GATE_CATEGORY`; hot-reloads |
 | OKX | `okx_recorder` | `{"inst_id": "BTC-USDT-SWAP"}` | Must match unit's `OKX_CATEGORY`; hot-reloads |
 | Coinbase | `coinbase_recorder` | `{"product_id": "MON-USD"}` | Hot-reloads |
 | Kraken | `kraken_recorder` | `{"pair": "BTC/USD"}` | Hot-reloads |

@@ -925,6 +925,8 @@ mod tests {
             "BYBIT.BTCUSDT",
             "BYBIT.BTCUSDTP",
             "COINBASE.BTCUSD",
+            "GATE.BTCUSDT",
+            "GATE.BTCUSDTP",
             "HYPERLIQUID.BTCUSDCP",
             "KRAKEN.BTCUSD",
             "LIGHTER.BTCUSDCP",
@@ -953,6 +955,8 @@ mod tests {
         for instrument in [
             "BINANCE.BTCUSDT",
             "COINBASE.BTCUSD",
+            "GATE.BTCUSDT",
+            "GATE.BTCUSDTP",
             "LIGHTER.BTCUSDCP",
             "PERPL.MONAUSDP",
             "HELLOTRADE.BTCUSDCP",

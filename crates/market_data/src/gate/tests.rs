@@ -1,0 +1,526 @@
+//! End-to-end Gate recorder tests against a fake REST API and scripted WebSocket.
+
+use super::*;
+use crate::replay::HistoricalMarketDataReader;
+use crate::test_env::{
+    run_until_done, scripted_socket, segment_definition, segment_files, serve_json,
+    with_recorder_env,
+};
+use algo_mm_core::{InstrumentId, Side};
+use algo_mm_engine::{MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate};
+use serde_json::{Value as JsonValue, json};
+use std::sync::atomic::Ordering;
+
+fn rest_response(target: &str) -> (u16, JsonValue) {
+    if target == "/api/v4/spot/currency_pairs" {
+        (
+            200,
+            json!([
+                {
+                    "id": "BTC_USDT",
+                    "base": "BTC",
+                    "quote": "USDT",
+                    "precision": 1,
+                    "amount_precision": 6,
+                    "min_base_amount": "0.000001",
+                    "min_quote_amount": "3"
+                },
+                {
+                    "id": "ETH_USDT",
+                    "base": "ETH",
+                    "quote": "USDT",
+                    "precision": 2,
+                    "amount_precision": 5,
+                    "min_base_amount": "0.0001",
+                    "min_quote_amount": "3"
+                }
+            ]),
+        )
+    } else if target == "/api/v4/futures/usdt/contracts" {
+        (
+            200,
+            json!([
+                {
+                    "name": "BTC_USDT",
+                    "type": "direct",
+                    "quanto_multiplier": "0.0001",
+                    "order_price_round": "0.1",
+                    "order_size_min": 1
+                },
+                {
+                    "name": "DOGE_USDT",
+                    "type": "direct",
+                    "quanto_multiplier": "10",
+                    "order_price_round": "0.00001",
+                    "order_size_min": 1
+                },
+                {
+                    "name": "ETH_USDT",
+                    "type": "direct",
+                    "quanto_multiplier": "0.5",
+                    "order_price_round": "0.01",
+                    "order_size_min": 1
+                }
+            ]),
+        )
+    } else {
+        (404, json!({"label": "NOT_FOUND", "message": target}))
+    }
+}
+
+fn with_gate(
+    runtime: &tokio::runtime::Runtime,
+    name: &str,
+    entries: &[JsonValue],
+    ws_url: &str,
+    category: Option<&str>,
+    body: impl FnOnce(&std::path::Path),
+) {
+    let rest_url = runtime.block_on(serve_json(|target, _| rest_response(target)));
+    with_recorder_env(
+        name,
+        entries,
+        &[
+            ("GATE_REST_URL", Some(rest_url.as_str())),
+            ("GATE_WS_URL", Some(ws_url)),
+            ("GATE_SPOT_WS_URL", None),
+            ("GATE_PERP_WS_URL", None),
+            ("GATE_OBU_DEPTH", None),
+            ("GATE_CATEGORY", category),
+        ],
+        body,
+    );
+}
+
+#[test]
+fn a_close_frame_ends_the_recorder() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let socket = runtime.block_on(scripted_socket(2, Vec::new()));
+    with_gate(
+        &runtime,
+        "gate_close",
+        &[json!({"category": "spot", "symbol": "BTC_USDT"})],
+        &socket.url,
+        Some("spot"),
+        |_| {
+            let err = run_until_done(&runtime, run_from_env).expect_err("closed");
+            assert!(
+                err.to_string().contains("websocket closed by the venue"),
+                "{err:#}"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_category_recorder_connects_only_its_category() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let socket = runtime.block_on(scripted_socket(2, Vec::new()));
+    with_gate(
+        &runtime,
+        "gate_category",
+        &[
+            json!({"category": "spot", "symbol": "BTC_USDT"}),
+            json!({"category": "perp", "symbol": "BTC_USDT"}),
+        ],
+        &socket.url,
+        Some("perp"),
+        |_| {
+            run_until_done(&runtime, run_from_env).expect_err("closed");
+            assert_eq!(socket.connections.load(Ordering::SeqCst), 1);
+        },
+    );
+}
+
+#[test]
+fn refuses_perp_missing_or_mismatched_in_instrument_metadata() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let socket = runtime.block_on(scripted_socket(2, Vec::new()));
+
+    // Missing from instrument-metadata.json (DOGE_USDT -> GATE.DOGEUSDTP)
+    with_gate(
+        &runtime,
+        "gate_missing_meta",
+        &[json!({"category": "perp", "symbol": "DOGE_USDT"})],
+        &socket.url,
+        Some("perp"),
+        |_| {
+            let err = run_until_done(&runtime, run_from_env).expect_err("missing metadata");
+            assert!(
+                err.to_string().contains("GATE.DOGEUSDTP"),
+                "{err:#}"
+            );
+        },
+    );
+
+    // Mismatched multiplier (fake REST says 0.5, instrument-metadata.json says 0.01)
+    with_gate(
+        &runtime,
+        "gate_mismatched_meta",
+        &[json!({"category": "perp", "symbol": "ETH_USDT"})],
+        &socket.url,
+        Some("perp"),
+        |_| {
+            let err = run_until_done(&runtime, run_from_env).expect_err("mismatched metadata");
+            assert!(
+                err.to_string().contains("GATE.ETHUSDTP"),
+                "{err:#}"
+            );
+        },
+    );
+}
+
+#[test]
+fn records_and_replays_spot_and_perp_with_microsecond_venue_timestamps() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_us = chrono::Utc::now().timestamp_micros();
+    let t1_us = now_us + 100;
+    let t2_us = now_us + 200;
+    let t3_us = now_us + 300;
+
+    // Spot messages: snapshot (no top-level `event`), contiguous incremental, trade
+    let spot_messages = vec![
+        json!({
+            "channel": "spot.obu",
+            "result": {
+                "t": t1_us / 1_000,
+                "t_us": t1_us,
+                "full": true,
+                "s": "ob.BTC_USDT.50",
+                "u": 100,
+                "b": [["45800.0", "1.5"]],
+                "a": [["45801.0", "2.0"]]
+            }
+        }),
+        json!({
+            "channel": "spot.obu",
+            "event": "update",
+            "result": {
+                "t": t2_us / 1_000,
+                "t_us": t2_us,
+                "s": "ob.BTC_USDT.50",
+                "U": 101,
+                "u": 102,
+                "b": [["45800.5", "0.75"]],
+                "a": []
+            }
+        }),
+        json!({
+            "channel": "spot.trades",
+            "event": "update",
+            "result": {
+                "id": 777,
+                "currency_pair": "BTC_USDT",
+                "side": "buy",
+                "price": "45801.0",
+                "amount": "0.25",
+                "create_time_us": t3_us
+            }
+        }),
+    ];
+    let spot_socket = runtime.block_on(scripted_socket(2, spot_messages));
+
+    with_gate(
+        &runtime,
+        "gate_spot_roundtrip",
+        &[json!({"category": "spot", "symbol": "BTC_USDT"})],
+        &spot_socket.url,
+        Some("spot"),
+        |root| {
+            let market_data = root.join("market_data");
+            let before_ns =
+                (chrono::Utc::now().timestamp_nanos_opt().unwrap() - 60_000_000_000) as u64;
+            let _ = run_until_done(&runtime, run_from_env);
+            let after_ns =
+                (chrono::Utc::now().timestamp_nanos_opt().unwrap() + 60_000_000_000) as u64;
+            let files = segment_files(&market_data.join("gate/spot/events/BTC_USDT"));
+            assert_eq!(files.len(), 1, "expected 1 spot segment");
+            let def: gate::MarketDefinition = segment_definition(&files[0]);
+            assert_eq!(def.instrument, "GATE.BTCUSDT");
+            assert_eq!(def.contract_value, None);
+
+            let replay = HistoricalMarketDataReader::new(Some(market_data)).unwrap();
+            let packets = replay
+                .load_packets(&InstrumentId::from("GATE.BTCUSDT"), before_ns, after_ns)
+                .unwrap();
+            let updates: Vec<_> = packets.iter().flat_map(|p| p.updates()).collect();
+            assert!(updates.len() >= 3, "expected snapshot, delta, and trade");
+            assert_eq!(
+                updates[0].header.venue_timestamp_ns,
+                Some((t1_us * 1_000) as u64)
+            );
+            let trade = updates
+                .iter()
+                .find_map(|u| match &u.payload {
+                    MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
+                        Some((u.header.venue_timestamp_ns, t))
+                    }
+                    _ => None,
+                })
+                .expect("trade update");
+            assert_eq!(trade.0, Some((t3_us * 1_000) as u64));
+            assert_eq!(trade.1.side, Side::Buy);
+            assert_eq!(trade.1.price, 45801.0);
+            assert!((trade.1.size - 0.25).abs() < 1e-12);
+        },
+    );
+
+    // Perp messages: snapshot (1000 contracts), signed-negative sell trade (-50 contracts -> 0.005 BTC)
+    let perp_messages = vec![
+        json!({
+            "channel": "futures.obu",
+            "event": "update",
+            "result": {
+                "t": t1_us / 1_000,
+                "t_us": t1_us,
+                "full": true,
+                "s": "ob.BTC_USDT.50",
+                "u": 500,
+                "b": [["45800.0", "1000"]],
+                "a": [["45800.5", "2000"]]
+            }
+        }),
+        json!({
+            "channel": "futures.trades",
+            "event": "update",
+            "result": [{
+                "id": 999,
+                "contract": "BTC_USDT",
+                "size": -50,
+                "price": "45800.0",
+                "create_time_us": t2_us
+            }]
+        }),
+    ];
+    let perp_socket = runtime.block_on(scripted_socket(2, perp_messages));
+
+    with_gate(
+        &runtime,
+        "gate_perp_roundtrip",
+        &[json!({"category": "perp", "symbol": "BTC_USDT"})],
+        &perp_socket.url,
+        Some("perp"),
+        |root| {
+            let market_data = root.join("market_data");
+            let before_ns =
+                (chrono::Utc::now().timestamp_nanos_opt().unwrap() - 60_000_000_000) as u64;
+            let _ = run_until_done(&runtime, run_from_env);
+            let after_ns =
+                (chrono::Utc::now().timestamp_nanos_opt().unwrap() + 60_000_000_000) as u64;
+            let files = segment_files(&market_data.join("gate/perp/events/BTC_USDT"));
+            assert_eq!(files.len(), 1, "expected 1 perp segment");
+            let def: gate::MarketDefinition = segment_definition(&files[0]);
+            assert_eq!(def.instrument, "GATE.BTCUSDTP");
+            assert_eq!(def.contract_value.as_deref(), Some("0.0001"));
+
+            let replay = HistoricalMarketDataReader::new(Some(market_data)).unwrap();
+            let packets = replay
+                .load_packets(&InstrumentId::from("GATE.BTCUSDTP"), before_ns, after_ns)
+                .unwrap();
+            let updates: Vec<_> = packets.iter().flat_map(|p| p.updates()).collect();
+            let snapshot = updates
+                .iter()
+                .find_map(|u| match &u.payload {
+                    MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(s)) => Some(s),
+                    _ => None,
+                })
+                .expect("snapshot update");
+            // 1000 contracts * 0.0001 = 0.1 BTC
+            assert!((snapshot.bids[0].quantity() - 0.1).abs() < 1e-12);
+            assert!((snapshot.asks[0].quantity() - 0.2).abs() < 1e-12);
+
+            let trade = updates
+                .iter()
+                .find_map(|u| match &u.payload {
+                    MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
+                        Some((u.header.venue_timestamp_ns, t))
+                    }
+                    _ => None,
+                })
+                .expect("trade update");
+            assert_eq!(trade.0, Some((t2_us * 1_000) as u64));
+            assert_eq!(trade.1.side, Side::Sell);
+            // 50 contracts * 0.0001 = 0.005 BTC
+            assert!((trade.1.size - 0.005).abs() < 1e-12);
+        },
+    );
+}
+
+#[test]
+fn sequence_gap_invalidates_book_and_resubscribes() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_us = chrono::Utc::now().timestamp_micros();
+
+    // Custom local WS server that verifies unsubscribe + subscribe frames on gap,
+    // sends an unsynced incremental update in between, and then sends the resynced snapshot.
+    let (ws_url, resub_rx) = runtime.block_on(async {
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // Read initial 2 subscribe frames (obu + trades)
+            for _ in 0..2 {
+                let _ = ws.next().await;
+            }
+            // 1. Initial snapshot at u=10
+            let snap1 = json!({
+                "channel": "spot.obu",
+                "result": {
+                    "t_us": now_us,
+                    "full": true,
+                    "s": "ob.BTC_USDT.50",
+                    "u": 10,
+                    "b": [["45000.0", "1.0"]],
+                    "a": [["45001.0", "1.0"]]
+                }
+            });
+            ws.send(Message::Text(snap1.to_string().into()))
+                .await
+                .unwrap();
+            // 2. Gap: U=15 > 10 + 1 -> invalidates book and queues unsubscribe + subscribe
+            let gap = json!({
+                "channel": "spot.obu",
+                "event": "update",
+                "result": {
+                    "t_us": now_us + 20_000,
+                    "s": "ob.BTC_USDT.50",
+                    "U": 15,
+                    "u": 16,
+                    "b": [["44999.0", "2.0"]],
+                    "a": []
+                }
+            });
+            ws.send(Message::Text(gap.to_string().into()))
+                .await
+                .unwrap();
+            // 3. Unsynced incremental arriving before the fresh snapshot -> must be dropped
+            let unsynced = json!({
+                "channel": "spot.obu",
+                "event": "update",
+                "result": {
+                    "t_us": now_us + 30_000,
+                    "s": "ob.BTC_USDT.50",
+                    "U": 17,
+                    "u": 18,
+                    "b": [["44998.0", "5.0"]],
+                    "a": []
+                }
+            });
+            ws.send(Message::Text(unsynced.to_string().into()))
+                .await
+                .unwrap();
+
+            // Read the unsubscribe + subscribe frames sent by the recorder (skip any ping)
+            let mut seen = Vec::new();
+            while seen.len() < 2 {
+                if let Some(Ok(Message::Text(txt))) = ws.next().await {
+                    let s = txt.to_string();
+                    if s.contains("spot.obu") {
+                        seen.push(s);
+                    }
+                } else {
+                    break;
+                }
+            }
+            let _ = tx.send(seen);
+
+            // 4. Fresh snapshot at u=20 after resubscribe + contiguous delta u=21
+            let snap2 = json!({
+                "channel": "spot.obu",
+                "result": {
+                    "t_us": now_us + 40_000,
+                    "full": true,
+                    "s": "ob.BTC_USDT.50",
+                    "u": 20,
+                    "b": [["45002.0", "3.0"]],
+                    "a": [["45003.0", "4.0"]]
+                }
+            });
+            ws.send(Message::Text(snap2.to_string().into()))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let delta = json!({
+                "channel": "spot.obu",
+                "event": "update",
+                "result": {
+                    "t_us": now_us + 90_000,
+                    "s": "ob.BTC_USDT.50",
+                    "U": 21,
+                    "u": 21,
+                    "b": [["45002.5", "1.25"]],
+                    "a": []
+                }
+            });
+            ws.send(Message::Text(delta.to_string().into()))
+                .await
+                .unwrap();
+            let _ = ws.send(Message::Close(None)).await;
+        });
+        (url, rx)
+    });
+
+    with_gate(
+        &runtime,
+        "gate_seq_gap",
+        &[json!({"category": "spot", "symbol": "BTC_USDT"})],
+        &ws_url,
+        Some("spot"),
+        |root| {
+            let market_data = root.join("market_data");
+            let before_ns =
+                (chrono::Utc::now().timestamp_nanos_opt().unwrap() - 60_000_000_000) as u64;
+            let _ = run_until_done(&runtime, run_from_env);
+            let after_ns =
+                (chrono::Utc::now().timestamp_nanos_opt().unwrap() + 60_000_000_000) as u64;
+
+            let resub_frames = runtime.block_on(resub_rx).unwrap();
+            assert_eq!(resub_frames.len(), 2, "expected unsubscribe + subscribe");
+            assert!(resub_frames[0].contains("\"unsubscribe\""), "{resub_frames:?}");
+            assert!(resub_frames[1].contains("\"subscribe\""), "{resub_frames:?}");
+
+            let replay = HistoricalMarketDataReader::new(Some(market_data)).unwrap();
+            let packets = replay
+                .load_packets(&InstrumentId::from("GATE.BTCUSDT"), before_ns, after_ns)
+                .unwrap();
+            let updates: Vec<_> = packets.iter().flat_map(|p| p.updates()).collect();
+            let snapshots: Vec<_> = updates
+                .iter()
+                .filter_map(|u| match &u.payload {
+                    MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(s)) => {
+                        Some((u.header.timestamp_ns, s))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(snapshots.len(), 2, "expected initial + resynced snapshot");
+            assert_eq!(snapshots[1].1.bids[0].price, 45002.0);
+            // Only the contiguous delta u=21 after snap2 should be archived; neither gap nor unsynced
+            let deltas: Vec<_> = updates
+                .iter()
+                .filter(|u| matches!(u.payload, MarketDataUpdatePayload::Level(_)))
+                .collect();
+            assert_eq!(deltas.len(), 1, "gapped and unsynced incrementals must not be archived");
+
+            // Mid-recording replay seeding: start strictly after snap2's receive time
+            // and verify seeds_from_snapshot rewinds to include snap2 before the delta.
+            let mid_start = snapshots[1].0 + 1;
+            let seeded_packets = replay
+                .load_packets(&InstrumentId::from("GATE.BTCUSDT"), mid_start, after_ns)
+                .unwrap();
+            let seeded_updates: Vec<_> = seeded_packets.iter().flat_map(|p| p.updates()).collect();
+            assert!(
+                matches!(
+                    seeded_updates.first().map(|u| &u.payload),
+                    Some(MarketDataUpdatePayload::Snapshot(
+                        SnapshotUpdate::BookSnapshot(s)
+                    )) if s.bids[0].price == 45002.0
+                ),
+                "mid-recording replay should seed from snap2"
+            );
+        },
+    );
+}

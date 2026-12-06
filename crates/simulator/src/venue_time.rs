@@ -19,6 +19,10 @@ use std::collections::BTreeMap;
 ///   and its trades' match times come before the book messages that show
 ///   them, which an instrument's venue time never steps back to. It would
 ///   match as on receive time.
+/// - **Gate:** its OBU book's venue time stays at a steady ~47 ms delay while
+///   trades lag in bursts with earlier match times, so monotonic clamping
+///   pushes late trades forward to the book message before them, matching as
+///   on receive time.
 /// - **Kraken:** its recordings' delay runs negative and drifts by tens of
 ///   milliseconds within an hour, so its venue time disagrees with our clock.
 /// - **Lighter:** some trades' venue time is seconds before they arrive, not
@@ -34,6 +38,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
             .split_once('.')
             .is_some_and(|(_, symbol)| is_perp_symbol(symbol)),
         SourceExchange::Coinbase
+        | SourceExchange::Gate
         | SourceExchange::Kraken
         | SourceExchange::Lighter
         | SourceExchange::Kuru
@@ -132,6 +137,8 @@ mod tests {
             // Spot, though its symbol ends in `P`.
             "BINANCE.BTCGBP",
             "COINBASE.BTCUSD",
+            "GATE.BTCUSDT",
+            "GATE.BTCUSDTP",
             "KRAKEN.BTCUSD",
             "LIGHTER.BTCUSDCP",
             "HELLOTRADE.BTCUSDCP",

@@ -9,6 +9,7 @@ mod bybit;
 mod coinbase;
 pub(crate) mod continuation;
 mod databento;
+mod gate;
 pub(crate) mod hellotrade;
 pub(crate) mod hyperliquid;
 mod kraken;
@@ -53,6 +54,7 @@ use bybit::BybitHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
 use continuation::ReplayContinuation;
 use databento::DatabentoHistoricalSource;
+use gate::GateHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
 use kraken::KrakenHistoricalSource;
@@ -672,6 +674,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "BINANCE" => BinanceHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "GATE" => GateHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

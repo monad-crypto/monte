@@ -207,6 +207,10 @@ The other venues are refused:
   the book messages that show them. An instrument never steps back in venue
   time, so those trades would be pushed forward to the book message before
   them, and Coinbase would match as on receive time.
+- **Gate:** its OBU book's venue time stays at a steady ~47 ms delay while
+  trades lag in bursts with earlier match times, so monotonic clamping pushes
+  late trades forward to the book message before them, matching as on receive
+  time.
 - **Kraken:** its recordings' delay runs negative (a median of −10 ms on
   `KRAKEN.BTCUSD`) and drifts by tens of milliseconds within an hour, so its
   venue time disagrees with our clock.
@@ -284,16 +288,16 @@ Fills are driven by market data:
   ahead of it.
 - Order-by-order venues (Kuru, KURU2, Perpl, Crystal): the simulated
   order queues behind the venue's named orders.
-- Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken,
-  Lighter, OKX) send levels, as images of every level or as changes to the
-  levels that moved. A simulated order keeps an estimate of the real quantity
-  ahead of it:
+- Level venues (Binance, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid,
+  Kraken, Lighter, OKX) send levels, as images of every level or as changes to
+  the levels that moved. A simulated order keeps an estimate of the real
+  quantity ahead of it:
   - Trades at its price take from that first.
   - A level drop that trades do not explain is a cancel, split by
     `level_cancel_ahead_exponent`; a rise joins behind.
-  - On Coinbase and Hyperliquid, whose book can show a trade before the trade
-    arrives, a trade that follows the drop it explains takes the front of the
-    queue instead.
+  - On Coinbase, Gate, and Hyperliquid, whose book can show a trade before the
+    trade arrives, a trade that follows the drop it explains takes the front of
+    the queue instead.
   - A level an image stops reaching is out of view, not empty: it holds what it
     last showed, and an order on it keeps its queue place. A trade priced
     through it fills it only up to the trade's quantity.

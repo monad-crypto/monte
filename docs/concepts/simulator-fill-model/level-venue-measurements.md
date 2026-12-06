@@ -25,6 +25,7 @@ Each venue's book messages and book lead are set in
 | Lighter | Changes | Trades first | none |
 | Kraken (spot) | Changes | Trades first | none |
 | Coinbase | Changes | Book usually first | 100 ms |
+| Gate (spot, perpetual) | Changes every 20 ms | Mixed; book leads in bursts | 200 ms |
 | Hyperliquid | Image of 20 levels a side | Book first | 5 ms |
 
 ## How trades were matched
@@ -124,6 +125,27 @@ Each venue's book messages and book lead are set in
   ETH-USD.
 - **The other 162 trades** came first, their changes up to 600 ms after.
 - **Book lead:** 100 ms.
+
+### Gate (spot and perpetual)
+
+- **Mixed ordering; book leads in bursts.** Over 65 seconds on 2026-12-06 from
+  23:07:59 UTC across `BTC_USDT` and `ETH_USDT` spot and USDT perpetuals, OBU
+  (`ob.<PAIR>.50`, 20 ms cadence) stayed at ~47 ms median receive-minus-exchange
+  delay while the trade stream lagged in bursts (up to 90 ms on spot and
+  380-645 ms on perpetuals):
+  - `GATE.BTCUSDT`: 299 trade-first vs 114 book-first (p95 book lead 162 ms;
+    98 of 114 had `t_us > create_time_us`).
+  - `GATE.ETHUSDT`: 79 trade-first vs 45 book-first (p95 book lead 136 ms;
+    33 of 45 had `t_us > create_time_us`).
+  - `GATE.BTCUSDTP`: 1,191 trade-first vs 1,167 book-first (p95 book lead
+    148 ms; 1,086 of 1,167 had `t_us > create_time_us`).
+  - `GATE.ETHUSDTP`: 406 trade-first vs 216 book-first (p95 book lead 120 ms;
+    210 of 216 had `t_us > create_time_us`).
+- **Depth.** 50 levels a side, with zero-size updates for levels leaving depth;
+  zero locked or crossed books across all 13,974 packets.
+- **Book lead:** 200 ms (covers p95 while avoiding misclassifying genuine
+  cancels as shown trades during the 380-645 ms perp trade-lag tail on a 20 ms
+  book).
 
 ### Hyperliquid
 

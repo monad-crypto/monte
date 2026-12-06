@@ -21,6 +21,7 @@ pub mod diagnostics;
 mod evm_abi;
 pub mod evm_rpc;
 pub mod feed_thread;
+pub mod gate;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod instrument_list;

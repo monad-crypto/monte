@@ -38,6 +38,7 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "hyperliquid_recorder": {"coin": str},
     "binance_recorder": {"category": str, "symbol": str},
     "bybit_recorder": {"category": str, "symbol": str},
+    "gate_recorder": {"category": str, "symbol": str},
     "okx_recorder": {"inst_id": str},
     "coinbase_recorder": {"product_id": str},
     "kraken_recorder": {"pair": str},
@@ -65,11 +66,12 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a
-# native-ID entry names it: Binance's own ``perp``, Bybit's ``linear``, and an
-# OKX instrument ID's ``-SWAP`` suffix.
+# native-ID entry names it: Binance's own ``perp``, Bybit's ``linear``, Gate's
+# ``spot`` / ``perp``, and an OKX instrument ID's ``-SWAP`` suffix.
 _NATIVE_CATEGORY = {
     "binance_recorder": lambda entry: entry["category"],
     "bybit_recorder": lambda entry: "perp" if entry["category"] == "linear" else entry["category"],
+    "gate_recorder": lambda entry: entry["category"],
     "okx_recorder": lambda entry: "perp" if entry["inst_id"].endswith("-SWAP") else "spot",
 }
 

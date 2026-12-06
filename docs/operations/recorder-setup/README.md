@@ -97,6 +97,7 @@ segments fall back to `legacy-market.json`; see
 | --- | --- | --- |
 | [Binance](../../venues/market-data/binance.md) | `binance_recorder` | `category`, `symbol` |
 | [Bybit](../../venues/market-data/bybit.md) | `bybit_recorder` | `category`, `symbol` |
+| [Gate](../../venues/market-data/gate.md) | `gate_recorder` | `category`, `symbol` |
 | [Coinbase](../../venues/market-data/coinbase.md) | `coinbase_recorder` | `product_id` |
 | [Crystal](../../venues/market-data/crystal.md) | `crystal_recorder` | `market_address` |
 | [Databento](../../venues/market-data/databento.md) | `databento_recorder` | `raw_symbol` |

@@ -351,6 +351,8 @@ class MarketDataCatalogTests(unittest.TestCase):
         # each market themselves and write its definition into every segment.
         cases = [
             (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD", "events"),
+            (("gate", "spot", "events", "BTC_USDT"), "GATE.BTCUSDT", "events"),
+            (("gate", "perp", "events", "BTC_USDT"), "GATE.BTCUSDTP", "events"),
             (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD", "events"),
             (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC", "events"),
             (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL", "events"),

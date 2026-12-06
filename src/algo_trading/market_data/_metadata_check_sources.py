@@ -33,4 +33,27 @@ def okx(client: Client, symbol: str) -> Observation:
     return Observation(number(row['ctVal']), f"API ctVal of {row['instId']} in underlying units")
 
 
-FETCHERS = {'OKX': okx}
+def gate(client: Client, symbol: str) -> Observation:
+    """A Gate USDT perpetual's contract value (``quanto_multiplier``). The
+    naming rule in ``crates/venues/src/gate.rs`` names ``BTC_USDT``
+    ``BTCUSDTP``: base, quote, and ``P``."""
+    require(symbol.endswith('P'), f'Gate {symbol} is not a perpetual; spot sizes in the base and needs no entry')
+    require(symbol.endswith('USDTP'), f'Gate {symbol} is not a USDT-settled perpetual')
+    base = symbol[:-5]
+    require(bool(base) and base.isascii() and base.isalnum() and base.isupper(),
+            f'Gate {symbol} has invalid base symbol {base!r}')
+    contract = f'{base}_USDT'
+    rows = client.json('https://api.gateio.ws/api/v4/futures/usdt/contracts')
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+            'API contract list must be an array of objects')
+    named = [row for row in rows if row.get('name') == contract]
+    require(len(named) == 1, f'expected one Gate USDT perpetual named {contract}; found {len(named)}')
+    row = named[0]
+    equal(row.get('type'), 'direct', 'type (inverse conversion unsupported)')
+    return Observation(
+        number(row['quanto_multiplier']),
+        f"API quanto_multiplier of {row['name']} in underlying units",
+    )
+
+
+FETCHERS = {'GATE': gate, 'OKX': okx}

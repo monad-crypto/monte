@@ -35,9 +35,12 @@ XAU_SWAP = {'instId': 'XAU-USDT-SWAP', 'instType': 'SWAP', 'ctType': 'linear',
 class MetadataCheckTests(unittest.TestCase):
     def test_real_catalog_has_only_entries_a_venue_can_check(self):
         expected = checker.catalog_multipliers(checker.CATALOG)
+        self.assertEqual(expected['GATE.BTCUSDTP'], Decimal('0.0001'))
+        self.assertEqual(expected['GATE.ETHUSDTP'], Decimal('0.01'))
         self.assertEqual(expected['OKX.XAUUSDTP'], Decimal('0.001'))
         self.assertTrue({i.partition('.')[0] for i in expected} <= sources.FETCHERS.keys())
-        # OKX spot sizes in the base, so has no entry.
+        # Gate and OKX spot size in the base, so have no entries.
+        self.assertFalse([i for i in expected if i.startswith('GATE.') and not i.endswith('P')])
         self.assertFalse([i for i in expected if i.startswith('OKX.') and not i.endswith('P')])
 
     def test_catalog_rejects_duplicate_and_unsupported_keys(self):
@@ -81,6 +84,22 @@ class MetadataCheckTests(unittest.TestCase):
                         {'code': '0', 'data': [XAU_SWAP, XAU_SWAP]}]:
             with self.subTest(payload=payload), self.assertRaises(CheckError):
                 sources.okx(FakeClient(payload), 'XAUUSDTP')
+
+    def test_gate_finds_perp_and_enforces_guardrails(self):
+        btc = {'name': 'BTC_USDT', 'type': 'direct', 'quanto_multiplier': '0.0001'}
+        eth = {'name': 'ETH_USDT', 'type': 'direct', 'quanto_multiplier': '0.01'}
+        client = FakeClient([eth, btc])
+        self.assertEqual(sources.gate(client, 'BTCUSDTP').multiplier, Decimal('0.0001'))
+        self.assertIn('/futures/usdt/contracts', client.calls[0][0])
+        with self.assertRaisesRegex(CheckError, 'not a perpetual'):
+            sources.gate(client, 'BTCUSDT')
+        with self.assertRaisesRegex(CheckError, 'not a USDT-settled perpetual'):
+            sources.gate(client, 'BTCUSDCP')
+        with self.assertRaises(CheckError):
+            sources.gate(FakeClient([{**btc, 'type': 'inverse'}]), 'BTCUSDTP')
+        for payload in [[], [btc, btc], {'bad': 'shape'}]:
+            with self.subTest(payload=payload), self.assertRaises(CheckError):
+                sources.gate(FakeClient(payload), 'BTCUSDTP')
 
     def test_http_success_and_errors_are_cached(self):
         client = Client()

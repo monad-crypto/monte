@@ -1,9 +1,9 @@
 """Check the entries of instrument-metadata.json against the venues' APIs,
 without modifying the catalog.
 
-The catalog lists only instruments that can size in contracts (OKX swaps)
-and any other whose quantity multiplier is not 1; every other
-instrument's venue states base units and has no entry to check.
+The catalog lists only instruments that can size in contracts (Gate USDT
+perpetuals and OKX swaps) and any other whose quantity multiplier is not 1;
+every other instrument's venue states base units and has no entry to check.
 """
 from __future__ import annotations
 

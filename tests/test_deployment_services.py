@@ -735,10 +735,11 @@ class DeploymentServicesTests(unittest.TestCase):
         for binary, entries in (
             ("binance_recorder", [{"category": "spot", "symbol": "BTCUSDT"}]),
             ("bybit_recorder", [{"category": "linear", "symbol": "BTCUSDT"}]),
+            ("gate_recorder", [{"category": "perp", "symbol": "BTC_USDT"}]),
             ("okx_recorder", [{"inst_id": "BTC-USDT-SWAP"}]),
         ):
             env = {"binance_recorder": "BINANCE_CATEGORY", "bybit_recorder": "BYBIT_CATEGORY",
-                   "okx_recorder": "OKX_CATEGORY"}[binary]
+                   "gate_recorder": "GATE_CATEGORY", "okx_recorder": "OKX_CATEGORY"}[binary]
             category = "spot" if binary == "binance_recorder" else "perp"
             recorder = {"name": "unit", "binary": binary, "extra_env": {env: category}}
             for refused in (
@@ -764,6 +765,8 @@ class DeploymentServicesTests(unittest.TestCase):
              {"category": "perp", "symbol": "BTCUSDT"}),
             ("bybit-spot", "bybit_recorder", "BYBIT_CATEGORY", "spot",
              {"category": "linear", "symbol": "BTCUSDT"}),
+            ("gate-spot", "gate_recorder", "GATE_CATEGORY", "spot",
+             {"category": "perp", "symbol": "BTC_USDT"}),
             ("okx-perp", "okx_recorder", "OKX_CATEGORY", "perp", {"inst_id": "BTC-USDT"}),
         ]
         config = DeploymentConfig.from_dict(
@@ -782,6 +785,7 @@ class DeploymentServicesTests(unittest.TestCase):
             [
                 "binance-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
                 "bybit-spot: a spot unit cannot record {'category': 'linear', 'symbol': 'BTCUSDT'}",
+                "gate-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTC_USDT'}",
                 "okx-perp: a perp unit cannot record {'inst_id': 'BTC-USDT'}",
             ],
         )

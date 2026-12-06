@@ -55,15 +55,22 @@ const BASE_UNIT_VENUES: &[&str] = &[
 
 /// Venues where an instrument can size in contracts, and which of their
 /// instruments do: each of those needs an entry, and a missing one is an
-/// error in replay and live consumption alike. OKX swaps size in contracts
-/// of `ctVal` base units, and the OKX naming rule ends a swap's symbol, and
-/// only a swap's, with `P`; OKX spot sizes in the base.
+/// error in replay and live consumption alike. Gate USDT perpetuals size in
+/// contracts of `quanto_multiplier` base units, and OKX swaps size in
+/// contracts of `ctVal` base units; both naming rules end a perpetual's
+/// symbol, and only a perpetual's, with `P`, while spot sizes in the base.
 ///
 /// A venue in neither list is an error: a new venue has to choose.
-const CONTRACT_SIZED_VENUES: &[(&str, fn(&str) -> bool)] = &[(
-    algo_mm_venues::okx::VENUE,
-    algo_mm_venues::okx::sizes_in_contracts,
-)];
+const CONTRACT_SIZED_VENUES: &[(&str, fn(&str) -> bool)] = &[
+    (
+        algo_mm_venues::gate::VENUE,
+        algo_mm_venues::gate::sizes_in_contracts,
+    ),
+    (
+        algo_mm_venues::okx::VENUE,
+        algo_mm_venues::okx::sizes_in_contracts,
+    ),
+];
 
 /// How an instrument's quantities are stated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

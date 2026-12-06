@@ -25,6 +25,7 @@ changes the recorder.
 | [Binance](binance.md) | Off-chain | Levels | No |
 | [Bybit](bybit.md) | Off-chain | Levels | No |
 | [Coinbase](coinbase.md) | Off-chain | Levels | No |
+| [Gate](gate.md) | Off-chain | Levels | No |
 | [Kraken](kraken.md) | Off-chain | Levels | No |
 | [OKX](okx.md) | Off-chain | Levels | No |
 | [Upbit](upbit.md) | Off-chain | Levels | No |

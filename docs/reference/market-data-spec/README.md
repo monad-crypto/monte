@@ -122,6 +122,8 @@ nanoseconds:
 | **Bybit** — trades (`publicTrade`) | `receivedTimestampNs` | `T` (trade fill time) | — (not archived separately) |
 | **Coinbase** — book (`level2`) | `receivedTimestampNs` | Envelope `timestamp` on snapshots; max level `event_time` on updates | — (not archived separately) |
 | **Coinbase** — trades (`market_trades`) | `receivedTimestampNs` | Trade `time` | — (not archived separately) |
+| **Gate** — book (`obu`) | `receivedTimestampNs` | `result.t_us` (μs, falls back to `result.t` ms / envelope `time_us`; minute images use write time) | Envelope `time_us` (μs, falls back to `time_ms` / `time`; `null` on minute images) |
+| **Gate** — trades (`trades`) | `receivedTimestampNs` | `result.create_time_us` (μs, falls back to `create_time_ms` / `create_time` / envelope `time_us`) | Envelope `time_us` (μs, falls back to `time_ms` / `time`) |
 | **Hyperliquid** — book (`l2Book`, `bbo`) & trades | `receivedTimestampNs` | Server `time` | — (not archived separately) |
 | **Kraken** — book & trades | `receivedTimestampNs` | Message `timestamp` (minute images use write time) | — (not archived separately) |
 | **Lighter** — book (`order_book`) | `receivedTimestampNs` | `last_updated_at` (μs) | — (not archived separately) |

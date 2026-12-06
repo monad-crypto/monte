@@ -65,6 +65,7 @@ and process layout.
 | Binance | [✓](venues/market-data/binance.md) |  | Off-chain | Spot, perpetual | Levels |
 | Bybit | [✓](venues/market-data/bybit.md) |  | Off-chain | Spot, perpetual | Levels |
 | Coinbase | [✓](venues/market-data/coinbase.md) |  | Off-chain | Spot | Levels |
+| Gate | [✓](venues/market-data/gate.md) |  | Off-chain | Spot, perpetual | Levels |
 | Kraken | [✓](venues/market-data/kraken.md) | [✓](venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
 | OKX | [✓](venues/market-data/okx.md) |  | Off-chain | Spot, perpetual | Levels |
 | Upbit | [✓](venues/market-data/upbit.md) |  | Off-chain | Spot | Levels |

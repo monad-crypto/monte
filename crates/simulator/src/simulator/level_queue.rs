@@ -46,6 +46,7 @@ impl QueueModel {
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
+            SourceExchange::Gate => levels(false, GATE_BOOK_LEAD_NS),
             SourceExchange::Bybit | SourceExchange::Kraken | SourceExchange::Okx => {
                 levels(false, 0)
             }
@@ -72,6 +73,12 @@ const HYPERLIQUID_BOOK_LEAD_NS: Timestamp = 5 * NS_PER_MS;
 /// Coinbase's book shows most trades before the trade arrives: by 14 ms at the
 /// median, and under 90 ms for 99 in 100.
 const COINBASE_BOOK_LEAD_NS: Timestamp = 100 * NS_PER_MS;
+/// Gate's OBU stream stays at ~47 ms delay while its trade stream lags in
+/// bursts, so 28-49% of trades arrive after the OBU update that showed them
+/// (p95 book lead 120-162 ms across spot and USDT perpetuals). Capped at 200 ms
+/// rather than the 380-645 ms perp trade-lag tail so a 20 ms book does not
+/// misclassify genuine cancels as shown trades.
+const GATE_BOOK_LEAD_NS: Timestamp = 200 * NS_PER_MS;
 /// How long a trade on a venue that sends level changes stands in for the
 /// change that will show it. Changes follow their trades within 150 ms on
 /// Bybit, OKX and Lighter, 4 ms on Kraken, and 600 ms on Coinbase. One that never comes was

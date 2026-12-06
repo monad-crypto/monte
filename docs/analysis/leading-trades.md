@@ -7,7 +7,7 @@ The conclusion from the sampled MON data is:
   `HELLOTRADE`, measured separately on BTC (see
   [HelloTrade](#hellotrade)), and `KRAKEN`, measured on each of USDC/USD,
   BTC/USD and ETH/USD (see [Kraken](#kraken)).
-- Leave it disabled for `COINBASE`, `HYPERLIQUID`, and `UPBIT` (see
+- Leave it disabled for `COINBASE`, `GATE`, `HYPERLIQUID`, and `UPBIT` (see
   [Upbit](#upbit)), where the observed relationship is less consistently a
   clean leading-trade pattern.
 - It is not needed for order-by-order venues such as `KURU1` and `PERPL`, where

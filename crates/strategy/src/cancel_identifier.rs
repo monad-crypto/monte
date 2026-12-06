@@ -14,6 +14,7 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::Binance => "BINANCE",
         SourceExchange::Bybit => "BYBIT",
         SourceExchange::Coinbase => "COINBASE",
+        SourceExchange::Gate => "GATE",
         SourceExchange::Hyperliquid => "HYPERLIQUID",
         SourceExchange::Kraken => "KRAKEN",
         SourceExchange::Kuru => "KURU1",

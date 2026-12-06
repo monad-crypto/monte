@@ -110,6 +110,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Hyperliquid | `{"coin": "xyz:ANT"}` |
 | Binance | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` |
 | Bybit | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` |
+| Gate | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` |
 | OKX | `{"inst_id": "BTC-USDT-SWAP"}` |
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |

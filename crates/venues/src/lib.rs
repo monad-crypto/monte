@@ -6,6 +6,7 @@ pub mod crystal;
 pub mod databento;
 pub mod evm;
 pub mod fees;
+pub mod gate;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod kraken;

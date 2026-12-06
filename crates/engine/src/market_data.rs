@@ -53,6 +53,7 @@ pub enum SourceExchange {
     Binance,
     Bybit,
     Coinbase,
+    Gate,
     Hyperliquid,
     Kraken,
     Kuru,
@@ -92,6 +93,7 @@ impl SourceExchange {
             Some(("BINANCE", _)) => Self::Binance,
             Some(("BYBIT", _)) => Self::Bybit,
             Some(("COINBASE", _)) => Self::Coinbase,
+            Some(("GATE", _)) => Self::Gate,
             Some(("HYPERLIQUID", _)) => Self::Hyperliquid,
             Some(("KRAKEN", _)) => Self::Kraken,
             Some(("KURU1", _)) => Self::Kuru,
@@ -121,6 +123,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bybit
             | Self::Coinbase
+            | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
             | Self::Lighter
@@ -146,6 +149,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bybit
             | Self::Coinbase
+            | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
             | Self::Lighter
@@ -173,6 +177,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bybit
             | Self::Coinbase
+            | Self::Gate
             | Self::Kraken
             | Self::Lighter
             | Self::Okx
@@ -202,15 +207,15 @@ impl SourceExchange {
     ///
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
-    /// every book message, Binance's diff-depth recorder and the Kraken recorder
-    /// archive an image of their own book every minute and publish it as a
-    /// venue snapshot (Kraken's from its first recording), and the
-    /// order-keyed recorders and the UNIV3 and UNIV4 recorders publish one a
-    /// minute as a recorder snapshot
+    /// every book message, Binance's diff-depth recorder, Gate's OBU recorder,
+    /// and the Kraken recorder archive an image of their own book every minute
+    /// and publish it as a venue snapshot (Gate's and Kraken's from their first
+    /// recording), and the order-keyed recorders and the UNIV3 and UNIV4
+    /// recorders publish one a minute as a recorder snapshot
     /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
     /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance and Kraken are held back by this. Every other venue answering true
+    /// Only Binance, Gate, and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
@@ -221,6 +226,7 @@ impl SourceExchange {
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Gate
             | Self::Hyperliquid
             | Self::HelloTrade
             | Self::Kraken
@@ -252,6 +258,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx => true,
             Self::Coinbase
+            | Self::Gate
             | Self::Hyperliquid
             | Self::Kuru
             | Self::Kuru2
@@ -1266,6 +1273,7 @@ mod tests {
             "BINANCE",
             "BYBIT",
             "COINBASE",
+            "GATE",
             "HYPERLIQUID",
             "KRAKEN",
             "KURU1",
@@ -1370,6 +1378,19 @@ mod tests {
             assert!(exchange.is_onchain(), "{instrument}");
             assert!(exchange.is_order_by_order(), "{instrument}");
             assert!(!exchange.caps_book_depth(), "{instrument}");
+        }
+    }
+
+    #[test]
+    fn gate_is_capped_waits_for_snapshot_and_does_not_clean_book_on_trades() {
+        for instrument in ["GATE.BTCUSDT", "GATE.BTCUSDTP"] {
+            let gate = exchange(instrument);
+            assert_eq!(gate, SourceExchange::Gate);
+            assert!(!gate.is_onchain());
+            assert!(!gate.is_order_by_order());
+            assert!(gate.caps_book_depth());
+            assert!(gate.feed_waits_for_a_snapshot());
+            assert!(!gate.trades_lead_the_book());
         }
     }
 }

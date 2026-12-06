@@ -27,16 +27,18 @@ current values, and how to check and change them.
     Databento, Kuru, KURU2, Crystal, Perpl, UNIV3, and UNIV4; each resolver refuses the
     markets that would size otherwise.
   - `CONTRACT_SIZED_VENUES`: instruments that can size in contracts, each of
-    which needs an entry. OKX swaps (the OKX naming rule ends a swap's
-    symbol, and only a swap's, with `P`; OKX spot sizes in the base).
+    which needs an entry. Gate USDT perpetuals and OKX swaps (both naming
+    rules end a perpetual's symbol, and only a perpetual's, with `P`; spot
+    sizes in the base).
 - A contract-sized instrument without an entry fails in replay and in live
   consumption alike: a strategy reading it off the live stream drops every
   envelope as unparseable, and the feed never becomes valid. Replay reads
   only this catalog, never a segment's `market_definition`, so the two
   always scale alike.
 - Recorders refuse to start rather than publish what consumers cannot scale:
-  the OKX recorder on a swap whose contract value (`ctVal`, in its
-  definition) has no entry or differs from it. The error says which entry to add or fix.
+  the Gate recorder on a perpetual whose `quanto_multiplier` and the OKX
+  recorder on a swap whose `ctVal` has no entry or differs from it. The error
+  says which entry to add or fix.
 - Nonpositive multipliers fail explicitly.
 - One value applies to all history. A contract change would need an
   effective-dated schema and a book-state conversion at the boundary; neither
@@ -50,6 +52,16 @@ current values, and how to check and change them.
   them.
 
 ## Catalog values
+
+- Gate USDT-settled linear perpetuals use these contract values
+  (`quanto_multiplier`), checked against
+  [Gate's public futures contracts API](https://api.gateio.ws/api/v4/futures/usdt/contracts)
+  on 2026-12-06:
+
+| Underlying | Units per contract |
+| --- | ---: |
+| BTC | 0.0001 |
+| ETH | 0.01 |
 
 - OKX linear swaps use these contract values, checked against
   [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP)
@@ -77,6 +89,8 @@ PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchan
 ```
 
 - Omit `--exchanges` to check every entry.
+- Gate: the USDT-settled linear (`type == "direct"`) perpetual the naming
+  rule names and its `quanto_multiplier`.
 - OKX: the swap the naming rule names, its `ctVal`, linear `ctType`, and
   `ctMult` of 1.
 - `OK`: the API agrees with the catalog.

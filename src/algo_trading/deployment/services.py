@@ -778,6 +778,7 @@ def _resolve_databento_schema(dataset: str, raw_schema: object) -> str:
 CATEGORY_RECORDERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "binance_recorder": ("BINANCE_CATEGORY", SPOT_OR_PERP),
     "bybit_recorder": ("BYBIT_CATEGORY", SPOT_OR_PERP),
+    "gate_recorder": ("GATE_CATEGORY", SPOT_OR_PERP),
     "okx_recorder": ("OKX_CATEGORY", SPOT_OR_PERP),
     "databento_recorder": ("DATABENTO_DATASET", DATABENTO_DATASETS),
 }
