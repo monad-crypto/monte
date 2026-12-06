@@ -4,7 +4,8 @@ use algo_mm_core::Side;
 use anyhow::{Context, Result};
 use apache_avro::types::Value;
 use databento::dbn::{
-    Action as DbnAction, Cmbp1Msg, Mbp1Msg, Mbp10Msg, Side as DbnSide, TradeMsg, UNDEF_PRICE,
+    Action as DbnAction, Cmbp1Msg, MboMsg, Mbp1Msg, Mbp10Msg, Side as DbnSide, TradeMsg,
+    UNDEF_PRICE,
 };
 
 #[derive(Clone, Debug)]
@@ -148,11 +149,36 @@ impl DatabentoEvent {
         })
     }
 
+    pub(super) fn from_mbo(raw_symbol: &str, msg: &MboMsg) -> Result<Self> {
+        let price = if msg.price == UNDEF_PRICE {
+            f64::NAN
+        } else {
+            msg.price_f64()
+        };
+        Ok(Self {
+            ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
+            ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            publisher_id: i32::from(msg.hd.publisher_id),
+            instrument_id: i64::from(msg.hd.instrument_id),
+            raw_symbol: raw_symbol.to_string(),
+            source_sequence: Some(i64::from(msg.sequence)),
+            payload: DatabentoPayload::Mbo {
+                action: dbn_action_code(msg.action()?),
+                side: side_from_dbn(msg.side()?),
+                order_id: msg.order_id.to_string(),
+                price,
+                size: f64::from(msg.size),
+                flags: msg.flags.raw(),
+            },
+        })
+    }
+
     pub(super) fn to_avro(self, sequence_number: i64) -> Value {
         let event_type = match &self.payload {
             DatabentoPayload::Bbo { .. } => Value::Enum(1, "Bbo".to_string()),
             DatabentoPayload::Trade { .. } => Value::Enum(2, "Trade".to_string()),
             DatabentoPayload::Book { .. } => Value::Enum(3, "Book".to_string()),
+            DatabentoPayload::Mbo { .. } => Value::Enum(4, "Mbo".to_string()),
         };
         let payload = match self.payload {
             DatabentoPayload::Bbo {
@@ -213,6 +239,24 @@ impl DatabentoEvent {
                     ),
                 ])),
             ),
+            DatabentoPayload::Mbo {
+                action,
+                side,
+                order_id,
+                price,
+                size,
+                flags,
+            } => Value::Union(
+                3,
+                Box::new(Value::Record(vec![
+                    ("action".to_string(), Value::String(action)),
+                    ("side".to_string(), optional_side_avro_enum(side)),
+                    ("orderId".to_string(), Value::String(order_id)),
+                    ("price".to_string(), Value::Double(price)),
+                    ("size".to_string(), Value::Double(size)),
+                    ("flags".to_string(), Value::Int(i32::from(flags))),
+                ])),
+            ),
         };
         Value::Record(vec![
             ("eventType".to_string(), event_type),
@@ -232,7 +276,9 @@ impl DatabentoEvent {
 
     pub(super) fn sort_rank(&self) -> i32 {
         match &self.payload {
-            DatabentoPayload::Bbo { .. } | DatabentoPayload::Book { .. } => 0,
+            DatabentoPayload::Bbo { .. }
+            | DatabentoPayload::Book { .. }
+            | DatabentoPayload::Mbo { .. } => 0,
             DatabentoPayload::Trade { .. } => 1,
         }
     }
@@ -264,6 +310,14 @@ pub(super) enum DatabentoPayload {
         side: Option<Side>,
         price: f64,
         size: f64,
+    },
+    Mbo {
+        action: String,
+        side: Option<Side>,
+        order_id: String,
+        price: f64,
+        size: f64,
+        flags: u8,
     },
 }
 

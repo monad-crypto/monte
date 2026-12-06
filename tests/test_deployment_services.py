@@ -18,6 +18,7 @@ from algo_trading.deployment.services import (
     colo_errors,
     CATEGORY_RECORDERS,
     DATABENTO_DATASETS,
+    DATABENTO_FEEDS,
     DeploymentConfig,
     env_example,
     generate_deployment,
@@ -374,10 +375,19 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_databento_datasets_match_the_recorders(self) -> None:
         source = Path("crates/venues/src/databento.rs").read_text(encoding="utf-8")
         datasets = source.split("pub const DATASETS: &[Dataset] = &[", 1)[1].split("\n];", 1)[0]
-        self.assertEqual(
-            tuple(re.findall(r'^\s*name: "([^"]+)",$', datasets, re.MULTILINE)),
-            DATABENTO_DATASETS,
-        )
+        schema_names = {
+            "Mbp1": "mbp-1",
+            "Cmbp1": "cmbp-1",
+            "Mbp10": "mbp-10",
+            "Mbo": "mbo",
+        }
+        names = re.findall(r'^\s*name: "([^"]+)",$', datasets, re.MULTILINE)
+        schemas = [
+            schema_names[s]
+            for s in re.findall(r"^\s*book_schema: BookSchema::(\w+),$", datasets, re.MULTILINE)
+        ]
+        self.assertEqual(tuple(zip(names, schemas, strict=True)), DATABENTO_FEEDS)
+        self.assertEqual(tuple(dict.fromkeys(names)), DATABENTO_DATASETS)
 
     def test_validate_rejects_two_units_recording_one_category(self) -> None:
         config = DeploymentConfig.from_dict(
@@ -418,8 +428,32 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
 
         self.assertIn(
-            "databento-equsm and databento both record databento_recorder EQUS.MINI", errors
+            "databento-equsm and databento both record databento_recorder EQUS.MINI:mbp-1", errors
         )
+
+    def test_validate_allows_xnas_itch_mbp10_and_mbo_together(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "recorders": [
+                    {
+                        "name": "databento-xnasi",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp-10"},
+                    },
+                    {
+                        "name": "databento-xnasmbo",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbo"},
+                    },
+                ],
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+        self.assertEqual([e for e in errors if "both record" in e], [])
 
     def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
         recorder = {"name": "coinbase", "binary": "coinbase_recorder"}

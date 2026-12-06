@@ -345,10 +345,14 @@ def validate_deployment(
         category_recorder = CATEGORY_RECORDERS.get(service.binary)
         if category_recorder is not None:
             category = (service.extra_env or {})[category_recorder[0]]
-            other = seen_categories.setdefault((service.binary, category), service.name)
+            category_key = category
+            if service.binary == "databento_recorder":
+                schema = _resolve_databento_schema(category, (service.extra_env or {}).get("DATABENTO_SCHEMA"))
+                category_key = f"{category}:{schema}"
+            other = seen_categories.setdefault((service.binary, category_key), service.name)
             if other != service.name:
                 errors.append(
-                    f"{service.name} and {other} both record {service.binary} {category}"
+                    f"{service.name} and {other} both record {service.binary} {category_key}"
                 )
             errors.extend(
                 native_category_errors(
@@ -737,9 +741,33 @@ _RENAMED_RECORDER_BINARIES = {
 
 
 SPOT_OR_PERP = ("spot", "perp")
-# The datasets a Databento recorder may record: `DATASETS` in
-# crates/venues/src/databento.rs, which a test keeps this in step with.
-DATABENTO_DATASETS = ("EQUS.MINI", "XNAS.BASIC", "XNAS.ITCH")
+# The (dataset, book_schema) feeds a Databento recorder may record: `DATASETS`
+# in crates/venues/src/databento.rs, which a test keeps this in step with.
+DATABENTO_FEEDS: tuple[tuple[str, str], ...] = (
+    ("EQUS.MINI", "mbp-1"),
+    ("XNAS.BASIC", "cmbp-1"),
+    ("XNAS.ITCH", "mbp-10"),
+    ("XNAS.ITCH", "mbo"),
+)
+DATABENTO_DATASETS = tuple(dict.fromkeys(dataset for dataset, _ in DATABENTO_FEEDS))
+
+
+def _resolve_databento_schema(dataset: str, raw_schema: object) -> str:
+    allowed = tuple(schema for ds, schema in DATABENTO_FEEDS if ds == dataset)
+    if raw_schema is None:
+        return allowed[0]
+    if not isinstance(raw_schema, str):
+        raise ValueError(f"DATABENTO_SCHEMA must be a string, got {raw_schema!r}")
+    normalized = raw_schema.strip().lower()
+    aliases = {"mbp1": "mbp-1", "cmbp1": "cmbp-1", "mbp10": "mbp-10"}
+    normalized = aliases.get(normalized, normalized)
+    if normalized not in allowed:
+        raise ValueError(
+            f"DATABENTO_SCHEMA {raw_schema!r} is not supported for {dataset}; "
+            f"expected {' or '.join(allowed)}"
+        )
+    return normalized
+
 
 # Recorders that record their categories over separate connections, and the
 # variable that picks the one category a process records, with its values:
@@ -754,7 +782,9 @@ CATEGORY_RECORDERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "databento_recorder": ("DATABENTO_DATASET", DATABENTO_DATASETS),
 }
 
-CATEGORY_RECORDER_ENV = frozenset(env for env, _ in CATEGORY_RECORDERS.values())
+CATEGORY_RECORDER_ENV = frozenset(env for env, _ in CATEGORY_RECORDERS.values()) | frozenset(
+    {"DATABENTO_SCHEMA"}
+)
 
 
 def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
@@ -779,11 +809,17 @@ def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
     category = CATEGORY_RECORDERS.get(binary)
     if category is not None:
         category_env, values = category
-        if (extra_env or {}).get(category_env) not in values:
+        dataset_or_cat = (extra_env or {}).get(category_env)
+        if dataset_or_cat not in values:
             raise ValueError(
                 f"recorder {name}: {binary} records one category per unit; "
                 f"set extra_env.{category_env} to {' or '.join(values)}"
             )
+        if binary == "databento_recorder":
+            try:
+                _resolve_databento_schema(dataset_or_cat, (extra_env or {}).get("DATABENTO_SCHEMA"))
+            except ValueError as exc:
+                raise ValueError(f"recorder {name}: {exc}") from exc
     stale = [key for key in ("config_env", "config_path") if key in data]
     if stale:
         raise ValueError(

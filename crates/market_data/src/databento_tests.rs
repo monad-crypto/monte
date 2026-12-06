@@ -153,6 +153,7 @@ enum Book {
     Mbp1(Mbp1Msg),
     Cmbp1(Cmbp1Msg),
     Mbp10(Mbp10Msg),
+    Mbo(Vec<MboMsg>),
 }
 
 /// A historical API answering a request for its book's schema with the book,
@@ -175,17 +176,19 @@ async fn fake_historical(book: Book, trades: Vec<TradeMsg>) -> String {
                     let is_mbp10 = body.contains("schema=mbp-10");
                     let is_mbp1 = !is_mbp10 && body.contains("schema=mbp-1");
                     let is_cmbp1 = body.contains("schema=cmbp-1");
-                    let response = match (&book, is_mbp1, is_cmbp1, is_mbp10) {
-                        (Book::Mbp1(book), true, _, _) => {
+                    let is_mbo = body.contains("schema=mbo");
+                    let response = match (&book, is_mbp1, is_cmbp1, is_mbp10, is_mbo) {
+                        (Book::Mbp1(book), true, _, _, _) => {
                             Ok(dbn_body(DbnSchema::Mbp1, std::slice::from_ref(book)))
                         }
-                        (Book::Cmbp1(book), _, true, _) => {
+                        (Book::Cmbp1(book), _, true, _, _) => {
                             Ok(dbn_body(DbnSchema::Cmbp1, std::slice::from_ref(book)))
                         }
-                        (Book::Mbp10(book), _, _, true) => {
+                        (Book::Mbp10(book), _, _, true, _) => {
                             Ok(dbn_body(DbnSchema::Mbp10, std::slice::from_ref(book)))
                         }
-                        (_, false, false, false) => Ok(dbn_body(DbnSchema::Trades, &trades)),
+                        (Book::Mbo(records), _, _, _, true) => Ok(dbn_body(DbnSchema::Mbo, records)),
+                        (_, false, false, false, false) => Ok(dbn_body(DbnSchema::Trades, &trades)),
                         _ => Err(br#"{"detail":{"case":"dataset_schema_not_supported"}}"#.to_vec()),
                     };
                     let (status, response) = match response {
@@ -409,11 +412,15 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
     ));
     let mut runtime = MarketRuntime {
         writer: new_background(schema, Codec::Null, root.clone(), &market, 0, None).unwrap(),
+        instrument: InstrumentId::from("DB.XNASB.ANT"),
         config: market,
         live: LiveBatcher::new(
             BestEffortNatsPublisher::disabled(),
             LiveEnvelopeHeader::for_market("DATABENTO", "ANT", None, "test"),
         ),
+        snapshot_writer: None,
+        mbo_book: None,
+        next_snapshot_ns: None,
         side_inferer: DatabentoTradeSideInferer::default(),
     };
     let trade = |publisher_id: i32, price: f64| DatabentoEvent {
@@ -562,6 +569,151 @@ fn a_nasdaq_itch_mbp10_backfill_records_and_replays_depth() {
             assert_eq!(replayed_trade.side, algo_mm_core::Side::Buy);
             assert_eq!(replayed_trade.price, 500.02);
             assert_eq!(replayed_trade.size, 50.0);
+        },
+    );
+}
+
+/// Nasdaq TotalView-ITCH (`XNAS.ITCH`) in `mbo` mode seeds resting orders from
+/// before `WRITE_START_NS`, writes 1-minute full book snapshots into
+/// `db/xnasmbo/snapshots`, archives every MBO event into `db/xnasmbo/events`,
+/// and replays order-by-order updates without double-counting Trade+Fill+Cancel.
+#[test]
+fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now = now_timestamp_ns().unwrap();
+    let seed_start = now - 180_000_000_000;
+    let write_start = now - 120_000_000_000;
+    let write_end = now - 30_000_000_000;
+
+    let mbo = |ts: i64,
+               seq: u32,
+               action: u8,
+               side: u8,
+               order_id: u64,
+               price: i64,
+               size: u32|
+     -> MboMsg {
+        let mut msg = MboMsg::default();
+        msg.hd.ts_event = u64::try_from(ts).unwrap();
+        msg.ts_recv = u64::try_from(ts).unwrap();
+        msg.hd.instrument_id = 42;
+        msg.hd.publisher_id = 2;
+        msg.sequence = seq;
+        msg.action = action as std::ffi::c_char;
+        msg.side = side as std::ffi::c_char;
+        msg.order_id = order_id;
+        msg.price = price;
+        msg.size = size;
+        msg
+    };
+
+    let records = vec![
+        // Pre-window resting orders: seeded into the initial snapshot at write_start.
+        mbo(seed_start + 1_000, 1, b'A', b'B', 1001, 500_000_000_000, 100),
+        mbo(seed_start + 2_000, 2, b'A', b'A', 1002, 500_020_000_000, 200),
+        // In-window Add at a second bid level.
+        mbo(write_start + 10_000, 3, b'A', b'B', 1003, 499_990_000_000, 50),
+        // In-window Modify moving order 1003 up to 500.00 with size 75.
+        mbo(write_start + 20_000, 4, b'M', b'B', 1003, 500_000_000_000, 75),
+        // In-window Trade + Fill + partial Cancel against resting ask 1002 (50 shares).
+        mbo(write_start + 30_000, 5, b'T', b'B', 0, 500_020_000_000, 50),
+        mbo(write_start + 30_000, 6, b'F', b'A', 1002, 500_020_000_000, 50),
+        mbo(write_start + 30_000, 7, b'C', b'A', 1002, 500_020_000_000, 50),
+        // Event 65s later triggers a second 1-minute snapshot.
+        mbo(
+            write_start + 65_000_000_000,
+            8,
+            b'C',
+            b'B',
+            1001,
+            500_000_000_000,
+            100,
+        ),
+    ];
+
+    let historical_url = runtime.block_on(fake_historical(Book::Mbo(records), Vec::new()));
+    let seed_s = seed_start.to_string();
+    let start_s = write_start.to_string();
+    let end_s = write_end.to_string();
+    with_symbols(
+        "databento_backfill_xnas_itch_mbo",
+        &[json!({"raw_symbol": "SPY"})],
+        &[
+            ("DATABENTO_DATASET", Some("XNAS.ITCH")),
+            ("DATABENTO_SCHEMA", Some("mbo")),
+            ("DATABENTO_API_KEY", Some("db-test")),
+            ("DATABENTO_HISTORICAL_URL", Some(historical_url.as_str())),
+            ("DATABENTO_MBO_SEED_START_NS", Some(seed_s.as_str())),
+            ("WRITE_START_NS", Some(start_s.as_str())),
+            ("WRITE_END_NS", Some(end_s.as_str())),
+            ("DATABENTO_BACKFILL_CHUNK_SECONDS", None),
+            ("BACKFILL_CHUNK_SECONDS", None),
+            ("DATABENTO_BACKFILL_REQUEST_PAD_SECONDS", None),
+            ("BACKFILL_REQUEST_PAD_SECONDS", None),
+        ],
+        |root| {
+            runtime.block_on(run_backfill_from_env()).unwrap();
+            let market_data = root.join("market_data");
+            let event_files = segment_files(&market_data.join("db/xnasmbo/events/SPY"));
+            assert!(!event_files.is_empty(), "{event_files:?}");
+            let definition: MarketDefinition = segment_definition(&event_files[0]);
+            assert_eq!(definition.instrument, "DB.XNASMBO.SPY");
+            assert_eq!(definition.dataset, "XNAS.ITCH");
+            let event_rows: usize = event_files.iter().map(|f| segment_rows(f)).sum();
+            assert_eq!(event_rows, 6, "6 in-window MBO records");
+
+            let snapshot_files = segment_files(&market_data.join("db/xnasmbo/snapshots/SPY"));
+            assert!(!snapshot_files.is_empty(), "{snapshot_files:?}");
+            let snapshot_rows: usize = snapshot_files.iter().map(|f| segment_rows(f)).sum();
+            assert_eq!(
+                snapshot_rows,
+                2,
+                "initial snapshot at write_start + 1-minute snapshot at +65s"
+            );
+
+            // Replay into a Feed and verify the book state matches every step.
+            let packets = replay_recent(&market_data, "DB.XNASMBO.SPY").unwrap();
+            let mut feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
+            let mut trades = Vec::new();
+            for packet in &packets {
+                for update in packet.updates() {
+                    match &update.payload {
+                        MarketDataUpdatePayload::Snapshot(
+                            algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                        ) => {
+                            feed = algo_mm_feed::Feed::from_levels(
+                                snap.instrument.clone(),
+                                snap.bids.clone(),
+                                snap.asks.clone(),
+                            );
+                        }
+                        MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
+                            algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                        ))
+                        | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
+                            algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                        ))
+                        | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
+                            algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                        )) => feed.apply_order_book_update(order),
+                        MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
+                            trades.push((t.side, t.price, t.size));
+                        }
+                        other => panic!("unexpected update: {other:?}"),
+                    }
+                }
+            }
+            assert!(feed.is_valid());
+            // Only one trade print (Fill did not double-count).
+            assert_eq!(trades, vec![(Side::Buy, 500.02, 50.0)]);
+            // Final book: order 1001 canceled, order 1003 resting at 500.00 (75),
+            // order 1002 reduced from 200 to 150 at 500.02.
+            assert_eq!(feed.buy_book().levels().len(), 1);
+            assert_eq!(feed.buy_book().levels()[0].price, 500.0);
+            assert_eq!(feed.buy_book().levels()[0].quantity(), 75.0);
+            assert_eq!(feed.sell_book().levels().len(), 1);
+            assert_eq!(feed.sell_book().levels()[0].price, 500.02);
+            assert_eq!(feed.sell_book().levels()[0].quantity(), 150.0);
         },
     );
 }

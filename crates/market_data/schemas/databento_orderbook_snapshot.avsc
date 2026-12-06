@@ -1,0 +1,46 @@
+{
+  "type": "record",
+  "name": "DatabentoOrderBookSnapshot",
+  "namespace": "io.databento.marketdata.v1",
+  "doc": "Full per-order resting book snapshot for an MBO Databento market, written every minute to seed replay.",
+  "fields": [
+    {
+      "name": "snapshotTimestampNs",
+      "type": "long",
+      "doc": "Databento receive timestamp of the event at which this snapshot was taken, in Unix epoch nanoseconds."
+    },
+    {
+      "name": "sequenceNumber",
+      "type": "long",
+      "doc": "Writer-local monotonic sequence number of the latest event applied to this snapshot."
+    },
+    {
+      "name": "rawSymbol",
+      "type": "string",
+      "doc": "Databento raw symbol, for example SPY."
+    },
+    {
+      "name": "orders",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "DatabentoSnapshotOrder",
+          "fields": [
+            {
+              "name": "side",
+              "type": {
+                "type": "enum",
+                "name": "SnapshotSide",
+                "symbols": ["Buy", "Sell"]
+              }
+            },
+            { "name": "price", "type": "double" },
+            { "name": "orderId", "type": "string" },
+            { "name": "size", "type": "double" }
+          ]
+        }
+      }
+    }
+  ]
+}

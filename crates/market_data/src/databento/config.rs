@@ -44,7 +44,9 @@ impl Config {
         let requested_schema = env_var_any(&["DATABENTO_SCHEMA", "MARKET_DATA_SCHEMA"])
             .map(|value| {
                 definitions::BookSchema::parse(&value).ok_or_else(|| {
-                    anyhow!("unknown DATABENTO_SCHEMA {value:?}: expected mbp-1, cmbp-1, or mbp-10")
+                    anyhow!(
+                        "unknown DATABENTO_SCHEMA {value:?}: expected mbp-1, cmbp-1, mbp-10, or mbo"
+                    )
                 })
             })
             .transpose()?;
@@ -192,6 +194,9 @@ pub(super) struct BackfillConfig {
     pub(super) historical_url: String,
     pub(super) write_start_ns: i64,
     pub(super) write_end_ns: i64,
+    /// Optional start of the MBO seed window before `write_start_ns`. When
+    /// unset, MBO backfill seeds from UTC midnight of `write_start_ns`.
+    pub(super) mbo_seed_start_ns: Option<i64>,
     pub(super) query_chunk_ns: i64,
     pub(super) request_pad_ns: i64,
     pub(super) segment_duration: Option<Duration>,
@@ -211,6 +216,18 @@ impl BackfillConfig {
         if write_start_ns >= write_end_ns {
             bail!("WRITE_START_NS must be less than WRITE_END_NS");
         }
+        let mbo_seed_start_ns = env_var_any(&["DATABENTO_MBO_SEED_START_NS"])
+            .map(|value| {
+                let parsed: i64 = value
+                    .parse()
+                    .context("invalid DATABENTO_MBO_SEED_START_NS")?;
+                ensure!(
+                    parsed >= 0 && parsed <= write_start_ns,
+                    "DATABENTO_MBO_SEED_START_NS must be in 0..=WRITE_START_NS"
+                );
+                Ok::<i64, anyhow::Error>(parsed)
+            })
+            .transpose()?;
         let query_chunk_ns = parse_optional_duration_ns_env(
             &["DATABENTO_BACKFILL_CHUNK_SECONDS", "BACKFILL_CHUNK_SECONDS"],
             DEFAULT_BACKFILL_QUERY_CHUNK,
@@ -232,6 +249,7 @@ impl BackfillConfig {
                 .unwrap_or_else(|| DEFAULT_HISTORICAL_URL.to_string()),
             write_start_ns,
             write_end_ns,
+            mbo_seed_start_ns,
             query_chunk_ns,
             request_pad_ns,
             segment_duration: base.segment_duration,

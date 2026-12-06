@@ -258,6 +258,9 @@ pub enum GenericSourceEventType {
     RecorderBookSnapshot,
     LevelUpdate,
     PublicTrade,
+    OrderAdded,
+    OrderChanged,
+    OrderCanceled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +659,49 @@ impl MarketDataUpdate {
         Self::new(
             header,
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update)),
+        )
+    }
+
+    pub fn order_added(instrument: impl Into<InstrumentId>, update: OrderBookUpdate) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.book_update.timestamp,
+            instrument,
+            SourceEventType::Generic(GenericSourceEventType::OrderAdded),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(update))),
+        )
+    }
+
+    pub fn order_changed(instrument: impl Into<InstrumentId>, update: OrderBookUpdate) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.book_update.timestamp,
+            instrument,
+            SourceEventType::Generic(GenericSourceEventType::OrderChanged),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(
+                update,
+            ))),
+        )
+    }
+
+    pub fn order_canceled(instrument: impl Into<InstrumentId>, update: OrderBookUpdate) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.book_update.timestamp,
+            instrument,
+            SourceEventType::Generic(GenericSourceEventType::OrderCanceled),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
+                update,
+            ))),
         )
     }
 

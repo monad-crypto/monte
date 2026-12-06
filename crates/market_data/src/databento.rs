@@ -1,11 +1,13 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveEnvelopeMeta,
-    LiveMarketDataUpdate, new_publisher_session_id,
+    LiveMarketDataUpdate, live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use crate::recorder_common::{ShutdownSignal, now_timestamp_ns};
 use crate::recorder_websocket::MAX_READY_FRAMES;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
+use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_engine::MarketDataUpdate;
 use algo_mm_venues::databento::BookSchema;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema as AvroSchema};
@@ -14,7 +16,7 @@ use config::{BackfillConfig, Config, MarketConfig, SymbolCheck, normalize_raw_sy
 use databento::{
     LiveClient,
     dbn::{
-        Cmbp1Msg, Mbp1Msg, Mbp10Msg, PitSymbolMap, SType, Schema as DbnSchema, TradeMsg,
+        Cmbp1Msg, MboMsg, Mbp1Msg, Mbp10Msg, PitSymbolMap, SType, Schema as DbnSchema, TradeMsg,
         decode::{DbnDecoder, DecodeRecord},
     },
     live::Subscription,
@@ -23,20 +25,25 @@ use dotenvy::dotenv;
 use events::{DatabentoEvent, DatabentoPayload, finite_positive_level};
 pub(crate) use events::{DatabentoTradeSideInferer, carries_trade};
 use futures_util::FutureExt;
+pub(crate) use mbo::{ArchivedMboSnapshot, MboBookState, MboRecord};
+use mbo::SNAPSHOT_INTERVAL_NS;
 use std::{collections::HashMap, io::Cursor, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 
 mod config;
 mod events;
+mod mbo;
 
 /// How long after the live session starts every raw symbol must be mapped.
 const SYMBOL_MAPPING_TIMEOUT: Duration = Duration::from_secs(60);
+const NANOS_PER_DAY: i64 = 86_400_000_000_000;
 
 fn dbn_book_schema(book_schema: BookSchema) -> DbnSchema {
     match book_schema {
         BookSchema::Mbp1 => DbnSchema::Mbp1,
         BookSchema::Cmbp1 => DbnSchema::Cmbp1,
         BookSchema::Mbp10 => DbnSchema::Mbp10,
+        BookSchema::Mbo => DbnSchema::Mbo,
     }
 }
 
@@ -64,6 +71,20 @@ fn closed_until(now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     }
 }
 
+fn parse_event_schema() -> Result<&'static AvroSchema> {
+    Ok(Box::leak(Box::new(
+        AvroSchema::parse_str(include_str!("../schemas/databento_market_event.avsc"))
+            .context("failed to parse Databento Avro schema")?,
+    )))
+}
+
+fn parse_snapshot_schema() -> Result<&'static AvroSchema> {
+    Ok(Box::leak(Box::new(
+        AvroSchema::parse_str(include_str!("../schemas/databento_orderbook_snapshot.avsc"))
+            .context("failed to parse Databento MBO snapshot Avro schema")?,
+    )))
+}
+
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
@@ -72,11 +93,13 @@ pub async fn run_from_env() -> Result<()> {
     // here rather than in `Config::from_env`, which the config watcher re-runs:
     // a second claim opens a second descriptor and conflicts with our own lock.
     crate::archive_lock::claim_category(&config.data_dir, &config.namespace_dir)?;
-    let schema = Box::leak(Box::new(
-        AvroSchema::parse_str(include_str!("../schemas/databento_market_event.avsc"))
-            .context("failed to parse Databento Avro schema")?,
-    ));
-    App::new(config, schema)?.run().await
+    let schema = parse_event_schema()?;
+    let snapshot_schema = config
+        .book_schema
+        .is_order_by_order()
+        .then(parse_snapshot_schema)
+        .transpose()?;
+    App::new(config, schema, snapshot_schema)?.run().await
 }
 
 pub async fn run_backfill_from_env() -> Result<()> {
@@ -84,11 +107,15 @@ pub async fn run_backfill_from_env() -> Result<()> {
 
     let config = BackfillConfig::from_env()?;
     crate::archive_lock::claim_category(&config.data_dir, &config.namespace_dir)?;
-    let schema = Box::leak(Box::new(
-        AvroSchema::parse_str(include_str!("../schemas/databento_market_event.avsc"))
-            .context("failed to parse Databento Avro schema")?,
-    ));
-    BackfillApp::new(config, schema)?.run().await
+    let schema = parse_event_schema()?;
+    let snapshot_schema = config
+        .book_schema
+        .is_order_by_order()
+        .then(parse_snapshot_schema)
+        .transpose()?;
+    BackfillApp::new(config, schema, snapshot_schema)?
+        .run()
+        .await
 }
 
 struct App {
@@ -100,18 +127,38 @@ struct App {
 }
 
 impl App {
-    fn new(config: Config, schema: &'static AvroSchema) -> Result<Self> {
+    fn new(
+        config: Config,
+        schema: &'static AvroSchema,
+        snapshot_schema: Option<&'static AvroSchema>,
+    ) -> Result<Self> {
         let recording_start_ns = now_timestamp_ns()?;
         let publisher = BestEffortNatsPublisher::from_env("databento-market-data-writer");
         let publisher_session_id = new_publisher_session_id("databento");
+        let dataset_root = config.data_dir.join(&config.namespace_dir);
         let markets = config
             .markets
             .iter()
             .map(|market| {
+                let instrument = InstrumentId::from(
+                    format!("{}.{}", algo_mm_venues::databento::VENUE, market.symbol).as_str(),
+                );
+                let snapshot_writer = match snapshot_schema {
+                    Some(snap_schema) => Some(new_snapshot_background(
+                        snap_schema,
+                        config.avro_codec.codec(),
+                        dataset_root.clone(),
+                        market,
+                        recording_start_ns,
+                        config.segment_duration,
+                    )?),
+                    None => None,
+                };
                 Ok((
                     market.raw_symbol.clone(),
                     MarketRuntime {
                         config: market.clone(),
+                        instrument,
                         live: LiveBatcher::new(
                             publisher.clone(),
                             LiveEnvelopeHeader::new(
@@ -129,11 +176,17 @@ impl App {
                         writer: new_background(
                             schema,
                             config.avro_codec.codec(),
-                            config.data_dir.join(&config.namespace_dir),
+                            dataset_root.clone(),
                             market,
                             recording_start_ns,
                             config.segment_duration,
                         )?,
+                        snapshot_writer,
+                        mbo_book: config
+                            .book_schema
+                            .is_order_by_order()
+                            .then(MboBookState::default),
+                        next_snapshot_ns: None,
                         side_inferer: DatabentoTradeSideInferer::default(),
                     },
                 ))
@@ -183,26 +236,41 @@ impl App {
             .map(|market| market.raw_symbol.as_str())
             .collect::<Vec<_>>();
         let book_schema = dbn_book_schema(self.config.book_schema);
-        client
-            .subscribe(
-                Subscription::builder()
-                    .symbols(symbols.clone())
-                    .schema(book_schema)
-                    .stype_in(SType::RawSymbol)
-                    .build(),
-            )
-            .await
-            .with_context(|| format!("failed to subscribe Databento {book_schema}"))?;
-        client
-            .subscribe(
-                Subscription::builder()
-                    .symbols(symbols)
-                    .schema(DbnSchema::Trades)
-                    .stype_in(SType::RawSymbol)
-                    .build(),
-            )
-            .await
-            .context("failed to subscribe Databento Trades")?;
+        if self.config.book_schema.is_order_by_order() {
+            // MBO carries trades inline and supports live snapshot seeding.
+            client
+                .subscribe(
+                    Subscription::builder()
+                        .symbols(symbols)
+                        .schema(book_schema)
+                        .stype_in(SType::RawSymbol)
+                        .use_snapshot(true)
+                        .build(),
+                )
+                .await
+                .with_context(|| format!("failed to subscribe Databento {book_schema}"))?;
+        } else {
+            client
+                .subscribe(
+                    Subscription::builder()
+                        .symbols(symbols.clone())
+                        .schema(book_schema)
+                        .stype_in(SType::RawSymbol)
+                        .build(),
+                )
+                .await
+                .with_context(|| format!("failed to subscribe Databento {book_schema}"))?;
+            client
+                .subscribe(
+                    Subscription::builder()
+                        .symbols(symbols)
+                        .schema(DbnSchema::Trades)
+                        .stype_in(SType::RawSymbol)
+                        .build(),
+                )
+                .await
+                .context("failed to subscribe Databento Trades")?;
+        }
         client
             .start()
             .await
@@ -256,6 +324,8 @@ impl App {
                             self.handle_cmbp1(&symbol_map, cmbp1)?;
                         } else if let Some(mbp10) = record.get::<Mbp10Msg>() {
                             self.handle_mbp10(&symbol_map, mbp10)?;
+                        } else if let Some(mbo) = record.get::<MboMsg>() {
+                            self.handle_mbo(&symbol_map, mbo)?;
                         } else if let Some(trade) = record.get::<TradeMsg>() {
                             self.handle_trade(&symbol_map, trade)?;
                         } else {
@@ -299,6 +369,12 @@ impl App {
         self.append(&raw_symbol, event)
     }
 
+    fn handle_mbo(&mut self, symbol_map: &PitSymbolMap, msg: &MboMsg) -> Result<()> {
+        let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
+        let event = DatabentoEvent::from_mbo(&raw_symbol, msg)?;
+        self.append(&raw_symbol, event)
+    }
+
     fn handle_trade(&mut self, symbol_map: &PitSymbolMap, msg: &TradeMsg) -> Result<()> {
         let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
         let event = DatabentoEvent::from_trade(&raw_symbol, msg)?;
@@ -339,6 +415,9 @@ impl App {
         for market in self.markets.values_mut() {
             market.live.flush();
             market.writer.release()?;
+            if let Some(snapshot_writer) = &mut market.snapshot_writer {
+                snapshot_writer.release()?;
+            }
         }
         Ok(())
     }
@@ -346,6 +425,9 @@ impl App {
     fn close_expired_writers(&mut self, now_ns: i64) -> Result<()> {
         for market in self.markets.values_mut() {
             market.writer.close_expired(now_ns)?;
+            if let Some(snapshot_writer) = &mut market.snapshot_writer {
+                snapshot_writer.close_expired(now_ns)?;
+            }
         }
         Ok(())
     }
@@ -353,6 +435,9 @@ impl App {
     fn close_writers(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.writer.close()?;
+            if let Some(snapshot_writer) = &mut market.snapshot_writer {
+                snapshot_writer.close()?;
+            }
         }
         Ok(())
     }
@@ -361,18 +446,31 @@ impl App {
 struct BackfillApp {
     config: BackfillConfig,
     schema: &'static AvroSchema,
+    snapshot_schema: Option<&'static AvroSchema>,
 }
 
 impl BackfillApp {
-    fn new(config: BackfillConfig, schema: &'static AvroSchema) -> Result<Self> {
-        Ok(Self { config, schema })
+    fn new(
+        config: BackfillConfig,
+        schema: &'static AvroSchema,
+        snapshot_schema: Option<&'static AvroSchema>,
+    ) -> Result<Self> {
+        Ok(Self {
+            config,
+            schema,
+            snapshot_schema,
+        })
     }
 
     async fn run(&self) -> Result<()> {
         let client = reqwest::Client::new();
 
         for market in &self.config.markets {
-            self.backfill_market(&client, market).await?;
+            if self.config.book_schema.is_order_by_order() {
+                self.backfill_mbo_market(&client, market).await?;
+            } else {
+                self.backfill_market(&client, market).await?;
+            }
         }
         Ok(())
     }
@@ -420,6 +518,169 @@ impl BackfillApp {
         writer.close_at(self.config.write_end_ns)
     }
 
+    async fn backfill_mbo_market(
+        &self,
+        client: &reqwest::Client,
+        market: &MarketConfig,
+    ) -> Result<()> {
+        let snapshot_schema = self
+            .snapshot_schema
+            .ok_or_else(|| anyhow!("missing MBO snapshot schema"))?;
+        let dataset_root = self.config.data_dir.join(&self.config.namespace_dir);
+        let instrument = InstrumentId::from(
+            format!("{}.{}", algo_mm_venues::databento::VENUE, market.symbol).as_str(),
+        );
+        let mut book = MboBookState::default();
+
+        // Seed the order book from UTC midnight (or DATABENTO_MBO_SEED_START_NS)
+        // up to write_start_ns so the first snapshot has every resting order.
+        let seed_start_ns = self
+            .config
+            .mbo_seed_start_ns
+            .unwrap_or_else(|| self.config.write_start_ns - (self.config.write_start_ns % NANOS_PER_DAY));
+        let mut seed_chunk_start = seed_start_ns;
+        while seed_chunk_start < self.config.write_start_ns {
+            let seed_chunk_end = seed_chunk_start
+                .saturating_add(self.config.query_chunk_ns)
+                .min(self.config.write_start_ns);
+            let mut events = self
+                .fetch_schema_events(
+                    client,
+                    market,
+                    DbnSchema::Mbo,
+                    seed_chunk_start,
+                    seed_chunk_end,
+                    seed_start_ns,
+                    self.config.write_start_ns,
+                )
+                .await?;
+            events.sort_by_key(|event| {
+                (
+                    event.ts_recv_ns,
+                    event.ts_event_ns,
+                    event.source_sequence.unwrap_or_default(),
+                )
+            });
+            for event in &events {
+                if let DatabentoPayload::Mbo {
+                    action,
+                    side,
+                    order_id,
+                    price,
+                    size,
+                    flags,
+                } = &event.payload
+                {
+                    book.apply_record(
+                        &instrument,
+                        &MboRecord {
+                            timestamp_ns: event.ts_recv_ns,
+                            action,
+                            side: *side,
+                            order_id,
+                            price: *price,
+                            size: *size,
+                            flags: *flags,
+                        },
+                    );
+                }
+            }
+            seed_chunk_start = seed_chunk_end;
+        }
+
+        let mut writer = RotatingAvroWriter::new(writer_spec(
+            self.schema,
+            self.config.avro_codec.codec(),
+            dataset_root.clone(),
+            market,
+            self.config.write_start_ns,
+            self.config.segment_duration,
+        ));
+        let mut snapshot_writer = RotatingAvroWriter::new(snapshot_writer_spec(
+            snapshot_schema,
+            self.config.avro_codec.codec(),
+            dataset_root,
+            market,
+            self.config.write_start_ns,
+            self.config.segment_duration,
+        ));
+
+        let mut sequence_number = 0i64;
+        let mut next_snapshot_ns = if book.is_seeded() {
+            snapshot_writer.append(
+                self.config.write_start_ns,
+                book.to_snapshot_avro(self.config.write_start_ns, 0, &market.raw_symbol),
+            )?;
+            Some(self.config.write_start_ns.saturating_add(SNAPSHOT_INTERVAL_NS))
+        } else {
+            None
+        };
+
+        let mut chunk_start_ns = self.config.write_start_ns;
+        while chunk_start_ns < self.config.write_end_ns {
+            let chunk_end_ns = chunk_start_ns
+                .saturating_add(self.config.query_chunk_ns)
+                .min(self.config.write_end_ns);
+            let mut events = self
+                .fetch_schema_events(
+                    client,
+                    market,
+                    DbnSchema::Mbo,
+                    chunk_start_ns,
+                    chunk_end_ns,
+                    self.config.write_start_ns,
+                    self.config.write_end_ns,
+                )
+                .await?;
+            events.sort_by_key(|event| {
+                (
+                    event.ts_recv_ns,
+                    event.ts_event_ns,
+                    event.source_sequence.unwrap_or_default(),
+                )
+            });
+            for event in events {
+                let timestamp_ns = event.ts_recv_ns;
+                if let DatabentoPayload::Mbo {
+                    action,
+                    side,
+                    order_id,
+                    price,
+                    size,
+                    flags,
+                } = &event.payload
+                {
+                    book.apply_record(
+                        &instrument,
+                        &MboRecord {
+                            timestamp_ns,
+                            action,
+                            side: *side,
+                            order_id,
+                            price: *price,
+                            size: *size,
+                            flags: *flags,
+                        },
+                    );
+                }
+                writer.append(timestamp_ns, event.to_avro(sequence_number))?;
+                if book.is_seeded()
+                    && next_snapshot_ns.is_none_or(|due| timestamp_ns >= due)
+                {
+                    snapshot_writer.append(
+                        timestamp_ns,
+                        book.to_snapshot_avro(timestamp_ns, sequence_number, &market.raw_symbol),
+                    )?;
+                    next_snapshot_ns = Some(timestamp_ns.saturating_add(SNAPSHOT_INTERVAL_NS));
+                }
+                sequence_number += 1;
+            }
+            chunk_start_ns = chunk_end_ns;
+        }
+        writer.close_at(self.config.write_end_ns)?;
+        snapshot_writer.close_at(self.config.write_end_ns)
+    }
+
     async fn fetch_chunk_events(
         &self,
         client: &reqwest::Client,
@@ -433,20 +694,25 @@ impl BackfillApp {
                 market,
                 dbn_book_schema(self.config.book_schema),
                 chunk_start_ns,
-                chunk_end_ns
+                chunk_end_ns,
+                self.config.write_start_ns,
+                self.config.write_end_ns,
             ),
             self.fetch_schema_events(
                 client,
                 market,
                 DbnSchema::Trades,
                 chunk_start_ns,
-                chunk_end_ns
+                chunk_end_ns,
+                self.config.write_start_ns,
+                self.config.write_end_ns,
             ),
         )?;
         events.append(&mut trade_events);
         Ok(events)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn fetch_schema_events(
         &self,
         client: &reqwest::Client,
@@ -454,15 +720,17 @@ impl BackfillApp {
         schema: DbnSchema,
         chunk_start_ns: i64,
         chunk_end_ns: i64,
+        clamp_start_ns: i64,
+        clamp_end_ns: i64,
     ) -> Result<Vec<DatabentoEvent>> {
         let mut events = Vec::new();
         let request_start_ns = chunk_start_ns
             .saturating_sub(self.config.request_pad_ns)
-            .max(self.config.write_start_ns)
+            .max(clamp_start_ns)
             .max(0);
         let request_end_ns = chunk_end_ns
             .saturating_add(self.config.request_pad_ns)
-            .min(self.config.write_end_ns);
+            .min(clamp_end_ns);
         let form = vec![
             ("dataset", self.config.dataset.clone()),
             ("symbols", market.raw_symbol.clone()),
@@ -534,6 +802,17 @@ impl BackfillApp {
                     }
                 }
             }
+            DbnSchema::Mbo => {
+                while let Some(msg) = decoder
+                    .decode_record::<MboMsg>()
+                    .context("failed to decode Databento MBO record")?
+                {
+                    let event = DatabentoEvent::from_mbo(&market.raw_symbol, msg)?;
+                    if event.ts_event_ns >= chunk_start_ns && event.ts_event_ns < chunk_end_ns {
+                        events.push(event);
+                    }
+                }
+            }
             DbnSchema::Trades => {
                 while let Some(msg) = decoder
                     .decode_record::<TradeMsg>()
@@ -553,9 +832,13 @@ impl BackfillApp {
 
 struct MarketRuntime {
     config: MarketConfig,
+    instrument: InstrumentId,
     /// The live envelope the records of the current receive time gather in.
     live: LiveBatcher,
     writer: BackgroundAvroWriter,
+    snapshot_writer: Option<BackgroundAvroWriter>,
+    mbo_book: Option<MboBookState>,
+    next_snapshot_ns: Option<i64>,
     side_inferer: DatabentoTradeSideInferer,
 }
 
@@ -563,19 +846,43 @@ impl MarketRuntime {
     fn append_event(&mut self, event: DatabentoEvent) -> Result<()> {
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.ts_recv_ns;
-        let live_updates = self.live_updates_for_event(&event);
-        // Batch for the live stream first: it should not wait on the archive
-        // row. Records of one receive time share an envelope, as replay
-        // merges them into one packet, and every row records its sequence.
-        // An envelope goes out even when there is nothing to normalize, as a
-        // trade whose side cannot be inferred leaves: a consumer watching
-        // publisher_sequence for lost messages has to see every number.
-        let sequence_number = self.live.add(
-            event.ts_event_ns,
-            event.ts_recv_ns,
-            event.source_sequence,
-            live_updates,
-        );
+        let (mut live_updates, snapshot_due) = self.process_event(&event);
+        let sequence_number = if snapshot_due {
+            if let (Some(book), Ok(ts)) = (&self.mbo_book, Timestamp::try_from(timestamp_ns)) {
+                live_updates.extend(live_updates_from_market_data_updates(vec![
+                    MarketDataUpdate::recorder_book_snapshot(
+                        book.to_book_snapshot(ts, self.instrument.clone()),
+                    ),
+                ]));
+            }
+            self.live.add(
+                event.ts_event_ns,
+                event.ts_recv_ns,
+                event.source_sequence,
+                live_updates,
+            )
+        } else {
+            // Batch for the live stream first: it should not wait on the archive
+            // row. Records of one receive time share an envelope, as replay
+            // merges them into one packet, and every row records its sequence.
+            // An envelope goes out even when there is nothing to normalize, as a
+            // trade whose side cannot be inferred leaves: a consumer watching
+            // publisher_sequence for lost messages has to see every number.
+            self.live.add(
+                event.ts_event_ns,
+                event.ts_recv_ns,
+                event.source_sequence,
+                live_updates,
+            )
+        };
+        if snapshot_due
+            && let (Some(snapshot_writer), Some(book)) =
+                (&mut self.snapshot_writer, &self.mbo_book)
+        {
+            let snapshot_row =
+                book.to_snapshot_avro(timestamp_ns, sequence_number, &self.config.raw_symbol);
+            snapshot_writer.hold_with(timestamp_ns, move || snapshot_row);
+        }
         // The writer thread builds the row: this thread reads the next
         // message once it returns.
         // Held until the envelope is published (`flush_live`): queueing
@@ -583,6 +890,44 @@ impl MarketRuntime {
         self.writer
             .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
         Ok(())
+    }
+
+    fn process_event(&mut self, event: &DatabentoEvent) -> (Vec<LiveMarketDataUpdate>, bool) {
+        if let DatabentoPayload::Mbo {
+            action,
+            side,
+            order_id,
+            price,
+            size,
+            flags,
+        } = &event.payload
+        {
+            let Some(book) = &mut self.mbo_book else {
+                return (Vec::new(), false);
+            };
+            let updates = book.apply_record(
+                &self.instrument,
+                &MboRecord {
+                    timestamp_ns: event.ts_recv_ns,
+                    action,
+                    side: *side,
+                    order_id,
+                    price: *price,
+                    size: *size,
+                    flags: *flags,
+                },
+            );
+            let live_updates = live_updates_from_market_data_updates(updates);
+            let snapshot_due = book.is_seeded()
+                && self
+                    .next_snapshot_ns
+                    .is_none_or(|due| event.ts_recv_ns >= due);
+            if snapshot_due {
+                self.next_snapshot_ns = Some(event.ts_recv_ns.saturating_add(SNAPSHOT_INTERVAL_NS));
+            }
+            return (live_updates, snapshot_due);
+        }
+        (self.live_updates_for_event(event), false)
     }
 
     fn live_updates_for_event(&mut self, event: &DatabentoEvent) -> Vec<LiveMarketDataUpdate> {
@@ -638,6 +983,7 @@ impl MarketRuntime {
                     }]
                 })
                 .unwrap_or_default(),
+            DatabentoPayload::Mbo { .. } => Vec::new(),
         }
     }
 }
@@ -652,13 +998,52 @@ fn writer_spec(
     recording_start_ns: i64,
     segment_duration: Option<Duration>,
 ) -> RotatingWriterSpec {
+    stream_writer_spec(
+        schema,
+        codec,
+        dataset_root,
+        "events",
+        market,
+        recording_start_ns,
+        segment_duration,
+    )
+}
+
+fn snapshot_writer_spec(
+    schema: &'static AvroSchema,
+    codec: Codec,
+    dataset_root: PathBuf,
+    market: &MarketConfig,
+    recording_start_ns: i64,
+    segment_duration: Option<Duration>,
+) -> RotatingWriterSpec {
+    stream_writer_spec(
+        schema,
+        codec,
+        dataset_root,
+        "snapshots",
+        market,
+        recording_start_ns,
+        segment_duration,
+    )
+}
+
+fn stream_writer_spec(
+    schema: &'static AvroSchema,
+    codec: Codec,
+    dataset_root: PathBuf,
+    stream: &str,
+    market: &MarketConfig,
+    recording_start_ns: i64,
+    segment_duration: Option<Duration>,
+) -> RotatingWriterSpec {
     RotatingWriterSpec {
         schema,
         codec,
-        dataset_dir: dataset_root.join("events"),
+        dataset_dir: dataset_root.join(stream),
         market_dir: market.raw_symbol.clone(),
         metadata: vec![
-            ("dataset_kind".to_string(), "events".to_string()),
+            ("dataset_kind".to_string(), stream.to_string()),
             (
                 "exchange".to_string(),
                 algo_mm_venues::databento::ARCHIVE_DIR.to_string(),
@@ -677,7 +1062,7 @@ fn writer_spec(
     }
 }
 
-/// One background rotating writer for a Databento market.
+/// One background rotating writer for a Databento market's event stream.
 fn new_background(
     schema: &'static AvroSchema,
     codec: Codec,
@@ -689,6 +1074,28 @@ fn new_background(
     RotatingAvroWriter::spawn(
         "databento-avro-writer",
         writer_spec(
+            schema,
+            codec,
+            dataset_root,
+            market,
+            recording_start_ns,
+            segment_duration,
+        ),
+    )
+}
+
+/// One background rotating writer for a Databento MBO market's snapshot stream.
+fn new_snapshot_background(
+    schema: &'static AvroSchema,
+    codec: Codec,
+    dataset_root: PathBuf,
+    market: &MarketConfig,
+    recording_start_ns: i64,
+    segment_duration: Option<Duration>,
+) -> Result<BackgroundAvroWriter> {
+    RotatingAvroWriter::spawn(
+        "databento-snapshot-avro-writer",
+        snapshot_writer_spec(
             schema,
             codec,
             dataset_root,

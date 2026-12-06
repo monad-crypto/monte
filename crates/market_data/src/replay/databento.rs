@@ -1,8 +1,11 @@
 use super::continuation::ReplayContinuation;
 use super::recorded_markets::market_dir_name;
 use super::segments::Segments;
+use crate::avro_decode::read_rows_while;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
-use crate::databento::{DatabentoTradeSideInferer, carries_trade};
+use crate::databento::{
+    ArchivedMboSnapshot, DatabentoTradeSideInferer, MboBookState, MboRecord, carries_trade,
+};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
@@ -28,9 +31,24 @@ impl DatabentoHistoricalSource {
         mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let (market_dir, dataset) = self.market_dir_for_instrument(market_data_root, instrument)?;
+        let (market_dir, snapshots_dir, dataset) =
+            self.market_dirs_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
+        if dataset.book_schema.is_order_by_order() {
+            return self.load_mbo_packets(
+                &market_dir,
+                &snapshots_dir,
+                dataset,
+                instrument,
+                start_ns_i64,
+                end_ns_i64,
+                require_end_coverage,
+                continuation,
+                #[cfg(feature = "profiling")]
+                profile,
+            );
+        }
         let mut raw_events = Vec::new();
         #[cfg(feature = "profiling")]
         let raw_events_before = raw_events.len();
@@ -51,7 +69,7 @@ impl DatabentoHistoricalSource {
             require_end_coverage,
             &mut raw_events,
         )?;
-        raw_events.sort_by_key(|event| event.timestamp_ns);
+        raw_events.sort_by_key(|event| (event.timestamp_ns, event.sequence_number));
         #[cfg(feature = "profiling")]
         record_replay_avro_read(
             profile.as_deref_mut(),
@@ -72,6 +90,148 @@ impl DatabentoHistoricalSource {
             #[cfg(feature = "profiling")]
             profile.as_deref_mut(),
         )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_mbo_packets(
+        &self,
+        events_dir: &Path,
+        snapshots_dir: &Path,
+        dataset: &databento::Dataset,
+        instrument: &InstrumentId,
+        start_ns_i64: i64,
+        end_ns_i64: i64,
+        require_end_coverage: bool,
+        mut continuation: Option<&mut ReplayContinuation>,
+        #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
+    ) -> Result<Vec<MarketDataPacket>> {
+        let mut local_book = MboBookState::default();
+        let mut transient = Segments::transient();
+        let seed_snapshot = if !continuation
+            .as_deref_mut()
+            .is_some_and(|state| state.book::<MboBookState>().is_seeded())
+        {
+            find_seed_snapshot(snapshots_dir, start_ns_i64, end_ns_i64)?
+        } else {
+            None
+        };
+
+        let event_read_start = seed_snapshot
+            .as_ref()
+            .map_or(start_ns_i64, |snap| snap.snapshot_timestamp_ns.min(start_ns_i64));
+
+        let mut raw_events = Vec::new();
+        #[cfg(feature = "profiling")]
+        let raw_events_before = raw_events.len();
+        #[cfg(feature = "profiling")]
+        let avro_start = replay_profile_start(profile.as_deref());
+        let segments = match continuation.as_deref_mut() {
+            Some(state) => state.segments(),
+            None => &mut transient,
+        };
+        self.read_events(
+            segments,
+            events_dir,
+            dataset,
+            event_read_start,
+            end_ns_i64,
+            instrument.as_str(),
+            require_end_coverage,
+            &mut raw_events,
+        )?;
+        raw_events.sort_by_key(|event| (event.timestamp_ns, event.sequence_number));
+        #[cfg(feature = "profiling")]
+        record_replay_avro_read(
+            profile.as_deref_mut(),
+            avro_start,
+            raw_events.len().saturating_sub(raw_events_before),
+        );
+
+        let book = match continuation {
+            Some(state) => state.book::<MboBookState>(),
+            None => &mut local_book,
+        };
+
+        let mut packets = Vec::new();
+        let mut replay_events = Vec::new();
+        if let Some(snap) = seed_snapshot {
+            book.seed_from_snapshot(&snap.orders);
+            let snap_ts = snap.snapshot_timestamp_ns;
+            let snap_seq = snap.sequence_number;
+            let emit_ts = snap_ts.max(start_ns_i64);
+            for event in raw_events {
+                if event.timestamp_ns < snap_ts
+                    || (event.timestamp_ns == snap_ts && event.sequence_number <= snap_seq)
+                {
+                    continue;
+                }
+                if event.timestamp_ns < emit_ts {
+                    if let DatabentoRawEventKind::Mbo {
+                        action,
+                        side,
+                        order_id,
+                        price,
+                        size,
+                        flags,
+                    } = &event.kind
+                    {
+                        book.apply_record(
+                            instrument,
+                            &MboRecord {
+                                timestamp_ns: event.timestamp_ns,
+                                action,
+                                side: *side,
+                                order_id,
+                                price: *price,
+                                size: *size,
+                                flags: u8::try_from(*flags).unwrap_or(0),
+                            },
+                        );
+                    }
+                } else {
+                    replay_events.push(event);
+                }
+            }
+            if let Ok(ts) = Timestamp::try_from(emit_ts) {
+                packets.push(MarketDataPacket::new(vec![MarketDataUpdate::book_snapshot(
+                    book.to_book_snapshot(ts, instrument.clone()),
+                )]));
+            }
+        } else {
+            replay_events = raw_events;
+        }
+
+        let mut event_packets = collect_packets(
+            replay_events,
+            |event| event.timestamp_ns,
+            end_ns_i64,
+            |event| match event.kind {
+                DatabentoRawEventKind::Mbo {
+                    action,
+                    side,
+                    order_id,
+                    price,
+                    size,
+                    flags,
+                } => Ok(book.apply_record(
+                    instrument,
+                    &MboRecord {
+                        timestamp_ns: event.timestamp_ns,
+                        action: &action,
+                        side,
+                        order_id: &order_id,
+                        price,
+                        size,
+                        flags: u8::try_from(flags).unwrap_or(0),
+                    },
+                )),
+                _ => Ok(Vec::new()),
+            },
+            #[cfg(feature = "profiling")]
+            profile.as_deref_mut(),
+        )?;
+        packets.append(&mut event_packets);
+        Ok(packets)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -97,14 +257,14 @@ impl DatabentoHistoricalSource {
         Ok(())
     }
 
-    /// The market directory `instrument` is recorded in, and its dataset:
-    /// under the dataset's tree (`db/equsm/events` for `DB.EQUSM.SPY`), the
-    /// one its newest segment header names.
-    fn market_dir_for_instrument(
+    /// The market event and snapshot directories `instrument` is recorded in,
+    /// and its dataset: under the dataset's tree (`db/equsm/events` for
+    /// `DB.EQUSM.SPY`), the one its newest segment header names.
+    fn market_dirs_for_instrument(
         &self,
         market_data_root: &Path,
         instrument: &InstrumentId,
-    ) -> Result<(PathBuf, &'static databento::Dataset)> {
+    ) -> Result<(PathBuf, PathBuf, &'static databento::Dataset)> {
         let dataset = databento::instrument_namespace(instrument.as_str())
             .and_then(databento::dataset_for_namespace)
             .ok_or_else(|| {
@@ -118,23 +278,81 @@ impl DatabentoHistoricalSource {
                         .join(", ")
                 )
             })?;
-        let events = market_data_root
+        let namespace_root = market_data_root
             .join(databento::ARCHIVE_DIR)
-            .join(databento::archive_namespace_dir(dataset))
-            .join("events");
+            .join(databento::archive_namespace_dir(dataset));
+        let events = namespace_root.join("events");
         let dir = market_dir_name(&events, instrument.as_str())?.ok_or_else(|| {
             anyhow!(
                 "no Databento market recorded under {} for instrument {instrument}",
                 events.display()
             )
         })?;
-        Ok((events.join(dir), dataset))
+        let snapshots = namespace_root.join("snapshots").join(&dir);
+        Ok((events.join(dir), snapshots, dataset))
     }
+
+    #[cfg(test)]
+    fn market_dir_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<(PathBuf, &'static databento::Dataset)> {
+        let (events_dir, _, dataset) =
+            self.market_dirs_for_instrument(market_data_root, instrument)?;
+        Ok((events_dir, dataset))
+    }
+}
+
+/// Find the latest MBO snapshot at or before `start_ns`; if none exists, fall
+/// back to the earliest snapshot inside `[start_ns, end_ns)`.
+fn find_seed_snapshot(
+    snapshots_dir: &Path,
+    start_ns: i64,
+    end_ns: i64,
+) -> Result<Option<ArchivedMboSnapshot>> {
+    if !snapshots_dir.exists() {
+        return Ok(None);
+    }
+    let before_paths = discover_avro_files(snapshots_dir, 0, start_ns.saturating_add(1))?;
+    let mut latest_before: Option<ArchivedMboSnapshot> = None;
+    for path in before_paths.iter().rev() {
+        read_rows_while(path, |row: ArchivedMboSnapshot| {
+            if row.snapshot_timestamp_ns <= start_ns {
+                latest_before = Some(row);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        })?;
+        if latest_before.is_some() {
+            return Ok(latest_before);
+        }
+    }
+
+    let in_range_paths = discover_avro_files(snapshots_dir, start_ns, end_ns)?;
+    let mut earliest_in_range: Option<ArchivedMboSnapshot> = None;
+    for path in &in_range_paths {
+        read_rows_while(path, |row: ArchivedMboSnapshot| {
+            if row.snapshot_timestamp_ns < start_ns {
+                return Ok(true);
+            }
+            if row.snapshot_timestamp_ns < end_ns {
+                earliest_in_range = Some(row);
+            }
+            Ok(false)
+        })?;
+        if earliest_in_range.is_some() {
+            return Ok(earliest_in_range);
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Clone, Debug)]
 struct DatabentoRawEvent {
     timestamp_ns: i64,
+    sequence_number: i64,
     kind: DatabentoRawEventKind,
 }
 
@@ -181,6 +399,7 @@ impl DatabentoRawEvent {
                     feed_levels_from_slice(Side::Sell, &asks),
                 ))])
             }
+            DatabentoRawEventKind::Mbo { .. } => Ok(Vec::new()),
         }
     }
 }
@@ -212,12 +431,22 @@ enum DatabentoRawEventKind {
         bids: Vec<ArchivedBookLevel>,
         asks: Vec<ArchivedBookLevel>,
     },
+    Mbo {
+        action: String,
+        #[serde(deserialize_with = "archived_optional_side")]
+        side: Option<Side>,
+        order_id: String,
+        price: f64,
+        size: f64,
+        flags: i32,
+    },
 }
 
 /// An archived record, as far as replay reads it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchivedRecord {
+    sequence_number: i64,
     ts_recv_ns: i64,
     publisher_id: i32,
     payload: DatabentoRawEventKind,
@@ -247,6 +476,7 @@ fn read_events(
         }
         events.push(DatabentoRawEvent {
             timestamp_ns,
+            sequence_number: record.sequence_number,
             kind: record.payload.clone(),
         });
     }
@@ -322,6 +552,7 @@ mod tests {
     fn bbo_replays_as_top_of_book_snapshot() {
         let event = DatabentoRawEvent {
             timestamp_ns: 1,
+            sequence_number: 0,
             kind: DatabentoRawEventKind::Bbo {
                 bid_price: 500.0,
                 bid_size: 100.0,
@@ -348,6 +579,7 @@ mod tests {
     fn trade_replays_with_aggressor_side() {
         let event = DatabentoRawEvent {
             timestamp_ns: 2,
+            sequence_number: 1,
             kind: DatabentoRawEventKind::Trade {
                 side: Some(Side::Buy),
                 price: 501.0,
@@ -371,6 +603,7 @@ mod tests {
         let mut side_inferer = DatabentoTradeSideInferer::default();
         DatabentoRawEvent {
             timestamp_ns: 1,
+            sequence_number: 0,
             kind: DatabentoRawEventKind::Bbo {
                 bid_price: 759.31,
                 bid_size: 100.0,
@@ -382,6 +615,7 @@ mod tests {
         .unwrap();
         let event = DatabentoRawEvent {
             timestamp_ns: 2,
+            sequence_number: 1,
             kind: DatabentoRawEventKind::Trade {
                 side: None,
                 price: 759.32,
@@ -404,6 +638,7 @@ mod tests {
         let mut side_inferer = DatabentoTradeSideInferer::default();
         DatabentoRawEvent {
             timestamp_ns: 1,
+            sequence_number: 0,
             kind: DatabentoRawEventKind::Trade {
                 side: Some(Side::Sell),
                 price: 759.32,
@@ -414,6 +649,7 @@ mod tests {
         .unwrap();
         let event = DatabentoRawEvent {
             timestamp_ns: 2,
+            sequence_number: 1,
             kind: DatabentoRawEventKind::Trade {
                 side: None,
                 price: 759.33,

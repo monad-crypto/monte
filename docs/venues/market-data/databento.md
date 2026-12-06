@@ -2,12 +2,17 @@
 
 - **Databento is the market data vendor we record US equities from,** venue
   ID `DB`.
-- **Top of book and trades.** Each dataset's recorder subscribes to the
-  dataset's top of book (`MBP-1` or `CMBP-1`) and `Trades` for public trade
-  prints. Every book message is a full image of the best bid and ask; there
-  is no depth.
-- **Each dataset is its own namespace,** so one share recorded from two
-  datasets is two instruments: `DB.EQUSM.ANT` and `DB.XNASB.ANT`.
+- **Supported schemas.** Only `MBP-1`, `CMBP-1`, `MBP-10`, `MBO`, and `Trades`
+  are parsed. Other DBN schemas (`OHLCV`, `TBBO`, `BBO`, `Imbalance`,
+  `Statistics`, `Status`) are not recorded.
+  - `MBP-1` / `CMBP-1` / `MBP-10` feeds subscribe to their book schema plus
+    `Trades`; every book message is a full top-1 or top-10 image.
+  - `MBO` feeds subscribe to `MBO` alone (which carries trades inline) with
+    live snapshot seeding and write a 1-minute full book snapshot into a
+    separate `snapshots` stream for replay seeding.
+- **Each feed (dataset + schema) is its own namespace,** so one share recorded
+  from two feeds is two instruments: `DB.EQUSM.SPY`, `DB.XNASB.SPY`,
+  `DB.XNASI.SPY`, and `DB.XNASMBO.SPY`.
 - **The Engine treats it as a plain book:** not capped by
   `max_book_depth_bps`, no wait for a book image, and no trade applied to the
   book.
@@ -26,25 +31,30 @@
 
 ## Instruments
 
-| Dataset | Namespace | Top of book | Trades |
-| --- | --- | --- | --- |
-| `EQUS.MINI` | `EQUSM` | `MBP-1`: a composite of the smaller venues licensed for it; not Nasdaq or NYSE | Its venues' prints, anonymized |
-| `XNAS.BASIC` | `XNASB` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq's own prints (publisher 81). The archive also holds PSX, Texas, and the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83, which can print well away from the book), but the instrument does not carry them, live or in replay |
+| Dataset | Schema (`DATABENTO_SCHEMA`) | Namespace | Book | Trades |
+| --- | --- | --- | --- | --- |
+| `EQUS.MINI` | `mbp-1` (default) | `EQUSM` | `MBP-1`: top of book, composite of the smaller venues licensed for it; not Nasdaq or NYSE | Its venues' prints, anonymized |
+| `XNAS.BASIC` | `cmbp-1` (default) | `XNASB` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq's own prints (publisher 81). The archive also holds PSX, Texas, and the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83, which can print well away from the book), but the instrument does not carry them, live or in replay |
+| `XNAS.ITCH` | `mbp-10` (default) | `XNASI` | `MBP-10`: 10-level depth on Nasdaq TotalView-ITCH | Nasdaq TotalView prints |
+| `XNAS.ITCH` | `mbo` | `XNASMBO` | `MBO`: full L3 order-by-order book on Nasdaq TotalView-ITCH, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
 
 - **Native ID: the raw symbol** (`raw_symbol`), trimmed and uppercase, such
   as `SPY`.
 - **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
-  `crates/venues/src/databento.rs`. The namespace is the dataset's (`EQUSM`
-  for `EQUS.MINI`); the symbol is the raw symbol keeping only letters and
+  `crates/venues/src/databento.rs`. The namespace identifies the feed
+  (`EQUSM` for `EQUS.MINI`, `XNASI` for `XNAS.ITCH` `mbp-10`, `XNASMBO` for
+  `XNAS.ITCH` `mbo`); the symbol is the raw symbol keeping only letters and
   digits. `BRK.B` in `EQUS.MINI` is `DB.EQUSM.BRKB`. Split an instrument ID
   on its first dot only: the symbol is `EQUSM.BRKB`.
 - **Market definition:** each segment's header carries instrument, raw
   symbol, dataset, kind, base, and quote under `market_definition`, so a
   symbol any installation recorded replays and registers. See
   [Market Definitions](../../architecture/market-definitions.md).
-- **Units:** the datasets in `DATASETS` (`crates/venues/src/databento.rs`)
-  are US equity datasets whose sizes are shares, so Databento instruments
-  need no `instrument-metadata.json` entry.
+- **Units (US equities only):** `DATASETS` (`crates/venues/src/databento.rs`)
+  is restricted to US equity datasets whose sizes are shares (base units), so
+  Databento instruments need no `instrument-metadata.json` entry. Futures and
+  options datasets (e.g. `GLBX.MDP3`) are contract-sized and refused until
+  multipliers are wired in.
 - **No lookup before recording.** Databento's only symbol lookup is its
   keyed historical API. Instead the live recorder exits with an error if the
   gateway reports it could not resolve a raw symbol, or has not sent a symbol
@@ -59,14 +69,25 @@
 
 ### The book
 
-- **Venue channels:** `MBP-1` (`EQUS.MINI`) or `CMBP-1` (`XNAS.BASIC`), and
-  `Trades`.
-- **Every book message is a venue snapshot of the best bid and ask,** so
-  every one replays as a `BookSnapshot` and the book is complete from the
-  first book packet. Its rate has not been measured.
-- **`CMBP-1` has no sequence number or order counts,** so those are recorded
-  as absent and zero. Both datasets record into the same Avro schema, and
-  every row keeps its `publisherId`.
+- **Venue channels:** `MBP-1` (`EQUS.MINI`), `CMBP-1` (`XNAS.BASIC`),
+  `MBP-10` (`XNAS.ITCH`), each paired with `Trades`; or `MBO` (`XNAS.ITCH`,
+  which carries trades inline).
+- **Level/BBO feeds (`MBP-1`, `CMBP-1`, `MBP-10`):** every book message is a
+  full image of top-1 or top-10 levels, so every one replays as a
+  `BookSnapshot` and the book is complete from the first book packet.
+  `CMBP-1` has no sequence number or order counts, so those are recorded as
+  absent and zero.
+- **Order-by-order feed (`MBO`):** live recording subscribes with
+  `use_snapshot(true)` to seed the resting book on connect, writes every raw MBO
+  record (`Add`, `Modify`, `Cancel`, `Clear`, `Trade`, `Fill`) to `events/`,
+  and writes a full resting-book snapshot every minute to `snapshots/` (and
+  publishes a `RecorderBookSnapshot` live every minute). Replay seeds from the
+  latest snapshot at or before the start time, fast-forwards to the start, and
+  applies the same `MboBookState` normalizer live uses.
+- **All feeds record events into the same Avro schema**
+  (`databento_market_event.avsc`), with separate union branches for `Bbo`,
+  `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots
+  use `databento_orderbook_snapshot.avsc`.
 - **The Engine keeps it all and corrects nothing.** Databento resolves to
   `SourceExchange::Other`: not capped by `max_book_depth_bps`, does not wait
   for a book image, and applies no trade to its book. See
@@ -75,12 +96,15 @@
 
 ### Trades
 
-- **One trade per message,** from `Trades`.
+- **One trade per message,** from `Trades` (or inline `Action::Trade` in
+  `MBO`; `MBO` `Action::Fill` records are archived without emitting a second
+  trade or mutating the book, since Databento always pairs fills with `Cancel`
+  records).
 - **Which publishers' trades an instrument carries** is `trade_publishers`
   on its dataset in `crates/venues/src/databento.rs` (every publisher on
-  `EQUS.MINI`; Nasdaq alone on `XNAS.BASIC`). A print it does not carry
-  still takes a publisher sequence, published as an empty envelope, and
-  never reaches trade-side inference.
+  `EQUS.MINI` and `XNAS.ITCH`; Nasdaq alone on `XNAS.BASIC`). A print it does
+  not carry still takes a publisher sequence, published as an empty envelope,
+  and never reaches trade-side inference.
 - **Trade side.** Some equity trade rows report side `N`. The recorder
   stores that raw unknown side. Live publish and historical replay infer a
   buy or sell side from the current BBO, then from the tick rule, so trade
@@ -137,11 +161,13 @@
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **`DATABENTO_API_KEY`** must be set in the recorder environment.
 - **`DATABENTO_DATASET`** names the dataset (default `EQUS.MINI`). It must be
-  one of the US equity datasets in `DATASETS`. The production services
-  config requires every Databento unit to set
-  `"extra_env": {"DATABENTO_DATASET": "<dataset>"}`, and refuses two units
-  with one dataset. The generated unit sets it, never the shared environment
-  file, which would give every unit the same dataset.
+  one of the US equity datasets in `DATASETS`.
+- **`DATABENTO_SCHEMA`** (optional) selects the book schema when a dataset
+  offers more than one (for `XNAS.ITCH`: `mbp-10` default, or `mbo`). The
+  production services config requires every Databento unit to set
+  `"extra_env": {"DATABENTO_DATASET": "<dataset>"}` (plus optional
+  `"DATABENTO_SCHEMA"`), and refuses two units recording the same
+  `(dataset, schema)` pair.
 - **Recorded instruments:** the file `MARKET_DATA_RECORDED_INSTRUMENTS`
   names lists raw symbols, trimmed and uppercase, and nothing else:
 
@@ -154,28 +180,30 @@
 ```text
 MARKET_DATA_ROOT/
   db/
-    <namespace, lowercase: equsm>/
+    <namespace, lowercase: equsm | xnasb | xnasi | xnasmbo>/
       events/
         <raw_symbol>/
-          YYYY/
-            MM/
-              DD/
-                <segment_start_ns>.avro
-                <segment_start_ns>_<segment_end_ns>.avro
+          YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
+      snapshots/           # MBO feeds only (1-minute resting-book snapshots)
+        <raw_symbol>/
+          YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
 ```
 
-- **Each dataset's recorder locks only its own namespace directory,** so two
-  datasets record side by side.
+- **Each feed's recorder locks only its own namespace directory,** so
+  `XNASI` (`mbp-10`) and `XNASMBO` (`mbo`) can record side by side.
 - **The live bus source is `DB`,** and the symbol includes the namespace
-  (`EQUSM.SPY`).
+  (`EQUSM.SPY`, `XNASI.SPY`, `XNASMBO.SPY`).
 
 ### Backfill
 
 `databento_backfill` in `algo-mm-market-data-backfill` backfills a timestamp
 range:
 
-- **Range:** `WRITE_START_NS` and `WRITE_END_NS`. No block, RPC, or
-  checkpoint settings.
+- **Range:** `WRITE_START_NS` and `WRITE_END_NS`. For `MBO` backfills, the
+  recorder first seeds the resting book from `DATABENTO_MBO_SEED_START_NS`
+  (default: UTC midnight of `WRITE_START_NS`) up to `WRITE_START_NS`, writes
+  an initial snapshot at `WRITE_START_NS`, and writes 1-minute snapshots
+  throughout `[WRITE_START_NS, WRITE_END_NS)`.
 - **Symbols:** the raw symbols of the recorded instruments file
   `MARKET_DATA_RECORDED_INSTRUMENTS` names.
 - **Source:** the historical API at `DATABENTO_HISTORICAL_URL` (default

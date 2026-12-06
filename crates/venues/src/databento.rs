@@ -45,6 +45,8 @@ pub enum BookSchema {
     Cmbp1,
     /// 10-level depth (`mbp-10`) paired with `trades`.
     Mbp10,
+    /// Full order-by-order depth (`mbo`), which carries trades inline.
+    Mbo,
 }
 
 impl BookSchema {
@@ -54,7 +56,14 @@ impl BookSchema {
             Self::Mbp1 => "mbp-1",
             Self::Cmbp1 => "cmbp-1",
             Self::Mbp10 => "mbp-10",
+            Self::Mbo => "mbo",
         }
+    }
+
+    /// Whether this schema is order-by-order (L3), carrying trades inline
+    /// and requiring periodic full-book snapshots for replay seeding.
+    pub const fn is_order_by_order(self) -> bool {
+        matches!(self, Self::Mbo)
     }
 
     /// Parse a `DATABENTO_SCHEMA` value (case-insensitive).
@@ -63,6 +72,7 @@ impl BookSchema {
             "mbp-1" | "mbp1" => Some(Self::Mbp1),
             "cmbp-1" | "cmbp1" => Some(Self::Cmbp1),
             "mbp-10" | "mbp10" => Some(Self::Mbp10),
+            "mbo" => Some(Self::Mbo),
             _ => None,
         }
     }
@@ -122,6 +132,13 @@ pub const DATASETS: &[Dataset] = &[
         name: "XNAS.ITCH",
         namespace: "XNASI",
         book_schema: BookSchema::Mbp10,
+        trade_publishers: &[],
+    },
+    // Nasdaq TotalView-ITCH full order-by-order depth (`mbo`).
+    Dataset {
+        name: "XNAS.ITCH",
+        namespace: "XNASMBO",
+        book_schema: BookSchema::Mbo,
         trade_publishers: &[],
     },
 ];
@@ -300,8 +317,27 @@ mod tests {
                 ("EQUS.MINI", "EQUSM", BookSchema::Mbp1),
                 ("XNAS.BASIC", "XNASB", BookSchema::Cmbp1),
                 ("XNAS.ITCH", "XNASI", BookSchema::Mbp10),
+                ("XNAS.ITCH", "XNASMBO", BookSchema::Mbo),
             ]
         );
+    }
+
+    #[test]
+    fn xnas_itch_has_mbp10_and_mbo_namespaces() {
+        let raw = vec!["SPY".to_owned()];
+        assert_eq!(
+            define_with_schema(&raw, "XNAS.ITCH", None).unwrap()[0].instrument,
+            "DB.XNASI.SPY"
+        );
+        assert_eq!(
+            define_with_schema(&raw, "XNAS.ITCH", Some(BookSchema::Mbp10)).unwrap()[0].instrument,
+            "DB.XNASI.SPY"
+        );
+        assert_eq!(
+            define_with_schema(&raw, "XNAS.ITCH", Some(BookSchema::Mbo)).unwrap()[0].instrument,
+            "DB.XNASMBO.SPY"
+        );
+        assert!(define_with_schema(&raw, "EQUS.MINI", Some(BookSchema::Mbo)).is_err());
     }
 
     #[test]
