@@ -302,8 +302,8 @@ mod tests {
         assert!(kuru2_rules(&json!({"size_precision": 1})).is_err());
     }
 
-    /// The checked-in recordings: a KURU2 segment's header, written before
-    /// the definition carried the minimum, and a Perpl sidecar.
+    /// The checked-in recordings: a KURU2 segment's header with its minimum
+    /// notional, and a Perpl sidecar.
     #[test]
     fn checked_in_recordings_give_their_markets_rules() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/market_data");
@@ -311,7 +311,7 @@ mod tests {
             recorded_size_rules(&root, "KURU2.MONUSDC").unwrap(),
             Some(RecordedSizeRules {
                 size_units: Some(1e10),
-                min_notional: None,
+                min_notional: Some(10.0),
                 min_quantity: None,
             })
         );
@@ -333,9 +333,17 @@ mod tests {
             base_asset(&RecordedMarket::Definition(definition)).as_deref(),
             Some("MON")
         );
-        // The checked-in KURU2 header predates `base`; Perpl's is a sidecar.
-        assert_eq!(recorded_base_asset(&root, "KURU2.MONUSDC").unwrap(), None);
-        assert_eq!(recorded_base_asset(&root, "PERPL.MONAUSDP").unwrap(), None);
+        // The checked-in KURU2 and PERPL.MONAUSDP headers name their base asset;
+        // PERPL.BTCAUSDP is a legacy sidecar with no header definition.
+        assert_eq!(
+            recorded_base_asset(&root, "KURU2.MONUSDC").unwrap().as_deref(),
+            Some("MON")
+        );
+        assert_eq!(
+            recorded_base_asset(&root, "PERPL.MONAUSDP").unwrap().as_deref(),
+            Some("MON")
+        );
+        assert_eq!(recorded_base_asset(&root, "PERPL.BTCAUSDP").unwrap(), None);
         assert_eq!(recorded_base_asset(&root, "KURU2.NONEUSDC").unwrap(), None);
     }
 
