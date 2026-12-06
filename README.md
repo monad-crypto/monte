@@ -6,8 +6,8 @@ An open-source Rust and Python framework for recording market data, researching 
 
 **[Documentation](https://algo-trading-docs.vercel.app)** · **[Interactive Signal Viewer Demo](https://algo-trading-docs.vercel.app/demo/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
 
-![Signal Viewer stepping through multi-venue order books, a fitted valuation signal tree, and simulated submits, cancels, and fills on KURU2.MONUSDC](docs/assets/signal-viewer-demo.png)
-*Signal Viewer replaying real Rust `signal_sampling` packets and `strategy_simulation` order/fill overlays across five venues — [try it live](https://algo-trading-docs.vercel.app/demo/).*
+![LiveViewer showing real-time strategy telemetry, active quotes, and multi-venue order-book ladders across KURU2, Coinbase, Binance, and Hyperliquid](docs/assets/live-viewer.png)
+*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://algo-trading-docs.vercel.app/demo/)).*
 
 ---
 
