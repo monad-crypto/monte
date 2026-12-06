@@ -1,5 +1,13 @@
 # Build A Strategy
 
+This page shows how to wire a valuation Signal into one or more Actors
+(`Quoter`, `Aggressor`), configure risk and drawdown limits in a `Strategy`, and
+backtest it with `StrategySimulation` / `StrategySimulationBatch`. For a
+zero-setup runnable example on bundled fixtures, see
+`examples/local_quickstart.py` and the [5-Minute Quickstart](../quickstart.md).
+
+Key rules:
+
 - **You configure a Strategy in Python and run it in Rust.** `Strategy`
   collects the Signals its Actor valuations and PnL mark reference and infers
   the feeds; you list neither.

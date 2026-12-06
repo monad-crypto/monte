@@ -32,8 +32,9 @@ Choosing Signals: [Signal Library](signal-library.md). Viewing a run:
 ## Quick Example
 
 Samples fixed-notional depth once per second for one instrument. Set
-`market_data_root` to the directory holding recorded market data for the
-instrument and window.
+`market_data_root` to a directory holding recorded segments (to try signal
+sampling locally with zero setup, see the bundled-fixture example in
+`examples/local_quickstart.py` and the [5-Minute Quickstart](../quickstart.md)).
 
 ```python
 from pathlib import Path

@@ -1,5 +1,14 @@
 # Fitting A Model
 
+Model fitting turns a sampled feature/target table (`samples.csv`) into a
+runtime **valuation Signal** — a fair-value formula that predicts future price
+moves from current order-book Signals and runs identically in simulation and
+live trading. For runnable end-to-end examples, see
+`examples/local_quickstart.py` (stdlib-only) and `examples/build_strategy.ipynb`
+(notebook workflow).
+
+Key rules:
+
 - **Fit on values from the same Signal graph that will run live.** The final
   valuation must be ordinary Signals, such as `LinearCombination`,
   `Expression`, `Cond`, and book and trade source Signals; research code only
