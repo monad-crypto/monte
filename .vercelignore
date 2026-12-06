@@ -2,3 +2,15 @@
 !data-dashboard
 !data-dashboard/
 !data-dashboard/**
+!apps
+!apps/
+!apps/docs
+!apps/docs/
+!apps/docs/**
+!docs
+!docs/
+!docs/**
+!demo
+!demo/
+!demo/index.html
+!demo/trace.json
