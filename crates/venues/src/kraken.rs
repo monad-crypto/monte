@@ -129,7 +129,7 @@ pub fn resolve(
                 .ok_or_else(|| {
                     format!("Kraken pair {pair} is not a websocket v2 pair such as BTC/USD")
                 })?;
-            if asset_pair.lot != "unit" || asset_pair.lot_multiplier != 1 {
+            if !is_base_unit_lot(&asset_pair.lot) || asset_pair.lot_multiplier != 1 {
                 return Err(format!(
                     "Kraken pair {pair} sizes in {} x{}, not base units",
                     asset_pair.lot, asset_pair.lot_multiplier
@@ -153,6 +153,15 @@ pub fn resolve(
             })
         })
         .collect()
+}
+
+/// Kraken reports base-unit lots as `"unit"` (8 decimals) or `"unit<N>"`
+/// (e.g. `"unit5"` for pairs such as `MON/USD` with `lot_decimals = 5`).
+fn is_base_unit_lot(lot: &str) -> bool {
+    lot == "unit"
+        || lot
+            .strip_prefix("unit")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
@@ -311,6 +320,30 @@ mod tests {
         listed.get_mut("ETH/USD").unwrap().lot_multiplier = 10;
         let error = resolve(&["ETH/USD".to_owned()], &listed).unwrap_err();
         assert!(error.contains("not base units"), "{error}");
+
+        let mut bad_lot = listed.clone();
+        bad_lot.get_mut("BTC/USD").unwrap().lot = "contract".to_owned();
+        let error = resolve(&["BTC/USD".to_owned()], &bad_lot).unwrap_err();
+        assert!(error.contains("not base units"), "{error}");
+    }
+
+    #[test]
+    fn accepts_unit_n_base_unit_lots_such_as_mon_usd() {
+        let mut listed = listed();
+        listed.insert(
+            "MON/USD".to_owned(),
+            AssetPair {
+                pair_decimals: 5,
+                lot_decimals: 5,
+                lot: "unit5".to_owned(),
+                lot_multiplier: 1,
+            },
+        );
+        let defs = resolve(&["MON/USD".to_owned()], &listed).unwrap();
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].instrument, "KRAKEN.MONUSD");
+        assert_eq!(defs[0].price_precision, 5);
+        assert_eq!(defs[0].qty_precision, 5);
     }
 
     /// The live API still names every recorded market as before, at the

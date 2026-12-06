@@ -291,6 +291,23 @@ select {
 .instrument-option:hover, .instrument-option:focus-visible {
   background: var(--accent-soft);
 }
+.instrument-menu-footer {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+.instrument-menu-link {
+  border-radius: 4px;
+  color: var(--muted);
+  display: block;
+  font: 400 12px/16px var(--font-sans);
+  padding: 6px 8px;
+  text-decoration: none;
+}
+.instrument-menu-link:hover, .instrument-menu-link:focus-visible {
+  background: var(--hover);
+  color: var(--accent);
+}
 
 .status {
   align-items: center;

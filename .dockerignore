@@ -14,7 +14,11 @@ demo
 docs
 examples
 data-dashboard
-apps
+apps/*
+!apps/live-viewer
+apps/live-viewer/*
+!apps/live-viewer/market-filters.css
+!apps/live-viewer/market-filters.js
 control-repo-example
 scripts
 skills

@@ -24,6 +24,9 @@ pub(crate) struct ViewerConfig {
     /// Refuse strategy control requests, so a viewer on a production NATS
     /// cannot change a live strategy.
     pub(crate) read_only: bool,
+    /// Optional default query string to redirect bare `/` requests to (for
+    /// example, to pre-open specific ladders and charts in a local sandbox).
+    pub(crate) default_query: Option<String>,
     pub(crate) show_help: bool,
 }
 
@@ -40,6 +43,7 @@ impl std::fmt::Debug for ViewerConfig {
             .field("allowed_origins", &self.allowed_origins)
             .field("ui_from_source", &self.ui_from_source)
             .field("read_only", &self.read_only)
+            .field("default_query", &self.default_query)
             .field("show_help", &self.show_help)
             .finish()
     }
@@ -76,6 +80,11 @@ impl ViewerConfig {
             allowed_origins: parse_allowed_origins_env().unwrap_or_default(),
             ui_from_source: false,
             read_only: false,
+            default_query: env::var("LIVE_VIEWER_DEFAULT_QUERY")
+                .ok()
+                .map(|value| parse_default_query(&value))
+                .transpose()?
+                .flatten(),
             show_help: false,
         };
         config.set_nats_url(&config.nats_label.clone())?;
@@ -117,6 +126,10 @@ impl ViewerConfig {
                 }
                 "--read-only" => {
                     config.read_only = true;
+                }
+                "--default-query" => {
+                    config.default_query =
+                        parse_default_query(&next_arg(&mut args, "--default-query")?)?;
                 }
                 "--help" | "-h" => {
                     config.show_help = true;
@@ -203,6 +216,17 @@ fn nats_addr_from_url(value: &str) -> Result<String> {
         .map_err(|error| anyhow!("invalid NATS address {}: {error}", redact_nats_url(value)))
 }
 
+fn parse_default_query(value: &str) -> Result<Option<String>> {
+    let trimmed = value.trim().trim_start_matches('?');
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.contains('\r') || trimmed.contains('\n') {
+        bail!("default query must not contain CR or LF");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 pub(crate) fn usage() -> &'static str {
-    "usage: live_viewer [--bind HOST:PORT] [--nats-url nats://HOST:PORT] [--clear-subjects] [--subject SUBJECT] [--clear-strategy-subjects] [--strategy-subject SUBJECT] [--book-depth N] [--allowed-origin ORIGIN] [--ui-from-source] [--read-only]"
+    "usage: live_viewer [--bind HOST:PORT] [--nats-url nats://HOST:PORT] [--clear-subjects] [--subject SUBJECT] [--clear-strategy-subjects] [--strategy-subject SUBJECT] [--book-depth N] [--allowed-origin ORIGIN] [--ui-from-source] [--read-only] [--default-query QUERY]"
 }
