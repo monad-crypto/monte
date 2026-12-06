@@ -1578,3 +1578,117 @@ fn liquidation_is_fatal_and_funding_execution_is_ignored() {
         "BustTrade liquidation must be fatal"
     );
 }
+
+#[test]
+fn ambiguous_trade_ws_error_triggers_recovery_and_live_rejected_order_is_fatal() {
+    use super::MarketDefinition;
+    use super::orders::{BybitOrders, TradeReplyOutcome};
+    use super::units::OrderUnits;
+
+    let def = MarketDefinition {
+        schema_version: 2,
+        instrument: "BYBIT.BTCUSDTP".to_owned(),
+        category: Category::Linear,
+        symbol: "BTCUSDT".to_owned(),
+        base: "BTC".to_owned(),
+        quote: "USDT".to_owned(),
+        tick_size: "0.10".to_owned(),
+        qty_step: "0.001".to_owned(),
+        min_order_qty: Some("0.001".to_owned()),
+        min_notional: Some("5".to_owned()),
+    };
+    let units = OrderUnits::from_definition(&def).unwrap();
+    let mut orders = BybitOrders::new(InstrumentId::from("BYBIT.BTCUSDTP"), units, 1_000_000_000);
+
+    // 1. Trade WS 10016 on single submit -> Reconnect (order stays open for recovery).
+    assert!(orders
+        .queue_submit(
+            submit_req("BYBIT.BTCUSDTP", "amb1", Side::Buy, 80_000.0, 0.001, TimeInForce::Gtc, true),
+            10,
+        )
+        .is_empty());
+    let frame = orders.next_outbound_frame(1_795_000_000_000).unwrap();
+    let sent: Value = serde_json::from_str(&frame.text).unwrap();
+    let req_id = sent["reqId"].as_str().unwrap().to_owned();
+    let outcome = orders
+        .on_trade_message(
+            &json!({"reqId": req_id, "op": "order.create", "retCode": 10016, "retMsg": "Service restarting"}),
+            20,
+        )
+        .unwrap();
+    assert!(matches!(outcome, TradeReplyOutcome::Reconnect(_)));
+    assert_eq!(orders.open_order_link_ids().len(), 1);
+    assert_eq!(orders.open_order_link_ids()[0].0.as_str(), "amb1");
+
+    // 2. Batch submit with missing retExtInfo entry -> Reconnect (orders stay open).
+    assert!(orders
+        .queue_submit(
+            submit_req("BYBIT.BTCUSDTP", "amb2", Side::Buy, 80_000.0, 0.001, TimeInForce::Gtc, true),
+            21,
+        )
+        .is_empty());
+    assert!(orders
+        .queue_submit(
+            submit_req("BYBIT.BTCUSDTP", "amb3", Side::Sell, 80_100.0, 0.001, TimeInForce::Gtc, true),
+            22,
+        )
+        .is_empty());
+    let frame2 = orders.next_outbound_frame(1_795_000_000_001).unwrap();
+    let sent2: Value = serde_json::from_str(&frame2.text).unwrap();
+    let req_id2 = sent2["reqId"].as_str().unwrap().to_owned();
+    let outcome2 = orders
+        .on_trade_message(
+            &json!({
+                "reqId": req_id2,
+                "op": "order.create-batch",
+                "retCode": 0,
+                "retMsg": "OK",
+                "data": { "list": [{ "orderId": "oid-amb2" }] },
+                "retExtInfo": { "list": [{ "code": 0, "msg": "OK" }] }
+            }),
+            25,
+        )
+        .unwrap();
+    assert!(matches!(outcome2, TradeReplyOutcome::Reconnect(_)));
+    assert_eq!(orders.open_order_link_ids().len(), 3);
+
+    // 3. Definite Trade WS reject followed by a live Private WS New -> fatal error.
+    assert!(orders
+        .queue_submit(
+            submit_req("BYBIT.BTCUSDTP", "rej1", Side::Buy, 80_000.0, 0.001, TimeInForce::Gtc, true),
+            30,
+        )
+        .is_empty());
+    let frame3 = orders.next_outbound_frame(1_795_000_000_002).unwrap();
+    let sent3: Value = serde_json::from_str(&frame3.text).unwrap();
+    let req_id3 = sent3["reqId"].as_str().unwrap().to_owned();
+    let link_id3 = sent3["args"][0]["orderLinkId"].as_str().unwrap().to_owned();
+    let outcome3 = orders
+        .on_trade_message(
+            &json!({"reqId": req_id3, "op": "order.create", "retCode": 110017, "retMsg": "bad qty"}),
+            35,
+        )
+        .unwrap();
+    assert!(matches!(outcome3, TradeReplyOutcome::Events(ref evs) if evs.len() == 1));
+    let mut events = Vec::new();
+    let err = orders
+        .apply_order_update(
+            &json!({
+                "category": "linear",
+                "symbol": "BTCUSDT",
+                "orderId": "oid-ghost",
+                "orderLinkId": link_id3,
+                "orderStatus": "New",
+                "cumExecQty": "0",
+                "updatedTime": "1795000000500"
+            }),
+            40,
+            &mut events,
+        )
+        .unwrap_err();
+    assert!(
+        err.message().contains("locally rejected order"),
+        "{}",
+        err.message()
+    );
+}

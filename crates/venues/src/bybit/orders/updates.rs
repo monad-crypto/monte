@@ -46,7 +46,15 @@ impl BybitOrders {
         }
         let order_id = non_empty_str(&item["orderId"]);
         let order_link_id = non_empty_str(&item["orderLinkId"]);
+        let status = item["orderStatus"].as_str().unwrap_or("");
         let Some(internal_order_id) = self.lookup_order(order_link_id, order_id) else {
+            if self.is_recently_rejected(order_link_id, order_id)
+                && matches!(status, "New" | "PartiallyFilled" | "Untriggered")
+            {
+                return Err(ExecutionError::new(format!(
+                    "Bybit reported live status {status:?} for locally rejected order (orderId={order_id:?}, orderLinkId={order_link_id:?})"
+                )));
+            }
             if self.is_recently_closed(order_link_id, order_id) {
                 return Ok(());
             }
@@ -57,8 +65,6 @@ impl BybitOrders {
         if let Some(order_id) = order_id {
             self.bind_order_id(&internal_order_id, order_id);
         }
-
-        let status = item["orderStatus"].as_str().unwrap_or("");
         let cancel_type = item["cancelType"].as_str().unwrap_or("");
         let reject_reason = item["rejectReason"].as_str().unwrap_or("");
         let cum_exec_qty = parse_f64_or_zero(&item["cumExecQty"]);
@@ -509,12 +515,22 @@ pub(super) fn classify_submit_code(code: i64, msg: &str) -> RejectReason {
         return RejectReason::RateLimited(text);
     }
     match code {
-        // Price errors (linear & spot)
-        110003 | 170136 | 170192 | 170193 | 170194 => RejectReason::InvalidPrice(text),
-        // Quantity errors
-        110017 | 170137 | 170140 => RejectReason::InvalidSize(text),
-        // Minimum notional / value errors
-        170141 | 110094 => RejectReason::BelowMinimumValue(text),
+        // Price errors:
+        // 110003: linear order price exceeds allowable range
+        // 170132/170133/170134: spot price too high / below minimum / too many decimals
+        // 170192/170193/170194: spot buy/sell price limit violations
+        110003 | 170132 | 170133 | 170134 | 170192 | 170193 | 170194 => {
+            RejectReason::InvalidPrice(text)
+        }
+        // Quantity / size errors:
+        // 110017: linear orderQty truncated to zero
+        // 170135/170136/170137: spot qty decimals too long / below min / above max
+        // 170148: spot market order amount decimal too long
+        110017 | 170135 | 170136 | 170137 | 170148 => RejectReason::InvalidSize(text),
+        // Minimum notional / value errors:
+        // 110094: linear order value below minimum
+        // 170140: spot order value below lower limit
+        110094 | 170140 => RejectReason::BelowMinimumValue(text),
         // Parameter validation errors: inspect message for price/qty/notional
         10001 => {
             let lower = msg.to_ascii_lowercase();
@@ -528,8 +544,9 @@ pub(super) fn classify_submit_code(code: i64, msg: &str) -> RejectReason {
                 RejectReason::InvalidOrder(text)
             }
         }
-        // Duplicate orderLinkId
-        110072 | 170148 => RejectReason::InvalidOrder(text),
+        // Duplicate orderLinkId / clientOrderId:
+        // 110072: linear duplicate orderLinkId; 170141: spot duplicate clientOrderId
+        110072 | 170141 => RejectReason::InvalidOrder(text),
         _ => RejectReason::VenueError(text),
     }
 }
@@ -646,4 +663,66 @@ pub(crate) fn parse_coin_wallet_balance(response: &Value, coin: &str) -> Result<
         .ok()
         .filter(|v| v.is_finite())
         .ok_or_else(|| format!("Bybit {coin} balance invalid: {text}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_submit_code_pins_linear_and_spot_codes() {
+        for code in [10006, 10018, 10403, 10429] {
+            assert!(
+                matches!(classify_submit_code(code, "rate"), RejectReason::RateLimited(_)),
+                "code {code} should map to RateLimited"
+            );
+        }
+        for code in [110003, 170132, 170133, 170134, 170192, 170193, 170194] {
+            assert!(
+                matches!(classify_submit_code(code, "price"), RejectReason::InvalidPrice(_)),
+                "code {code} should map to InvalidPrice"
+            );
+        }
+        for code in [110017, 170135, 170136, 170137, 170148] {
+            assert!(
+                matches!(classify_submit_code(code, "qty"), RejectReason::InvalidSize(_)),
+                "code {code} should map to InvalidSize"
+            );
+        }
+        for code in [110094, 170140] {
+            assert!(
+                matches!(
+                    classify_submit_code(code, "notional"),
+                    RejectReason::BelowMinimumValue(_)
+                ),
+                "code {code} should map to BelowMinimumValue"
+            );
+        }
+        for code in [110072, 170141] {
+            assert!(
+                matches!(classify_submit_code(code, "dup"), RejectReason::InvalidOrder(_)),
+                "code {code} should map to InvalidOrder"
+            );
+        }
+        assert!(matches!(
+            classify_submit_code(10001, "invalid tick size"),
+            RejectReason::InvalidPrice(_)
+        ));
+        assert!(matches!(
+            classify_submit_code(10001, "invalid qty step"),
+            RejectReason::InvalidSize(_)
+        ));
+        assert!(matches!(
+            classify_submit_code(10001, "min notional not met"),
+            RejectReason::BelowMinimumValue(_)
+        ));
+        assert!(matches!(
+            classify_submit_code(10001, "bad param"),
+            RejectReason::InvalidOrder(_)
+        ));
+        assert!(matches!(
+            classify_submit_code(110007, "insufficient balance"),
+            RejectReason::VenueError(_)
+        ));
+    }
 }

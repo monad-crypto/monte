@@ -232,9 +232,7 @@ impl Session {
         match end {
             SessionEnd::Disconnected(_) => unreachable!("recovered above"),
             SessionEnd::Shutdown => {
-                if self.orders.has_open_orders() {
-                    self.cancel_all_sweep().await;
-                }
+                self.cancel_all_sweep().await;
                 let _ = self.trade_ws.close(None).await;
                 let _ = self.private_ws.close(None).await;
             }
@@ -557,7 +555,7 @@ impl Rest {
         let mut all = Vec::new();
         for (category, base_query) in queries {
             let mut cursor: Option<String> = None;
-            for _ in 0..MAX_REST_PAGES {
+            for page in 0..MAX_REST_PAGES {
                 let query = match &cursor {
                     Some(c) => format!("{base_query}&cursor={}", percent_encode_query_value(c)),
                     None => base_query.clone(),
@@ -576,7 +574,14 @@ impl Rest {
                     }
                 }
                 match non_empty_str(&value["result"]["nextPageCursor"]) {
-                    Some(next) if cursor.as_deref() != Some(next) => cursor = Some(next.to_owned()),
+                    Some(next) if cursor.as_deref() != Some(next) => {
+                        if page + 1 == MAX_REST_PAGES {
+                            eprintln!(
+                                "Bybit open orders pagination hit {MAX_REST_PAGES}-page cap ({base_query}); remaining pages truncated"
+                            );
+                        }
+                        cursor = Some(next.to_owned());
+                    }
                     _ => break,
                 }
             }
@@ -682,7 +687,7 @@ impl Rest {
         );
         let mut all = Vec::new();
         let mut cursor: Option<String> = None;
-        for _ in 0..MAX_REST_PAGES {
+        for page in 0..MAX_REST_PAGES {
             let query = match &cursor {
                 Some(c) => format!("{base_query}&cursor={}", percent_encode_query_value(c)),
                 None => base_query.clone(),
@@ -695,7 +700,14 @@ impl Rest {
                 all.extend(list.iter().cloned());
             }
             match non_empty_str(&value["result"]["nextPageCursor"]) {
-                Some(next) if cursor.as_deref() != Some(next) => cursor = Some(next.to_owned()),
+                Some(next) if cursor.as_deref() != Some(next) => {
+                    if page + 1 == MAX_REST_PAGES {
+                        eprintln!(
+                            "Bybit execution/list pagination hit {MAX_REST_PAGES}-page cap ({base_query}); oldest fills may be truncated"
+                        );
+                    }
+                    cursor = Some(next.to_owned());
+                }
                 _ => break,
             }
         }

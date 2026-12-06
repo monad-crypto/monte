@@ -67,20 +67,19 @@ impl Session {
 
         self.reject_pending_commands(&reason)?;
 
-        // Cancel everything resting on our symbol before settling orders.
-        if self.orders.has_open_orders() {
-            let symbol = self.orders.units().symbol.clone();
-            let cancel_deadline = Instant::now() + self.limits.settle;
-            retry_until(cancel_deadline, "Bybit recovery cancel-all", async || {
-                self.rest.cancel_all(category, &symbol).await
-            })
-            .await
-            .map_err(|error| {
-                fatal(ExecutionError::new(format!(
-                    "Bybit recovery cancel-all failed: {error}"
-                )))
-            })?;
-        }
+        // Cancel everything resting on our symbol before settling orders, even
+        // if no orders are locally tracked, so any untracked order is cleared.
+        let symbol = self.orders.units().symbol.clone();
+        let cancel_deadline = Instant::now() + self.limits.settle;
+        retry_until(cancel_deadline, "Bybit recovery cancel-all", async || {
+            self.rest.cancel_all(category, &symbol).await
+        })
+        .await
+        .map_err(|error| {
+            fatal(ExecutionError::new(format!(
+                "Bybit recovery cancel-all failed: {error}"
+            )))
+        })?;
 
         self.settle_orders_and_position().await?;
         // Refresh silence timers so a long REST settlement does not trigger

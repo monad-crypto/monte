@@ -136,6 +136,11 @@ pub(crate) struct BybitOrders {
     /// duplicate Private WS order updates are ignored rather than fatal.
     recently_closed_set: HashSet<String>,
     recently_closed_ring: VecDeque<String>,
+    /// Subset of closed IDs that were closed by a local / Trade WS reject;
+    /// a later live Private WS update (`New` / `PartiallyFilled`) for one of
+    /// these means the order landed despite the reject and is fatal.
+    recently_rejected_set: HashSet<String>,
+    recently_rejected_ring: VecDeque<String>,
     queued_submits: VecDeque<QueuedSubmit>,
     pub(super) queued_cancels: VecDeque<QueuedCancel>,
     in_flight: HashMap<String, InFlightKind>,
@@ -165,6 +170,8 @@ impl BybitOrders {
             by_order_id: HashMap::new(),
             recently_closed_set: HashSet::new(),
             recently_closed_ring: VecDeque::new(),
+            recently_rejected_set: HashSet::new(),
+            recently_rejected_ring: VecDeque::new(),
             queued_submits: VecDeque::new(),
             queued_cancels: VecDeque::new(),
             in_flight: HashMap::new(),
@@ -230,25 +237,57 @@ impl BybitOrders {
             || order_id.is_some_and(|id| self.recently_closed_set.contains(id))
     }
 
+    pub(super) fn is_recently_rejected(
+        &self,
+        order_link_id: Option<&str>,
+        order_id: Option<&str>,
+    ) -> bool {
+        order_link_id.is_some_and(|id| self.recently_rejected_set.contains(id))
+            || order_id.is_some_and(|id| self.recently_rejected_set.contains(id))
+    }
+
     pub(super) fn close_order(&mut self, internal_order_id: &InternalOrderId) {
+        self.close_order_with_kind(internal_order_id, false);
+    }
+
+    fn close_order_rejected(&mut self, internal_order_id: &InternalOrderId) {
+        self.close_order_with_kind(internal_order_id, true);
+    }
+
+    fn close_order_with_kind(&mut self, internal_order_id: &InternalOrderId, rejected: bool) {
         let Some(order) = self.orders.remove(internal_order_id) else {
             return;
         };
         self.by_link_id.remove(&order.order_link_id);
-        self.remember_closed(order.order_link_id);
+        remember_bounded(
+            &mut self.recently_closed_set,
+            &mut self.recently_closed_ring,
+            order.order_link_id.clone(),
+            MAX_RECENTLY_CLOSED,
+        );
+        if rejected {
+            remember_bounded(
+                &mut self.recently_rejected_set,
+                &mut self.recently_rejected_ring,
+                order.order_link_id,
+                MAX_RECENTLY_CLOSED,
+            );
+        }
         if let Some(oid) = order.order_id {
             self.by_order_id.remove(&oid);
-            self.remember_closed(oid);
-        }
-    }
-
-    fn remember_closed(&mut self, id: String) {
-        if self.recently_closed_set.insert(id.clone()) {
-            self.recently_closed_ring.push_back(id);
-            while self.recently_closed_ring.len() > MAX_RECENTLY_CLOSED {
-                if let Some(old) = self.recently_closed_ring.pop_front() {
-                    self.recently_closed_set.remove(&old);
-                }
+            remember_bounded(
+                &mut self.recently_closed_set,
+                &mut self.recently_closed_ring,
+                oid.clone(),
+                MAX_RECENTLY_CLOSED,
+            );
+            if rejected {
+                remember_bounded(
+                    &mut self.recently_rejected_set,
+                    &mut self.recently_rejected_ring,
+                    oid,
+                    MAX_RECENTLY_CLOSED,
+                );
             }
         }
     }
@@ -687,9 +726,12 @@ impl BybitOrders {
         }
         let ret_code = message["retCode"].as_i64().unwrap_or(-1);
         let ret_msg = message["retMsg"].as_str().unwrap_or("");
-        if ret_code == 10019 {
+        if ret_code == 10019 || is_ambiguous_trade_code(ret_code) {
+            // 10019 (restarting), 10016 (internal server error / restarting),
+            // or a missing retCode (-1) do not guarantee an order was not
+            // placed. Keep tracked orders open and reconcile via recovery.
             return Ok(TradeReplyOutcome::Reconnect(format!(
-                "Bybit WS Trade restarting (10019): {ret_msg}"
+                "Bybit WS Trade ambiguous reply ({ret_code}): {ret_msg}"
             )));
         }
         let Some(req_id) = message["reqId"].as_str() else {
@@ -742,15 +784,30 @@ impl BybitOrders {
                 } else {
                     let data_list = message["data"]["list"].as_array();
                     let ext_list = message["retExtInfo"]["list"].as_array();
-                    for (idx, id) in internal_order_ids.iter().enumerate() {
-                        let code = ext_list
-                            .and_then(|list| list.get(idx))
-                            .and_then(|entry| entry["code"].as_i64())
-                            .unwrap_or(-1);
-                        let msg = ext_list
-                            .and_then(|list| list.get(idx))
-                            .and_then(|entry| entry["msg"].as_str())
-                            .unwrap_or("missing batch status");
+                    let statuses: Vec<(i64, &str)> = (0..internal_order_ids.len())
+                        .map(|idx| {
+                            let code = ext_list
+                                .and_then(|list| list.get(idx))
+                                .and_then(|entry| entry["code"].as_i64())
+                                .unwrap_or(-1);
+                            let msg = ext_list
+                                .and_then(|list| list.get(idx))
+                                .and_then(|entry| entry["msg"].as_str())
+                                .unwrap_or("missing batch status");
+                            (code, msg)
+                        })
+                        .collect();
+                    if let Some(&(code, msg)) = statuses
+                        .iter()
+                        .find(|&&(code, _)| is_ambiguous_trade_code(code))
+                    {
+                        return Ok(TradeReplyOutcome::Reconnect(format!(
+                            "Bybit WS Trade batch submit ambiguous entry ({code}): {msg}"
+                        )));
+                    }
+                    for (idx, (id, (code, msg))) in
+                        internal_order_ids.iter().zip(statuses).enumerate()
+                    {
                         if code == 0 {
                             if let Some(order_id) = data_list
                                 .and_then(|list| list.get(idx))
@@ -783,15 +840,28 @@ impl BybitOrders {
                     }
                 } else {
                     let ext_list = message["retExtInfo"]["list"].as_array();
-                    for (idx, (id, sent_before_ack)) in entries.into_iter().enumerate() {
-                        let code = ext_list
-                            .and_then(|list| list.get(idx))
-                            .and_then(|entry| entry["code"].as_i64())
-                            .unwrap_or(-1);
-                        let msg = ext_list
-                            .and_then(|list| list.get(idx))
-                            .and_then(|entry| entry["msg"].as_str())
-                            .unwrap_or("missing batch status");
+                    let statuses: Vec<(i64, &str)> = (0..entries.len())
+                        .map(|idx| {
+                            let code = ext_list
+                                .and_then(|list| list.get(idx))
+                                .and_then(|entry| entry["code"].as_i64())
+                                .unwrap_or(-1);
+                            let msg = ext_list
+                                .and_then(|list| list.get(idx))
+                                .and_then(|entry| entry["msg"].as_str())
+                                .unwrap_or("missing batch status");
+                            (code, msg)
+                        })
+                        .collect();
+                    if let Some(&(code, msg)) = statuses
+                        .iter()
+                        .find(|&&(code, _)| is_ambiguous_trade_code(code))
+                    {
+                        return Ok(TradeReplyOutcome::Reconnect(format!(
+                            "Bybit WS Trade batch cancel ambiguous entry ({code}): {msg}"
+                        )));
+                    }
+                    for ((id, sent_before_ack), (code, msg)) in entries.into_iter().zip(statuses) {
                         if code != 0 {
                             self.handle_cancel_error(
                                 &id,
@@ -832,7 +902,7 @@ impl BybitOrders {
         if order.accepted {
             return;
         }
-        self.close_order(internal_order_id);
+        self.close_order_rejected(internal_order_id);
         events.push(VenueEvent::local(OrderEvent::Rejected {
             timestamp: now,
             internal_order_id: internal_order_id.clone(),
@@ -877,5 +947,28 @@ impl BybitOrders {
             reason: classify_cancel_code(code, msg),
             transaction_hash: None,
         }));
+    }
+}
+
+/// Trade WS codes where the server does not guarantee the request was not
+/// executed: missing status (`-1`) or `10016` (internal server error / service
+/// restarting).
+fn is_ambiguous_trade_code(code: i64) -> bool {
+    code < 0 || code == 10016
+}
+
+fn remember_bounded(
+    set: &mut HashSet<String>,
+    ring: &mut VecDeque<String>,
+    id: String,
+    cap: usize,
+) {
+    if set.insert(id.clone()) {
+        ring.push_back(id);
+        while ring.len() > cap {
+            if let Some(old) = ring.pop_front() {
+                set.remove(&old);
+            }
+        }
     }
 }

@@ -120,6 +120,11 @@ mod tests {
             hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+        // Test Case 3
+        assert_eq!(
+            hmac_sha256_hex(&[0xaa; 20], &[0xdd; 50]),
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+        );
         // Test Case 6 (key > 64 bytes)
         assert_eq!(
             hmac_sha256_hex(
@@ -130,7 +135,8 @@ mod tests {
         );
     }
 
-    /// Cross-checked against Bybit's V5 signing specification:
+    /// Cross-checked against Bybit's V5 signing specification (and Python's
+    /// stdlib `hmac.new(..., hashlib.sha256).hexdigest()`):
     /// GET/POST prehash = `{timestamp}{apiKey}{recvWindow}{payload}`,
     /// WS auth prehash = `GET/realtime{expires}`.
     #[test]
@@ -139,24 +145,18 @@ mod tests {
         // REST GET
         assert_eq!(
             signer.sign_rest(1_700_000_000_000, 5_000, "category=linear&symbol=BTCUSDT"),
-            hmac_sha256_hex(
-                b"test-api-secret",
-                b"1700000000000test-api-key5000category=linear&symbol=BTCUSDT"
-            )
+            "2b69668604e4e19042d022526f74aea20915dbfab1c968f4446ce7bf86e86dca"
         );
         // REST POST
         let body = r#"{"category":"spot","symbol":"BTCUSDT","side":"Buy"}"#;
         assert_eq!(
             signer.sign_rest(1_700_000_000_000, 5_000, body),
-            hmac_sha256_hex(
-                b"test-api-secret",
-                format!("1700000000000test-api-key5000{body}").as_bytes()
-            )
+            "3dca23b218f427c0f2451af28f3d8962e6baaf443cb53779b33c08574a002035"
         );
         // WS auth
         assert_eq!(
             signer.sign_ws_auth(1_700_000_010_000),
-            hmac_sha256_hex(b"test-api-secret", b"GET/realtime1700000010000")
+            "97b2bdec283bc7e02fd824a08fc4af015efcd38261cf0b0d5ba7c6c175c95786"
         );
     }
 
