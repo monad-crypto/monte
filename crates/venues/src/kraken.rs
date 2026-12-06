@@ -337,6 +337,12 @@ mod tests {
                 lot_decimals: 5,
                 lot: "unit5".to_owned(),
                 lot_multiplier: 1,
+                altname: Some("MONUSD".to_owned()),
+                wsname: Some("MON/USD".to_owned()),
+                ordermin: None,
+                costmin: None,
+                tick_size: None,
+                status: Some("online".to_owned()),
             },
         );
         let defs = resolve(&["MON/USD".to_owned()], &listed).unwrap();
