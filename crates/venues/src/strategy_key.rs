@@ -8,6 +8,7 @@
 //! for the same reason.
 
 use crate::evm::signer::EvmLocalSigner;
+use sha2::{Digest, Sha256};
 use std::env;
 
 pub const STRATEGY_PRIVATE_KEY: &str = "STRATEGY_PRIVATE_KEY";
@@ -33,4 +34,11 @@ pub fn address(private_key_hex: &str) -> Result<String, String> {
     EvmLocalSigner::from_private_key_hex(private_key_hex)
         .map(|signer| signer.address_hex())
         .map_err(|error| error.to_string())
+}
+
+/// Deterministic, non-secret 16-hex-char SHA-256 fingerprint of an exchange API
+/// key, safe to use in wallet lock filenames and telemetry labels.
+pub fn api_key_fingerprint(api_key: &str) -> String {
+    let digest = Sha256::digest(api_key.trim().as_bytes());
+    hex::encode(&digest[..8])
 }

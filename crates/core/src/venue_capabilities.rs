@@ -227,6 +227,25 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             modify: ModifySupport::Unsupported,
             ..NO_ADAPTER
         },
+        // Orders are named by client order ID (`clOrdId`, up to 32
+        // alphanumeric characters), assigned before sending, and cancelled or
+        // amended by it. `batch-amend-orders` with `cxlOnFail: false` amends
+        // an order in place (keeping its `ordId` and `clOrdId`) and leaves it
+        // resting when the amend is refused (OKX v5 API docs). Because
+        // `clOrdId` stays the same, modifies are not pipelined. Resting orders
+        // need not be post-only. Each fill reports its fee (`fillFee` /
+        // `fee`). No cancel-all for spot or swap: `mass-cancel` is options-only
+        // and `cancel-all-after` is a dead man's switch, so cancels go as
+        // `batch-cancel-orders` in chunks of 20.
+        "OKX" => VenueCapabilities {
+            client_order_ids: true,
+            modify: ModifySupport::Supported,
+            rejected_modify_keeps_parent: true,
+            modify_pipelining: ModifyPipelining::None,
+            requires_post_only: false,
+            fills_report_fees: true,
+            cancel_all: false,
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -322,6 +341,16 @@ mod tests {
                 "KRAKEN",
                 true,
                 ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
+            ),
+            (
+                "OKX",
+                true,
+                ModifySupport::Supported,
                 true,
                 ModifyPipelining::None,
                 false,

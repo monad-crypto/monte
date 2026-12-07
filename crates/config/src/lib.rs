@@ -218,6 +218,7 @@ pub enum VenueConfig {
     Hyperliquid(HyperliquidVenueConfig),
     Kraken(KrakenVenueConfig),
     Lighter(LighterVenueConfig),
+    Okx(OkxVenueConfig),
     Perpl(PerplVenueConfig),
 }
 
@@ -267,6 +268,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
                 Ok(Self::Lighter(config))
+            }
+            "Okx" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Okx(config))
             }
             "Perpl" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
@@ -319,6 +325,7 @@ impl VenueConfig {
             Self::Hyperliquid(_) => "Hyperliquid",
             Self::Kraken(_) => "Kraken",
             Self::Lighter(_) => "Lighter",
+            Self::Okx(_) => "Okx",
             Self::Perpl(_) => "Perpl",
         }
     }
@@ -331,6 +338,7 @@ impl VenueConfig {
             Self::Hyperliquid(config) => config.instrument.as_ref(),
             Self::Kraken(config) => config.instrument.as_ref(),
             Self::Lighter(config) => config.instrument.as_ref(),
+            Self::Okx(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
         }
     }
@@ -343,6 +351,7 @@ impl VenueConfig {
             Self::Kuru2(venue) => venue.target_base_quantity,
             Self::Crystal(venue) => venue.target_base_quantity,
             Self::Kraken(venue) => venue.target_base_quantity,
+            Self::Okx(venue) => venue.target_base_quantity,
             Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) | Self::Perpl(_) => None,
         }
     }
@@ -356,10 +365,11 @@ impl VenueConfig {
             .unwrap_or(DEFAULT_PRIVATE_KEY_ENV)
     }
 
-    /// Whether the venue signs with a wallet key at all: a Perpl venue whose
-    /// orders are forwarded holds none.
+    /// Whether the venue signs with `private_key_env` (`STRATEGY_PRIVATE_KEY`):
+    /// a Perpl venue whose orders are forwarded, or an OKX venue (which uses
+    /// `OKX_API_SECRET`), holds none.
     pub fn signs_with_key(&self) -> bool {
-        !matches!(self, Self::Perpl(config) if config.forwarded())
+        !matches!(self, Self::Okx(_)) && !matches!(self, Self::Perpl(config) if config.forwarded())
     }
 
     /// How the venue uses its signing key; see [`KeyUse`].
@@ -370,9 +380,11 @@ impl VenueConfig {
                 _ => KeyUse::RelayIntents,
             },
             Self::Crystal(_) | Self::Perpl(_) => KeyUse::AccountNonce,
-            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Kraken(_) | Self::Lighter(_) => {
-                KeyUse::Unshared
-            }
+            Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Kraken(_)
+            | Self::Lighter(_)
+            | Self::Okx(_) => KeyUse::Unshared,
         }
     }
 
@@ -385,6 +397,7 @@ impl VenueConfig {
             Self::Hyperliquid(config) => config.private_key_env.as_deref(),
             Self::Kraken(config) => config.private_key_env.as_deref(),
             Self::Lighter(config) => config.private_key_env.as_deref(),
+            Self::Okx(_) => None,
             Self::Perpl(config) => config.private_key_env.as_deref(),
         }
     }
@@ -397,6 +410,7 @@ impl VenueConfig {
             Self::Hyperliquid(config) => config.tick_size,
             Self::Kraken(config) => config.tick_size,
             Self::Lighter(config) => config.tick_size,
+            Self::Okx(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
         }
     }
@@ -409,6 +423,7 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
+            | Self::Okx(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -421,6 +436,7 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
+            | Self::Okx(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -433,7 +449,8 @@ impl VenueConfig {
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
-            | Self::Lighter(_) => None,
+            | Self::Lighter(_)
+            | Self::Okx(_) => None,
         }
     }
 
@@ -445,6 +462,7 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
+            | Self::Okx(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -457,6 +475,20 @@ impl VenueConfig {
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
+            | Self::Okx(_)
+            | Self::Perpl(_) => None,
+        }
+    }
+
+    pub fn as_okx(&self) -> Option<&OkxVenueConfig> {
+        match self {
+            Self::Okx(config) => Some(config),
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Kraken(_)
+            | Self::Lighter(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -469,6 +501,7 @@ impl VenueConfig {
             | Self::HelloTrade(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
+            | Self::Okx(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -481,6 +514,7 @@ impl VenueConfig {
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Lighter(_)
+            | Self::Okx(_)
             | Self::Perpl(_) => None,
         }
     }
@@ -738,6 +772,95 @@ pub enum LighterNetworkConfig {
     #[default]
     Mainnet,
     Testnet,
+}
+
+/// Default environment variables holding an OKX venue's API credentials.
+pub const DEFAULT_OKX_API_KEY_ENV: &str = "OKX_API_KEY";
+pub const DEFAULT_OKX_API_SECRET_ENV: &str = "OKX_API_SECRET";
+pub const DEFAULT_OKX_API_PASSPHRASE_ENV: &str = "OKX_API_PASSPHRASE";
+
+/// An OKX spot pair or perpetual swap, traded over OKX's v5 private WebSocket
+/// with HMAC-SHA256 API credentials.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OkxVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; startup checks it is a whole
+    /// multiple of OKX's `tickSz`.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// OKX instrument ID, e.g. `BTC-USDT` (spot) or `BTC-USDT-SWAP` (perp).
+    #[serde(default)]
+    pub native_id: Option<String>,
+    /// Cross-margin leverage for perpetual swaps (whole number >= 1).
+    /// Required for swaps; refused on spot.
+    #[serde(default)]
+    pub leverage: Option<f64>,
+    /// Base balance held when flat, for spot pairs. Required at live startup
+    /// for spot; refused on swaps.
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    /// Defaults to mainnet (production); `testnet` connects to OKX Demo
+    /// Trading (`wspap.okx.com` + `x-simulated-trading: 1`).
+    #[serde(default)]
+    pub network: Option<OkxNetworkConfig>,
+    /// Environment variable holding the OKX API key; defaults to `OKX_API_KEY`.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    /// Environment variable holding the OKX API secret; defaults to `OKX_API_SECRET`.
+    #[serde(default)]
+    pub api_secret_env: Option<String>,
+    /// Environment variable holding the OKX API passphrase; defaults to
+    /// `OKX_API_PASSPHRASE`.
+    #[serde(default)]
+    pub api_passphrase_env: Option<String>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OkxNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+impl OkxVenueConfig {
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env
+            .as_deref()
+            .unwrap_or(DEFAULT_OKX_API_KEY_ENV)
+    }
+
+    pub fn api_secret_env(&self) -> &str {
+        self.api_secret_env
+            .as_deref()
+            .unwrap_or(DEFAULT_OKX_API_SECRET_ENV)
+    }
+
+    pub fn api_passphrase_env(&self) -> &str {
+        self.api_passphrase_env
+            .as_deref()
+            .unwrap_or(DEFAULT_OKX_API_PASSPHRASE_ENV)
+    }
+
+    /// Whether this config trades an OKX perpetual swap (`-SWAP` / `P` suffix).
+    pub fn is_perp(&self) -> bool {
+        if let Some(native_id) = self.native_id.as_deref() {
+            return native_id.ends_with("-SWAP");
+        }
+        self.instrument
+            .as_ref()
+            .and_then(|id| id.as_str().split_once('.'))
+            .is_some_and(|(_, sym)| algo_mm_core::is_perp_symbol(sym))
+    }
 }
 
 /// A Perpl perpetual, traded through the exchange contract. The market ID and

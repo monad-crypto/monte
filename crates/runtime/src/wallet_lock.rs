@@ -100,14 +100,52 @@ pub fn claim_lighter_account(account_index: i64) -> Result<(), RuntimeBuildError
     })
 }
 
+fn claim_api_key(
+    venue: &str,
+    lock_prefix: &str,
+    fingerprint: &str,
+) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("{lock_prefix}-{fingerprint}"), |holder| {
+        format!(
+            "{venue} API key ({fingerprint}) is already trading under {holder}. Each strategy \
+             needs its own {venue} API key and account; stop the other first."
+        )
+    })
+}
+
 /// Claim a Kraken API key (by its non-secret SHA-256 fingerprint) for this
 /// process until it exits: its REST nonces and spot balances belong to one
 /// strategy.
 pub fn claim_kraken_api_key(fingerprint: &str) -> Result<(), RuntimeBuildError> {
-    claim_named(&format!("kraken-key-{fingerprint}"), |holder| {
+    claim_api_key("Kraken", "kraken-key", fingerprint)
+}
+
+/// Claim OKX API key `api_key` for this process until it exits so two
+/// strategies cannot trade the same OKX API key concurrently. Uses a SHA-256
+/// fingerprint so the raw API key is never written to the lock directory.
+pub fn claim_okx_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
+    let fp = algo_mm_venues::okx::api_key_fingerprint(api_key);
+    claim_api_key("OKX", "okx-key", &fp)
+}
+
+/// Claim OKX account / sub-account `uid` for this process until it exits.
+/// An OKX account can hold several API keys, so locking the key alone would
+/// allow two strategies with different keys to trade the same account.
+pub fn claim_okx_account(uid: &str) -> Result<(), RuntimeBuildError> {
+    let uid_id: String = uid
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    claim_named(&format!("okx-uid-{uid_id}"), |holder| {
         format!(
-            "Kraken API key ({fingerprint}) is already trading under {holder}. Each strategy \
-             needs its own Kraken API key and account; stop the other first."
+            "OKX account {uid} is already trading under {holder}. Each strategy needs its own \
+             sub-account; give this one a separate sub-account or stop the other first."
         )
     })
 }

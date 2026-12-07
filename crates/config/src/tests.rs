@@ -2421,3 +2421,175 @@ fn kraken_venue_config_validates_fields_and_rejects_fees_and_modify() {
     );
 }
 
+#[test]
+fn okx_spot_and_perp_venue_validation() {
+    let build = |venue: Value, instrument: &str| {
+        serde_json::json!({
+            "strategy_id": "Strategy:okx_test",
+            "venue": venue,
+            "strategy": {
+                "actors": [{
+                    "id": "Quoter:q",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:fair",
+                    "instrument": instrument,
+                    "quantity": 0.001,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "modify"
+                }],
+                "signals": [{"id": "Midpoint:fair", "type": "Midpoint", "instrument": instrument}],
+                "feeds": [{"instrument": instrument}],
+                "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+            }
+        })
+    };
+
+    // Valid OKX perp config.
+    let perp = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDTP",
+            "native_id": "BTC-USDT-SWAP",
+            "tick_size": 0.1,
+            "leverage": 5,
+            "network": "testnet"
+        }),
+        "OKX.BTCUSDTP",
+    );
+    let parsed = RuntimeConfig::from_json(&perp.to_string()).unwrap();
+    let okx = parsed.venues[0].as_okx().unwrap();
+    assert!(okx.is_perp());
+    assert!(!parsed.venues[0].signs_with_key());
+    assert_eq!(okx.api_key_env(), "OKX_API_KEY");
+    assert_eq!(okx.api_secret_env(), "OKX_API_SECRET");
+    assert_eq!(okx.api_passphrase_env(), "OKX_API_PASSPHRASE");
+
+    // Valid OKX spot config.
+    let spot = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDT",
+            "native_id": "BTC-USDT",
+            "tick_size": 0.1,
+            "target_base_quantity": 0.05
+        }),
+        "OKX.BTCUSDT",
+    );
+    let parsed_spot = RuntimeConfig::from_json(&spot.to_string()).unwrap();
+    assert!(!parsed_spot.venues[0].as_okx().unwrap().is_perp());
+    assert_eq!(parsed_spot.venues[0].target_base_quantity(), Some(0.05));
+
+    // Perp missing leverage is refused; spot with leverage is refused; kind mismatch is refused.
+    let bad_perp = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDTP",
+            "native_id": "BTC-USDT-SWAP",
+            "tick_size": 0.1,
+            "target_base_quantity": 0.1
+        }),
+        "OKX.BTCUSDTP",
+    );
+    let errs = runtime_error_paths(&bad_perp);
+    assert!(errs.iter().any(|(p, _)| p == "venue.leverage"), "{errs:?}");
+    assert!(
+        errs.iter().any(|(p, _)| p == "venue.target_base_quantity"),
+        "{errs:?}"
+    );
+
+    let bad_spot = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDT",
+            "native_id": "BTC-USDT-SWAP",
+            "tick_size": 0.1,
+            "leverage": 5
+        }),
+        "OKX.BTCUSDT",
+    );
+    let errs2 = runtime_error_paths(&bad_spot);
+    assert!(errs2.iter().any(|(p, _)| p == "venue.native_id"), "{errs2:?}");
+
+    // Fee overrides are refused because OKX fills report fees.
+    let with_fees = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDT",
+            "native_id": "BTC-USDT",
+            "tick_size": 0.1,
+            "maker_fee_bps": 1.0
+        }),
+        "OKX.BTCUSDT",
+    );
+    let err = RuntimeConfig::from_json(&with_fees.to_string()).unwrap_err();
+    assert!(err.to_string().contains("fills report their own fee"), "{err}");
+
+    // Two OKX venues in one runtime cannot share the same api_key_env.
+    let shared_okx = serde_json::json!({
+        "strategy_id": "Strategy:okx_multi",
+        "venues": [
+            {
+                "type": "Okx",
+                "instrument": "OKX.BTCUSDTP",
+                "native_id": "BTC-USDT-SWAP",
+                "tick_size": 0.1,
+                "leverage": 5
+            },
+            {
+                "type": "Okx",
+                "instrument": "OKX.ETHUSDTP",
+                "native_id": "ETH-USDT-SWAP",
+                "tick_size": 0.01,
+                "leverage": 5
+            }
+        ],
+        "strategy": {
+            "actors": [
+                {
+                    "id": "Quoter:btc",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:btc",
+                    "instrument": "OKX.BTCUSDTP",
+                    "quantity": 0.001,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "modify"
+                },
+                {
+                    "id": "Quoter:eth",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:eth",
+                    "instrument": "OKX.ETHUSDTP",
+                    "quantity": 0.01,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "modify"
+                }
+            ],
+            "signals": [
+                {"id": "Midpoint:btc", "type": "Midpoint", "instrument": "OKX.BTCUSDTP"},
+                {"id": "Midpoint:eth", "type": "Midpoint", "instrument": "OKX.ETHUSDTP"}
+            ],
+            "feeds": [{"instrument": "OKX.BTCUSDTP"}, {"instrument": "OKX.ETHUSDTP"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let errs3 = runtime_error_paths(&shared_okx);
+    assert!(
+        errs3.iter().any(|(p, m)| p == "venues[1].api_key_env" && m.contains("OKX_API_KEY")),
+        "{errs3:?}"
+    );
+}

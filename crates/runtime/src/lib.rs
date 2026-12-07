@@ -20,6 +20,7 @@ pub mod hellotrade;
 pub mod hyperliquid;
 pub mod kraken;
 pub mod lighter;
+pub mod okx;
 pub mod markout_mark;
 mod onchain;
 pub mod order_rules;
@@ -328,6 +329,7 @@ fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
         VenueConfig::Hyperliquid(_) => SourceExchange::Hyperliquid,
         VenueConfig::Kraken(_) => SourceExchange::Kraken,
         VenueConfig::Lighter(_) => SourceExchange::Lighter,
+        VenueConfig::Okx(_) => SourceExchange::Okx,
     })
 }
 

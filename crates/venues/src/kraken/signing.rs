@@ -88,8 +88,7 @@ impl KrakenCredentials {
 /// A non-secret, filesystem-safe identifier for a Kraken API key (16 lowercase
 /// hex chars of SHA-256), used in wallet locks and telemetry snapshots.
 pub fn api_key_fingerprint(api_key: &str) -> String {
-    let digest = Sha256::digest(api_key.trim().as_bytes());
-    hex::encode(&digest[..8])
+    crate::strategy_key::api_key_fingerprint(api_key)
 }
 
 /// RFC 2104 HMAC-SHA512.

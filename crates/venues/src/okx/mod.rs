@@ -17,6 +17,16 @@
 //! contract_value`] of the base, so its quantity multiplier is that value.
 //! Spot sizes are in the base.
 
+mod live;
+mod orders;
+pub(crate) mod signing;
+mod units;
+#[cfg(test)]
+mod order_entry_tests;
+
+pub use live::{OkxLiveConfig, OkxStartupInfo, connect_okx_live_venue, fetch_okx_account_uid};
+pub use signing::{OkxCredentials, api_key_fingerprint};
+
 use crate::market_rest::{get_json, is_symbol};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -24,9 +34,54 @@ use std::collections::BTreeMap;
 /// The instrument ID prefix.
 pub const VENUE: &str = "OKX";
 pub const DEFAULT_REST_URL: &str = "https://www.okx.com";
+pub const DEFAULT_WS_PRIVATE_URL: &str = "wss://ws.okx.com/ws/v5/private";
+pub const DEMO_WS_PRIVATE_URL: &str = "wss://wspap.okx.com/ws/v5/private";
 /// Bumped when [`MarketDefinition`] changes shape.
-pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+pub const DEFINITION_SCHEMA_VERSION: u32 = 2;
 const SWAP_SUFFIX: &str = "-SWAP";
+
+/// An OKX deployment: mainnet is production; testnet is OKX Demo Trading
+/// (`wss://wspap.okx.com/ws/v5/private` + `x-simulated-trading: 1`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OkxNetwork {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+impl OkxNetwork {
+    pub fn rest_url(self) -> &'static str {
+        DEFAULT_REST_URL
+    }
+
+    pub fn websocket_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => DEFAULT_WS_PRIVATE_URL,
+            Self::Testnet => DEMO_WS_PRIVATE_URL,
+        }
+    }
+
+    pub fn is_simulated(self) -> bool {
+        matches!(self, Self::Testnet)
+    }
+}
+
+/// Extract a currency's `cashBal` (falling back to `eq`) from an OKX
+/// `/api/v5/account/balance` JSON response.
+pub(crate) fn extract_ccy_balance<'a>(balance_resp: &'a serde_json::Value, ccy: &str) -> Option<&'a str> {
+    balance_resp["data"]
+        .as_array()?
+        .first()?["details"]
+        .as_array()?
+        .iter()
+        .find(|d| d["ccy"].as_str() == Some(ccy))
+        .and_then(|d| {
+            d["cashBal"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| d["eq"].as_str().filter(|s| !s.is_empty()))
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +144,10 @@ pub struct MarketDefinition {
     pub tick_size: String,
     /// `lotSz`: in the base on spot, in contracts on a swap.
     pub lot_size: String,
+    /// `minSz`: minimum order size, in the base on spot, in contracts on a
+    /// swap. Absent in schema 1 segments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<String>,
     /// A swap's `ctVal`: base units per contract. `None` on spot.
     pub contract_value: Option<String>,
 }
@@ -144,6 +203,10 @@ pub struct Instrument {
     pub settle_ccy: String,
     pub tick_sz: String,
     pub lot_sz: String,
+    #[serde(default)]
+    pub min_sz: String,
+    #[serde(default)]
+    pub lever: String,
 }
 
 /// The definitions of `markets`, in order, from the instruments listings by
@@ -220,6 +283,7 @@ fn resolve_one(
             "OKX {inst_id} would be named {symbol:?}, not uppercase ASCII letters and digits"
         ));
     }
+    let min_size = (!row.min_sz.trim().is_empty()).then(|| row.min_sz.clone());
     let definition = MarketDefinition {
         schema_version: DEFINITION_SCHEMA_VERSION,
         instrument: format!("{VENUE}.{symbol}"),
@@ -229,6 +293,7 @@ fn resolve_one(
         quote: quote.clone(),
         tick_size: row.tick_sz.clone(),
         lot_size: row.lot_sz.clone(),
+        min_size,
         contract_value,
     };
     definition.quantity_multiplier()?;
@@ -375,7 +440,7 @@ mod tests {
     #[test]
     fn markets_recorded_before_the_rule_keep_their_names_and_sizes() {
         let metadata: Value = serde_json::from_str(include_str!(
-            "../../market_data/config/instrument-metadata.json"
+            "../../../market_data/config/instrument-metadata.json"
         ))
         .unwrap();
         let definitions = resolve(&recorded_markets(), &listed()).unwrap();
@@ -399,7 +464,7 @@ mod tests {
         assert_eq!(
             definitions[0],
             MarketDefinition {
-                schema_version: 1,
+                schema_version: 2,
                 instrument: "OKX.MONUSDTP".to_owned(),
                 inst_id: "MON-USDT-SWAP".to_owned(),
                 kind: MarketKind::Perp,
@@ -407,6 +472,7 @@ mod tests {
                 quote: "USDT".to_owned(),
                 tick_size: "0.00001".to_owned(),
                 lot_size: "1".to_owned(),
+                min_size: Some("1".to_owned()),
                 contract_value: Some("10".to_owned()),
             }
         );
@@ -468,7 +534,7 @@ mod tests {
     #[ignore = "calls the live OKX API"]
     async fn live_api_names_recorded_markets_as_before() {
         let metadata: Value = serde_json::from_str(include_str!(
-            "../../market_data/config/instrument-metadata.json"
+            "../../../market_data/config/instrument-metadata.json"
         ))
         .unwrap();
         let definitions = fetch_definitions(

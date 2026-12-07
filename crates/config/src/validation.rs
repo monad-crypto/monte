@@ -1,9 +1,9 @@
 use crate::{
     ActorConfig, ActorFields, CrystalVenueConfig, FeedConfig, FeedSettings,
     GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig,
-    KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig, LookaheadConfig, PerplVenueConfig,
-    PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode, QuoterConfig,
-    SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
+    KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig, LookaheadConfig, OkxVenueConfig,
+    PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode,
+    QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
@@ -1060,17 +1060,20 @@ fn validate_separate_signing_keys(
             ),
         ));
     }
-
-    let mut by_kraken_api_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    // HMAC API-key venues (Kraken, OKX) do not hold a wallet key; two venues
+    // on the same exchange in one strategy must not share an API key / account.
+    let mut by_api_key: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
     for (index, venue) in venues.iter().enumerate() {
-        if let VenueConfig::Kraken(kraken) = venue {
-            by_kraken_api_key
-                .entry(kraken.api_key_env())
-                .or_default()
-                .push(index);
+        let key = match venue {
+            VenueConfig::Kraken(kraken) => Some(("Kraken", kraken.api_key_env())),
+            VenueConfig::Okx(okx) => Some(("OKX", okx.api_key_env())),
+            _ => None,
+        };
+        if let Some(key) = key {
+            by_api_key.entry(key).or_default().push(index);
         }
     }
-    for (name, indices) in by_kraken_api_key {
+    for ((label, name), indices) in by_api_key {
         if indices.len() <= 1 {
             continue;
         }
@@ -1081,7 +1084,7 @@ fn validate_separate_signing_keys(
         errors.push(ValidationError::new(
             format!("{}.api_key_env", paths[paths.len() - 1]),
             format!(
-                "{} all use Kraken API key {name}; give each Kraken venue its own API key and account",
+                "{} all use {label} API key {name}; give each {label} venue its own API key and account",
                 paths.join(", ")
             ),
         ));
@@ -1101,6 +1104,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Hyperliquid(config) => validate_hyperliquid_venue(config, errors),
         VenueConfig::Kraken(config) => validate_kraken_venue(config, errors),
         VenueConfig::Lighter(config) => validate_lighter_venue(config, errors),
+        VenueConfig::Okx(config) => validate_okx_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
     }
 }
@@ -1310,6 +1314,75 @@ fn validate_lighter_venue(venue: &LighterVenueConfig, errors: &mut Vec<Validatio
             "must be from 4 to 254",
         )),
         Some(_) => {}
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn validate_okx_venue(venue: &OkxVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "OKX.", "Okx", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(venue.native_id.as_deref(), "venue.native_id", errors);
+    if let (Some(instrument), Some(native_id)) = (venue.instrument.as_ref(), venue.native_id.as_deref()) {
+        if let Some((_, symbol)) = instrument.as_str().split_once('.') {
+            let inst_perp = algo_mm_core::is_perp_symbol(symbol);
+            let native_perp = native_id.ends_with("-SWAP");
+            if inst_perp != native_perp {
+                errors.push(ValidationError::new(
+                    "venue.native_id",
+                    format!(
+                        "native_id {native_id:?} does not match {} instrument {instrument}",
+                        if inst_perp { "perpetual" } else { "spot" }
+                    ),
+                ));
+            }
+        }
+    }
+    if venue.is_perp() {
+        if let Some(leverage) = validate_positive_option(venue.leverage, "venue.leverage", errors)
+            && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX))
+        {
+            errors.push(ValidationError::new(
+                "venue.leverage",
+                "must be a whole number, e.g. 5",
+            ));
+        }
+        if venue.target_base_quantity.is_some() {
+            errors.push(ValidationError::new(
+                "venue.target_base_quantity",
+                "only used for spot pairs, not perpetual swaps",
+            ));
+        }
+    } else {
+        if venue.leverage.is_some() {
+            errors.push(ValidationError::new(
+                "venue.leverage",
+                "only used for perpetual swaps, not spot pairs",
+            ));
+        }
+        // `target_base_quantity` is validated once in `validate_venue`.
+    }
+    for (name, field) in [
+        (venue.api_key_env.as_deref(), "venue.api_key_env"),
+        (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
+        (
+            venue.api_passphrase_env.as_deref(),
+            "venue.api_passphrase_env",
+        ),
+    ] {
+        if name.is_some_and(|name| !is_env_name(name)) {
+            errors.push(ValidationError::new(
+                field,
+                "must name an environment variable: letters, digits, and underscores",
+            ));
+        }
     }
     validate_nonzero_options(
         &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],

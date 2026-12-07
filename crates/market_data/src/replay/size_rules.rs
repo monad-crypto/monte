@@ -98,6 +98,8 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "LIGHTER" if algo_mm_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
         "LIGHTER" => ("lighter/spot/events", lighter_rules),
         "KRAKEN" => ("kraken/events", kraken_rules),
+        "OKX" if algo_mm_core::is_perp_symbol(symbol) => ("okx/swap/events", okx_rules),
+        "OKX" => ("okx/spot/events", okx_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
@@ -246,6 +248,32 @@ fn decimal_and_min_rules(definition: &Value, decimals_field: &str) -> Result<Rec
         size_units,
         min_notional: number("min_quote_amount")?,
         min_quantity: number("min_base_amount")?,
+    })
+}
+
+/// Whole steps of `lot_size * contract_value` (where `contract_value` is 1 on
+/// spot), and `min_size * contract_value` from schema 2 definitions. A sidecar
+/// written before OKX definitions carries none.
+fn okx_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let number = |field: &str| -> Result<Option<f64>> {
+        definition[field]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| {
+                text.parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .with_context(|| format!("{field} {text:?} is not a positive number"))
+            })
+            .transpose()
+    };
+    let multiplier = number("contract_value")?.unwrap_or(1.0);
+    let size_units = number("lot_size")?.map(|lot| 1.0 / (lot * multiplier));
+    let min_quantity = number("min_size")?.map(|min| min * multiplier);
+    Ok(RecordedSizeRules {
+        size_units,
+        min_notional: None,
+        min_quantity,
     })
 }
 
@@ -547,5 +575,37 @@ mod tests {
         // No recording, or a venue whose recordings carry no rules.
         assert_eq!(rules("PERPL.SOLAUSDP"), None);
         assert_eq!(rules("COINBASE.BTCUSD"), None);
+    }
+
+    #[test]
+    fn an_okx_definition_gives_its_size_grid_and_minimum() {
+        // BTC-USDT-SWAP: ctVal=0.01, lotSz=0.01, minSz=0.01 => step=0.0001, size_units=10000
+        let btc_swap = okx_rules(&json!({
+            "lot_size": "0.01",
+            "min_size": "0.01",
+            "contract_value": "0.01",
+        }))
+        .unwrap();
+        assert!((btc_swap.size_units.unwrap() - 10_000.0).abs() < 1e-6);
+        assert!((btc_swap.min_quantity.unwrap() - 0.0001).abs() < 1e-12);
+
+        // MON-USDT-SWAP: ctVal=10, lotSz=1, minSz=1 => step=10, size_units=0.1, min_quantity=10
+        let mon_swap = okx_rules(&json!({
+            "lot_size": "1",
+            "min_size": "1",
+            "contract_value": "10",
+        }))
+        .unwrap();
+        assert!((mon_swap.size_units.unwrap() - 0.1).abs() < 1e-12);
+        assert_eq!(mon_swap.min_quantity, Some(10.0));
+
+        // BTC-USDT spot: no contract_value, lotSz=0.00000001, minSz=0.00001
+        let btc_spot = okx_rules(&json!({
+            "lot_size": "0.00000001",
+            "min_size": "0.00001",
+        }))
+        .unwrap();
+        assert!((btc_spot.size_units.unwrap() - 1e8).abs() < 1e-3);
+        assert_eq!(btc_spot.min_quantity, Some(0.00001));
     }
 }

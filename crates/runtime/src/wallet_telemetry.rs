@@ -104,6 +104,7 @@ impl WalletMonitor {
             VenueConfig::Hyperliquid(v) => v.instrument.clone(),
             VenueConfig::Kraken(v) => v.instrument.clone(),
             VenueConfig::Lighter(v) => v.instrument.clone(),
+            VenueConfig::Okx(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -243,6 +244,11 @@ pub(crate) fn balance_reader(
                 .map(|instrument| instrument.to_string())
                 .ok_or("Missing instrument")?,
         },
+        VenueConfig::Okx(v) => BalanceSource::Okx {
+            rest_url: crate::okx::okx_network(v).rest_url().into(),
+            inst_id: v.native_id.clone().ok_or("Missing OKX native_id")?,
+            credentials: crate::okx::okx_credentials(v)?,
+        },
     };
     let rpc_url = if matches!(
         source,
@@ -250,6 +256,7 @@ pub(crate) fn balance_reader(
             | BalanceSource::Hyperliquid { .. }
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
+            | BalanceSource::Okx { .. }
     ) {
         None
     } else {

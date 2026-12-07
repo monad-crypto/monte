@@ -476,7 +476,8 @@ pub(super) fn live_runtime(
             | VenueConfig::HelloTrade(_)
             | VenueConfig::Hyperliquid(_)
             | VenueConfig::Kraken(_)
-            | VenueConfig::Lighter(_) => {
+            | VenueConfig::Lighter(_)
+            | VenueConfig::Okx(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;
                 (LiveVenueSlot::Worker(Box::new(venue)), rules, grace)
             }
@@ -540,6 +541,23 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                 "{} sign with the same key ({address}), and their nonces would collide; give \
                  each venue that sends its own transactions its own wallet",
                 names.join(" and ")
+            )));
+        }
+    }
+    let mut okx_keys: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for venue in &config.venues {
+        if let VenueConfig::Okx(okx) = venue {
+            let key = strategy_key::from_env_named(okx.api_key_env())
+                .map_err(|error| CliError::Live(format!("Okx: {error}")))?;
+            okx_keys.entry(key).or_default().push(okx.api_key_env());
+        }
+    }
+    for (_, env_names) in okx_keys {
+        if env_names.len() > 1 {
+            return Err(CliError::Live(format!(
+                "Okx venues ({}) resolve to the same OKX API key; give each OKX venue its own \
+                 sub-account and API key",
+                env_names.join(" and ")
             )));
         }
     }

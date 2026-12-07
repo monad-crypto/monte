@@ -1,0 +1,1681 @@
+//! Tests for OKX order entry (spot and perpetual swaps): pure order-state
+//! machine tests and end-to-end tests against a local fake OKX HTTP + WS server.
+
+use super::live::{OkxLiveConfig, RecoveryLimits, spawn_live_venue_with};
+use super::orders::{CancelAction, OkxOrders};
+use super::signing::OkxCredentials;
+use super::units::OrderUnits;
+use super::{Instrument, MarketId, MarketKind, resolve};
+use algo_mm_core::{ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce};
+use algo_mm_execution::{
+    CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectReason,
+    ReplaceOrderRequest, SubmitOrderRequest,
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_tungstenite::accept_async;
+use tokio_tungstenite::tungstenite::Message;
+
+fn test_credentials() -> OkxCredentials {
+    OkxCredentials {
+        api_key: "test-key".into(),
+        secret_key: "test-secret".into(),
+        passphrase: "test-pass".into(),
+        simulated: true,
+    }
+}
+
+fn btc_spot_units() -> OrderUnits {
+    let inst: Instrument = serde_json::from_value(json!({
+        "instType": "SPOT",
+        "instId": "BTC-USDT",
+        "baseCcy": "BTC",
+        "quoteCcy": "USDT",
+        "tickSz": "0.1",
+        "lotSz": "0.0001",
+        "minSz": "0.0001"
+    }))
+    .unwrap();
+    let listed = BTreeMap::from([(MarketKind::Spot, vec![inst.clone()])]);
+    let def = resolve(
+        &[MarketId {
+            inst_id: "BTC-USDT".into(),
+        }],
+        &listed,
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
+    OrderUnits::from_instrument(&def, &inst).unwrap()
+}
+
+fn btc_perp_units() -> OrderUnits {
+    let inst: Instrument = serde_json::from_value(json!({
+        "instType": "SWAP",
+        "instId": "BTC-USDT-SWAP",
+        "ctType": "linear",
+        "ctVal": "0.01",
+        "ctMult": "1",
+        "ctValCcy": "BTC",
+        "settleCcy": "USDT",
+        "tickSz": "0.1",
+        "lotSz": "0.01",
+        "minSz": "0.01",
+        "lever": "50"
+    }))
+    .unwrap();
+    let listed = BTreeMap::from([(MarketKind::Perp, vec![inst.clone()])]);
+    let def = resolve(
+        &[MarketId {
+            inst_id: "BTC-USDT-SWAP".into(),
+        }],
+        &listed,
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
+    OrderUnits::from_instrument(&def, &inst).unwrap()
+}
+
+fn submit_req(
+    instrument: &str,
+    id: &str,
+    side: Side,
+    price: f64,
+    quantity: f64,
+    post_only: bool,
+    tif: TimeInForce,
+) -> SubmitOrderRequest {
+    SubmitOrderRequest {
+        timestamp: 1_000,
+        internal_order_id: InternalOrderId::from(id),
+        actor_id: ActorId::from("Quoter:q"),
+        instrument: InstrumentId::from(instrument),
+        side,
+        order_type: OrderType::Limit,
+        price,
+        quantity,
+        time_in_force: tif,
+        post_only,
+    }
+}
+
+fn cancel_req(instrument: &str, id: &str, side: Side) -> CancelOrderRequest {
+    CancelOrderRequest {
+        timestamp: 2_000,
+        internal_order_id: InternalOrderId::from(id),
+        venue_order_id: None,
+        actor_id: ActorId::from("Quoter:q"),
+        instrument: InstrumentId::from(instrument),
+        side,
+    }
+}
+
+#[test]
+fn spot_order_lifecycle_with_base_and_quote_fees() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDT"), btc_spot_units(), 42);
+    orders.set_base_balance(1.0);
+
+    // Buy 0.001 BTC @ 95000.0 (fee charged in BTC)
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDT",
+            "o1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let post = orders.next_post().unwrap();
+    let wire: Value = serde_json::from_str(&post.text).unwrap();
+    assert_eq!(wire["op"], "batch-orders");
+    assert_eq!(wire["args"][0]["tdMode"], "cash");
+    assert_eq!(wire["args"][0]["ordType"], "post_only");
+    assert_eq!(wire["args"][0]["px"], "95000");
+    assert_eq!(wire["args"][0]["sz"], "0.001");
+    let cl_ord_id = wire["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+    let msg_id = wire["id"].as_str().unwrap().to_owned();
+
+    // For `post_only`, `batch-orders` `sCode: "0"` records `ordId` and waits
+    // for the `orders` channel push (`state: "live"`) to emit `Accepted`.
+    let reply_events = orders
+        .on_message(
+            &json!({
+                "id": msg_id,
+                "op": "batch-orders",
+                "code": "0",
+                "data": [{
+                    "clOrdId": cl_ord_id,
+                    "ordId": "okx-1",
+                    "sCode": "0",
+                    "sMsg": "",
+                    "ts": "1700000000001"
+                }]
+            }),
+            5_000,
+        )
+        .unwrap();
+    assert!(reply_events.is_empty());
+
+    let live_events = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT",
+                    "ordId": "okx-1",
+                    "clOrdId": cl_ord_id,
+                    "side": "buy",
+                    "state": "live",
+                    "accFillSz": "0",
+                    "cTime": "1700000000002",
+                    "uTime": "1700000000002"
+                }]
+            }),
+            5_500,
+        )
+        .unwrap();
+    assert!(matches!(
+        live_events.as_slice(),
+        [e] if matches!(&e.event, OrderEvent::Accepted { internal_order_id, venue_order_id, .. }
+            if internal_order_id.as_str() == "o1" && venue_order_id.as_str() == "okx-1")
+    ));
+
+    // Fill arrives on `orders` channel with fee in BTC (`-0.0000008` BTC paid).
+    let fill_events = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT",
+                    "ordId": "okx-1",
+                    "clOrdId": cl_ord_id,
+                    "side": "buy",
+                    "state": "filled",
+                    "accFillSz": "0.001",
+                    "fillSz": "0.001",
+                    "fillPx": "95000",
+                    "tradeId": "t1",
+                    "fillFee": "-0.0000008",
+                    "fillFeeCcy": "BTC",
+                    "execType": "M",
+                    "fillTime": "1700000000010",
+                    "uTime": "1700000000010"
+                }]
+            }),
+            6_000,
+        )
+        .unwrap();
+    assert_eq!(fill_events.len(), 1);
+    match &fill_events[0].event {
+        OrderEvent::Filled {
+            fill_id,
+            liquidity,
+            quantity,
+            price,
+            fee_quote,
+            ..
+        } => {
+            assert_eq!(fill_id, "t1");
+            assert_eq!(*liquidity, FillLiquidity::Passive);
+            assert!((quantity - 0.001).abs() < 1e-12);
+            assert_eq!(*price, 95_000.0);
+            // 0.0000008 BTC * 95000 = 0.076 USDT
+            assert!((fee_quote - 0.076).abs() < 1e-9, "got {fee_quote}");
+        }
+        other => panic!("expected Filled, got {other:?}"),
+    }
+    // Base balance increased by 0.001 - 0.0000008
+    assert!((orders.base_balance() - (1.0 + 0.001 - 0.0000008)).abs() < 1e-12);
+    assert!(!orders.has_open_orders());
+}
+
+#[test]
+fn perp_contract_conversion_and_maker_rebate() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDTP"), btc_perp_units(), 99);
+    // 0.002 BTC = 0.2 contracts (ctVal = 0.01)
+    let req = submit_req(
+        "OKX.BTCUSDTP",
+        "p1",
+        Side::Sell,
+        96_000.0,
+        0.002,
+        false,
+        TimeInForce::Gtc,
+    );
+    orders.queue_submit(req).unwrap();
+    let post = orders.next_post().unwrap();
+    let wire: Value = serde_json::from_str(&post.text).unwrap();
+    assert_eq!(wire["args"][0]["tdMode"], "cross");
+    assert_eq!(wire["args"][0]["sz"], "0.2");
+    let cl_ord_id = wire["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+
+    // `orders` channel reports live + filled with a positive rebate `0.01` USDT.
+    let events = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP",
+                    "ordId": "okx-p1",
+                    "clOrdId": cl_ord_id,
+                    "side": "sell",
+                    "state": "filled",
+                    "accFillSz": "0.2",
+                    "fillSz": "0.2",
+                    "fillPx": "96000",
+                    "tradeId": "tp1",
+                    "fillFee": "0.01",
+                    "fillFeeCcy": "USDT",
+                    "execType": "M",
+                    "fillTime": "1700000000100",
+                    "cTime": "1700000000050",
+                    "uTime": "1700000000100"
+                }]
+            }),
+            7_000,
+        )
+        .unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(events[0].event, OrderEvent::Accepted { .. }));
+    match &events[1].event {
+        OrderEvent::Filled {
+            quantity,
+            fee_quote,
+            ..
+        } => {
+            assert!((quantity - 0.002).abs() < 1e-12);
+            // Positive OKX fillFee is a rebate -> negative fee_quote
+            assert!((fee_quote + 0.01).abs() < 1e-12);
+        }
+        other => panic!("expected Filled, got {other:?}"),
+    }
+    // Position moved by -20 lots (-0.2 contracts = -0.002 BTC)
+    assert_eq!(orders.position_lots(), -20);
+}
+
+#[test]
+fn in_place_amend_succeeds_and_refused_amend_keeps_parent() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDTP"), btc_perp_units(), 7);
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDTP",
+            "o1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let post = orders.next_post().unwrap();
+    let wire: Value = serde_json::from_str(&post.text).unwrap();
+    let cl_ord_id = wire["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+    let msg_id = wire["id"].as_str().unwrap().to_owned();
+    orders
+        .on_message(
+            &json!({
+                "id": msg_id, "op": "batch-orders", "code": "0",
+                "data": [{"clOrdId": cl_ord_id, "ordId": "okx-1", "sCode": "0", "ts": "1000"}]
+            }),
+            1_000,
+        )
+        .unwrap();
+
+    // First amend is refused (e.g. post-only would cross 51019): parent stays resting.
+    orders
+        .queue_replace(
+            ReplaceOrderRequest {
+                cancel: cancel_req("OKX.BTCUSDTP", "o1", Side::Buy),
+                submit: submit_req(
+                    "OKX.BTCUSDTP",
+                    "o2",
+                    Side::Buy,
+                    95_100.0,
+                    0.001,
+                    true,
+                    TimeInForce::Gtc,
+                ),
+            },
+            2_000,
+        )
+        .unwrap();
+    let amend_post = orders.next_post().unwrap();
+    let amend_wire: Value = serde_json::from_str(&amend_post.text).unwrap();
+    assert_eq!(amend_wire["op"], "batch-amend-orders");
+    assert_eq!(amend_wire["args"][0]["cxlOnFail"], false);
+    let amend_id = amend_wire["id"].as_str().unwrap().to_owned();
+    let req_id = amend_wire["args"][0]["reqId"].as_str().unwrap().to_owned();
+    let events = orders
+        .on_message(
+            &json!({
+                "id": amend_id, "op": "batch-amend-orders", "code": "1",
+                "data": [{"clOrdId": cl_ord_id, "reqId": req_id, "sCode": "51511", "sMsg": "post only"}]
+            }),
+            3_000,
+        )
+        .unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[0].event,
+        OrderEvent::CancelRejected { internal_order_id, reason: RejectReason::BatchRolledBack, .. }
+            if internal_order_id.as_str() == "o1"
+    ));
+    assert!(matches!(
+        &events[1].event,
+        OrderEvent::Rejected { internal_order_id, reason: RejectReason::PostOnlyWouldCross(_), .. }
+            if internal_order_id.as_str() == "o2"
+    ));
+    assert!(orders.has_open_orders());
+
+    // Second amend: `sCode: "0"` only acknowledges receipt; `orders` push with
+    // `amendResult: "0"` transitions internal_order_id from o1 to o3.
+    orders
+        .queue_replace(
+            ReplaceOrderRequest {
+                cancel: cancel_req("OKX.BTCUSDTP", "o1", Side::Buy),
+                submit: submit_req(
+                    "OKX.BTCUSDTP",
+                    "o3",
+                    Side::Buy,
+                    94_900.0,
+                    0.002,
+                    true,
+                    TimeInForce::Gtc,
+                ),
+            },
+            4_000,
+        )
+        .unwrap();
+    let amend_post2 = orders.next_post().unwrap();
+    let amend_wire2: Value = serde_json::from_str(&amend_post2.text).unwrap();
+    assert_eq!(amend_wire2["args"][0]["newPx"], "94900");
+    assert_eq!(amend_wire2["args"][0]["newSz"], "0.2");
+    let amend_id2 = amend_wire2["id"].as_str().unwrap().to_owned();
+    let req_id2 = amend_wire2["args"][0]["reqId"].as_str().unwrap().to_owned();
+    let ack_only = orders
+        .on_message(
+            &json!({
+                "id": amend_id2, "op": "batch-amend-orders", "code": "0",
+                "data": [{"clOrdId": cl_ord_id, "ordId": "okx-1", "reqId": req_id2, "sCode": "0", "ts": "4500"}]
+            }),
+            5_000,
+        )
+        .unwrap();
+    assert!(ack_only.is_empty(), "sCode 0 must wait for orders push amendResult");
+    let events2 = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP", "clOrdId": cl_ord_id, "ordId": "okx-1",
+                    "reqId": req_id2, "amendResult": "0", "state": "live",
+                    "side": "buy", "sz": "0.2", "accFillSz": "0", "uTime": "4500"
+                }]
+            }),
+            5_100,
+        )
+        .unwrap();
+    assert_eq!(events2.len(), 2);
+    assert!(matches!(
+        &events2[0].event,
+        OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "o1"
+    ));
+    assert!(matches!(
+        &events2[1].event,
+        OrderEvent::Accepted { internal_order_id, venue_order_id, .. }
+            if internal_order_id.as_str() == "o3" && venue_order_id.as_str() == "okx-1"
+    ));
+}
+
+#[test]
+fn post_only_immediate_cancel_and_ioc_miss_and_cancel_before_send() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDT"), btc_spot_units(), 11);
+
+    // 1. Cancel before send removes locally with nothing on wire.
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDT",
+            "local1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let mut extra = Vec::new();
+    let action = orders.queue_cancel(&cancel_req("OKX.BTCUSDT", "local1", Side::Buy), 2_000, &mut extra);
+    assert_eq!(
+        action,
+        CancelAction::CancelledLocally(vec![InternalOrderId::from("local1")])
+    );
+    assert!(orders.next_post().is_none());
+
+    // 2. Post-only order pushed directly as `state: "canceled"` -> PostOnlyWouldCross.
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDT",
+            "po1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let post = orders.next_post().unwrap();
+    let cl_po = serde_json::from_str::<Value>(&post.text).unwrap()["args"][0]["clOrdId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let events = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT", "clOrdId": cl_po, "ordId": "okx-po",
+                    "side": "buy", "state": "canceled", "accFillSz": "0",
+                    "cancelSource": "31", "uTime": "1700000000200"
+                }]
+            }),
+            3_000,
+        )
+        .unwrap();
+    assert!(matches!(
+        events.as_slice(),
+        [e] if matches!(&e.event, OrderEvent::Rejected { reason: RejectReason::PostOnlyWouldCross(_), .. })
+    ));
+
+    // 3. IOC miss pushed as `state: "canceled"` -> Expired (not Rejected).
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDT",
+            "ioc1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            false,
+            TimeInForce::Ioc,
+        ))
+        .unwrap();
+    let post = orders.next_post().unwrap();
+    let cl_ioc = serde_json::from_str::<Value>(&post.text).unwrap()["args"][0]["clOrdId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let events = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT", "clOrdId": cl_ioc, "ordId": "okx-ioc",
+                    "side": "buy", "state": "canceled", "accFillSz": "0",
+                    "uTime": "1700000000300"
+                }]
+            }),
+            4_000,
+        )
+        .unwrap();
+    assert!(matches!(
+        events.as_slice(),
+        [e] if matches!(&e.event, OrderEvent::Expired { internal_order_id, .. } if internal_order_id.as_str() == "ioc1")
+    ));
+}
+
+#[test]
+fn liquidation_and_unknown_order_are_fatal() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDTP"), btc_perp_units(), 15);
+    let err = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP", "clOrdId": "other", "category": "full_liquidation",
+                    "state": "filled"
+                }]
+            }),
+            1_000,
+        )
+        .unwrap_err();
+    assert!(err.message().contains("full_liquidation"), "{err}");
+
+    let err2 = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP", "clOrdId": "manual-order-1", "category": "normal",
+                    "state": "live"
+                }]
+            }),
+            1_000,
+        )
+        .unwrap_err();
+    assert!(err2.message().contains("did not place"), "{err2}");
+}
+
+// ---------------------------------------------------------------------------
+// Fake OKX HTTP + WebSocket server for end-to-end live session tests
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct FakeOkxState {
+    pos_mode: String,
+    resting_orders: Vec<(String, String)>,
+    startup_cancels: Vec<String>,
+    set_leverage_calls: Vec<(String, String)>,
+    position_contracts: String,
+    base_balance: String,
+    /// Orders to report on `GET /api/v5/trade/order` during recovery.
+    order_statuses: BTreeMap<String, Value>,
+    /// Fills to report on `GET /api/v5/trade/fills` during recovery.
+    order_fills: BTreeMap<String, Vec<Value>>,
+    /// If true, drop the first WS connection right after the first order reply.
+    drop_after_first_order: bool,
+    ws_connections: usize,
+    ws_cancels_received: Vec<String>,
+}
+
+struct FakeOkxServer {
+    rest_url: String,
+    ws_url: String,
+    state: Arc<Mutex<FakeOkxState>>,
+}
+
+impl FakeOkxServer {
+    fn start(initial: FakeOkxState) -> Self {
+        let state = Arc::new(Mutex::new(initial));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state_bg = Arc::clone(&state);
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let ws_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let http_addr = http_listener.local_addr().unwrap();
+                let ws_addr = ws_listener.local_addr().unwrap();
+                tx.send((
+                    format!("http://{http_addr}"),
+                    format!("ws://{ws_addr}/ws/v5/private"),
+                ))
+                .unwrap();
+
+                let s1 = Arc::clone(&state_bg);
+                let http_task = tokio::spawn(async move {
+                    while let Ok((mut stream, _)) = http_listener.accept().await {
+                        let s = Arc::clone(&s1);
+                        tokio::spawn(async move {
+                            let mut buf = vec![0u8; 16384];
+                            let n = stream.read(&mut buf).await.unwrap_or(0);
+                            let req = String::from_utf8_lossy(&buf[..n]);
+                            let first_line = req.lines().next().unwrap_or("");
+                            let mut parts = first_line.split_whitespace();
+                            let method = parts.next().unwrap_or("GET");
+                            let path = parts.next().unwrap_or("/");
+                            let body = req
+                                .split_once("\r\n\r\n")
+                                .map(|(_, b)| b)
+                                .unwrap_or("");
+                            let resp = handle_fake_http(method, path, body, &s);
+                            let resp_str = resp.to_string();
+                            let http_resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                resp_str.len(),
+                                resp_str
+                            );
+                            let _ = stream.write_all(http_resp.as_bytes()).await;
+                        });
+                    }
+                });
+
+                let s2 = Arc::clone(&state_bg);
+                let ws_task = tokio::spawn(async move {
+                    while let Ok((stream, _)) = ws_listener.accept().await {
+                        let s = Arc::clone(&s2);
+                        tokio::spawn(async move {
+                            handle_fake_ws(stream, s).await;
+                        });
+                    }
+                });
+
+                let _ = tokio::join!(http_task, ws_task);
+            });
+        });
+        let (rest_url, ws_url) = rx.recv().unwrap();
+        Self {
+            rest_url,
+            ws_url,
+            state,
+        }
+    }
+}
+
+fn handle_fake_http(method: &str, path: &str, body: &str, state: &Arc<Mutex<FakeOkxState>>) -> Value {
+    let mut s = state.lock().unwrap();
+    if path.starts_with("/api/v5/public/instruments") {
+        if path.contains("instType=SWAP") {
+            return json!({
+                "code": "0", "msg": "",
+                "data": [{
+                    "instType": "SWAP", "instId": "BTC-USDT-SWAP", "ctType": "linear",
+                    "ctVal": "0.01", "ctMult": "1", "ctValCcy": "BTC", "settleCcy": "USDT",
+                    "tickSz": "0.1", "lotSz": "0.01", "minSz": "0.01", "lever": "50"
+                }]
+            });
+        }
+        return json!({
+            "code": "0", "msg": "",
+            "data": [{
+                "instType": "SPOT", "instId": "BTC-USDT",
+                "baseCcy": "BTC", "quoteCcy": "USDT",
+                "tickSz": "0.1", "lotSz": "0.0001", "minSz": "0.0001"
+            }]
+        });
+    }
+    if path.starts_with("/api/v5/account/config") {
+        let mode = if s.pos_mode.is_empty() {
+            "net_mode".to_owned()
+        } else {
+            s.pos_mode.clone()
+        };
+        return json!({"code": "0", "msg": "", "data": [{"uid": "uid-test-1", "posMode": mode}]});
+    }
+    if path.starts_with("/api/v5/account/set-leverage") && method == "POST" {
+        let v: Value = serde_json::from_str(body).unwrap_or_default();
+        s.set_leverage_calls.push((
+            v["instId"].as_str().unwrap_or("").to_owned(),
+            v["lever"].as_str().unwrap_or("").to_owned(),
+        ));
+        return json!({"code": "0", "msg": "", "data": [{}]});
+    }
+    if path.starts_with("/api/v5/trade/orders-pending") {
+        let data: Vec<Value> = s
+            .resting_orders
+            .iter()
+            .map(|(inst, ord)| json!({"instId": inst, "ordId": ord}))
+            .collect();
+        return json!({"code": "0", "msg": "", "data": data});
+    }
+    if path.starts_with("/api/v5/trade/cancel-batch-orders") && method == "POST" {
+        let items: Vec<Value> = serde_json::from_str(body).unwrap_or_default();
+        for item in &items {
+            if let Some(ord) = item["ordId"].as_str() {
+                s.startup_cancels.push(ord.to_owned());
+                s.resting_orders.retain(|(_, id)| id != ord);
+            }
+            if let Some(cl) = item["clOrdId"].as_str() {
+                s.ws_cancels_received.push(cl.to_owned());
+            }
+        }
+        return json!({"code": "0", "msg": "", "data": []});
+    }
+    if path.starts_with("/api/v5/account/positions") {
+        let pos = if s.position_contracts.is_empty() {
+            "0".to_owned()
+        } else {
+            s.position_contracts.clone()
+        };
+        return json!({
+            "code": "0", "msg": "",
+            "data": [{"instId": "BTC-USDT-SWAP", "pos": pos}]
+        });
+    }
+    if path.starts_with("/api/v5/account/balance") {
+        let bal = if s.base_balance.is_empty() {
+            "1.0".to_owned()
+        } else {
+            s.base_balance.clone()
+        };
+        return json!({
+            "code": "0", "msg": "",
+            "data": [{"details": [{"ccy": "BTC", "cashBal": bal, "eq": bal}]}]
+        });
+    }
+    if path.starts_with("/api/v5/trade/order?") {
+        let cl_ord_id = path
+            .split("clOrdId=")
+            .nth(1)
+            .unwrap_or("")
+            .split('&')
+            .next()
+            .unwrap_or("");
+        if let Some(status) = s.order_statuses.get(cl_ord_id).cloned() {
+            return json!({"code": "0", "msg": "", "data": [status]});
+        }
+        return json!({"code": "51603", "msg": "Order does not exist", "data": []});
+    }
+    if path.starts_with("/api/v5/trade/fills?") {
+        let ord_id = path
+            .split("ordId=")
+            .nth(1)
+            .unwrap_or("")
+            .split('&')
+            .next()
+            .unwrap_or("");
+        let fills = s.order_fills.get(ord_id).cloned().unwrap_or_default();
+        return json!({"code": "0", "msg": "", "data": fills});
+    }
+    json!({"code": "0", "msg": "", "data": []})
+}
+
+async fn handle_fake_ws(stream: tokio::net::TcpStream, state: Arc<Mutex<FakeOkxState>>) {
+    let Ok(mut ws) = accept_async(stream).await else {
+        return;
+    };
+    let conn_idx = {
+        let mut s = state.lock().unwrap();
+        s.ws_connections += 1;
+        s.ws_connections
+    };
+    while let Some(Ok(msg)) = ws.next().await {
+        let Message::Text(text) = msg else {
+            continue;
+        };
+        if text.as_str() == "ping" {
+            let _ = ws.send(Message::Text("pong".into())).await;
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        match v["op"].as_str() {
+            Some("login") => {
+                let _ = ws
+                    .send(Message::Text(
+                        json!({"event": "login", "code": "0", "msg": ""})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await;
+            }
+            Some("subscribe") => {
+                let _ = ws
+                    .send(Message::Text(
+                        json!({"event": "subscribe", "arg": v["args"][0]})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await;
+            }
+            Some("batch-orders") => {
+                let msg_id = v["id"].as_str().unwrap_or("").to_owned();
+                let args = v["args"].as_array().cloned().unwrap_or_default();
+                let mut reply_data = Vec::new();
+                for (i, arg) in args.iter().enumerate() {
+                    let cl = arg["clOrdId"].as_str().unwrap_or("").to_owned();
+                    let ord_id = format!("okx-{conn_idx}-{i}");
+                    reply_data.push(json!({
+                        "clOrdId": cl,
+                        "ordId": ord_id,
+                        "sCode": "0",
+                        "sMsg": "",
+                        "ts": "1700000000010"
+                    }));
+                    // Prepare recovery status if we drop after first order.
+                    let mut s = state.lock().unwrap();
+                    if s.drop_after_first_order && conn_idx == 1 {
+                        let inst = arg["instId"].as_str().unwrap_or("").to_owned();
+                        let side = arg["side"].as_str().unwrap_or("buy").to_owned();
+                        let sz = arg["sz"].as_str().unwrap_or("0.1").to_owned();
+                        let px = arg["px"].as_str().unwrap_or("95000").to_owned();
+                        s.order_statuses.insert(
+                            cl.clone(),
+                            json!({
+                                "instId": inst,
+                                "ordId": ord_id,
+                                "clOrdId": cl,
+                                "side": side,
+                                "state": "filled",
+                                "accFillSz": sz,
+                                "uTime": "1700000000050"
+                            }),
+                        );
+                        s.order_fills.insert(
+                            ord_id.clone(),
+                            vec![json!({
+                                "instId": inst,
+                                "ordId": ord_id,
+                                "tradeId": "rec-t1",
+                                "side": side,
+                                "fillPx": px,
+                                "fillSz": sz,
+                                "fee": "-0.02",
+                                "feeCcy": "USDT",
+                                "execType": "M",
+                                "ts": "1700000000050"
+                            })],
+                        );
+                        s.position_contracts = sz;
+                    }
+                }
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "id": msg_id,
+                            "op": "batch-orders",
+                            "code": "0",
+                            "data": reply_data
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+                let should_drop = {
+                    let s = state.lock().unwrap();
+                    s.drop_after_first_order && conn_idx == 1
+                };
+                if should_drop {
+                    let _ = ws.close(None).await;
+                    return;
+                }
+                // Push `state: "live"` on `orders` channel so `post_only`
+                // orders transition to `Accepted` as on real OKX v5.
+                let live_pushes: Vec<Value> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, arg)| {
+                        json!({
+                            "instId": arg["instId"].as_str().unwrap_or(""),
+                            "ordId": format!("okx-{conn_idx}-{i}"),
+                            "clOrdId": arg["clOrdId"].as_str().unwrap_or(""),
+                            "side": arg["side"].as_str().unwrap_or("buy"),
+                            "state": "live",
+                            "accFillSz": "0",
+                            "cTime": "1700000000011",
+                            "uTime": "1700000000011"
+                        })
+                    })
+                    .collect();
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "arg": {"channel": "orders"},
+                            "data": live_pushes
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+            }
+            Some("batch-amend-orders") => {
+                let msg_id = v["id"].as_str().unwrap_or("").to_owned();
+                let args = v["args"].as_array().cloned().unwrap_or_default();
+                let reply_data: Vec<Value> = args
+                    .iter()
+                    .map(|arg| {
+                        json!({
+                            "clOrdId": arg["clOrdId"].as_str().unwrap_or(""),
+                            "reqId": arg["reqId"].as_str().unwrap_or(""),
+                            "ordId": "okx-amended",
+                            "sCode": "0",
+                            "sMsg": "",
+                            "ts": "1700000000020"
+                        })
+                    })
+                    .collect();
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "id": msg_id,
+                            "op": "batch-amend-orders",
+                            "code": "0",
+                            "data": reply_data
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+                let amend_pushes: Vec<Value> = args
+                    .iter()
+                    .map(|arg| {
+                        json!({
+                            "instId": arg["instId"].as_str().unwrap_or(""),
+                            "ordId": "okx-amended",
+                            "clOrdId": arg["clOrdId"].as_str().unwrap_or(""),
+                            "reqId": arg["reqId"].as_str().unwrap_or(""),
+                            "amendResult": "0",
+                            "state": "live",
+                            "accFillSz": "0",
+                            "uTime": "1700000000021"
+                        })
+                    })
+                    .collect();
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "arg": {"channel": "orders"},
+                            "data": amend_pushes
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+            }
+            Some("batch-cancel-orders") => {
+                let msg_id = v["id"].as_str().unwrap_or("").to_owned();
+                let args = v["args"].as_array().cloned().unwrap_or_default();
+                let mut reply_data = Vec::new();
+                let mut push_data = Vec::new();
+                for arg in &args {
+                    let cl = arg["clOrdId"].as_str().unwrap_or("").to_owned();
+                    let inst = arg["instId"].as_str().unwrap_or("").to_owned();
+                    state.lock().unwrap().ws_cancels_received.push(cl.clone());
+                    reply_data.push(json!({"clOrdId": cl, "sCode": "0", "sMsg": ""}));
+                    push_data.push(json!({
+                        "instId": inst,
+                        "clOrdId": cl,
+                        "state": "canceled",
+                        "accFillSz": "0",
+                        "uTime": "1700000000099"
+                    }));
+                }
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "id": msg_id,
+                            "op": "batch-cancel-orders",
+                            "code": "0",
+                            "data": reply_data
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "arg": {"channel": "orders"},
+                            "data": push_data
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn poll_until(
+    venue: &mut impl ExecutionVenue,
+    timeout: Duration,
+    mut pred: impl FnMut(&OrderEvent) -> bool,
+) -> Vec<OrderEvent> {
+    let deadline = Instant::now() + timeout;
+    let mut collected = Vec::new();
+    while Instant::now() < deadline {
+        for event in venue.poll() {
+            let hit = pred(&event);
+            collected.push(event);
+            if hit {
+                return collected;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    collected
+}
+
+#[test]
+fn startup_cancels_own_resting_orders_and_refuses_other_instrument() {
+    // Own resting order is cancelled at startup and leverage is set.
+    let server = FakeOkxServer::start(FakeOkxState {
+        resting_orders: vec![("BTC-USDT-SWAP".into(), "stale-1".into())],
+        ..Default::default()
+    });
+    let (venue, info) = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".into(),
+            tick_size: 0.1,
+            rest_url: server.rest_url.clone(),
+            websocket_url: server.ws_url.clone(),
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(info.definition.instrument, "OKX.BTCUSDTP");
+    assert_eq!(
+        server.state.lock().unwrap().startup_cancels,
+        vec!["stale-1"]
+    );
+    assert_eq!(
+        server.state.lock().unwrap().set_leverage_calls,
+        vec![("BTC-USDT-SWAP".into(), "5".into())]
+    );
+    drop(venue);
+
+    // Resting order on another instrument stops startup.
+    let server2 = FakeOkxServer::start(FakeOkxState {
+        resting_orders: vec![("ETH-USDT-SWAP".into(), "other-1".into())],
+        ..Default::default()
+    });
+    let err = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".into(),
+            tick_size: 0.1,
+            rest_url: server2.rest_url,
+            websocket_url: server2.ws_url,
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits::default(),
+    )
+    .err()
+    .expect("should refuse resting order on another instrument");
+    assert!(err.message().contains("ETH-USDT-SWAP"), "{err}");
+
+    // Hedge mode (`long_short_mode`) stops startup on perps.
+    let server3 = FakeOkxServer::start(FakeOkxState {
+        pos_mode: "long_short_mode".into(),
+        ..Default::default()
+    });
+    let err3 = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".into(),
+            tick_size: 0.1,
+            rest_url: server3.rest_url,
+            websocket_url: server3.ws_url,
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits::default(),
+    )
+    .err()
+    .expect("should refuse long_short_mode");
+    assert!(err3.message().contains("net_mode"), "{err3}");
+}
+
+#[test]
+fn every_request_is_timed_sent_or_not() {
+    let server = FakeOkxServer::start(FakeOkxState::default());
+    let (mut venue, _) = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDT"),
+            inst_id: "BTC-USDT".into(),
+            tick_size: 0.1,
+            rest_url: server.rest_url,
+            websocket_url: server.ws_url,
+            credentials: test_credentials(),
+            leverage: None,
+        },
+        RecoveryLimits::default(),
+    )
+    .unwrap();
+
+    // 1. Locally refused submit (off tick) -> timed with default (no send_start_ts).
+    venue
+        .submit(submit_req(
+            "OKX.BTCUSDT",
+            "bad1",
+            Side::Buy,
+            95_000.05,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    // 2. Valid submit -> sent and timed with send_start_ts & send_done_ts.
+    venue
+        .submit(submit_req(
+            "OKX.BTCUSDT",
+            "ok1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+
+    let events = poll_until(&mut venue, Duration::from_secs(3), |e| {
+        matches!(e, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "ok1")
+    });
+    assert!(events.iter().any(|e| matches!(
+        e,
+        OrderEvent::Rejected { internal_order_id, reason: RejectReason::InvalidPrice(_), .. }
+            if internal_order_id.as_str() == "bad1"
+    )));
+
+    // 3. Cancel the resting order -> sent and timed.
+    venue
+        .cancel(cancel_req("OKX.BTCUSDT", "ok1", Side::Buy))
+        .unwrap();
+    let cancel_events = poll_until(&mut venue, Duration::from_secs(3), |e| {
+        matches!(e, OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "ok1")
+    });
+    assert!(!cancel_events.is_empty());
+
+    let timings = venue.poll_action_lifecycle_timestamps();
+    let bad_timing = timings
+        .iter()
+        .find(|t| t.internal_order_id.as_str() == "bad1")
+        .expect("bad1 must be timed");
+    assert!(bad_timing.timing.send_start_ts.is_none());
+
+    let ok_timings: Vec<_> = timings
+        .iter()
+        .filter(|t| t.internal_order_id.as_str() == "ok1")
+        .collect();
+    // Both submit and cancel of ok1 must be timed with send timestamps.
+    assert_eq!(ok_timings.len(), 2, "timings: {ok_timings:?}");
+    for t in ok_timings {
+        assert!(t.timing.send_start_ts.is_some());
+        assert!(t.timing.send_done_ts.is_some());
+    }
+}
+
+#[test]
+fn reconnect_recovery_settles_missed_fill_and_confirms_position() {
+    let server = FakeOkxServer::start(FakeOkxState {
+        drop_after_first_order: true,
+        position_contracts: "0".into(),
+        ..Default::default()
+    });
+    let (mut venue, _) = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".into(),
+            tick_size: 0.1,
+            rest_url: server.rest_url,
+            websocket_url: server.ws_url,
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits {
+            reconnect: Duration::from_secs(5),
+            settle: Duration::from_secs(5),
+            poll: Duration::from_millis(50),
+        },
+    )
+    .unwrap();
+
+    venue
+        .submit(submit_req(
+            "OKX.BTCUSDTP",
+            "rec1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+
+    // Fake server drops WS right after accepting rec1, then recovery settles
+    // rec1 from REST order status + fills and confirms position == 0.1 contracts.
+    let events = poll_until(&mut venue, Duration::from_secs(5), |e| {
+        matches!(e, OrderEvent::Filled { internal_order_id, fill_id, .. }
+            if internal_order_id.as_str() == "rec1" && fill_id == "rec-t1")
+    });
+    assert!(events.iter().any(|e| matches!(
+        e,
+        OrderEvent::Filled { internal_order_id, quantity, fee_quote, .. }
+            if internal_order_id.as_str() == "rec1"
+            && (quantity - 0.001).abs() < 1e-12
+            && (fee_quote - 0.02).abs() < 1e-9
+    )));
+    assert!(venue.check_health().is_ok());
+    assert!(server.state.lock().unwrap().ws_connections >= 2);
+}
+
+#[test]
+fn ioc_order_type_and_post_only_cross_after_scode_0() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDT"), btc_spot_units(), 77);
+
+    // 1. OrderManager sends OrderType::Ioc + TimeInForce::Ioc — must be accepted!
+    let mut ioc_req = submit_req(
+        "OKX.BTCUSDT",
+        "ioc_om",
+        Side::Buy,
+        95_000.0,
+        0.001,
+        false,
+        TimeInForce::Ioc,
+    );
+    ioc_req.order_type = OrderType::Ioc;
+    orders.queue_submit(ioc_req).unwrap();
+    let post = orders.next_post().unwrap();
+    let wire: Value = serde_json::from_str(&post.text).unwrap();
+    assert_eq!(wire["args"][0]["ordType"], "ioc");
+
+    // 2. Crossing post_only gets sCode: "0" on batch-orders, then state: "canceled"
+    // on orders channel (never state: "live") -> must emit Rejected(PostOnlyWouldCross).
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDT",
+            "po_cross",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let post2 = orders.next_post().unwrap();
+    let wire2: Value = serde_json::from_str(&post2.text).unwrap();
+    let msg_id = wire2["id"].as_str().unwrap().to_owned();
+    let cl_ord_id = wire2["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+
+    let reply_events = orders
+        .on_message(
+            &json!({
+                "id": msg_id, "op": "batch-orders", "code": "0",
+                "data": [{"clOrdId": cl_ord_id, "ordId": "okx-po2", "sCode": "0", "ts": "1000"}]
+            }),
+            2_000,
+        )
+        .unwrap();
+    assert!(reply_events.is_empty());
+
+    let push_events = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT", "clOrdId": cl_ord_id, "ordId": "okx-po2",
+                    "side": "buy", "state": "canceled", "accFillSz": "0",
+                    "cancelSource": "31", "uTime": "1700000000500"
+                }]
+            }),
+            3_000,
+        )
+        .unwrap();
+    assert!(matches!(
+        push_events.as_slice(),
+        [e] if matches!(&e.event, OrderEvent::Rejected { internal_order_id, reason: RejectReason::PostOnlyWouldCross(_), .. }
+            if internal_order_id.as_str() == "po_cross")
+    ));
+}
+
+#[test]
+fn amend_parent_gone_51503_and_child_cancel_and_left_book_and_51402() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDTP"), btc_perp_units(), 88);
+    orders
+        .queue_submit(submit_req(
+            "OKX.BTCUSDTP",
+            "p1",
+            Side::Buy,
+            95_000.0,
+            0.002,
+            false,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let post = orders.next_post().unwrap();
+    let wire: Value = serde_json::from_str(&post.text).unwrap();
+    let cl = wire["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+    let msg_id = wire["id"].as_str().unwrap().to_owned();
+    orders
+        .on_message(
+            &json!({
+                "id": msg_id, "op": "batch-orders", "code": "0",
+                "data": [{"clOrdId": cl, "ordId": "okx-1", "sCode": "0", "ts": "1000"}]
+            }),
+            1_000,
+        )
+        .unwrap();
+
+    // 1. 51503 (parent already gone) emits ONLY Rejected(child, ReplacedOrderGone),
+    // NOT CancelRejected(parent).
+    orders
+        .queue_replace(
+            ReplaceOrderRequest {
+                cancel: cancel_req("OKX.BTCUSDTP", "p1", Side::Buy),
+                submit: submit_req("OKX.BTCUSDTP", "c1", Side::Buy, 94_900.0, 0.002, false, TimeInForce::Gtc),
+            },
+            2_000,
+        )
+        .unwrap();
+    let ap = orders.next_post().unwrap();
+    let aw: Value = serde_json::from_str(&ap.text).unwrap();
+    let evs = orders
+        .on_message(
+            &json!({
+                "id": aw["id"], "op": "batch-amend-orders", "code": "1",
+                "data": [{"clOrdId": cl, "reqId": aw["args"][0]["reqId"], "sCode": "51503", "sMsg": "gone"}]
+            }),
+            2_500,
+        )
+        .unwrap();
+    assert_eq!(evs.len(), 1);
+    assert!(matches!(
+        &evs[0].event,
+        OrderEvent::Rejected { internal_order_id, reason: RejectReason::ReplacedOrderGone, .. }
+            if internal_order_id.as_str() == "c1"
+    ));
+
+    // 2. Cancelling the child of an in-flight amend holds the cancel until the
+    // amend resolves; if the amend is refused (e.g. 51511), NO cancel is sent
+    // and the parent stays resting.
+    orders
+        .queue_replace(
+            ReplaceOrderRequest {
+                cancel: cancel_req("OKX.BTCUSDTP", "p1", Side::Buy),
+                submit: submit_req("OKX.BTCUSDTP", "c2", Side::Buy, 94_800.0, 0.002, false, TimeInForce::Gtc),
+            },
+            3_000,
+        )
+        .unwrap();
+    let ap2 = orders.next_post().unwrap();
+    let aw2: Value = serde_json::from_str(&ap2.text).unwrap();
+    let mut extra = Vec::new();
+    let action = orders.queue_cancel(&cancel_req("OKX.BTCUSDTP", "c2", Side::Buy), 3_100, &mut extra);
+    assert_eq!(action, CancelAction::Queued);
+    assert!(orders.is_queued(&InternalOrderId::from("c2")));
+    assert!(orders.next_post().is_none(), "child cancel must wait for amend to resolve");
+    // Amend fails asynchronously (`sCode: "0"` then `orders` push `amendResult: "-1"`).
+    let ack2 = orders
+        .on_message(
+            &json!({
+                "id": aw2["id"], "op": "batch-amend-orders", "code": "0",
+                "data": [{"clOrdId": cl, "reqId": aw2["args"][0]["reqId"], "sCode": "0"}]
+            }),
+            3_150,
+        )
+        .unwrap();
+    assert!(ack2.is_empty());
+    let fail_evs = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP", "clOrdId": cl, "ordId": "okx-1",
+                    "reqId": aw2["args"][0]["reqId"], "amendResult": "-1",
+                    "code": "51511", "msg": "post only", "state": "live",
+                    "accFillSz": "0", "uTime": "1700000000500"
+                }]
+            }),
+            3_200,
+        )
+        .unwrap();
+    assert_eq!(fail_evs.len(), 2);
+    assert!(matches!(
+        &fail_evs[0].event,
+        OrderEvent::CancelRejected { internal_order_id, reason: RejectReason::BatchRolledBack, .. }
+            if internal_order_id.as_str() == "p1"
+    ));
+    assert!(matches!(
+        &fail_evs[1].event,
+        OrderEvent::Rejected { internal_order_id, reason: RejectReason::PostOnlyWouldCross(_), .. }
+            if internal_order_id.as_str() == "c2"
+    ));
+    assert!(!orders.is_queued(&InternalOrderId::from("c2")));
+    assert!(orders.next_post().is_none(), "no cancel may be sent for rolled-back parent");
+
+    // 3. Held child cancel flushes AFTER `amendResult: "0"` and attributes any
+    // cancel error (`50011`, `51400`) to the child `c3`, never the parent `p1`.
+    orders
+        .queue_replace(
+            ReplaceOrderRequest {
+                cancel: cancel_req("OKX.BTCUSDTP", "p1", Side::Buy),
+                submit: submit_req("OKX.BTCUSDTP", "c3", Side::Buy, 94_700.0, 0.002, false, TimeInForce::Gtc),
+            },
+            3_250,
+        )
+        .unwrap();
+    let ap3 = orders.next_post().unwrap();
+    let aw3: Value = serde_json::from_str(&ap3.text).unwrap();
+    assert_eq!(
+        orders.queue_cancel(&cancel_req("OKX.BTCUSDTP", "c3", Side::Buy), 3_260, &mut extra),
+        CancelAction::Queued
+    );
+    let ok_evs = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP", "clOrdId": cl, "ordId": "okx-1",
+                    "reqId": aw3["args"][0]["reqId"], "amendResult": "0",
+                    "state": "live", "sz": "0.2", "accFillSz": "0", "uTime": "1700000000600"
+                }]
+            }),
+            3_300,
+        )
+        .unwrap();
+    assert_eq!(ok_evs.len(), 2);
+    let cp = orders.next_post().expect("held child cancel must flush after amendResult 0");
+    assert_eq!(cp.requests, vec![InternalOrderId::from("c3")]);
+    let cw: Value = serde_json::from_str(&cp.text).unwrap();
+    // 51400 on an accepted order maps to OrderAlreadyFilled (PendingFill) for c3.
+    let cancel_evs = orders
+        .on_message(
+            &json!({
+                "id": cw["id"], "op": "batch-cancel-orders", "code": "1",
+                "data": [{"clOrdId": cl, "sCode": "51400", "sMsg": "order does not exist"}]
+            }),
+            3_350,
+        )
+        .unwrap();
+    assert!(matches!(
+        cancel_evs.as_slice(),
+        [e] if matches!(
+            &e.event,
+            OrderEvent::CancelRejected { internal_order_id, reason: RejectReason::OrderAlreadyFilled, .. }
+                if internal_order_id.as_str() == "c3"
+        )
+    ));
+
+    // 4. Full fill emits `left_book: true` for c3, and a subsequent late
+    // `state: "live"` push on the finished `clOrdId` is fatal.
+    let fill_evs = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+                "data": [{
+                    "instId": "BTC-USDT-SWAP", "clOrdId": cl, "ordId": "okx-1",
+                    "side": "buy", "state": "filled", "accFillSz": "0.2",
+                    "fillSz": "0.2", "fillPx": "95000", "tradeId": "tf1",
+                    "fillFee": "-0.01", "fillFeeCcy": "USDT", "execType": "M",
+                    "fillTime": "1700000000900", "uTime": "1700000000900"
+                }]
+            }),
+            3_500,
+        )
+        .unwrap();
+    assert!(fill_evs.iter().any(|e| matches!(
+        &e.event,
+        OrderEvent::Filled { internal_order_id, left_book: true, .. }
+            if internal_order_id.as_str() == "c3"
+    )));
+    let late_live = orders.on_message(
+        &json!({
+            "arg": {"channel": "orders", "instType": "SWAP", "instId": "BTC-USDT-SWAP"},
+            "data": [{
+                "instId": "BTC-USDT-SWAP", "clOrdId": cl, "ordId": "okx-1",
+                "side": "buy", "state": "live", "accFillSz": "0", "uTime": "1700000001000"
+            }]
+        }),
+        3_600,
+    );
+    assert!(late_live.is_err(), "late live push for closed clOrdId must be fatal");
+}
+
+#[test]
+fn post_only_cancel_source_distinguishes_cross_from_stp() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDT"), btc_spot_units(), 555);
+    orders
+        .queue_submit(submit_req("OKX.BTCUSDT", "po-stp", Side::Buy, 95_000.0, 0.001, true, TimeInForce::Gtc))
+        .unwrap();
+    let p = orders.next_post().unwrap();
+    let w: Value = serde_json::from_str(&p.text).unwrap();
+    let cl = w["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+    // cancelSource "32" (self-trade prevention) on a never-accepted post_only
+    // order must emit Expired, not PostOnlyWouldCross.
+    let evs = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT", "clOrdId": cl, "ordId": "okx-stp",
+                    "side": "buy", "state": "canceled", "accFillSz": "0",
+                    "cancelSource": "32", "cancelSourceReason": "Self trade prevention",
+                    "uTime": "1700000000100"
+                }]
+            }),
+            1_000,
+        )
+        .unwrap();
+    assert!(matches!(
+        evs.as_slice(),
+        [e] if matches!(&e.event, OrderEvent::Expired { internal_order_id, .. } if internal_order_id.as_str() == "po-stp")
+    ));
+
+    // A plain `limit` order cancelled before ack (e.g. STP/MMP) must also emit
+    // Expired cleanly rather than panicking after removal.
+    orders
+        .queue_submit(submit_req("OKX.BTCUSDT", "lim-stp", Side::Buy, 95_000.0, 0.001, false, TimeInForce::Gtc))
+        .unwrap();
+    let p2 = orders.next_post().unwrap();
+    let w2: Value = serde_json::from_str(&p2.text).unwrap();
+    let cl2 = w2["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+    let evs2 = orders
+        .on_message(
+            &json!({
+                "arg": {"channel": "orders", "instType": "SPOT", "instId": "BTC-USDT"},
+                "data": [{
+                    "instId": "BTC-USDT", "clOrdId": cl2, "ordId": "okx-lim-stp",
+                    "side": "buy", "state": "canceled", "accFillSz": "0",
+                    "cancelSource": "32", "cancelSourceReason": "Self trade prevention",
+                    "uTime": "1700000000200"
+                }]
+            }),
+            2_000,
+        )
+        .unwrap();
+    assert!(matches!(
+        evs2.as_slice(),
+        [e] if matches!(&e.event, OrderEvent::Expired { internal_order_id, .. } if internal_order_id.as_str() == "lim-stp")
+    ));
+}
+
+#[test]
+fn live_replace_timing_and_shutdown_cancel_sweep() {
+    let server = FakeOkxServer::start(FakeOkxState::default());
+    let (mut venue, _) = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".into(),
+            tick_size: 0.1,
+            rest_url: server.rest_url,
+            websocket_url: server.ws_url,
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits::default(),
+    )
+    .unwrap();
+
+    venue
+        .submit(submit_req(
+            "OKX.BTCUSDTP",
+            "o1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let accepted = poll_until(&mut venue, Duration::from_secs(3), |e| {
+        matches!(e, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "o1")
+    });
+    assert!(!accepted.is_empty());
+
+    venue
+        .replace(ReplaceOrderRequest {
+            cancel: cancel_req("OKX.BTCUSDTP", "o1", Side::Buy),
+            submit: submit_req(
+                "OKX.BTCUSDTP",
+                "o2",
+                Side::Buy,
+                94_900.0,
+                0.001,
+                true,
+                TimeInForce::Gtc,
+            ),
+        })
+        .unwrap();
+    let replaced = poll_until(&mut venue, Duration::from_secs(3), |e| {
+        matches!(e, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "o2")
+    });
+    assert!(replaced.iter().any(|e| matches!(
+        e,
+        OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "o1"
+    )));
+    let timings = venue.poll_action_lifecycle_timestamps();
+    assert!(
+        timings.iter().any(|t| t.internal_order_id.as_str() == "o2"
+            && t.timing.send_start_ts.is_some()
+            && t.timing.send_done_ts.is_some()),
+        "replace o2 must be timed: {timings:?}"
+    );
+
+    // Dropping the venue with o2 still open must trigger WS shutdown cancel!
+    drop(venue);
+    assert!(
+        !server.state.lock().unwrap().ws_cancels_received.is_empty(),
+        "dropping venue with open order must cancel it"
+    );
+}
+
+#[test]
+fn rejection_replies_preserve_exchange_venue_ts() {
+    let mut orders = OkxOrders::new(InstrumentId::from("OKX.BTCUSDT"), btc_spot_units(), 777);
+
+    // 1. Place rejection with per-item `ts` (ms) preserves `venue_ts`.
+    orders
+        .queue_submit(submit_req("OKX.BTCUSDT", "r1", Side::Buy, 95_000.0, 0.001, true, TimeInForce::Gtc))
+        .unwrap();
+    let p1 = orders.next_post().unwrap();
+    let w1: Value = serde_json::from_str(&p1.text).unwrap();
+    let cl1 = w1["args"][0]["clOrdId"].as_str().unwrap().to_owned();
+    let evs1 = orders
+        .on_message(
+            &json!({
+                "id": w1["id"], "op": "batch-orders", "code": "1",
+                "outTime": "1700000000123456",
+                "data": [{"clOrdId": cl1, "sCode": "51008", "sMsg": "insufficient", "ts": "1700000000123"}]
+            }),
+            9_999,
+        )
+        .unwrap();
+    assert_eq!(evs1.len(), 1);
+    assert_eq!(evs1[0].venue_ts, Some(1_700_000_000_123_000_000));
+
+    // 2. Empty `data: []` rejection falls back to reply `outTime` (us -> ns).
+    orders
+        .queue_submit(submit_req("OKX.BTCUSDT", "r2", Side::Buy, 95_000.0, 0.001, true, TimeInForce::Gtc))
+        .unwrap();
+    let p2 = orders.next_post().unwrap();
+    let w2: Value = serde_json::from_str(&p2.text).unwrap();
+    let evs2 = orders
+        .on_message(
+            &json!({
+                "id": w2["id"], "op": "batch-orders", "code": "50011",
+                "msg": "rate limit", "outTime": "1700000000456789", "data": []
+            }),
+            9_999,
+        )
+        .unwrap();
+    assert_eq!(evs2.len(), 1);
+    assert_eq!(evs2[0].venue_ts, Some(1_700_000_000_456_789_000));
+}
+
+

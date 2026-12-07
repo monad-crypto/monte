@@ -90,6 +90,24 @@ pub fn kraken_order_rules(
     }
 }
 
+/// OKX: whole multiples of `lotSz * ctVal` (`1 / base_lot_step`), and at least
+/// `minSz * ctVal`, matching what `recorded_size_rules` reads from OKX segment
+/// headers.
+pub fn okx_order_rules(info: &algo_mm_venues::okx::OkxStartupInfo) -> OrderSizeRules {
+    let size_units = (info.base_lot_step.is_finite() && info.base_lot_step > 0.0)
+        .then_some(1.0 / info.base_lot_step);
+    let min_quantity = if info.min_base_quantity.is_finite() && info.min_base_quantity >= 0.0 {
+        info.min_base_quantity
+    } else {
+        0.0
+    };
+    OrderSizeRules {
+        size_units,
+        min_notional: 0.0,
+        min_quantity,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
