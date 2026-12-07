@@ -7,7 +7,6 @@
 //!
 //! Signatures are lowercase hex strings.
 
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 pub const DEFAULT_RECV_WINDOW_MS: u64 = 5_000;
@@ -76,64 +75,12 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 /// Standard RFC 2104 HMAC-SHA256, returned as 64 lowercase hex characters.
 pub fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
-    const BLOCK_SIZE: usize = 64;
-    let mut key_block = Zeroizing::new([0u8; BLOCK_SIZE]);
-    if key.len() > BLOCK_SIZE {
-        let hashed = Sha256::digest(key);
-        key_block[..32].copy_from_slice(&hashed);
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
-    }
-
-    let mut ipad = Zeroizing::new([0x36u8; BLOCK_SIZE]);
-    let mut opad = Zeroizing::new([0x5cu8; BLOCK_SIZE]);
-    for i in 0..BLOCK_SIZE {
-        ipad[i] ^= key_block[i];
-        opad[i] ^= key_block[i];
-    }
-
-    let mut inner = Sha256::new();
-    inner.update(&*ipad);
-    inner.update(message);
-    let inner_hash = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(&*opad);
-    outer.update(inner_hash);
-    hex::encode(outer.finalize())
+    hex::encode(crate::signing::hmac::<sha2::Sha256>(key, message))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// RFC 4231 test cases 1, 2, 3, and 6 (key > 64 bytes) for HMAC-SHA256.
-    #[test]
-    fn hmac_sha256_matches_rfc_4231_vectors() {
-        // Test Case 1
-        assert_eq!(
-            hmac_sha256_hex(&[0x0b; 20], b"Hi There"),
-            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
-        );
-        // Test Case 2
-        assert_eq!(
-            hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
-        // Test Case 3
-        assert_eq!(
-            hmac_sha256_hex(&[0xaa; 20], &[0xdd; 50]),
-            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
-        );
-        // Test Case 6 (key > 64 bytes)
-        assert_eq!(
-            hmac_sha256_hex(
-                &[0xaa; 131],
-                b"Test Using Larger Than Block-Size Key - Hash Key First"
-            ),
-            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
-        );
-    }
 
     /// Cross-checked against Bybit's V5 signing specification (and Python's
     /// stdlib `hmac.new(..., hashlib.sha256).hexdigest()`):

@@ -522,12 +522,12 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
             VenueConfig::Okx(okx) => {
                 let key = strategy_key::from_env_named(okx.api_key_env())
                     .map_err(|error| CliError::Live(format!("Okx: {error}")))?;
-                format!("okx:{}", algo_mm_venues::kraken::api_key_fingerprint(&key))
+                format!("okx:{}", strategy_key::api_key_fingerprint(&key))
             }
             VenueConfig::Bybit(bybit) => {
                 let key = strategy_key::from_env_named(bybit.api_key_env())
                     .map_err(|error| CliError::Live(format!("Bybit: {error}")))?;
-                format!("bybit:{}", algo_mm_venues::kraken::api_key_fingerprint(&key))
+                format!("bybit:{}", strategy_key::api_key_fingerprint(&key))
             }
             _ if venue.signs_with_key() => strategy_key::from_env_named(venue.private_key_env())
                 .and_then(|key| strategy_key::address(&key))

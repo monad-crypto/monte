@@ -1,4 +1,4 @@
-//! Signing helpers shared by the API-key venues (Binance, Kraken, OKX).
+//! Signing helpers shared by the API-key venues (Binance, Bybit, Kraken, OKX).
 
 pub use crate::strategy_key::api_key_fingerprint;
 
