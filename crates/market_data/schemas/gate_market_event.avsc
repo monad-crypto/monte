@@ -25,6 +25,12 @@
       "doc": "Gate OBU update id (u) when present."
     },
     {
+      "name": "eventTimestampNs",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "Gate outer envelope publish timestamp (time_us in microseconds when timeUnit=microsecond is enabled, falling back to time_ms or time) in Unix epoch nanoseconds. Null when absent on the wire (e.g. initial spot.obu full snapshot) or on synthetic minute book images."
+    },
+    {
       "name": "timestampNs",
       "type": "long",
       "doc": "Gate exchange event timestamp in Unix epoch nanoseconds (microsecond precision when timeUnit=microsecond is enabled), or receivedTimestampNs for synthetic minute book images."

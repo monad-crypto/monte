@@ -389,6 +389,7 @@ impl CategoryApp {
             market.next_image_ns = Some(next_image_ns(received_timestamp_ns));
             market.append_event(
                 obu.timestamp_ns,
+                obu.event_timestamp_ns,
                 received_timestamp_ns,
                 Some(obu.last_u),
                 GatePayload::Snapshot {
@@ -438,6 +439,7 @@ impl CategoryApp {
             }
         }
         let timestamp_ns = obu.timestamp_ns;
+        let event_timestamp_ns = obu.event_timestamp_ns;
         let last_u = obu.last_u;
         let changes = obu.into_changes();
         market.book.apply(&changes, last_u);
@@ -446,6 +448,7 @@ impl CategoryApp {
         }
         market.append_event(
             timestamp_ns,
+            event_timestamp_ns,
             received_timestamp_ns,
             Some(last_u),
             GatePayload::L2Update { changes },
@@ -466,6 +469,7 @@ impl CategoryApp {
             };
             market.append_event(
                 trade.timestamp_ns,
+                trade.event_timestamp_ns,
                 received_timestamp_ns,
                 None,
                 GatePayload::Trade {
@@ -490,9 +494,10 @@ impl CategoryApp {
             market.next_image_ns = Some(next_image_ns(now_ns));
             let (bids, asks) = market.book.image();
             // Synthetic minute image: timestamp_ns == received_timestamp_ns so
-            // replay::venue_time returns None.
+            // replay::venue_time returns None, and event_timestamp_ns is None.
             market.append_event(
                 now_ns,
+                None,
                 now_ns,
                 market.book.last_update_id(),
                 GatePayload::Snapshot { bids, asks },
@@ -592,6 +597,7 @@ impl MarketRuntime {
     fn append_event(
         &mut self,
         timestamp_ns: i64,
+        event_timestamp_ns: Option<i64>,
         received_timestamp_ns: i64,
         source_sequence: Option<i64>,
         payload: GatePayload,
@@ -615,6 +621,10 @@ impl MarketRuntime {
                 (
                     "sourceSequence".to_string(),
                     optional_long_value(source_sequence),
+                ),
+                (
+                    "eventTimestampNs".to_string(),
+                    optional_long_value(event_timestamp_ns),
                 ),
                 ("timestampNs".to_string(), Value::Long(timestamp_ns)),
                 (

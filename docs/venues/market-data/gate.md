@@ -15,8 +15,9 @@
   is therefore **disabled**, and the simulator uses a 200 ms book lead.
 - **Microsecond venue time.** Both WebSocket connections pass
   `?timeUnit=microsecond`, storing `t_us` (OBU) and `create_time_us` (trades)
-  at nanosecond resolution in `timestampNs` and exposing them as
-  `venue_timestamp_ns` during replay.
+  at nanosecond resolution in `timestampNs` (exposed as `venue_timestamp_ns`
+  during replay) and the outer envelope publish time (`time_us`) in
+  `eventTimestampNs`.
 - **Live-only.** Gate cannot be backfilled: a stopped recorder leaves a gap.
 
 ## Contents
@@ -94,11 +95,57 @@
 ### Clock
 
 Replay runs on `receivedTimestampNs` (socket-read time) and populates
-`venue_timestamp_ns` from Gate's microsecond venue time (`t_us` for OBU,
-`create_time_us` for trades). Because OBU stays at a steady ~47 ms delay while
-trades lag in bursts with earlier match times, monotonic venue-time clamping
-would collapse to receive time; `supports_venue_time` is therefore `false`
-(same rationale as Coinbase). Live runs on the strategy's receive time.
+`venue_timestamp_ns` from Gate's microsecond inner event/execution time
+(`result.t_us` for OBU, `result.create_time_us` for trades). The recorder also
+preserves Gate's outer envelope publish timestamp (`time_us`, falling back to
+`time_ms` / `time`) in `eventTimestampNs` (`null` when absent on the wire, as
+on the initial `spot.obu` snapshot, and on synthetic minute images). On live
+`BTC_USDT` data (2026-12-06), `time_us - inner_ts` was p50 0.48 ms / p99 1.25 ms
+on `spot.obu`, p50 1.19 ms / p99 7.33 ms on `spot.trades`, p50 0.52 ms / p99
+42.86 ms on `futures.obu`, and p50 12.67 ms / p99 108.72 ms on `futures.trades`.
+
+Because OBU stays at a steady delay while trades lag in bursts with earlier
+match times, monotonic venue-time clamping would collapse to receive time;
+`supports_venue_time` is therefore `false` (same rationale as Coinbase). Live
+runs on the strategy's receive time.
+
+### Feed and transport benchmark
+
+Gate offers four public book channels (`obu` 50-level, `obu` 400-level,
+`order_book_update`, and `book_ticker`) over JSON WebSocket and binary SBE
+WebSocket endpoints (`wss://api.gateio.ws/ws/v4/ws/spot/sbe` and
+`wss://fx-ws.gateio.ws/v4/ws/usdt/sbe`). We benchmarked them side by side on
+live `BTC_USDT` spot and USDT perpetual streams for 30 seconds each on
+2026-12-06 from the same host:
+
+| Category | Feed / transport | Rate (msg/s) | Avg size (B/msg) | `rx - inner_ts` p50 / p90 / p99 (ms) | `pub - inner_ts` p50 / p99 (ms) | Matched `u` delta vs JSON `obu.50` p50 (ms) |
+| --- | --- | ---: | ---: | --- | --- | ---: |
+| Spot | JSON `spot.obu` (`ob.*.50`, 20 ms) | 44.7 | 335 | 71.41 / 71.77 / 73.39 | 0.48 / 1.25 | 0.00 (baseline) |
+| Spot | JSON `spot.obu` (`ob.*.400`, 100 ms) | 10.2 | 658 | 72.13 / 72.79 / 78.40 | 1.16 / 2.79 | +0.45 |
+| Spot | JSON `spot.order_book_update` (100 ms) | 10.1 | 806 | 71.47 / 72.15 / 73.08 | 1.34 / 2.99 | -0.16 |
+| Spot | JSON `spot.book_ticker` (BBO only) | 11.3 | 258 | 74.81 / 81.64 / 99.65 | 4.46 / 29.62 | +2.32 |
+| Spot | SBE `spot.obu` (`ob.*.50`, 20 ms) | 41.5 | 193 | 68.65 / 69.46 / 70.61 | — | -2.22 (`n=1245`) |
+| Perp | JSON `futures.obu` (`ob.*.50`, 20 ms) | 55.0 | 408 | 71.63 / 72.63 / 119.95 | 0.52 / 42.86 | 0.00 (baseline) |
+| Perp | JSON `futures.obu` (`ob.*.400`, 100 ms) | 11.5 | 880 | 71.65 / 74.13 / 138.05 | 1.44 / 49.28 | -0.76 |
+| Perp | JSON `futures.order_book_update` (20 ms, 20 lvls) | 52.0 | 479 | 73.31 / 76.39 / 117.63 | 1.82 / 40.83 | +1.10 |
+| Perp | JSON `futures.book_ticker` (BBO only) | 44.8 | 249 | 79.60 / 89.47 / 177.84 | 4.80 / 89.26 | +7.80 |
+| Perp | SBE `futures.obu` (`ob.*.50`, 20 ms) | 51.7 | 286 | 71.27 / 72.27 / 98.17 | — | +0.16 (`n=1552`) |
+
+**Chosen feed:** JSON `spot.obu` / `futures.obu` at depth 50 (`ob.<PAIR>.50`,
+20 ms) plus `spot.trades` / `futures.trades` with `?timeUnit=microsecond`.
+
+- Among JSON book channels, `obu.50` delivers 5x higher cadence than spot
+  `order_book_update` / `obu.400` (20 ms vs 100 ms), 2.5x deeper book and
+  1.10 ms lower matched-`u` latency than perp `order_book_update` (50 vs 20
+  levels), and avoids `book_ticker`'s BBO-only limit and 2.3-7.8 ms extra
+  publish lag. It also sends a full in-band WebSocket snapshot on subscribe
+  without REST snapshot stitching.
+- Binary SBE `obu.50` saves ~36-44% wire bandwidth and was 2.22 ms faster at
+  p50 on spot, but showed no latency improvement on USDT perpetuals
+  (+0.16 ms p50, +24.79 ms p99). Because Gate's SBE schema is versioned and
+  still evolving across channels while JSON `?timeUnit=microsecond` is uniform
+  across spot and perpetuals, we start with JSON `obu.50`; switching spot to
+  SBE is a clear follow-up if ~2 ms spot book latency becomes material.
 
 ## Gaps and Validity
 

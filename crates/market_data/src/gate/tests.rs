@@ -176,9 +176,11 @@ fn records_and_replays_spot_and_perp_with_microsecond_venue_timestamps() {
     let now_us = chrono::Utc::now().timestamp_micros();
     let t1_us = now_us + 100;
     let t2_us = now_us + 200;
+    let t2_pub_us = t2_us + 450;
     let t3_us = now_us + 300;
+    let t3_pub_us = t3_us + 1_100;
 
-    // Spot messages: snapshot (no top-level `event`), contiguous incremental, trade
+    // Spot messages: snapshot (no top-level `event` or `time_us`), contiguous incremental, trade
     let spot_messages = vec![
         json!({
             "channel": "spot.obu",
@@ -195,6 +197,7 @@ fn records_and_replays_spot_and_perp_with_microsecond_venue_timestamps() {
         json!({
             "channel": "spot.obu",
             "event": "update",
+            "time_us": t2_pub_us,
             "result": {
                 "t": t2_us / 1_000,
                 "t_us": t2_us,
@@ -208,6 +211,7 @@ fn records_and_replays_spot_and_perp_with_microsecond_venue_timestamps() {
         json!({
             "channel": "spot.trades",
             "event": "update",
+            "time_us": t3_pub_us,
             "result": {
                 "id": 777,
                 "currency_pair": "BTC_USDT",
@@ -238,6 +242,33 @@ fn records_and_replays_spot_and_perp_with_microsecond_venue_timestamps() {
             let def: gate::MarketDefinition = segment_definition(&files[0]);
             assert_eq!(def.instrument, "GATE.BTCUSDT");
             assert_eq!(def.contract_value, None);
+
+            // Verify outer publish timestamps were preserved in eventTimestampNs.
+            let reader = apache_avro::Reader::new(std::fs::File::open(&files[0]).unwrap()).unwrap();
+            let event_ts: Vec<Option<i64>> = reader
+                .map(|row| {
+                    let apache_avro::types::Value::Record(fields) = row.unwrap() else {
+                        panic!("expected Avro record");
+                    };
+                    let val = &fields
+                        .iter()
+                        .find(|(k, _)| k == "eventTimestampNs")
+                        .expect("eventTimestampNs field")
+                        .1;
+                    match val {
+                        apache_avro::types::Value::Union(0, _) => None,
+                        apache_avro::types::Value::Union(1, inner) => match **inner {
+                            apache_avro::types::Value::Long(v) => Some(v),
+                            ref other => panic!("unexpected eventTimestampNs union value: {other:?}"),
+                        },
+                        other => panic!("unexpected eventTimestampNs value: {other:?}"),
+                    }
+                })
+                .collect();
+            assert_eq!(
+                event_ts,
+                vec![None, Some(t2_pub_us * 1_000), Some(t3_pub_us * 1_000)]
+            );
 
             let replay = HistoricalMarketDataReader::new(Some(market_data)).unwrap();
             let packets = replay

@@ -32,6 +32,8 @@ pub(crate) struct ObuUpdate {
     pub(crate) first_u: Option<i64>,
     pub(crate) last_u: i64,
     pub(crate) timestamp_ns: i64,
+    /// Outer envelope publish time (`time_us` / `time_ms` / `time`), when present.
+    pub(crate) event_timestamp_ns: Option<i64>,
     pub(crate) bids: Vec<Level>,
     pub(crate) asks: Vec<Level>,
 }
@@ -61,6 +63,8 @@ impl ObuUpdate {
 pub(crate) struct ParsedTrade {
     pub(crate) pair: String,
     pub(crate) timestamp_ns: i64,
+    /// Outer envelope publish time (`time_us` / `time_ms` / `time`), when present.
+    pub(crate) event_timestamp_ns: Option<i64>,
     pub(crate) side: Side,
     pub(crate) price: f64,
     pub(crate) size: f64,
@@ -219,17 +223,21 @@ fn parse_levels(raw: &[WsLevel<'_>], field: &str) -> Result<Vec<Level>> {
     Ok(levels)
 }
 
-fn envelope_timestamp_ns(env: &WsEnvelope<'_>) -> Result<i64> {
+fn optional_envelope_timestamp_ns(env: &WsEnvelope<'_>) -> Result<Option<i64>> {
     if let Some(us) = env.time_us {
-        return timestamp_us_to_ns(us);
+        return Ok(Some(timestamp_us_to_ns(us)?));
     }
     if let Some(ms) = env.time_ms {
-        return timestamp_ms_to_ns("Gate", ms);
+        return Ok(Some(timestamp_ms_to_ns("Gate", ms)?));
     }
     if let Some(s) = env.time {
-        return timestamp_s_to_ns(s);
+        return Ok(Some(timestamp_s_to_ns(s)?));
     }
-    bail!("Gate message missing timestamp fields")
+    Ok(None)
+}
+
+fn require_envelope_timestamp_ns(event_timestamp_ns: Option<i64>) -> Result<i64> {
+    event_timestamp_ns.ok_or_else(|| anyhow!("Gate message missing timestamp fields"))
 }
 
 /// Parse one Gate v4 WebSocket text frame.
@@ -265,6 +273,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
     let Some(result) = env.result else {
         return Ok(ParsedMessage::Control);
     };
+    let event_timestamp_ns = optional_envelope_timestamp_ns(&env)?;
 
     match channel {
         "spot.obu" | "futures.obu" => {
@@ -276,7 +285,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
             } else if let Some(ms) = obu.t {
                 timestamp_ms_to_ns("Gate", ms)?
             } else {
-                envelope_timestamp_ns(&env)?
+                require_envelope_timestamp_ns(event_timestamp_ns)?
             };
             let bids = parse_levels(&obu.b, "bid")?;
             let asks = parse_levels(&obu.a, "ask")?;
@@ -286,6 +295,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                 first_u: obu.first_u,
                 last_u: obu.u,
                 timestamp_ns,
+                event_timestamp_ns,
                 bids,
                 asks,
             }))
@@ -307,11 +317,12 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
             } else if let Some(s) = trade.create_time {
                 timestamp_s_to_ns(s)?
             } else {
-                envelope_timestamp_ns(&env)?
+                require_envelope_timestamp_ns(event_timestamp_ns)?
             };
             Ok(ParsedMessage::Trades(vec![ParsedTrade {
                 pair: trade.currency_pair,
                 timestamp_ns,
+                event_timestamp_ns,
                 side,
                 price,
                 size,
@@ -340,11 +351,12 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                 } else if let Some(s) = trade.create_time {
                     timestamp_s_to_ns(s)?
                 } else {
-                    envelope_timestamp_ns(&env)?
+                    require_envelope_timestamp_ns(event_timestamp_ns)?
                 };
                 parsed.push(ParsedTrade {
                     pair: trade.contract,
                     timestamp_ns,
+                    event_timestamp_ns,
                     side,
                     price,
                     size,
@@ -372,6 +384,7 @@ mod tests {
         assert_eq!(obu.first_u, None);
         assert_eq!(obu.last_u, 42499527040);
         assert_eq!(obu.timestamp_ns, 1_796_596_669_151_192_000);
+        assert_eq!(obu.event_timestamp_ns, None);
         assert_eq!(obu.bids, vec![Level { price: 45818.8, size: 0.0071 }]);
         assert_eq!(obu.asks, vec![Level { price: 45819.0, size: 0.25 }]);
     }
@@ -385,6 +398,8 @@ mod tests {
         assert!(!obu.full);
         assert_eq!(obu.first_u, Some(42499527041));
         assert_eq!(obu.last_u, 42499527062);
+        assert_eq!(obu.timestamp_ns, 1_796_596_669_173_220_000);
+        assert_eq!(obu.event_timestamp_ns, Some(1_796_596_669_173_709_000));
         assert!(obu.bids.is_empty());
         assert!(obu.asks.is_empty());
     }
@@ -402,6 +417,7 @@ mod tests {
         assert_eq!(trades[0].size, 0.485337);
         assert_eq!(trades[0].trade_id, "239102381");
         assert_eq!(trades[0].timestamp_ns, 1_796_596_669_369_134_000);
+        assert_eq!(trades[0].event_timestamp_ns, Some(1_796_596_669_369_480_000));
 
         let futures_raw = r#"{"time":1796596674,"time_ms":1796596674074,"time_us":1796596674074312,"channel":"futures.trades","event":"update","result":[{"id":925559321,"size":-16,"create_time":1796596674,"create_time_ms":1796596674073,"price":"45775.4","contract":"BTC_USDT","create_time_us":1796596674073966},{"id":925559322,"size":4,"create_time":1796596674,"create_time_ms":1796596674074,"price":"45775.5","contract":"BTC_USDT"}]}"#;
         let ParsedMessage::Trades(trades) = parse_message(futures_raw).unwrap() else {
@@ -411,9 +427,11 @@ mod tests {
         assert_eq!(trades[0].side, Side::Sell);
         assert_eq!(trades[0].size, 16.0);
         assert_eq!(trades[0].timestamp_ns, 1_796_596_674_073_966_000);
+        assert_eq!(trades[0].event_timestamp_ns, Some(1_796_596_674_074_312_000));
         assert_eq!(trades[1].side, Side::Buy);
         assert_eq!(trades[1].size, 4.0);
         assert_eq!(trades[1].timestamp_ns, 1_796_596_674_074_000_000);
+        assert_eq!(trades[1].event_timestamp_ns, Some(1_796_596_674_074_312_000));
     }
 
     #[test]
