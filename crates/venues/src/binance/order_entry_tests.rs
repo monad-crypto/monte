@@ -1384,6 +1384,7 @@ fn perp_in_flight_modify_during_recovery_queries_parent_only_and_rejects_child()
             order_id: 600,
             status: "CANCELED".into(),
             update_time_ms: Some(1_700_000_000_020),
+            orig_qty: Some("0.010".into()),
         }),
         4_000,
     );
@@ -1632,4 +1633,234 @@ fn rotation_applies_a_fill_sent_on_the_old_connection() {
             "{category:?}: {events:?}"
         );
     }
+}
+
+/// USD-M orders for `BTCUSDT` (step 0.001) with one resting order `p1` of
+/// `qty`, Binance `orderId` 500, and a modify of it to `p2` for `child_qty`
+/// sent but unanswered. Returns the orders, the shared `clientOrderId`, and
+/// the modify's request ID.
+fn perp_orders_with_modify_in_flight(
+    qty: f64,
+    child_qty: f64,
+) -> (super::orders::BinanceOrders, String, Value) {
+    use super::MarketDefinition;
+    use super::orders::BinanceOrders;
+    use super::signing::BinanceSigner;
+    use super::units::OrderUnits;
+
+    let def = MarketDefinition {
+        schema_version: 2,
+        instrument: "BINANCE.BTCUSDTP".into(),
+        category: Category::Perp,
+        symbol: "BTCUSDT".into(),
+        base: "BTC".into(),
+        quote: "USDT".into(),
+        tick_size: "0.10".into(),
+        step_size: "0.001".into(),
+        min_qty: Some("0.001".into()),
+        min_notional: Some("100".into()),
+    };
+    let mut orders = BinanceOrders::new(
+        InstrumentId::from("BINANCE.BTCUSDTP"),
+        Category::Perp,
+        "BTCUSDT".into(),
+        "BTC".into(),
+        "USDT".into(),
+        OrderUnits::from_definition(&def).unwrap(),
+        BinanceSigner::new("k".into(), "s".into()).unwrap(),
+        42,
+    );
+    let place = orders
+        .prepare_submit(
+            &submit("p1", "BINANCE.BTCUSDTP", Side::Buy, 80000.0, qty, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place: Value = serde_json::from_str(&place.payload).unwrap();
+    let cloid = place["params"]["newClientOrderId"].as_str().unwrap().to_owned();
+    let accepted = orders
+        .on_ws_reply(
+            &json!({"id": place["id"], "status": 200, "result": {"orderId": 500, "updateTime": 1_700_000_000_001u64}}),
+            2_000,
+        )
+        .unwrap();
+    assert_eq!(accepted.len(), 1);
+    let modify = orders
+        .prepare_replace(
+            &ReplaceOrderRequest {
+                cancel: cancel("p1", "BINANCE.BTCUSDTP", Side::Buy),
+                submit: submit("p2", "BINANCE.BTCUSDTP", Side::Buy, 80010.0, child_qty, false),
+            },
+            3_000,
+            1_700_000_000_010,
+        )
+        .unwrap();
+    let modify: Value = serde_json::from_str(&modify.payload).unwrap();
+    (orders, cloid, modify["id"].clone())
+}
+
+fn perp_update(cloid: &str, x: &str, status: &str, last: &str, cum: &str, total: &str, trade: i64) -> Value {
+    json!({
+        "e": "ORDER_TRADE_UPDATE",
+        "o": {
+            "s": "BTCUSDT", "c": cloid, "i": 500, "x": x, "X": status, "q": total,
+            "l": last, "L": "80010.0", "z": cum, "n": "0", "N": "USDT", "m": true,
+            "t": trade, "T": 1_700_000_000_020u64
+        }
+    })
+}
+
+fn summary(events: &[crate::worker::VenueEvent]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| match &e.event {
+            OrderEvent::Accepted { internal_order_id, .. } => format!("Accepted {internal_order_id}"),
+            OrderEvent::CancelAccepted { internal_order_id, .. } => {
+                format!("CancelAccepted {internal_order_id}")
+            }
+            OrderEvent::Expired { internal_order_id, .. } => format!("Expired {internal_order_id}"),
+            OrderEvent::Rejected { internal_order_id, reason, .. } => {
+                format!("Rejected {internal_order_id} {reason:?}")
+            }
+            OrderEvent::Filled { internal_order_id, quantity, left_book, .. } => {
+                format!("Filled {internal_order_id} {quantity:.3} left_book={left_book}")
+            }
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// The stream's `AMENDMENT` can arrive before the modify's reply. The order is
+/// the child's from then on, so a fill that completes the shrunk order ends
+/// the child, and the late reply does not accept it again.
+#[test]
+fn perp_amendment_before_the_modify_reply_hands_the_order_to_the_child() {
+    let (mut orders, cloid, modify_id) = perp_orders_with_modify_in_flight(0.010, 0.004);
+    let amended = orders
+        .on_perp_stream_event(&perp_update(&cloid, "AMENDMENT", "NEW", "0", "0", "0.004", 0), 4_000)
+        .unwrap();
+    assert_eq!(summary(&amended), ["CancelAccepted p1", "Accepted p2"]);
+    let filled = orders
+        .on_perp_stream_event(
+            &perp_update(&cloid, "TRADE", "FILLED", "0.004", "0.004", "0.004", 201),
+            5_000,
+        )
+        .unwrap();
+    assert_eq!(summary(&filled), ["Filled p2 0.004 left_book=true"]);
+    let late_reply = orders
+        .on_ws_reply(
+            &json!({"id": modify_id, "status": 200, "result": {
+                "orderId": 500, "origQty": "0.004", "executedQty": "0", "status": "NEW",
+                "updateTime": 1_700_000_000_015u64
+            }}),
+            6_000,
+        )
+        .unwrap();
+    assert!(late_reply.is_empty(), "{:?}", summary(&late_reply));
+    assert!(!orders.has_open_orders());
+}
+
+/// Without an `AMENDMENT` first, a fill past the parent's size shows Binance
+/// applied a size-increasing modify, so it goes to the child rather than
+/// overfilling the parent.
+#[test]
+fn perp_fill_past_the_parent_size_lands_on_the_modify_child() {
+    let (mut orders, cloid, modify_id) = perp_orders_with_modify_in_flight(0.004, 0.010);
+    let events = orders
+        .on_perp_stream_event(
+            &perp_update(&cloid, "TRADE", "PARTIALLY_FILLED", "0.006", "0.006", "0.010", 202),
+            4_000,
+        )
+        .unwrap();
+    assert_eq!(
+        summary(&events),
+        ["CancelAccepted p1", "Accepted p2", "Filled p2 0.006 left_book=false"]
+    );
+    let late_reply = orders
+        .on_ws_reply(
+            &json!({"id": modify_id, "status": 200, "result": {
+                "orderId": 500, "origQty": "0.010", "executedQty": "0", "status": "NEW",
+                "updateTime": 1_700_000_000_015u64
+            }}),
+            5_000,
+        )
+        .unwrap();
+    assert!(late_reply.is_empty(), "{:?}", summary(&late_reply));
+
+    // A fill the parent could hold, with no AMENDMENT, still goes to the parent.
+    let (mut orders, cloid, _) = perp_orders_with_modify_in_flight(0.010, 0.004);
+    let events = orders
+        .on_perp_stream_event(
+            &perp_update(&cloid, "TRADE", "PARTIALLY_FILLED", "0.002", "0.002", "0.010", 203),
+            4_000,
+        )
+        .unwrap();
+    assert_eq!(summary(&events), ["Filled p1 0.002 left_book=false"]);
+}
+
+fn rest_trade(trade_id: u64, qty: &str) -> super::orders::RestTrade {
+    super::orders::RestTrade {
+        trade_id,
+        order_id: 500,
+        price: 80010.0,
+        qty_str: qty.into(),
+        commission: 0.0,
+        commission_asset: Some("USDT".into()),
+        is_maker: true,
+        time_ms: 1_700_000_000_020,
+    }
+}
+
+fn rest_status(status: &str, orig_qty: &str) -> super::orders::RestOrderStatus {
+    super::orders::RestOrderStatus {
+        order_id: 500,
+        status: status.into(),
+        update_time_ms: Some(1_700_000_000_030),
+        orig_qty: Some(orig_qty.into()),
+    }
+}
+
+/// A modify that shrank the order went through during a disconnect and the
+/// smaller order filled. Recovery books the fills on the parent, which no fill
+/// shows complete, so the `FILLED` status ends it rather than leaving the
+/// strategy thinking it rests.
+#[test]
+fn recovery_ends_an_order_a_hidden_modify_shrank_and_filled() {
+    let (mut orders, _, _) = perp_orders_with_modify_in_flight(0.010, 0.004);
+    let (settle_as, events) =
+        orders.resolve_rest_status(&InternalOrderId::from("p1"), &rest_status("FILLED", "0.004"), 4_000);
+    assert_eq!(settle_as.as_str(), "p1");
+    assert!(events.is_empty());
+    let fills = orders.settle_trades(&[rest_trade(301, "0.004")], 5_000).unwrap();
+    assert_eq!(summary(&fills), ["Filled p1 0.004 left_book=false"]);
+    let settled = orders.settle_order(&settle_as, Some(&rest_status("FILLED", "0.004")), 6_000);
+    assert_eq!(
+        summary(&settled),
+        [
+            "CancelAccepted p1",
+            "Rejected p2 NotSent(\"modify interrupted by reconnect\")"
+        ]
+    );
+    assert!(!orders.has_open_orders());
+}
+
+/// A modify that grew the order went through during a disconnect. The order
+/// query shows a total only the modify could set, so the order is the child's
+/// before trade settlement, and fills past the parent's size land on it.
+#[test]
+fn recovery_hands_an_order_a_hidden_modify_grew_to_the_child() {
+    let (mut orders, _, _) = perp_orders_with_modify_in_flight(0.004, 0.010);
+    let (settle_as, events) = orders.resolve_rest_status(
+        &InternalOrderId::from("p1"),
+        &rest_status("CANCELED", "0.010"),
+        4_000,
+    );
+    assert_eq!(settle_as.as_str(), "p2");
+    assert_eq!(summary(&events), ["CancelAccepted p1", "Accepted p2"]);
+    let fills = orders.settle_trades(&[rest_trade(302, "0.006")], 5_000).unwrap();
+    assert_eq!(summary(&fills), ["Filled p2 0.006 left_book=false"]);
+    let settled = orders.settle_order(&settle_as, Some(&rest_status("CANCELED", "0.010")), 6_000);
+    assert_eq!(summary(&settled), ["Expired p2"]);
+    assert!(!orders.has_open_orders());
 }

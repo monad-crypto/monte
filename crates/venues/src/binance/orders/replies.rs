@@ -247,53 +247,10 @@ impl BinanceOrders {
             let oid = result["orderId"].as_u64();
             let venue_ms = result["updateTime"].as_u64();
             let stamp = Stamp::from_ms(venue_ms, now_ns);
-            let parent_cloid = self
-                .orders
-                .get(parent_id)
-                .map(|o| o.client_order_id.clone());
-            if let Some(parent) = self.orders.get_mut(parent_id) {
-                parent.pending_replace = None;
-                if !parent.terminal {
-                    parent.terminal = true;
-                    events.push(stamp.event(OrderEvent::CancelAccepted {
-                        timestamp: stamp.timestamp(),
-                        internal_order_id: parent_id.clone(),
-                        transaction_hash: None,
-                    }));
-                }
-            }
-            // Transfer the live `clientOrderId` and `orderId` to the child.
-            if let Some(cloid) = parent_cloid {
-                self.by_cloid.insert(cloid, child_id.clone());
-            }
-            if let Some(oid) = oid {
-                self.by_oid.insert(oid, child_id.clone());
-            }
-            if let Some(child) = self.orders.get_mut(child_id) {
-                child.placing = false;
-                if let Some(oid) = oid {
-                    child.order_id = Some(oid);
-                }
-                if let Some(orig_qty) = result["origQty"]
-                    .as_str()
-                    .and_then(|s| self.units.qty_from_str(s).ok())
-                {
-                    child.quantity_steps = orig_qty;
-                }
-                if !child.accepted && !child.terminal {
-                    child.accepted = true;
-                    let venue_order_id = oid
-                        .or(child.order_id)
-                        .map(|id| VenueOrderId::from(id.to_string()))
-                        .unwrap_or_else(|| VenueOrderId::from(child.client_order_id.clone()));
-                    events.push(stamp.event(OrderEvent::Accepted {
-                        timestamp: stamp.timestamp(),
-                        internal_order_id: child_id.clone(),
-                        venue_order_id,
-                        transaction_hash: None,
-                    }));
-                }
-            }
+            let orig_qty = result["origQty"]
+                .as_str()
+                .and_then(|s| self.units.qty_from_str(s).ok());
+            events.extend(self.transfer_modified_order(parent_id, child_id, oid, orig_qty, stamp));
             // If racing fills already reached the modified total quantity,
             // Binance immediately marks the order FILLED.
             if result["status"].as_str() == Some("FILLED")
@@ -438,6 +395,76 @@ impl BinanceOrders {
                 events
             }
         }
+    }
+
+    /// USD-M: Binance applied an in-place `order.modify`, so the order its
+    /// `clientOrderId` and `orderId` name is now the child's. Cancels the
+    /// parent and accepts the child, once: the modify's reply, its stream
+    /// `AMENDMENT`, or recovery's order query may each show it first.
+    pub(crate) fn transfer_modified_order(
+        &mut self,
+        parent_id: &InternalOrderId,
+        child_id: &InternalOrderId,
+        oid: Option<u64>,
+        orig_qty: Option<u64>,
+        stamp: Stamp,
+    ) -> Vec<VenueEvent> {
+        let mut events = Vec::new();
+        let parent_cloid = self
+            .orders
+            .get(parent_id)
+            .map(|o| o.client_order_id.clone());
+        if let Some(parent) = self.orders.get_mut(parent_id) {
+            parent.pending_replace = None;
+            if !parent.terminal {
+                parent.terminal = true;
+                parent.ending = None;
+                events.push(stamp.event(OrderEvent::CancelAccepted {
+                    timestamp: stamp.timestamp(),
+                    internal_order_id: parent_id.clone(),
+                    transaction_hash: None,
+                }));
+            }
+        }
+        if let Some(cloid) = parent_cloid {
+            self.by_cloid.insert(cloid, child_id.clone());
+        }
+        if let Some(oid) = oid {
+            self.by_oid.insert(oid, child_id.clone());
+        }
+        if let Some(child) = self.orders.get_mut(child_id) {
+            child.placing = false;
+            if let Some(oid) = oid {
+                child.order_id = Some(oid);
+            }
+            if let Some(orig_qty) = orig_qty {
+                child.quantity_steps = orig_qty;
+            }
+            if !child.accepted && !child.terminal {
+                child.accepted = true;
+                let venue_order_id = oid
+                    .or(child.order_id)
+                    .map(|id| VenueOrderId::from(id.to_string()))
+                    .unwrap_or_else(|| VenueOrderId::from(child.client_order_id.clone()));
+                events.push(stamp.event(OrderEvent::Accepted {
+                    timestamp: stamp.timestamp(),
+                    internal_order_id: child_id.clone(),
+                    venue_order_id,
+                    transaction_hash: None,
+                }));
+            }
+        }
+        events
+    }
+
+    /// The unaccepted in-place USD-M modify child of `parent_id`, if one is in
+    /// flight: it shares the parent's `clientOrderId` until Binance answers.
+    pub(crate) fn in_flight_modify_child(&self, parent_id: &InternalOrderId) -> Option<InternalOrderId> {
+        let parent = self.orders.get(parent_id)?;
+        let child_id = parent.pending_replace.as_ref()?;
+        let child = self.orders.get(child_id)?;
+        (!child.accepted && !child.terminal && child.client_order_id == parent.client_order_id)
+            .then(|| child_id.clone())
     }
 
     /// A USD-M `order.modify` that Binance answered by ending the order: the

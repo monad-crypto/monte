@@ -45,7 +45,12 @@ and User Data Streams.
     `PostOnlyWouldCross`. A new quantity at or below what has filled also
     cancels the order, and the child is rejected with `InvalidSize`. A modify
     to the price and quantity already resting gets `-5027` ("No need to
-    modify the order"), and the child takes over the unchanged order.
+    modify the order"), and the child takes over the unchanged order. The
+    User Data Stream reports an applied modify as `x: AMENDMENT`, which can
+    arrive before the modify's reply; the child takes over the order then, so
+    later fills land on it. A fill the parent could not hold (past its total,
+    or completing the order short of it) shows the same. After a reconnect,
+    an order query whose total only the modify could have set does too.
 - **Local filter checks:** prices, quantities, and quote notionals are checked
   against `PRICE_FILTER`, `LOT_SIZE`, and `NOTIONAL` / `MIN_NOTIONAL` from
   `exchangeInfo` before signing, rejecting locally as `InvalidPrice`,

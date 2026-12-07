@@ -19,6 +19,8 @@ struct StreamOrderUpdate<'a> {
     last_qty: &'a str,
     last_price: &'a str,
     cum_qty: &'a str,
+    /// The order's total quantity (`q`), which a USD-M `order.modify` sets.
+    orig_qty: Option<&'a str>,
     commission: &'a str,
     commission_asset: Option<&'a str>,
     is_maker: bool,
@@ -48,6 +50,7 @@ impl BinanceOrders {
             last_qty: event["l"].as_str().unwrap_or("0"),
             last_price: event["L"].as_str().unwrap_or("0"),
             cum_qty: event["z"].as_str().unwrap_or("0"),
+            orig_qty: event["q"].as_str(),
             commission: event["n"].as_str().unwrap_or("0"),
             commission_asset: event["N"].as_str(),
             is_maker: event["m"].as_bool().unwrap_or(false),
@@ -74,6 +77,7 @@ impl BinanceOrders {
             last_qty: o["l"].as_str().unwrap_or("0"),
             last_price: o["L"].as_str().unwrap_or("0"),
             cum_qty: o["z"].as_str().unwrap_or("0"),
+            orig_qty: o["q"].as_str(),
             commission: o["n"].as_str().unwrap_or("0"),
             commission_asset: o["N"].as_str(),
             is_maker: o["m"].as_bool().unwrap_or(false),
@@ -140,6 +144,27 @@ impl BinanceOrders {
 
         let stamp = Stamp::from_ms(update.venue_ms, now_ns);
         let mut events = Vec::new();
+
+        // USD-M: the stream can show an in-place modify before its reply
+        // does, and the two sockets are not ordered. An `AMENDMENT` says
+        // Binance applied it, as does a fill the parent could not hold (past
+        // its total, or completing the order short of it). Hand the order to
+        // the child first, so that event and every later one land on it.
+        let internal_order_id = match self.in_flight_modify_child(&internal_order_id) {
+            Some(child_id) if self.shows_modify_applied(&internal_order_id, &update) => {
+                let oid = (update.order_id > 0).then_some(update.order_id);
+                let orig_qty = update.orig_qty.and_then(|q| self.units.qty_from_str(q).ok());
+                events.extend(self.transfer_modified_order(
+                    &internal_order_id,
+                    &child_id,
+                    oid,
+                    orig_qty,
+                    stamp,
+                ));
+                child_id
+            }
+            _ => internal_order_id,
+        };
 
         if update.order_id > 0 {
             self.by_oid.insert(update.order_id, internal_order_id.clone());
@@ -257,5 +282,28 @@ impl BinanceOrders {
         }
 
         Ok(events)
+    }
+
+    /// Whether `update`, for a parent with a modify in flight, shows Binance
+    /// already applied the modify.
+    fn shows_modify_applied(
+        &self,
+        parent_id: &algo_mm_core::InternalOrderId,
+        update: &StreamOrderUpdate<'_>,
+    ) -> bool {
+        if update.exec_type == "AMENDMENT" {
+            return true;
+        }
+        if update.exec_type != "TRADE" {
+            return false;
+        }
+        let (Some(parent), Ok(cum)) = (
+            self.orders.get(parent_id),
+            self.units.qty_from_str(update.cum_qty),
+        ) else {
+            return false;
+        };
+        cum > parent.quantity_steps
+            || (update.order_status == "FILLED" && cum < parent.quantity_steps)
     }
 }

@@ -23,6 +23,8 @@ pub(crate) struct RestOrderStatus {
     pub(crate) order_id: u64,
     pub(crate) status: String,
     pub(crate) update_time_ms: Option<u64>,
+    /// The order's total quantity (`origQty`) as Binance has it now.
+    pub(crate) orig_qty: Option<String>,
 }
 
 impl BinanceOrders {
@@ -78,6 +80,43 @@ impl BinanceOrders {
         }
     }
 
+    /// Record what recovery's order query showed for `internal_order_id`,
+    /// and return the order to settle it as. A USD-M parent whose in-place
+    /// modify was in flight is the child's once the query shows Binance
+    /// applied it: a total above the parent's could only come from the modify,
+    /// and its fills, possibly past the parent's size, then go to the child.
+    pub(crate) fn resolve_rest_status(
+        &mut self,
+        internal_order_id: &InternalOrderId,
+        status: &RestOrderStatus,
+        now_ns: Timestamp,
+    ) -> (InternalOrderId, Vec<VenueEvent>) {
+        self.record_rest_order_id(internal_order_id, status.order_id);
+        let orig_qty = status
+            .orig_qty
+            .as_deref()
+            .and_then(|q| self.units.qty_from_str(q).ok());
+        let applied = orig_qty.is_some_and(|total| {
+            self.orders
+                .get(internal_order_id)
+                .is_some_and(|parent| total > parent.quantity_steps)
+        });
+        match self.in_flight_modify_child(internal_order_id) {
+            Some(child_id) if applied => {
+                let stamp = Stamp::from_ms(status.update_time_ms, now_ns);
+                let events = self.transfer_modified_order(
+                    internal_order_id,
+                    &child_id,
+                    Some(status.order_id),
+                    orig_qty,
+                    stamp,
+                );
+                (child_id, events)
+            }
+            _ => (internal_order_id.clone(), Vec::new()),
+        }
+    }
+
     /// Close one open order based on its REST status after cancel-all and trade
     /// settlement. `None` means Binance reported `-2013 Order does not exist`
     /// (never reached the matching engine).
@@ -125,9 +164,33 @@ impl BinanceOrders {
                     let stamp = Stamp::from_ms(info.update_time_ms, now_ns);
                     match info.status.as_str() {
                         "FILLED" => {
+                            // Trade settlement ran first, so a fill that
+                            // completed the order already ended it. Reaching
+                            // here, no fill said so (a modify the reconnect
+                            // hid shrank the order), and nothing else will:
+                            // end it now.
                             order.terminal = true;
+                            order.ending = None;
+                            let had_cancel =
+                                order.cancel != CancelState::None || order.pending_replace.is_some();
                             order.pending_replace = None;
-                            child_reject_reason = Some(RejectReason::ReplacedOrderGone);
+                            let event = if had_cancel {
+                                OrderEvent::CancelAccepted {
+                                    timestamp: stamp.timestamp(),
+                                    internal_order_id: internal_order_id.clone(),
+                                    transaction_hash: None,
+                                }
+                            } else {
+                                OrderEvent::Expired {
+                                    timestamp: stamp.timestamp(),
+                                    internal_order_id: internal_order_id.clone(),
+                                    transaction_hash: None,
+                                }
+                            };
+                            events.push(stamp.event(event));
+                            child_reject_reason = Some(RejectReason::NotSent(
+                                "modify interrupted by reconnect".to_owned(),
+                            ));
                         }
                         "CANCELED" => {
                             order.terminal = true;

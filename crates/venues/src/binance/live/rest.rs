@@ -245,6 +245,7 @@ impl Rest {
                     order_id,
                     status,
                     update_time_ms,
+                    orig_qty: json["origQty"].as_str().map(str::to_owned),
                 }))
             }
             Err((-2013, _)) => Ok(None),

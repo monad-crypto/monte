@@ -68,10 +68,18 @@ impl Session {
             for (internal_id, cloid, _) in &open {
                 match self.rest.query_order(cloid).await {
                     Ok(status) => {
-                        if let Some(ref s) = status {
-                            self.orders.record_rest_order_id(internal_id, s.order_id);
-                        }
-                        queried.push((internal_id.clone(), status));
+                        let settle_as = match &status {
+                            Some(s) => {
+                                let (settle_as, events) =
+                                    self.orders.resolve_rest_status(internal_id, s, now_ns);
+                                if !events.is_empty() {
+                                    self.output.emit_all(events);
+                                }
+                                settle_as
+                            }
+                            None => internal_id.clone(),
+                        };
+                        queried.push((settle_as, status));
                     }
                     Err(error) => {
                         all_queries_ok = false;
