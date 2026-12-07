@@ -220,6 +220,50 @@ fn a_recording_carries_definition_venue_timestamps_and_replays() {
             // 1 orderbook + 2 realtime trades (snapshot trade + status skipped).
             assert_eq!(segment_rows(&files[0]), 3);
 
+            // Verify archived eventTimestampNs (publish time) vs timestampNs (venue execution time).
+            let archived: Vec<(Option<i64>, i64)> = {
+                let file = std::fs::File::open(&files[0]).unwrap();
+                let reader = apache_avro::Reader::new(file).unwrap();
+                reader
+                    .map(|row| {
+                        let Value::Record(fields) = row.unwrap() else {
+                            panic!("expected Avro record");
+                        };
+                        let event_ts = match &fields
+                            .iter()
+                            .find(|(name, _)| name == "eventTimestampNs")
+                            .unwrap()
+                            .1
+                        {
+                            Value::Union(_, inner) => match inner.as_ref() {
+                                Value::Long(v) => Some(*v),
+                                Value::Null => None,
+                                other => panic!("unexpected eventTimestampNs: {other:?}"),
+                            },
+                            other => panic!("unexpected eventTimestampNs: {other:?}"),
+                        };
+                        let ts = match &fields
+                            .iter()
+                            .find(|(name, _)| name == "timestampNs")
+                            .unwrap()
+                            .1
+                        {
+                            Value::Long(v) => *v,
+                            other => panic!("unexpected timestampNs: {other:?}"),
+                        };
+                        (event_ts, ts)
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                archived,
+                vec![
+                    (Some(ob_ts_ms * 1_000_000), ob_ts_ms * 1_000_000),
+                    (Some(trade_pub_ms * 1_000_000), trade_exec_ms * 1_000_000),
+                    (Some(sell_pub_ms * 1_000_000), sell_exec_ms * 1_000_000),
+                ]
+            );
+
             let packets = replay_recent(&root.join("market_data"), "UPBIT.BTCKRW").unwrap();
             let updates: Vec<_> = packets.iter().flat_map(|p| p.updates()).collect();
             assert_eq!(updates.len(), 3);
@@ -534,6 +578,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         let start_ns = now_timestamp_ns().unwrap();
         let events = [
             UpbitEvent {
+                event_timestamp_ns: Some(start_ns - 5_000_000),
                 timestamp_ns: start_ns - 5_000_000,
                 received_timestamp_ns: start_ns,
                 market: market.market.clone(),
@@ -545,6 +590,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
                 },
             },
             UpbitEvent {
+                event_timestamp_ns: Some(start_ns + 55_000_000),
                 timestamp_ns: start_ns + 10_000_000,
                 received_timestamp_ns: start_ns + 56_000_000,
                 market: market.market.clone(),
@@ -560,6 +606,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
             },
             // Zero-size trade: archived and numbered, produces no update in live or replay.
             UpbitEvent {
+                event_timestamp_ns: Some(start_ns + 64_000_000),
                 timestamp_ns: start_ns + 20_000_000,
                 received_timestamp_ns: start_ns + 65_000_000,
                 market: market.market.clone(),

@@ -85,14 +85,19 @@
 
 ### Clock
 
-- Replay runs on `receivedTimestampNs`, the recorder's local socket-read clock
-  when the frame arrived.
-- Venue time (`timestampNs`) records Upbit's millisecond timestamp:
-  `timestamp` on `orderbook` snapshots, and `trade_timestamp` (matching-engine
-  execution time, rather than the ~46 ms-later message publish `timestamp`) on
-  `trade` messages. Both replay and the live stream normalize through
+- **Receive time (`receivedTimestampNs`):** the recorder's local socket-read
+  clock when the frame arrived. Replay and live trading run on this clock.
+- **Venue time (`timestampNs`):** Upbit's millisecond `timestamp` on
+  `orderbook` snapshots and `trade_timestamp` (matching-engine execution time)
+  on `trade` messages. Both replay and the live stream normalize through
   `LevelEvent::into_updates`, so both expose it as
   `MarketUpdateHeader::venue_timestamp_ns`.
+- **Publish time (`eventTimestampNs`):** Upbit's millisecond `timestamp` on
+  both `orderbook` and `trade` rows (on trades, this is the ~46 ms-later
+  message publish time, matching Binance's `eventTimestampNs`). Preserved in
+  the archive for offline publish-lag and transit-latency analysis; ignored by
+  replay. See
+  [Clock field per venue](../../reference/market-data-spec/README.md#clock-field-per-venue).
 
 ## Gaps and Validity
 

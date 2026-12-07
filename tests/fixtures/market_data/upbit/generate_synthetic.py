@@ -106,6 +106,7 @@ def generate_rows() -> list[dict]:
                 {
                     "eventType": "Snapshot",
                     "sourceSequence": None,
+                    "eventTimestampNs": grid_ms * 1_000_000,
                     "timestampNs": grid_ms * 1_000_000,
                     "receivedTimestampNs": recv_ns,
                     "market": "USDT-BTC",
@@ -125,7 +126,8 @@ def generate_rows() -> list[dict]:
             exec_offset_ms = rng.randint(1, step_ms - 1)
             trade_exec_ms = grid_ms + exec_offset_ms
             publish_lag_ms = rng.randint(35, 55)
-            trade_recv_ns = (trade_exec_ms + publish_lag_ms) * 1_000_000 + rng.randint(
+            trade_pub_ms = trade_exec_ms + publish_lag_ms
+            trade_recv_ns = trade_pub_ms * 1_000_000 + rng.randint(
                 100_000, 900_000
             )
             if trade_recv_ns >= END_NS:
@@ -140,6 +142,7 @@ def generate_rows() -> list[dict]:
                     {
                         "eventType": "Trade",
                         "sourceSequence": trade_seq,
+                        "eventTimestampNs": trade_pub_ms * 1_000_000,
                         "timestampNs": trade_exec_ms * 1_000_000,
                         "receivedTimestampNs": trade_recv_ns,
                         "market": "USDT-BTC",

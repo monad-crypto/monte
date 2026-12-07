@@ -395,6 +395,7 @@ impl App {
         }
         let symbol = market.symbol.clone();
         market.append_event(UpbitEvent {
+            event_timestamp_ns: Some(timestamp_ns),
             timestamp_ns,
             received_timestamp_ns,
             market: ob.code,
@@ -423,6 +424,7 @@ impl App {
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());
         }
+        let event_timestamp_ns = Some(timestamp_ms_to_ns(VENUE, trade.timestamp)?);
         ensure!(
             trade.trade_price.is_finite()
                 && trade.trade_volume.is_finite()
@@ -434,6 +436,7 @@ impl App {
         let side = side_from_upbit_ask_bid(&trade.ask_bid)?;
         let symbol = market.symbol.clone();
         market.append_event(UpbitEvent {
+            event_timestamp_ns,
             timestamp_ns,
             received_timestamp_ns,
             market: trade.code,
@@ -628,6 +631,7 @@ impl MarketConfig {
 
 #[derive(Clone)]
 struct UpbitEvent {
+    event_timestamp_ns: Option<i64>,
     timestamp_ns: i64,
     received_timestamp_ns: i64,
     market: String,
@@ -646,6 +650,10 @@ impl UpbitEvent {
             (
                 "sourceSequence".to_string(),
                 optional_long_value(self.source_sequence),
+            ),
+            (
+                "eventTimestampNs".to_string(),
+                optional_long_value(self.event_timestamp_ns),
             ),
             ("timestampNs".to_string(), Value::Long(self.timestamp_ns)),
             (
@@ -697,6 +705,7 @@ struct WsOrderbookUnit {
 #[derive(Deserialize)]
 struct WsTrade {
     code: String,
+    timestamp: i64,
     trade_timestamp: i64,
     trade_price: f64,
     trade_volume: f64,

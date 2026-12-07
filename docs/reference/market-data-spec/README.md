@@ -16,7 +16,7 @@ contributors changing a recorder, a venue parser, or replay. Read
 | Page | Covers |
 | --- | --- |
 | This page | Quantity conversion, the replay contract, and which clock replay runs on |
-| [Public Websocket Feeds](public-feeds.md) | The segment layout Hyperliquid, Coinbase, and Kraken share |
+| [Public Websocket Feeds](public-feeds.md) | The segment layout Hyperliquid, Coinbase, Kraken, and Upbit share |
 | [On-chain Recording Engine](onchain-engine.md) | The shared on-chain loop: blocks, windows, snapshots, resume, live stream |
 
 - **Each venue's** events, segments, normalization, seeding, and settings are
@@ -98,18 +98,41 @@ are segmented and read. For what a strategy sees in replay and live, see
 
 ### Clock field per venue
 
-| Venue | Clock field | Also archived |
-| --- | --- | --- |
-| Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
-| Databento | `tsRecvNs` | `tsEventNs` |
-| HelloTrade | `timestampNs` | `sourceTimestampNs` |
-| Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4 | `receivedTimestampNs` where not null, else `timestampNs`, the block time | `timestampNs` |
-| On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
+Each archived row carries up to three timestamps, normalized to Unix epoch
+nanoseconds:
 
-Replay reads the off-chain `timestampNs` as the venue time a simulator on
-venue time matches on (`MarketUpdateHeader::venue_timestamp_ns`); a row whose
-`timestampNs` equals its `receivedTimestampNs` has none. See
-[Venue Time](../../concepts/execution-and-simulator-semantics.md#venue-time).
+1. **Receive time (`receivedTimestampNs`):** when the recorder received the
+   data. Replay and live trading run on this clock (`MarketUpdateHeader::timestamp_ns`).
+2. **Venue time (`timestampNs`):** the venue's matching-engine or event time,
+   exposed as `MarketUpdateHeader::venue_timestamp_ns` (a row whose
+   `timestampNs` equals its `receivedTimestampNs` has no venue time). See
+   [Venue Time](../../concepts/execution-and-simulator-semantics.md#venue-time).
+3. **Publish / message time (`eventTimestampNs`, optional):** when the venue
+   sent/published the message, archived where a venue reports it separately
+   from execution time (useful for offline publish-lag and network-latency
+   analysis; ignored by replay).
+
+| Venue (stream) | Receive time (replay clock) | Venue time (`timestampNs` → `venue_timestamp_ns`) | Publish / message time (`eventTimestampNs`) |
+| --- | --- | --- | --- |
+| **Binance** spot — book (`depth`) | `receivedTimestampNs` | `receivedTimestampNs` (spot partial depth has no venue time; diff depth uses `E`, minute images use write time) | `E` (diff depth only; `null` on partial depth / minute images) |
+| **Binance** spot — trades (`trade`) | `receivedTimestampNs` | `T` (trade execution time) | `E` (event/send time) |
+| **Binance** perp — book (`depth`) | `receivedTimestampNs` | `T` (transaction time; falls back to `E`; minute images use write time) | `E` (event/send time; `null` on minute images) |
+| **Binance** perp — trades (`trade`) | `receivedTimestampNs` | `T` (trade execution time) | `E` (event/send time) |
+| **Bybit** — book (`orderbook`) | `receivedTimestampNs` | `cts` (matching-engine time; falls back to `ts`; minute images use write time) | — (not archived separately) |
+| **Bybit** — trades (`publicTrade`) | `receivedTimestampNs` | `T` (trade fill time) | — (not archived separately) |
+| **Coinbase** — book (`level2`) | `receivedTimestampNs` | Envelope `timestamp` on snapshots; max level `event_time` on updates | — (not archived separately) |
+| **Coinbase** — trades (`market_trades`) | `receivedTimestampNs` | Trade `time` | — (not archived separately) |
+| **Hyperliquid** — book (`l2Book`, `bbo`) & trades | `receivedTimestampNs` | Server `time` | — (not archived separately) |
+| **Kraken** — book & trades | `receivedTimestampNs` | Message `timestamp` (minute images use write time) | — (not archived separately) |
+| **Lighter** — book (`order_book`) | `receivedTimestampNs` | `last_updated_at` (μs) | — (not archived separately) |
+| **Lighter** — trades (`trade`) | `receivedTimestampNs` | `transaction_time` (μs) | — (not archived separately) |
+| **OKX** — book & trades | `receivedTimestampNs` | `ts` (ms) | — (not archived separately) |
+| **Upbit** — book (`orderbook`) | `receivedTimestampNs` | `timestamp` (ms) | `timestamp` (ms) |
+| **Upbit** — trades (`trade`) | `receivedTimestampNs` | `trade_timestamp` (matching-engine execution time, ms) | `timestamp` (message publish time, ms) |
+| **Databento** | `tsRecvNs` (Databento gateway `ts_recv`) | `tsEventNs` (`ts_event`) | — (not archived separately) |
+| **HelloTrade** | `timestampNs` (recorder receive time) | `sourceTimestampNs` (0 when absent) | — (not archived separately) |
+| **On-chain** (Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4) | `receivedTimestampNs` where not null, else `timestampNs` (block time) | `timestampNs` (block time; `venue_timestamp_ns` is `None` on chain) | — |
+| **On-chain snapshot streams** | `snapshotTimestampNs` (block time) | `snapshotTimestampNs` (block time) | — |
 
 Two things the field names do not say:
 
