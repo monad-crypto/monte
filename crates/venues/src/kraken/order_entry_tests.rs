@@ -1851,6 +1851,204 @@ mod live_tests {
             );
         }
     }
+
+    /// Find the local TCP ephemeral port of this process's established HTTPS/WSS
+    /// connection to port 443 and reset only that socket with `ss -K`.
+    fn kill_own_ws_socket() -> usize {
+        let pid = std::process::id();
+        let output = std::process::Command::new("ss")
+            .args(["-tnp", "state", "established", "( dport = :443 )"])
+            .output()
+            .expect("run ss -tnp");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let pid_tag = format!("pid={pid},");
+        let mut killed = 0usize;
+        for line in stdout.lines() {
+            if !line.contains(&pid_tag) {
+                continue;
+            }
+            // Columns: Recv-Q Send-Q Local-Address:Port Peer-Address:Port Process
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 4
+                && let Some((_, port)) = cols[2].rsplit_once(':')
+            {
+                let status = std::process::Command::new("ss")
+                    .args(["-K", "sport", "=", &format!(":{port}")])
+                    .status()
+                    .expect("run ss -K");
+                if status.success() {
+                    eprintln!("[disconnect] killed own socket on local port {port}");
+                    killed += 1;
+                }
+            }
+        }
+        killed
+    }
+
+    /// Phase 4: Sell back the minimum-size BTC position to verify
+    /// `fee_preference: "quote"` on the sell side (Kraken defaults sells to
+    /// base-currency fees), then reset our own WS TCP socket while a passive
+    /// order rests to verify live disconnect recovery end-to-end.
+    #[test]
+    #[ignore = "sells minimum-size BTC and resets own WS socket on live Kraken Spot"]
+    fn kraken_live_sell_quote_fee_and_disconnect_recovery() {
+        let (api_key, api_secret_b64, creds) = live_creds();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rest = Rest::new(DEFAULT_REST_URL, creds).unwrap();
+
+        let (def, units) = rt
+            .block_on(rest.fetch_pair_units("BTC/USD", "KRAKEN.BTCUSD"))
+            .unwrap();
+        let tick: f64 = def.tick_size.as_deref().unwrap_or("0.1").parse().unwrap();
+        let (btc_before, usd_before) = rt.block_on(rest.balances("BTC", "USD")).unwrap();
+        let (bid, _ask) = rt.block_on(fetch_btc_usd_bbo());
+
+        let min_base: f64 = def
+            .min_base_amount
+            .as_deref()
+            .unwrap_or("0.00006")
+            .parse()
+            .unwrap();
+        assert!(
+            btc_before >= min_base - 1e-12,
+            "need at least {min_base} BTC to test live sell; have {btc_before}"
+        );
+        let sell_qty = round_up_lot(min_base, def.qty_precision);
+        let sell_price = round_down_tick(bid * 0.995, tick);
+        eprintln!(
+            "=== Phase 4 sell + disconnect recovery ===\n\
+             before: BTC={btc_before} USD={usd_before} bid={bid} sell_price={sell_price} sell_qty={sell_qty}"
+        );
+
+        let start_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            .saturating_sub(30);
+
+        let (mut venue, _) = connect_kraken_live_venue(KrakenLiveConfig {
+            instrument: InstrumentId::new("KRAKEN.BTCUSD"),
+            pair: "BTC/USD".to_owned(),
+            tick_size: tick,
+            rest_url: DEFAULT_REST_URL.to_owned(),
+            websocket_url: DEFAULT_WS_AUTH_URL.to_owned(),
+            api_key,
+            api_secret_b64,
+        })
+        .expect("connect Kraken live venue");
+
+        // 1. Crossing IOC sell with fee_preference: "quote".
+        let mut req = submit_req("live-ioc-sell", Side::Sell, sell_price, sell_qty, false);
+        req.time_in_force = TimeInForce::Ioc;
+        venue.submit(req).unwrap();
+
+        let mut fill_ids = Vec::new();
+        let mut total_filled = 0.0;
+        let mut total_fee = 0.0;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            for ev in venue.poll_with_timing() {
+                eprintln!("[sell] event: {ev:?}");
+                if let OrderEvent::Filled {
+                    fill_id,
+                    side,
+                    quantity,
+                    fee_quote,
+                    ..
+                } = &ev.event
+                {
+                    assert_eq!(*side, Side::Sell);
+                    fill_ids.push(fill_id.clone());
+                    total_filled += quantity;
+                    total_fee += fee_quote;
+                }
+            }
+            venue.check_health().expect("venue healthy during sell fill");
+            if total_filled >= sell_qty - 1e-12 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(total_filled >= sell_qty - 1e-12, "expected full sell fill");
+        assert!(total_fee > 0.0, "expected positive quote fee on sell, got {total_fee}");
+
+        std::thread::sleep(Duration::from_secs(2));
+        let trades = rt
+            .block_on(rest.trades_history("BTC/USD", start_secs))
+            .unwrap();
+        let rest_ids: Vec<&str> = trades.iter().map(|t| t.exec_id.as_str()).collect();
+        eprintln!("[sell] WS fill_ids={fill_ids:?} REST trades_history_ids={rest_ids:?}");
+        for fid in &fill_ids {
+            assert!(
+                rest_ids.contains(&fid.as_str()),
+                "sell WS exec_id {fid} not in REST TradesHistory {rest_ids:?}"
+            );
+        }
+
+        let (btc_after, usd_after) = rt.block_on(rest.balances("BTC", "USD")).unwrap();
+        let delta_btc = btc_before - btc_after;
+        let lot_step = 10_f64.powi(-(def.qty_precision as i32));
+        eprintln!(
+            "[sell] after: BTC={btc_after} (sold={delta_btc}, expected={total_filled}) USD={usd_after} (delta={:.4}, fee={total_fee:.6})",
+            usd_after - usd_before
+        );
+        assert!(
+            (delta_btc - total_filled).abs() <= lot_step * 1.5,
+            "BTC balance delta {delta_btc} != sold {total_filled}"
+        );
+
+        // 2. Live disconnect recovery: rest a far-from-mid buy, reset our own WS socket,
+        // confirm recovery settles it as Expired with venue_ts (from QueryOrders closetm)
+        // and passes the balance check, then confirm the recovered session still trades.
+        let passive_price = round_down_tick(bid * 0.70, tick);
+        venue
+            .submit(submit_req("live-rec-1", Side::Buy, passive_price, sell_qty, true))
+            .unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        eprintln!("[recovery] resting order accepted: {evs:?}");
+        assert!(matches!(&evs[0].event, OrderEvent::Accepted { .. }));
+
+        let killed = kill_own_ws_socket();
+        assert!(killed >= 1, "expected to kill at least 1 own WS socket");
+
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(25));
+        eprintln!("[recovery] settled event: {evs:?}");
+        assert!(
+            matches!(
+                &evs[0].event,
+                OrderEvent::Expired { internal_order_id, .. }
+                if internal_order_id.as_str() == "live-rec-1"
+            ),
+            "expected Expired for live-rec-1 after disconnect recovery, got {evs:?}"
+        );
+        assert!(
+            evs[0].timing.venue_ts.is_some(),
+            "expected venue_ts from QueryOrders closetm on recovered Expired event"
+        );
+        venue.check_health().expect("venue healthy after recovery");
+
+        // Wait briefly for the post-settlement Balance confirmation to complete
+        // before confirming the recovered session can submit and cancel a fresh order.
+        std::thread::sleep(Duration::from_millis(500));
+        venue
+            .submit(submit_req("live-post-rec", Side::Buy, passive_price, sell_qty, true))
+            .unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        eprintln!("[recovery] post-recovery submit: {evs:?}");
+        assert!(matches!(&evs[0].event, OrderEvent::Accepted { .. }));
+
+        venue.cancel(cancel_req("live-post-rec", None)).unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        eprintln!("[recovery] post-recovery cancel: {evs:?}");
+        assert!(matches!(&evs[0].event, OrderEvent::CancelAccepted { .. }));
+
+        drop(venue);
+        let open = rt.block_on(rest.open_orders(&units, true)).unwrap();
+        assert!(open.is_empty(), "orders left open after recovery test: {open:?}");
+    }
 }
 
 
