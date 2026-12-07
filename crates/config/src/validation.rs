@@ -1062,13 +1062,14 @@ fn validate_separate_signing_keys(
             ),
         ));
     }
-    // HMAC API-key venues (Kraken, OKX, Bybit) do not hold a wallet key; two
-    // venues on the same exchange in one strategy must not share an API key / account.
+    // HMAC API-key venues (Kraken, OKX, Binance, Bybit) do not hold a wallet key;
+    // two venues on the same exchange in one strategy must not share an API key / account.
     let mut by_api_key: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
     for (index, venue) in venues.iter().enumerate() {
         let key = match venue {
             VenueConfig::Kraken(kraken) => Some(("Kraken", kraken.api_key_env())),
             VenueConfig::Okx(okx) => Some(("OKX", okx.api_key_env())),
+            VenueConfig::Binance(binance) => Some(("Binance", binance.api_key_env())),
             VenueConfig::Bybit(bybit) => Some(("Bybit", bybit.api_key_env())),
             _ => None,
         };
@@ -1671,17 +1672,13 @@ fn validate_bybit_venue(venue: &BybitVenueConfig, errors: &mut Vec<ValidationErr
             }
         }
     }
-    for (name, field) in [
-        (venue.api_key_env.as_deref(), "venue.api_key_env"),
-        (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
-    ] {
-        if name.is_some_and(|name| !is_env_name(name)) {
-            errors.push(ValidationError::new(
-                field,
-                "must name an environment variable: letters, digits, and underscores",
-            ));
-        }
-    }
+    validate_env_names(
+        &[
+            (venue.api_key_env.as_deref(), "venue.api_key_env"),
+            (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
+        ],
+        errors,
+    );
     validate_nonzero_options(
         &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
         errors,
