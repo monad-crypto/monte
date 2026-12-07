@@ -258,7 +258,7 @@ startup is in [Object Configuration](object-configuration.md#startup).
   counts dropped records and write errors.
 - **Checks:** [CLI commands](../reference/cli-commands.md). Fixture review:
   [Testing](../core-workflow/testing.md). Optimization rules:
-  [AGENTS.md](../../AGENTS.md).
+  [Performance Optimization Workflow](../checklists/performance-optimization.md).
 
 ## Storage And Research
 
@@ -281,7 +281,7 @@ Each Rust crate's responsibility and the dependency rules between them are in
 | Add or modify a **Signal** | `crates/signals/` (Rust impl + registries), `src/algo_trading/signals/` (Python wrapper), `tests/test_*signal_sampling*.py` ([Write a New Signal](../core-workflow/writing-a-new-signal.md)) |
 | Change **Actor** (`Quoter`/`Aggressor`) or **Strategy** logic | `crates/strategy/` + `crates/core/`, `src/algo_trading/strategy/`, `tests/test_strategy_simulation.py` |
 | Change **Exchange Simulator** fill or latency behavior | `crates/simulator/`, `docs/concepts/simulator-fill-model/README.md` |
-| Add a **Market Data Venue / Recorder** | `crates/market_data/` + `crates/market_data_recorder/` + `crates/venues/`, `src/algo_trading/market_data/catalog.py` ([AGENTS.md](../../AGENTS.md)) |
-| Add a **Live Order-Entry Venue** | `crates/venues/` + `crates/core/src/venue_capabilities.rs` + `crates/runtime/` ([AGENTS.md](../../AGENTS.md)) |
+| Add a **Market Data Venue / Recorder** | `crates/market_data/` + `crates/market_data_recorder/` + `crates/venues/`, `src/algo_trading/market_data/catalog.py` ([New Market Data Sources](../checklists/new-market-data-source.md)) |
+| Add a **Live Order-Entry Venue** | `crates/venues/` + `crates/core/src/venue_capabilities.rs` + `crates/runtime/` ([New Trading Venues](../checklists/new-trading-venue.md)) |
 | Change **Deployment** scripts or systemd generation | `scripts/deployment/`, `src/algo_trading/deployment/` |
 | Change **LiveViewer** or **Docs site** | `apps/live-viewer/`, `apps/docs/` |

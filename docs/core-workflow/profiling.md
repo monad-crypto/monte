@@ -17,7 +17,7 @@
   as they complete,** but an unresolved lookahead can hold rows in memory, so
   memory is not hard-bounded.
 
-Repository rules for optimizations: [AGENTS.md](../../AGENTS.md).
+Repository rules for optimizations: [Performance Optimization Workflow](../checklists/performance-optimization.md).
 
 ## Contents
 
@@ -175,7 +175,7 @@ PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 ```
 
 Commit only after the comparison improves and both suites pass. See
-[AGENTS.md](../../AGENTS.md).
+[Performance Optimization Workflow](../checklists/performance-optimization.md).
 
 ## Callgrind Instruction Counts
 

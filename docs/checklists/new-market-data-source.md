@@ -1,0 +1,112 @@
+# New Market Data Sources
+
+- Read `docs/architecture/recording.md` first: it explains the model behind
+  the rules below.
+- Every recorder, and every backfill path for it, must write one segment per
+  instrument and stream per UTC-aligned 15-minute window (`SEGMENT_SECONDS=900`,
+  the production setting for every service). Request batching, polling
+  intervals, catch-up, and restarts must not change segment boundaries: buffer
+  or append until the window closes, and never let a segment span two windows.
+  Only the first window of a recording or backfill may be partial. A restart
+  mid-window splits a window only where data is really missing: a venue that
+  can re-fetch the window (an on-chain recorder, from its newest archived book
+  snapshot) resumes into its single segment, while a live-only venue ends the
+  earlier segment where that run stopped and starts a new one where the restart
+  began, so the gap shows in the names. Recorders finalize their open segments on SIGINT and
+  SIGTERM, and on start finalize any segment a crashed run left open.
+- A recorder must exit with an error whenever a connection it records from
+  ends, including on a websocket Close frame, so the service manager restarts
+  it. Do not run several connections in one process where one can end while
+  another keeps the process alive: give each its own unit, as Binance, Bybit,
+  and OKX do per category.
+- Order-by-order venues must also write a full book snapshot every minute,
+  in their own snapshot stream (so also one segment per window), so replay can
+  seed close to any start time.
+- New on-chain (EVM log) venues should implement `OnchainVenue` on the shared
+  on-chain recorder in `crates/market_data/src/onchain/` rather than a new
+  recording loop; it already provides finality, windows, snapshots,
+  resume, the spool, and the live stream.
+- Avoid duplicating recorder, parser, or replay logic across venues. Reuse
+  existing shared helpers (`OnchainVenue`, `RotatingAvroWriter`,
+  `LiveBatcher`, `ReadyFrames`, `BackgroundAvroWriter`, etc.), and when a new
+  venue shares logic with existing ones, factor it into a shared helper rather
+  than copy-pasting.
+- Do not throw away exchange timestamps. Map venue timestamps onto the common
+  archive fields in `docs/reference/market-data-spec/README.md` ("Clock field
+  per venue"): `receivedTimestampNs` (recorder receive time, the replay
+  clock), `timestampNs` (venue matching-engine or execution time, exposed as
+  `venue_timestamp_ns`), and `eventTimestampNs` (venue publish/message time,
+  when reported separately from execution time). Preserve any additional
+  distinct venue timestamps rather than dropping them, and update the
+  clock-field table in `docs/reference/market-data-spec/README.md`.
+- When a venue offers multiple feed or transport options (such as diff vs.
+  snapshot depth streams, combined vs. per-symbol streams, or different
+  endpoints/encodings), benchmark them to see which is faster and document the
+  measurements and chosen option on the venue's page under
+  `docs/venues/market-data/`.
+- Every recorder must announce each finalized segment to the segment spool
+  (`MARKET_DATA_SEGMENT_SPOOL`). The variable is required: resolve it with
+  `avro_files::require_segment_spool` at startup so a misconfigured recorder
+  fails immediately instead of recording into a tree nothing registers. A run
+  that means to go unregistered, including a test, sets `none`. Rotating
+  recorders get this from `avro_files::finalize_avro_file`; recorders that
+  publish complete segments directly must call
+  `avro_files::write_segment_spool_event`. Without it, segments stay on the
+  recording host: they are never registered in the segment index
+  (`market_data_segments`), never uploaded, and never shown on the Data
+  Dashboard.
+- No recorder reads a checked-in market config, and none may be added.
+  `crates/market_data/config/` holds only `instrument-metadata.json`
+  (quantity multipliers that are not 1) and `perpl-market-ids.json` (the
+  Perpl market ID order entry trades for each instrument).
+- Every recorder records only its recorded instruments, from the file
+  `MARKET_DATA_RECORDED_INSTRUMENTS` names (each unit's `instruments` in the
+  production services config); there is no "all". The host lists the venue's
+  native IDs. The venue resolves each market's definition at startup in
+  `crates/venues` and names it by a checked-in rule, with tests pinning every
+  existing name. Every segment carries the definition in its header
+  (`market_definition`). See `docs/architecture/market-definitions.md`; the
+  Hyperliquid recorder is the reference.
+- Add the venue to `BASE_UNIT_VENUES` or `CONTRACT_SIZED_VENUES` in
+  `crates/market_data/src/instrument_metadata.rs`; a venue in neither cannot
+  replay or be consumed live.
+- Publish the frames of one socket read as one envelope per market, as
+  replay merges their rows into one packet: add each event to the market's
+  `LiveBatcher`, hold its archive row with `BackgroundAvroWriter::hold_with`,
+  take the rest of the read with `ReadyFrames`, and flush every market
+  (publish, then release the held rows) once nothing is left. A websocket recorder that
+  publishes per frame gives a live strategy one cycle per frame where replay
+  gives one.
+- Every `publisher_sequence` a recorder takes must reach the live stream. A
+  recorder that numbers a message and then does not publish it leaves a hole
+  the strategy reads as lost messages, which holds its feed invalid; publish
+  the envelope even when the message normalizes to no updates, which consumers
+  parse to no packet. See `docs/architecture/feed-validity.md`.
+- Every update a recorder normalizes must come off the live stream exactly as
+  replay builds it. Build `MarketDataUpdate`s with the same normalizer replay
+  uses and publish them with `live_updates_from_market_data_updates`, which
+  sends each one whole through its serde derive; do not write per-venue JSON
+  for them. A new field or variant on `MarketDataUpdate` needs a serde derive
+  and, for a raw amount wider than `u64`, `crate::decimal_string`. Add a case
+  for it, with every optional field set, to
+  `every_update_round_trips_through_the_live_envelope`. A consumer drops an
+  envelope it cannot parse, which holds its feed invalid, so a change to these
+  types ships to consumers before the recorders that publish it. See the live
+  stream section of `docs/architecture/market-data-correctness.md`. The one
+  exception is the on-chain proposed channel, which can publish an abandoned
+  proposal's updates before resyncing; keep it to the shared engine.
+- Add the recorder's on-disk layout of market directories to
+  `classify_partition` in `src/algo_trading/market_data/catalog.py`. It, like
+  replay, names a market from its segments' headers, then from its market
+  directory's `legacy-market.json` sidecar, which exists only for segments
+  recorded before their venue wrote definitions. Spool ingestion leaves
+  unmapped events queued.
+- Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
+  example one generated from the production services config (currently under
+  `recorders`, as `algo-mm-recorder-<name>.service`). Then confirm
+  its rows appear in `market_data_segments` with status `uploaded`.
+- Document it: a page under `docs/venues/market-data/`, written for someone
+  learning what the venue publishes (instruments, book and trades, gaps and
+  validity), with recorder setup, segment layout, and parser details in a
+  final Recording and Development section. Add it to that README's table
+  and to the venue table in `docs/README.md`.

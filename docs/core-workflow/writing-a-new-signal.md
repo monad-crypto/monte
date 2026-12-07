@@ -341,8 +341,7 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
   cleanup, for whichever phases the Signal uses. Put them in a
   `#[cfg(test)] mod tests` at the bottom of your file, built with
   `crate::test_support::{signal_config, apply_book}` as in `ema.rs`.
-- A signal sampling test, `tests/test_<name>_signal_sampling.py`, per
-  [AGENTS.md](../../AGENTS.md) "New Signals". Start from
+- A signal sampling test, `tests/test_<name>_signal_sampling.py`. Start from
   `tests/test_now_signal_sampling.py`:
   - run with `env={"MARKET_DATA_ROOT": FIXTURES / "market_data"}` over a
     window already checked in there.
