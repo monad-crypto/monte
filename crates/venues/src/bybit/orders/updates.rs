@@ -478,7 +478,7 @@ fn parse_positive_f64_field(value: &Value, label: &str) -> Result<f64, Execution
     Ok(parsed)
 }
 
-fn parse_u64_field(value: &Value) -> Option<u64> {
+pub(super) fn parse_u64_field(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| non_empty_str(value).and_then(|s| s.parse::<u64>().ok()))

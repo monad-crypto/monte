@@ -1671,11 +1671,23 @@ fn ambiguous_trade_ws_error_triggers_recovery_and_live_rejected_order_is_fatal()
     let link_id3 = sent3["args"][0]["orderLinkId"].as_str().unwrap().to_owned();
     let outcome3 = orders
         .on_trade_message(
-            &json!({"reqId": req_id3, "op": "order.create", "retCode": 110017, "retMsg": "bad qty"}),
+            &json!({
+                "reqId": req_id3,
+                "op": "order.create",
+                "retCode": 110017,
+                "retMsg": "bad qty",
+                "header": { "Timenow": "1795000000450" }
+            }),
             35,
         )
         .unwrap();
-    assert!(matches!(outcome3, TradeReplyOutcome::Events(ref evs) if evs.len() == 1));
+    match outcome3 {
+        TradeReplyOutcome::Events(evs) => {
+            assert_eq!(evs.len(), 1);
+            assert_eq!(evs[0].venue_ts, Some(1_795_000_000_450_000_000));
+        }
+        TradeReplyOutcome::Reconnect(reason) => panic!("unexpected reconnect: {reason}"),
+    }
     let mut events = Vec::new();
     let err = orders
         .apply_order_update(

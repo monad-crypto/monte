@@ -8,7 +8,10 @@ pub(crate) use updates::{
     coin_wallet_balance_str, linear_position_rows, non_empty_str, parse_coin_wallet_balance,
     parse_linear_position,
 };
-use updates::{bybit_side, classify_cancel_code, classify_submit_code, is_order_not_found_code};
+use updates::{
+    bybit_side, classify_cancel_code, classify_submit_code, is_order_not_found_code,
+    parse_u64_field,
+};
 
 use super::Category;
 use super::units::OrderUnits;
@@ -741,6 +744,7 @@ impl BybitOrders {
         let Some(kind) = self.in_flight.remove(req_id) else {
             return Ok(TradeReplyOutcome::Events(Vec::new()));
         };
+        let stamp = Stamp::from_ms(parse_u64_field(&message["header"]["Timenow"]), now);
 
         let mut events = Vec::new();
         match kind {
@@ -756,7 +760,7 @@ impl BybitOrders {
                     self.reject_submit(
                         &internal_order_id,
                         classify_submit_code(ret_code, ret_msg),
-                        now,
+                        stamp,
                         &mut events,
                     );
                 }
@@ -771,7 +775,7 @@ impl BybitOrders {
                         sent_before_ack,
                         ret_code,
                         ret_msg,
-                        now,
+                        stamp,
                         &mut events,
                     );
                 }
@@ -780,7 +784,7 @@ impl BybitOrders {
                 if ret_code != 0 {
                     let reason = classify_submit_code(ret_code, ret_msg);
                     for id in internal_order_ids {
-                        self.reject_submit(&id, reason.clone(), now, &mut events);
+                        self.reject_submit(&id, reason.clone(), stamp, &mut events);
                     }
                 } else {
                     let data_list = message["data"]["list"].as_array();
@@ -820,7 +824,7 @@ impl BybitOrders {
                             self.reject_submit(
                                 id,
                                 classify_submit_code(code, msg),
-                                now,
+                                stamp,
                                 &mut events,
                             );
                         }
@@ -835,7 +839,7 @@ impl BybitOrders {
                             sent_before_ack,
                             ret_code,
                             ret_msg,
-                            now,
+                            stamp,
                             &mut events,
                         );
                     }
@@ -869,7 +873,7 @@ impl BybitOrders {
                                 sent_before_ack,
                                 code,
                                 msg,
-                                now,
+                                stamp,
                                 &mut events,
                             );
                         }
@@ -894,7 +898,7 @@ impl BybitOrders {
         &mut self,
         internal_order_id: &InternalOrderId,
         reason: RejectReason,
-        now: Timestamp,
+        stamp: Stamp,
         events: &mut Vec<VenueEvent>,
     ) {
         let Some(order) = self.orders.get(internal_order_id) else {
@@ -904,8 +908,8 @@ impl BybitOrders {
             return;
         }
         self.close_order_rejected(internal_order_id);
-        events.push(VenueEvent::local(OrderEvent::Rejected {
-            timestamp: now,
+        events.push(stamp.event(OrderEvent::Rejected {
+            timestamp: stamp.timestamp(),
             internal_order_id: internal_order_id.clone(),
             reason,
             transaction_hash: None,
@@ -918,7 +922,7 @@ impl BybitOrders {
         sent_before_ack: bool,
         code: i64,
         msg: &str,
-        now: Timestamp,
+        stamp: Stamp,
         events: &mut Vec<VenueEvent>,
     ) {
         let Some(order) = self.orders.get_mut(internal_order_id) else {
@@ -942,8 +946,8 @@ impl BybitOrders {
         }
         order.cancel_requested = false;
         order.retry_cancel_on_ack = false;
-        events.push(VenueEvent::local(OrderEvent::CancelRejected {
-            timestamp: now,
+        events.push(stamp.event(OrderEvent::CancelRejected {
+            timestamp: stamp.timestamp(),
             internal_order_id: internal_order_id.clone(),
             reason: classify_cancel_code(code, msg),
             transaction_hash: None,
