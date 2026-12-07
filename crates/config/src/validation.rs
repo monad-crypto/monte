@@ -1596,6 +1596,7 @@ fn validate_env_names(fields: &[(Option<&str>, &str)], errors: &mut Vec<Validati
         }
     }
 }
+
 fn is_address(value: &str) -> bool {
     value
         .strip_prefix("0x")

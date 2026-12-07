@@ -159,7 +159,7 @@ nothing.
 - `Coinbase`: `instrument`, `product_id`, `tick_size`, `target_base_quantity`,
   optional `api_key_name_env` (default `COINBASE_API_KEY_NAME`), and optionally
   `shutdown_grace_secs`; see
-  [Coinbase Live](../venues/order-entry/coinbase.md).
+  [Coinbase Order Entry](../venues/order-entry/coinbase.md).
 - `Kuru2`, `Crystal`, `Kraken`, `Okx` spot, `Binance` spot, `Bybit` spot, and
   `Coinbase` also take `target_base_quantity`, the base balance the account
   holds when flat. Required to trade live: the run starts at the account's base
