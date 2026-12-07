@@ -20,6 +20,11 @@
       "doc": "Databento raw symbol, for example SPY."
     },
     {
+      "name": "nextQueueSequence",
+      "type": "long",
+      "doc": "The queueSequence the writer gives the next order it numbers, so replay numbers new orders as the writer did."
+    },
+    {
       "name": "orders",
       "type": {
         "type": "array",
@@ -37,7 +42,12 @@
             },
             { "name": "price", "type": "double" },
             { "name": "orderId", "type": "string" },
-            { "name": "size", "type": "double" }
+            { "name": "size", "type": "double" },
+            {
+              "name": "queueSequence",
+              "type": "long",
+              "doc": "The order's queue position as the writer numbered it: later is behind earlier at the same price. Replay seeds with it, so the queue_sequence values it publishes match the writer's own."
+            }
           ]
         }
       }

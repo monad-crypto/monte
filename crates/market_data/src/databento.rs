@@ -531,14 +531,14 @@ impl MarketRuntime {
                 );
             }
             if let Some(snapshot_writer) = &mut self.snapshot_writer {
-                let orders = book.snapshot_orders();
+                let snapshot = book.capture_snapshot();
                 let raw_symbol = self.config.raw_symbol.clone();
                 snapshot_writer.hold_with(pending.ts_recv_ns, move || {
                     encode_snapshot_avro(
                         pending.ts_recv_ns,
                         pending.sequence_number,
                         &raw_symbol,
-                        orders,
+                        snapshot,
                     )
                 });
             }

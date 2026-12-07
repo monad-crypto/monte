@@ -163,7 +163,7 @@ impl DatabentoHistoricalSource {
         let mut packets = Vec::new();
         let mut replay_events = Vec::new();
         if let Some(snap) = seed_snapshot {
-            book.seed_from_snapshot(&snap.orders);
+            book.seed_from_snapshot(&snap);
             let snap_ts = snap.snapshot_timestamp_ns;
             let snap_seq = snap.sequence_number;
             let emit_ts = snap_ts.max(start_ns_i64);

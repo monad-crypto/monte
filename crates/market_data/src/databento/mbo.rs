@@ -22,6 +22,8 @@ pub(crate) struct ArchivedSnapshotOrder {
     pub(crate) price: f64,
     pub(crate) order_id: String,
     pub(crate) size: f64,
+    /// The writer's `insertion_seq` for the order, bit-cast to Avro's `long`.
+    pub(crate) queue_sequence: i64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -45,6 +47,8 @@ impl From<ArchivedSnapshotSide> for Side {
 pub(crate) struct ArchivedMboSnapshot {
     pub(crate) snapshot_timestamp_ns: i64,
     pub(crate) sequence_number: i64,
+    /// The writer's next `insertion_seq`, bit-cast to Avro's `long`.
+    pub(crate) next_queue_sequence: i64,
     pub(crate) orders: Vec<ArchivedSnapshotOrder>,
 }
 
@@ -59,14 +63,27 @@ pub(crate) struct SnapshotOrderData {
     insertion_seq: u64,
 }
 
-/// Encode captured [`SnapshotOrderData`] as a `DatabentoOrderBookSnapshot` Avro
+/// A book captured on the feed thread: its resting orders and the queue
+/// sequence the next order would get.
+#[derive(Clone, Debug)]
+pub(crate) struct CapturedSnapshot {
+    orders: Vec<SnapshotOrderData>,
+    next_insertion_seq: u64,
+}
+
+/// Encode a [`CapturedSnapshot`] as a `DatabentoOrderBookSnapshot` Avro
 /// record. Called on the background writer thread during live recording.
+/// Queue sequences are `u64` in memory and bit-cast to Avro's `long`.
 pub(crate) fn encode_snapshot_avro(
     snapshot_ts_ns: i64,
     sequence_number: i64,
     raw_symbol: &str,
-    mut orders: Vec<SnapshotOrderData>,
+    snapshot: CapturedSnapshot,
 ) -> Value {
+    let CapturedSnapshot {
+        mut orders,
+        next_insertion_seq,
+    } = snapshot;
     orders.sort_by(|a, b| {
         side_rank(a.side)
             .cmp(&side_rank(b.side))
@@ -85,6 +102,10 @@ pub(crate) fn encode_snapshot_avro(
                 ("price".to_string(), Value::Double(order.price)),
                 ("orderId".to_string(), Value::String(order.order_id)),
                 ("size".to_string(), Value::Double(order.size)),
+                (
+                    "queueSequence".to_string(),
+                    Value::Long(order.insertion_seq as i64),
+                ),
             ])
         })
         .collect();
@@ -95,6 +116,10 @@ pub(crate) fn encode_snapshot_avro(
         ),
         ("sequenceNumber".to_string(), Value::Long(sequence_number)),
         ("rawSymbol".to_string(), Value::String(raw_symbol.to_owned())),
+        (
+            "nextQueueSequence".to_string(),
+            Value::Long(next_insertion_seq as i64),
+        ),
         ("orders".to_string(), Value::Array(avro_orders)),
     ])
 }
@@ -165,19 +190,25 @@ impl MboBookState {
     }
 
     /// Seed the book from an archived 1-minute snapshot.
-    pub(crate) fn seed_from_snapshot(&mut self, orders: &[ArchivedSnapshotOrder]) {
+    ///
+    /// Orders keep the queue sequence the writer gave them, and new orders
+    /// continue from the writer's counter, so the `queue_sequence` values
+    /// replay publishes are the ones the live stream published.
+    pub(crate) fn seed_from_snapshot(&mut self, snapshot: &ArchivedMboSnapshot) {
         self.clear_orders();
-        for order in orders {
+        for order in &snapshot.orders {
             if !order.price.is_finite() || order.price <= 0.0 || order.size <= 0.0 {
                 continue;
             }
-            self.insert_order(
+            self.insert_order_at(
                 order.order_id.clone(),
                 Side::from(order.side),
                 order.price,
                 order.size,
+                order.queue_sequence as u64,
             );
         }
+        self.next_insertion_seq = snapshot.next_queue_sequence as u64;
         self.in_snapshot = false;
         self.complete = true;
         self.needs_non_empty_snapshot = self.orders.is_empty();
@@ -504,19 +535,23 @@ impl MboBookState {
         BookSnapshot::new(timestamp, instrument, bids, asks)
     }
 
-    /// Capture a lightweight copy of all resting orders so Avro encoding can
-    /// run off the live feed thread.
-    pub(crate) fn snapshot_orders(&self) -> Vec<SnapshotOrderData> {
-        self.orders
-            .iter()
-            .map(|(order_id, order)| SnapshotOrderData {
-                side: order.side,
-                price: order.price,
-                order_id: order_id.clone(),
-                size: order.size,
-                insertion_seq: order.insertion_seq,
-            })
-            .collect()
+    /// Capture a lightweight copy of the book so Avro encoding can run off
+    /// the live feed thread.
+    pub(crate) fn capture_snapshot(&self) -> CapturedSnapshot {
+        CapturedSnapshot {
+            orders: self
+                .orders
+                .iter()
+                .map(|(order_id, order)| SnapshotOrderData {
+                    side: order.side,
+                    price: order.price,
+                    order_id: order_id.clone(),
+                    size: order.size,
+                    insertion_seq: order.insertion_seq,
+                })
+                .collect(),
+            next_insertion_seq: self.next_insertion_seq,
+        }
     }
 
     /// Encode the current resting book as a `DatabentoOrderBookSnapshot` Avro
@@ -531,7 +566,7 @@ impl MboBookState {
             snapshot_ts_ns,
             sequence_number,
             raw_symbol,
-            self.snapshot_orders(),
+            self.capture_snapshot(),
         )
     }
 
@@ -608,11 +643,22 @@ impl MboBookState {
     }
 
     fn insert_order(&mut self, order_id: String, side: Side, price: f64, size: f64) -> u64 {
+        let insertion_seq = self.alloc_seq();
+        self.insert_order_at(order_id, side, price, size, insertion_seq)
+    }
+
+    fn insert_order_at(
+        &mut self,
+        order_id: String,
+        side: Side,
+        price: f64,
+        size: f64,
+        insertion_seq: u64,
+    ) -> u64 {
         if let Some(prev) = self.orders.remove(&order_id) {
             self.subtract_level(prev.side, prev.price_key, prev.size);
         }
         let price_key = normalize_price_key(price);
-        let insertion_seq = self.alloc_seq();
         let total = self.level_total(side, price_key) + size;
         self.set_level_total(side, price_key, total);
         self.orders.insert(

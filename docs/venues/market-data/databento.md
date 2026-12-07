@@ -91,7 +91,9 @@
   the book holds a complete image (`F_SNAPSHOT`→`F_LAST`, `Clear`, or an
   archived snapshot). Replay seeds from the latest snapshot at or before the
   start time, fast-forwards to the start, and applies the same `MboBookState`
-  normalizer live uses.
+  normalizer live uses. Each snapshot keeps every order's `queueSequence` and
+  the writer's `nextQueueSequence`, so replay publishes the same
+  `queue_sequence` values the live stream did.
 - **All subscriptions record events into the same Avro schema**
   (`databento_market_event.avsc`), with separate union branches for `Bbo`,
   `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots

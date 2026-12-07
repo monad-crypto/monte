@@ -1077,6 +1077,9 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
         .append_event(make(base_ns, "A", Some(Side::Buy), "1001", 500.00, 100.0, f_snapshot))
         .unwrap();
     runtime
+        .append_event(make(base_ns, "A", Some(Side::Sell), "1004", 500.05, 10.0, f_snapshot))
+        .unwrap();
+    runtime
         .append_event(make(
             base_ns,
             "A",
@@ -1092,6 +1095,9 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     // Batch 2 (65s later, same ts_recv_ns): Trade + Fill + partial Cancel
     // triggers a deferred snapshot at flush_live() reflecting the post-cancel book.
     let batch2_ns = base_ns + 65_000_000_000;
+    runtime
+        .append_event(make(batch2_ns, "C", Some(Side::Sell), "1004", 500.05, 10.0, 0))
+        .unwrap();
     runtime
         .append_event(make(batch2_ns, "T", Some(Side::Buy), "0", 500.02, 50.0, 0))
         .unwrap();
@@ -1140,48 +1146,14 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     runtime.writer.close().unwrap();
     runtime.snapshot_writer.take().unwrap().close().unwrap();
 
-    let packets = replay_recent(&root, "DB.XNASMBO.SPY").unwrap();
-    assert!(!packets.is_empty());
-
-    let mut replay_feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
-    let mut replay_trades: Vec<(Side, f64, f64)> = Vec::new();
-    for packet in &packets {
-        for update in packet.updates() {
-            match &update.payload {
-                MarketDataUpdatePayload::Snapshot(
-                    algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
-                ) => {
-                    replay_feed = algo_mm_feed::Feed::from_levels(
-                        snap.instrument.clone(),
-                        snap.bids.clone(),
-                        snap.asks.clone(),
-                    );
-                }
-                MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
-                    algo_mm_engine::AddOrderUpdate::BookUpdate(order),
-                ))
-                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
-                    algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
-                ))
-                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
-                    algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
-                )) => replay_feed.apply_order_book_update(order),
-                MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
-                    replay_trades.push((t.side, t.price, t.size));
-                }
-                _ => {}
-            }
-        }
-    }
-
     let live_feed = algo_mm_feed::Feed::from_levels(
         live_snapshot.instrument,
         live_snapshot.bids,
         live_snapshot.asks,
     );
-    assert!(replay_feed.is_valid());
-    assert_eq!(replay_trades, vec![(Side::Buy, 500.02, 50.0)]);
-    let snapshot_book = |feed: &algo_mm_feed::Feed| -> [Vec<(f64, Vec<(String, f64)>)>; 2] {
+    // Each level's orders, with their queue sequences, so a replay that
+    // renumbered the queue would not match.
+    let book = |feed: &algo_mm_feed::Feed| -> [Vec<(f64, Vec<(String, f64, Option<u64>)>)>; 2] {
         [feed.buy_book().levels(), feed.sell_book().levels()].map(|levels| {
             levels
                 .iter()
@@ -1191,7 +1163,11 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
                         lvl.orders()
                             .iter()
                             .map(|o| {
-                                (o.order_id.as_ref().unwrap().as_str().to_owned(), o.quantity)
+                                (
+                                    o.order_id.as_ref().unwrap().as_str().to_owned(),
+                                    o.quantity,
+                                    o.queue_sequence,
+                                )
                             })
                             .collect(),
                     )
@@ -1199,7 +1175,62 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
                 .collect()
         })
     };
-    assert_eq!(snapshot_book(&replay_feed), snapshot_book(&live_feed));
+    let replay_from = |start_ns: i64| {
+        let packets = crate::replay::HistoricalMarketDataReader::new(Some(root.clone()))
+            .unwrap()
+            .load_packets(
+                &InstrumentId::from("DB.XNASMBO.SPY"),
+                start_ns as u64,
+                (now_ns + 60_000_000_000) as u64,
+            )
+            .unwrap();
+        assert!(!packets.is_empty());
+        let mut feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
+        let mut trades: Vec<(Side, f64, f64)> = Vec::new();
+        for packet in &packets {
+            for update in packet.updates() {
+                match &update.payload {
+                    MarketDataUpdatePayload::Snapshot(
+                        algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                    ) => {
+                        feed = algo_mm_feed::Feed::from_levels(
+                            snap.instrument.clone(),
+                            snap.bids.clone(),
+                            snap.asks.clone(),
+                        );
+                    }
+                    MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
+                        algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                    ))
+                    | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
+                        algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                    ))
+                    | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
+                        algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                    )) => feed.apply_order_book_update(order),
+                    MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
+                        trades.push((t.side, t.price, t.size));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(feed.is_valid());
+        (feed, trades)
+    };
+
+    // From before the first snapshot: seeds from snapshot #1 and replays
+    // every batch.
+    let (replay_feed, replay_trades) = replay_from(base_ns - 1_000_000_000);
+    assert_eq!(replay_trades, vec![(Side::Buy, 500.02, 50.0)]);
+    assert_eq!(book(&replay_feed), book(&live_feed));
+
+    // From just after batch 2: seeds from the deferred live snapshot taken at
+    // the end of batch 2, which must already hold that batch's cancels, so
+    // replay neither applies them twice nor misses them.
+    let (replay_feed, replay_trades) = replay_from(batch2_ns + 1);
+    assert_eq!(replay_trades, Vec::new());
+    assert_eq!(book(&replay_feed), book(&live_feed));
 
     let _ = std::fs::remove_dir_all(&root);
 }
