@@ -14,13 +14,13 @@ use super::{Session, open_private_ws, open_trade_ws};
 use crate::bybit::Category;
 use crate::bybit::signing::now_unix_ms;
 use crate::live_session::{
-    SessionEnd, disconnected, fatal, position_confirmed, read_frame, retry_until,
+    SessionEnd, disconnected, drain_commands_during_recovery, fatal, position_confirmed,
+    read_frame, reject_command_during_recovery, retry_until,
 };
-use crate::worker::{VenueEvent, now_timestamp_ns};
-use algo_mm_execution::{ExecutionError, RejectReason};
+use crate::worker::now_timestamp_ns;
+use algo_mm_execution::ExecutionError;
 use futures_util::StreamExt;
 use std::time::Duration;
-use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::{Instant, sleep_until};
 
 /// Fixed-point scale for comparing positions / balances in `position_confirmed`
@@ -65,7 +65,7 @@ impl Session {
         self.last_private_frame = Instant::now();
         self.last_trade_frame = Instant::now();
 
-        self.reject_pending_commands(&reason)?;
+        self.reject_pending_commands()?;
 
         // Cancel everything resting on our symbol before settling orders, even
         // if no orders are locally tracked, so any untracked order is cleared.
@@ -98,7 +98,7 @@ impl Session {
 
         // 1. Settle every open order from execution history and order status.
         while self.orders.has_open_orders() {
-            self.reject_pending_commands("Bybit is recovering")?;
+            self.reject_pending_commands()?;
             let now = now_timestamp_ns();
 
             // Pull fills first so terminal order statuses see all fills.
@@ -180,7 +180,7 @@ impl Session {
         let pos_deadline = Instant::now() + self.limits.settle;
         let expected = to_scaled(self.orders.expected_position());
         loop {
-            self.reject_pending_commands("Bybit is recovering")?;
+            self.reject_pending_commands()?;
             let read = match category {
                 Category::Linear => self.rest.linear_position(&symbol).await,
                 Category::Spot => self.rest.spot_base_balance(&base).await,
@@ -210,7 +210,7 @@ impl Session {
                     let Some(command) = command else {
                         return Err(SessionEnd::Shutdown);
                     };
-                    self.reject_one_command(command, "Bybit is recovering");
+                    reject_command_during_recovery(command, &self.output, "Bybit");
                 }
                 frame = self.private_ws.next() => {
                     match read_frame(&mut self.private_ws, frame, "Bybit private WS").await {
@@ -240,25 +240,11 @@ impl Session {
         }
     }
 
-    fn reject_pending_commands(&mut self, reason: &str) -> Result<(), SessionEnd> {
-        loop {
-            match self.commands.try_recv() {
-                Ok(command) => self.reject_one_command(command, reason),
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(TryRecvError::Disconnected) => return Err(SessionEnd::Shutdown),
-            }
+    fn reject_pending_commands(&mut self) -> Result<(), SessionEnd> {
+        if drain_commands_during_recovery(&mut self.commands, &self.output, "Bybit") {
+            return Err(SessionEnd::Shutdown);
         }
-    }
-
-    fn reject_one_command(&self, command: crate::worker::WorkerCommand, reason: &str) {
-        let now = now_timestamp_ns();
-        let events: Vec<VenueEvent> = command
-            .rejected(now, RejectReason::NotSent(reason.to_owned()))
-            .into_iter()
-            .map(VenueEvent::local)
-            .collect();
-        self.output.answered_locally(&command);
-        self.emit(events);
+        Ok(())
     }
 }
 

@@ -16,8 +16,8 @@ use super::units::OrderUnits;
 use super::{Category, MarketDefinition, MarketId, check_ret_code, fetch_instrument_info, resolve};
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
-    SessionEnd, Socket, connect, disconnected, fatal, next_json, read_frame, send_json, send_text,
-    spawn_session_with, within,
+    SessionEnd, Socket, connect, disconnected, drain_commands_after_fatal, fatal, next_json,
+    read_frame, send_json, send_text, spawn_session_with, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
@@ -241,9 +241,7 @@ impl Session {
                 self.output.stop(error);
                 self.untimed.drain(&self.output);
                 self.cancel_all_sweep().await;
-                while let Some(command) = self.commands.recv().await {
-                    self.output.answered_locally(&command);
-                }
+                drain_commands_after_fatal(&mut self.commands, &self.output).await;
             }
         }
     }

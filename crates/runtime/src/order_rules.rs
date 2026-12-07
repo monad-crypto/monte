@@ -154,6 +154,7 @@ fn minimum(text: &Option<String>) -> f64 {
         .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap_or(0.0)
 }
+
 /// Coinbase: whole steps of `base_increment`, at least `base_min_size`, and
 /// worth at least `quote_min_size`, matching what simulation reads from the
 /// recorded market definition.
@@ -172,6 +173,7 @@ pub fn coinbase_order_rules(
         min_quantity: units.base_min_size.unwrap_or(0.0),
     })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

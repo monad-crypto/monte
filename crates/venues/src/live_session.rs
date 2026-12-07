@@ -1,8 +1,8 @@
 //! What the venues whose order entry runs one websocket session on a worker
-//! thread (HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance, Coinbase)
-//! share: starting the worker, the socket and its frames, how a session ends,
-//! and the pieces of recovering a lost connection that do not depend on the
-//! venue.
+//! thread (HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance, Bybit,
+//! Coinbase) share: starting the worker, the socket and its frames, how a
+//! session ends, and the pieces of recovering a lost connection that do not
+//! depend on the venue.
 //!
 //! Each venue keeps its own session loop and recovery: how it pings, batches
 //! requests, settles orders, and cancels on a fatal all differ.
