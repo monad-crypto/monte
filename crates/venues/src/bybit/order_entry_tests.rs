@@ -292,18 +292,24 @@ async fn handle_rest_conn(mut stream: tokio::net::TcpStream, state: Arc<Mutex<Fa
                 } else {
                     let req_cat = query_param(query, "category").unwrap_or("");
                     let req_settle = query_param(query, "settleCoin");
-                    let list: Vec<Value> = st
-                        .open_orders
-                        .iter()
-                        .filter(|(cat, _, _)| {
-                            cat.as_str() == req_cat
-                                && (req_cat != "linear"
-                                    || req_settle.is_none()
-                                    || req_settle == Some(st.quote.as_str()))
-                        })
-                        .map(|(_, sym, oid)| json!({ "symbol": sym, "orderId": oid }))
-                        .collect();
-                    json!({ "retCode": 0, "retMsg": "OK", "result": { "list": list } })
+                    if req_cat == "linear"
+                        && req_settle.is_some_and(|s| s != "USDT" && s != "USDC")
+                    {
+                        json!({ "retCode": 10001, "retMsg": "invalid settleCoin" })
+                    } else {
+                        let list: Vec<Value> = st
+                            .open_orders
+                            .iter()
+                            .filter(|(cat, _, _)| {
+                                cat.as_str() == req_cat
+                                    && (req_cat != "linear"
+                                        || req_settle.is_none()
+                                        || req_settle == Some(st.quote.as_str()))
+                            })
+                            .map(|(_, sym, oid)| json!({ "symbol": sym, "orderId": oid }))
+                            .collect();
+                        json!({ "retCode": 0, "retMsg": "OK", "result": { "list": list } })
+                    }
                 }
             }
             ("GET", "/v5/order/history") => {
@@ -1678,8 +1684,8 @@ fn ambiguous_trade_ws_error_triggers_recovery_and_live_rejected_order_is_fatal()
                 "symbol": "BTCUSDT",
                 "orderId": "oid-ghost",
                 "orderLinkId": link_id3,
-                "orderStatus": "New",
-                "cumExecQty": "0",
+                "orderStatus": "Filled",
+                "cumExecQty": "0.001",
                 "updatedTime": "1795000000500"
             }),
             40,
@@ -1691,4 +1697,15 @@ fn ambiguous_trade_ws_error_triggers_recovery_and_live_rejected_order_is_fatal()
         "{}",
         err.message()
     );
+
+    // 4. Non-USDT/USDC spot pair (ETHBTC) starts up without querying invalid linear settleCoin=BTC.
+    let mut ethbtc = FakeBybitState::spot();
+    ethbtc.symbol = "ETHBTC".to_owned();
+    ethbtc.base = "ETH".to_owned();
+    ethbtc.quote = "BTC".to_owned();
+    ethbtc.tick_size = "0.00001".to_owned();
+    let ethbtc_server = FakeBybitServer::start(ethbtc);
+    let (venue, _) = spawn_live_venue_with(ethbtc_server.config(), fast_limits())
+        .expect("non-USDT/USDC spot pair must start up cleanly");
+    drop(venue);
 }

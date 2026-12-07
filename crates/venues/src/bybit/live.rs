@@ -101,8 +101,8 @@ fn start(
     output: WorkerOutput,
 ) -> Result<(BybitStartupInfo, Session), String> {
     let rest = Rest::new(&config.rest_url, signer.clone())?;
-    let (uid, definition, units, leverage_str) = runtime.block_on(async {
-        let uid = rest.query_api_uid().await?;
+    let (uid, server_time_ms, definition, units, leverage_str) = runtime.block_on(async {
+        let (uid, server_time_ms) = rest.query_api_uid().await?;
         let market = MarketId {
             category: config.category,
             symbol: config.symbol.clone(),
@@ -146,7 +146,7 @@ fn start(
             }
             (Category::Spot, None) => None,
         };
-        Ok::<_, String>((uid, definition, units, leverage_str))
+        Ok::<_, String>((uid, server_time_ms, definition, units, leverage_str))
     })?;
 
     cancel_resting_at_startup(
@@ -197,7 +197,7 @@ fn start(
         untimed: UntimedRequests::default(),
         last_private_frame: Instant::now(),
         last_trade_frame: Instant::now(),
-        started_ms: now_unix_ms(),
+        started_ms: server_time_ms.unwrap_or_else(now_unix_ms),
     };
     Ok((info, session))
 }
@@ -516,8 +516,9 @@ impl Rest {
         parse_rest_response(response, what).await
     }
 
-    /// Validate credentials and read the account's UID (`userID`).
-    pub(crate) async fn query_api_uid(&self) -> Result<Option<String>, String> {
+    /// Validate credentials and read the account's UID (`userID`) and Bybit's
+    /// server timestamp (`time`, in milliseconds).
+    pub(crate) async fn query_api_uid(&self) -> Result<(Option<String>, Option<u64>), String> {
         let value = self
             .signed_get("/v5/user/query-api", "", "Bybit query-api")
             .await?;
@@ -526,14 +527,16 @@ impl Rest {
             .as_i64()
             .map(|id| id.to_string())
             .or_else(|| non_empty_str(&value["result"]["userID"]).map(str::to_owned));
-        Ok(uid)
+        let server_time_ms = value["time"].as_u64();
+        Ok((uid, server_time_ms))
     }
 
-    /// Open orders across spot and linear (USDT/USDC/quote) on the UTA account,
+    /// Regular open orders across spot and linear (`USDT`, `USDC`, plus
+    /// `extra_linear_settle_coin` if a linear contract settles in another coin),
     /// paginated via `nextPageCursor`.
     pub(crate) async fn open_orders_all_markets(
         &self,
-        quote: &str,
+        extra_linear_settle_coin: Option<&str>,
     ) -> Result<Vec<(Category, String, String)>, String> {
         let mut queries: Vec<(Category, String)> = vec![
             (Category::Spot, "category=spot&openOnly=0&limit=50".to_owned()),
@@ -546,10 +549,14 @@ impl Rest {
                 "category=linear&settleCoin=USDC&openOnly=0&limit=50".to_owned(),
             ),
         ];
-        if !quote.is_empty() && quote != "USDT" && quote != "USDC" {
+        if let Some(settle) = extra_linear_settle_coin
+            && !settle.is_empty()
+            && settle != "USDT"
+            && settle != "USDC"
+        {
             queries.push((
                 Category::Linear,
-                format!("category=linear&settleCoin={quote}&openOnly=0&limit=50"),
+                format!("category=linear&settleCoin={settle}&openOnly=0&limit=50"),
             ));
         }
         let mut all = Vec::new();
@@ -754,9 +761,10 @@ impl RestingAtStartup for RestingBybitOrders<'_> {
     type Order = String;
 
     fn resting_orders(&mut self) -> Result<Vec<String>, ExecutionError> {
+        let extra_linear_settle = (self.category == Category::Linear).then_some(self.quote);
         let orders = self
             .runtime
-            .block_on(self.rest.open_orders_all_markets(self.quote))
+            .block_on(self.rest.open_orders_all_markets(extra_linear_settle))
             .map_err(ExecutionError::new)?;
         let mut own = Vec::new();
         for (category, symbol, order_id) in orders {

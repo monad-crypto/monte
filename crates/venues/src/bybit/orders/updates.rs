@@ -49,10 +49,13 @@ impl BybitOrders {
         let status = item["orderStatus"].as_str().unwrap_or("");
         let Some(internal_order_id) = self.lookup_order(order_link_id, order_id) else {
             if self.is_recently_rejected(order_link_id, order_id)
-                && matches!(status, "New" | "PartiallyFilled" | "Untriggered")
+                && matches!(
+                    status,
+                    "New" | "PartiallyFilled" | "Untriggered" | "Filled" | "PartiallyFilledCanceled"
+                )
             {
                 return Err(ExecutionError::new(format!(
-                    "Bybit reported live status {status:?} for locally rejected order (orderId={order_id:?}, orderLinkId={order_link_id:?})"
+                    "Bybit reported live/filled status {status:?} for locally rejected order (orderId={order_id:?}, orderLinkId={order_link_id:?})"
                 )));
             }
             if self.is_recently_closed(order_link_id, order_id) {

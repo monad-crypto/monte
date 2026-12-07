@@ -726,10 +726,11 @@ impl BybitOrders {
         }
         let ret_code = message["retCode"].as_i64().unwrap_or(-1);
         let ret_msg = message["retMsg"].as_str().unwrap_or("");
-        if ret_code == 10019 || is_ambiguous_trade_code(ret_code) {
-            // 10019 (restarting), 10016 (internal server error / restarting),
-            // or a missing retCode (-1) do not guarantee an order was not
-            // placed. Keep tracked orders open and reconcile via recovery.
+        if is_ambiguous_trade_code(ret_code) {
+            // 10000 (server timeout), 10016 (internal error / restarting),
+            // 10019 (restarting), or a missing retCode (-1) do not guarantee
+            // an order was not placed. Keep tracked orders open and reconcile
+            // via recovery.
             return Ok(TradeReplyOutcome::Reconnect(format!(
                 "Bybit WS Trade ambiguous reply ({ret_code}): {ret_msg}"
             )));
@@ -951,10 +952,10 @@ impl BybitOrders {
 }
 
 /// Trade WS codes where the server does not guarantee the request was not
-/// executed: missing status (`-1`) or `10016` (internal server error / service
-/// restarting).
+/// executed: missing status (`-1`), `10000` (server timeout), `10016`
+/// (internal server error / service restarting), or `10019` (service restarting).
 fn is_ambiguous_trade_code(code: i64) -> bool {
-    code < 0 || code == 10016
+    code < 0 || matches!(code, 10000 | 10016 | 10019)
 }
 
 fn remember_bounded(

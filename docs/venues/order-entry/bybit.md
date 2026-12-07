@@ -103,8 +103,9 @@ Startup, before any order:
 2. Fetches `/v5/market/instruments-info` for `(category, symbol)`, verifies
    `status == "Trading"`, that the resolved instrument matches `venue.instrument`,
    and that `tick_size` is a multiple of `priceFilter.tickSize`.
-3. Lists open orders across the category (`/v5/order/realtime`): any order on
-   another symbol aborts startup. Resting orders on our symbol are cancelled via
+3. Lists regular open orders across spot and linear (USDT/USDC) via
+   `/v5/order/realtime`: any order on another category or symbol aborts
+   startup. Resting orders on our symbol are cancelled via
    `POST /v5/order/cancel-all` and confirmed empty (`resting_at_startup`).
 4. For linear: sets leverage and reads starting position. For spot: reads
    starting base `walletBalance`.
