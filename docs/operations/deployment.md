@@ -450,6 +450,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | OKX | `okx_recorder` | `{"inst_id": "BTC-USDT-SWAP"}` | Must match unit's `OKX_CATEGORY`; hot-reloads |
 | Coinbase | `coinbase_recorder` | `{"product_id": "MON-USD"}` | Hot-reloads |
 | Kraken | `kraken_recorder` | `{"pair": "BTC/USD"}` | Hot-reloads |
+| Upbit | `upbit_recorder` | `{"market": "KRW-BTC"}` | Hot-reloads |
 | Lighter | `lighter_recorder` | `{"market_index": 91}` | Hot-reloads |
 | Databento | `databento_recorder` | `{"raw_symbol": "SPY"}` | Within `DATABENTO_DATASET` |
 | HelloTrade | `hellotrade_recorder` | `{"native_id": "BTC"}` | Same name used in strategy venue config |

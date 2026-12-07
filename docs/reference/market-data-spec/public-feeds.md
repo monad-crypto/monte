@@ -1,23 +1,24 @@
 # Public Websocket Feeds
 
-How the Hyperliquid, Coinbase, and Kraken recorders lay out their segments.
-Read the [spec overview](README.md) first for the replay contract and clocks.
-How replay normalizes each venue's rows is on its page:
+How the Hyperliquid, Coinbase, Kraken, and Upbit recorders lay out their
+segments. Read the [spec overview](README.md) first for the replay contract
+and clocks. How replay normalizes each venue's rows is on its page:
 [Hyperliquid](../../venues/market-data/hyperliquid.md),
-[Coinbase](../../venues/market-data/coinbase.md), and
-[Kraken](../../venues/market-data/kraken.md).
+[Coinbase](../../venues/market-data/coinbase.md),
+[Kraken](../../venues/market-data/kraken.md), and
+[Upbit](../../venues/market-data/upbit.md).
 
 ## Shared Layout
 
-All three write one event stream as Avro OCF files:
+All four write one event stream as Avro OCF files:
 
 ```text
 data/
   <venue>/
     events/
       <market>/            hyperliquid: <coin>; coinbase: <product_id>;
-        YYYY/                kraken: <pair with - for />, e.g. USDC-USD
-          MM/
+        YYYY/                kraken: <pair with - for />, e.g. USDC-USD;
+          MM/                upbit: <market>, e.g. KRW-BTC
             DD/
               <segment_start_ns>.avro
               <segment_start_ns>_<segment_end_ns>.avro
@@ -37,3 +38,4 @@ data/
 | Hyperliquid | [hyperliquid_market_event.avsc](../../../crates/market_data/schemas/hyperliquid_market_event.avsc) |
 | Coinbase | [coinbase_market_event.avsc](../../../crates/market_data/schemas/coinbase_market_event.avsc) |
 | Kraken | [kraken_market_event.avsc](../../../crates/market_data/schemas/kraken_market_event.avsc) |
+| Upbit | [upbit_market_event.avsc](../../../crates/market_data/schemas/upbit_market_event.avsc) |

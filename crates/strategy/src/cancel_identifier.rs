@@ -25,6 +25,7 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::HelloTrade => "HELLOTRADE",
         SourceExchange::Univ3 => "UNIV3",
         SourceExchange::Univ4 => "UNIV4",
+        SourceExchange::Upbit => "UPBIT",
         SourceExchange::Other(venue) => venue.as_str(),
     };
     cancel_identifier(venue_capabilities(venue).cancels_before_ack())

@@ -1,5 +1,11 @@
 # System Overview
 
+This page explains how the Rust engine, Python config layer, market-data
+recorders, simulator, and live strategy runner fit together — and where to look
+when you want to modify or extend the codebase.
+
+Key invariants:
+
 - **Recorders turn venue data into segments and a live stream.** Each
   recorder writes segments (Avro files) for replay and publishes the same
   normalized data on NATS. The live stream is best-effort, never an archive.
@@ -268,4 +274,14 @@ startup is in [Object Configuration](object-configuration.md#startup).
 ## Code Layout
 
 Each Rust crate's responsibility and the dependency rules between them are in
-[Crate layout](../../crates/README.md).
+[Crate layout](../../crates/README.md). Quick map of where to change what:
+
+| If you want to… | Start here |
+| --- | --- |
+| Add or modify a **Signal** | `crates/signals/` (Rust impl + registries), `src/algo_trading/signals/` (Python wrapper), `tests/test_*signal_sampling*.py` ([Write a New Signal](../core-workflow/writing-a-new-signal.md)) |
+| Change **Actor** (`Quoter`/`Aggressor`) or **Strategy** logic | `crates/strategy/` + `crates/core/`, `src/algo_trading/strategy/`, `tests/test_strategy_simulation.py` |
+| Change **Exchange Simulator** fill or latency behavior | `crates/simulator/`, `docs/concepts/simulator-fill-model/README.md` |
+| Add a **Market Data Venue / Recorder** | `crates/market_data/` + `crates/market_data_recorder/` + `crates/venues/`, `src/algo_trading/market_data/catalog.py` ([AGENTS.md](../../AGENTS.md)) |
+| Add a **Live Order-Entry Venue** | `crates/venues/` + `crates/core/src/venue_capabilities.rs` + `crates/runtime/` ([AGENTS.md](../../AGENTS.md)) |
+| Change **Deployment** scripts or systemd generation | `scripts/deployment/`, `src/algo_trading/deployment/` |
+| Change **LiveViewer** or **Docs site** | `apps/live-viewer/`, `apps/docs/` |

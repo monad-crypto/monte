@@ -3,15 +3,16 @@
 # Starts:
 #   - nats                  : local Core NATS message bus (127.0.0.1:4222)
 #   - coinbase-recorder     : COINBASE.MONUSD
-#   - binance-perp-recorder : BINANCE.MONUSDTP
-#   - binance-spot-recorder : BINANCE.MONUSDT
 #   - hyperliquid-recorder  : HYPERLIQUID.MONUSDCP
+#   - kraken-recorder       : KRAKEN.MONUSD
 #   - kuru2-recorder        : KURU2.MONUSDC (Monad on-chain CLOB)
+#   - lighter-recorder      : LIGHTER.MONUSDCP
 #   - live-viewer           : real-time browser order-book ladders (http://127.0.0.1:8787)
 #
 # Usage (from repo root):
 #   docker compose -f docker/docker-compose.yml up --build
-#   # Open http://127.0.0.1:8787 to watch live order books.
+#   # Open http://127.0.0.1:8787 — redirects directly to all five MON ladders
+#   # (with the empty Strategies panel collapsed).
 #   # Recorded Avro segments are written to ./.docker-data/market_data/
 #   # and can be replayed locally with MARKET_DATA_ROOT=./.docker-data/market_data.
 
@@ -43,39 +44,37 @@ services:
       - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
-  binance-perp-recorder:
+  lighter-recorder:
     image: algo-trading-sandbox:local
-    command: ["binance_recorder"]
+    command: ["lighter_recorder"]
     depends_on:
       - nats
       - coinbase-recorder
     environment:
       NATS_URL: nats://nats:4222
-      BINANCE_CATEGORY: perp
       MARKET_DATA_ROOT: /data/market_data
       MARKET_DATA_SEGMENT_SPOOL: none
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./instruments/binance-perp.json:/config/instruments.json:ro
+      - ./instruments/lighter.json:/config/instruments.json:ro
       - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
-  binance-spot-recorder:
+  kraken-recorder:
     image: algo-trading-sandbox:local
-    command: ["binance_recorder"]
+    command: ["kraken_recorder"]
     depends_on:
       - nats
       - coinbase-recorder
     environment:
       NATS_URL: nats://nats:4222
-      BINANCE_CATEGORY: spot
       MARKET_DATA_ROOT: /data/market_data
       MARKET_DATA_SEGMENT_SPOOL: none
       MARKET_DATA_RECORDED_INSTRUMENTS: /config/instruments.json
       SEGMENT_SECONDS: "900"
     volumes:
-      - ./instruments/binance-spot.json:/config/instruments.json:ro
+      - ./instruments/kraken.json:/config/instruments.json:ro
       - ${MARKET_DATA_DIR:-../.docker-data/market_data}:/data/market_data
     restart: unless-stopped
 
@@ -126,6 +125,7 @@ services:
     environment:
       NATS_URL: nats://nats:4222
       LIVE_VIEWER_BIND: 0.0.0.0:8787
+      LIVE_VIEWER_DEFAULT_QUERY: "strategies=collapsed&markets=COINBASE.MONUSD,HYPERLIQUID.MONUSDCP,KRAKEN.MONUSD,KURU2.MONUSDC,LIGHTER.MONUSDCP"
     ports:
       - "127.0.0.1:8787:8787"
     restart: unless-stopped

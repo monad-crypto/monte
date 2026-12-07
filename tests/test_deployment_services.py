@@ -552,6 +552,7 @@ class DeploymentServicesTests(unittest.TestCase):
         for binary, valid, invalid in (
             ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
             ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
+            ("upbit_recorder", {"market": "KRW-BTC"}, {"market": ""}),
             ("lighter_recorder", {"market_index": 91}, {"market_index": "91"}),
             ("databento_recorder", {"raw_symbol": "SPY"}, {"symbol": "SPY"}),
             ("hellotrade_recorder", {"native_id": "BTC"}, {"native_id": "BTC "}),

@@ -356,6 +356,7 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL", "events"),
             (("db", "xnasmbo", "snapshots", "SPY"), "DB.XNASMBO.SPY", "snapshots"),
             (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP", "events"),
+            (("upbit", "events", "KRW-BTC"), "UPBIT.BTCKRW", "events"),
         ]
         with TemporaryDirectory() as tmp:
             for prefix, instrument, expected_stream in cases:

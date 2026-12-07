@@ -67,6 +67,7 @@ and process layout.
 | Coinbase | [✓](venues/market-data/coinbase.md) |  | Off-chain | Spot | Levels |
 | Kraken | [✓](venues/market-data/kraken.md) |  | Off-chain | Spot | Levels |
 | OKX | [✓](venues/market-data/okx.md) |  | Off-chain | Spot, perpetual | Levels |
+| Upbit | [✓](venues/market-data/upbit.md) |  | Off-chain | Spot | Levels |
 | Databento (US equities vendor) | [✓](venues/market-data/databento.md) |  | Off-chain | Equities | Top of book, levels, order by order |
 
 ## Concepts
@@ -163,6 +164,8 @@ For anyone writing code or configs, whatever the topic.
 - [AGENTS.md](../AGENTS.md): the rules for every change: commit format,
   terminology, tests, and per-area checklists.
 - [Glossary](glossary.md): the canonical terms and the names they replace.
+- [Troubleshooting & FAQ](troubleshooting.md): quick fixes for common local,
+  deployment, and live-trading errors.
 - [CLI Commands](reference/cli-commands.md): common repo commands, by task.
 - [Config Schema](reference/config-schema.md): every field of the JSON
   configs Python writes and Rust reads.

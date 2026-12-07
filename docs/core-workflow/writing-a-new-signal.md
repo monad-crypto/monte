@@ -1,5 +1,21 @@
 # Writing A New Signal
 
+This guide walks through implementing a custom Rust Signal, exposing it to
+Python, registering it for validation/deserialization, and pinning its behavior
+with a signal sampling test.
+
+### Files you'll touch
+
+| Step | Where |
+| --- | --- |
+| 1. Implement the `Signal` trait | `crates/signals/src/` |
+| 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/registry.rs` |
+| 3. Add the Python wrapper (deterministic ID) | `src/algo_trading/signals/` |
+| 4. Document parameters | [Signal Types](../reference/signal-types.md) |
+| 5. Add Rust unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
+
+Key rules:
+
 - **Both composition and custom Rust Signals are first-class.** Composing
   library Signals is usually simpler when existing building blocks express the
   idea; write a stateless or stateful Rust Signal whenever custom logic, state,

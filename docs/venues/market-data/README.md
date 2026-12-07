@@ -27,5 +27,6 @@ changes the recorder.
 | [Coinbase](coinbase.md) | Off-chain | Levels | No |
 | [Kraken](kraken.md) | Off-chain | Levels | No |
 | [OKX](okx.md) | Off-chain | Levels | No |
+| [Upbit](upbit.md) | Off-chain | Levels | No |
 | [Databento](databento.md) (US equities vendor) | Off-chain | Top of book, levels, order by order | No |
 | [Kuru](kuru.md) (retired; archived data only) | Monad | Order by order | No |

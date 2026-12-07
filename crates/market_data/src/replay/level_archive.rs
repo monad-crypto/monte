@@ -138,15 +138,15 @@ fn newest_snapshot_ns(
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct LevelEvent {
-    pub timestamp_ns: i64,
+pub(crate) struct LevelEvent {
+    pub(crate) timestamp_ns: i64,
     /// See [`super::venue_time`].
-    pub venue_timestamp_ns: Option<i64>,
-    pub kind: LevelEventKind,
+    pub(crate) venue_timestamp_ns: Option<i64>,
+    pub(crate) kind: LevelEventKind,
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum LevelEventKind {
+pub(crate) enum LevelEventKind {
     Snapshot {
         bids: Vec<Level>,
         asks: Vec<Level>,
@@ -168,7 +168,7 @@ pub(super) enum LevelEventKind {
 impl LevelEvent {
     /// The updates a live consumer builds from the same event's live stream
     /// envelope (`LevelPayload::live_updates`).
-    pub(super) fn into_updates(self, instrument: InstrumentId) -> Result<Vec<MarketDataUpdate>> {
+    pub(crate) fn into_updates(self, instrument: InstrumentId) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(self.timestamp_ns).context("market-data timestamp is negative")?;
         let venue_timestamp_ns = self.venue_timestamp_ns;

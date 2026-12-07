@@ -69,6 +69,7 @@ pub enum SourceExchange {
     Univ3,
     /// Uniswap v4 pools, drawn as a book of one-tick levels.
     Univ4,
+    Upbit,
     Other(String),
 }
 
@@ -103,6 +104,7 @@ impl SourceExchange {
             Some("HELLOTRADE") => Self::HelloTrade,
             Some("UNIV3") => Self::Univ3,
             Some("UNIV4") => Self::Univ4,
+            Some("UPBIT") => Self::Upbit,
             Some(other) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
@@ -124,6 +126,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
+            | Self::Upbit
             | Self::Other(_) => false,
         }
     }
@@ -145,6 +148,7 @@ impl SourceExchange {
             | Self::HelloTrade
             | Self::Univ3
             | Self::Univ4
+            | Self::Upbit
             | Self::Other(_) => false,
         }
     }
@@ -175,6 +179,7 @@ impl SourceExchange {
             | Self::Perpl
             | Self::Crystal
             | Self::HelloTrade
+            | Self::Upbit
             | Self::Other(_) => false,
         }
     }
@@ -190,8 +195,8 @@ impl SourceExchange {
     /// comes.
     ///
     /// This asks what the feed can count on arriving, not who sends it or how
-    /// it is tagged: Hyperliquid and HelloTrade send a whole book as every
-    /// book message, Binance's diff-depth recorder and the Kraken recorder
+    /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
+    /// every book message, Binance's diff-depth recorder and the Kraken recorder
     /// archive an image of their own book every minute and publish it as a
     /// venue snapshot (Kraken's from its first recording), and the
     /// order-keyed recorders and the UNIV3 and UNIV4 recorders publish one a
@@ -200,7 +205,7 @@ impl SourceExchange {
     /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
     /// Only Binance and Kraken are held back by this. Every other venue answering true
-    /// publishes no level update for the seeding count to reach: the two
+    /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Nor is
     /// Databento, which has no variant here and sends a whole book as every
@@ -216,7 +221,8 @@ impl SourceExchange {
             | Self::Perpl
             | Self::Crystal
             | Self::Univ3
-            | Self::Univ4 => true,
+            | Self::Univ4
+            | Self::Upbit => true,
             // An unknown venue keeps the seeding it had before it was named.
             Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx | Self::Other(_) => false,
         }
@@ -244,6 +250,7 @@ impl SourceExchange {
             | Self::Crystal
             | Self::Univ3
             | Self::Univ4
+            | Self::Upbit
             | Self::Other(_) => false,
         }
     }
@@ -1258,6 +1265,7 @@ mod tests {
             "PERPL",
             "CRYSTAL",
             "HELLOTRADE",
+            "UPBIT",
             "DB",
             "OTHER",
         ] {

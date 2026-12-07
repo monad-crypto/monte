@@ -109,6 +109,7 @@ segments fall back to `legacy-market.json`; see
 | [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | `market_id` |
 | [UNIV3](../../venues/market-data/univ3.md) | `univ3_recorder` | `chain_id`, `pool_address` |
 | [UNIV4](../../venues/market-data/univ4.md) | `univ4_recorder` | `chain_id`, `pool_id`, pool key |
+| [Upbit](../../venues/market-data/upbit.md) | `upbit_recorder` | `market` |
 
 ## Build And Smoke Test
 

@@ -1,0 +1,142 @@
+{
+  "type": "record",
+  "name": "MarketEvent",
+  "namespace": "io.upbit.marketdata.v1",
+  "doc": "Upbit spot websocket (v1) market data event row stored in an Avro Object Container File.",
+  "fields": [
+    {
+      "name": "eventType",
+      "type": {
+        "type": "enum",
+        "name": "EventType",
+        "symbols": ["Reserved0", "Snapshot", "L2Update", "Trade"]
+      },
+      "doc": "Valid binary enum codes are Snapshot=1, L2Update=2, Trade=3. Reserved0 is invalid."
+    },
+    {
+      "name": "sequenceNumber",
+      "type": "long",
+      "doc": "Writer-local monotonic sequence number matching the live envelope publisher_sequence per market."
+    },
+    {
+      "name": "sourceSequence",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "Upbit sequential_id on trades. Upbit does not number orderbook snapshots."
+    },
+    {
+      "name": "eventTimestampNs",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "Upbit message publish `timestamp` in Unix epoch nanoseconds (millisecond precision), recorded on both orderbook and trade rows."
+    },
+    {
+      "name": "timestampNs",
+      "type": "long",
+      "doc": "Upbit venue timestamp in Unix epoch nanoseconds (millisecond precision): orderbook timestamp on snapshots, trade_timestamp (matching-engine execution time) on trades."
+    },
+    {
+      "name": "receivedTimestampNs",
+      "type": "long",
+      "doc": "Local socket-read receive time in Unix epoch nanoseconds."
+    },
+    {
+      "name": "market",
+      "type": "string",
+      "doc": "Upbit native market code (QUOTE-BASE), for example KRW-BTC."
+    },
+    {
+      "name": "symbol",
+      "type": "string",
+      "doc": "Normalized canonical symbol (BASEQUOTE), for example BTCKRW."
+    },
+    {
+      "name": "payload",
+      "type": [
+        {
+          "type": "record",
+          "name": "SnapshotPayload",
+          "doc": "Full top-N orderbook snapshot emitted by Upbit on every orderbook message.",
+          "fields": [
+            {
+              "name": "bids",
+              "type": {
+                "type": "array",
+                "items": {
+                  "type": "record",
+                  "name": "SnapshotBidLevel",
+                  "fields": [
+                    { "name": "price", "type": "double" },
+                    { "name": "size", "type": "double" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "asks",
+              "type": {
+                "type": "array",
+                "items": {
+                  "type": "record",
+                  "name": "SnapshotAskLevel",
+                  "fields": [
+                    { "name": "price", "type": "double" },
+                    { "name": "size", "type": "double" }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "L2UpdatePayload",
+          "doc": "Reserved branch shared with the level-archive union; Upbit emits full snapshots rather than incremental level diffs.",
+          "fields": [
+            {
+              "name": "changes",
+              "type": {
+                "type": "array",
+                "items": {
+                  "type": "record",
+                  "name": "LevelChange",
+                  "fields": [
+                    {
+                      "name": "side",
+                      "type": {
+                        "type": "enum",
+                        "name": "BookSide",
+                        "symbols": ["Reserved0", "Buy", "Sell"]
+                      }
+                    },
+                    { "name": "price", "type": "double" },
+                    { "name": "size", "type": "double" }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "TradePayload",
+          "fields": [
+            {
+              "name": "side",
+              "type": {
+                "type": "enum",
+                "name": "TradeSide",
+                "symbols": ["Reserved0", "Buy", "Sell"]
+              },
+              "doc": "Taker (aggressor) side normalized from Upbit ask_bid (BID -> Buy, ASK -> Sell)."
+            },
+            { "name": "price", "type": "double" },
+            { "name": "size", "type": "double" },
+            { "name": "tradeId", "type": "string" }
+          ]
+        }
+      ],
+      "doc": "Event-specific payload. The branch must agree with eventType."
+    }
+  ]
+}

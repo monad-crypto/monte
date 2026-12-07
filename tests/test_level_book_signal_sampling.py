@@ -85,6 +85,14 @@ CASES = [
         'LIGHTER.MONUSDCP',
         '2026-06-23T14:36:09 GMT', '2026-06-23T14:36:15 GMT', '2026-06-23T14:38:09 GMT',
     ),
+    # Upbit sends a full top-30 orderbook snapshot on every book message and
+    # real-time trades with aggressor side; replay seeds from the newest
+    # snapshot at or before start and does not apply trades to the book.
+    (
+        'upbit_btcusdt_level_book_2026-12-06_220000_220025',
+        'UPBIT.BTCUSDT',
+        '2026-12-06T22:00:00 GMT', '2026-12-06T22:00:00 GMT', '2026-12-06T22:00:25 GMT',
+    ),
 ]
 
 

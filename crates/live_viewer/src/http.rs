@@ -33,7 +33,10 @@ pub(crate) fn serve_http(config: ViewerConfig, shared: SharedState) -> Result<()
     let address = listener
         .local_addr()
         .context("failed to read listener address")?;
-    println!("LiveViewer: http://{address}/");
+    match config.default_query.as_deref() {
+        Some(query) => println!("LiveViewer: http://{address}/?{query}"),
+        None => println!("LiveViewer: http://{address}/"),
+    }
     for stream in listener.incoming() {
         let stream = stream.context("failed to accept HTTP connection")?;
         let shared = shared.clone();
@@ -131,6 +134,19 @@ pub(crate) fn handle_http_client(
         );
     }
     match request.path.as_str() {
+        "/" | "/index.html"
+            if request.query.is_empty() && config.default_query.is_some() =>
+        {
+            let query = config.default_query.as_deref().unwrap();
+            let location = format!("Location: /?{query}\r\n");
+            send_response_with_headers(
+                &mut stream,
+                "302 Found",
+                "text/plain; charset=utf-8",
+                b"",
+                &location,
+            )
+        }
         "/" | "/index.html" if config.ui_from_source => match index_html_from_source() {
             Ok(page) => send_response(
                 &mut stream,
