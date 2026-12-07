@@ -938,6 +938,7 @@ fn recovery_unrequested_cancel_emits_expired_and_balance_mismatch_is_fatal() {
                 "status": "canceled",
                 "vol_exec": "0.0",
                 "cl_ord_id": cloid,
+                "closetm": 1733486405.5,
             }),
         );
         st.base_balance = "2.0".to_owned();
@@ -945,13 +946,15 @@ fn recovery_unrequested_cancel_emits_expired_and_balance_mismatch_is_fatal() {
 
     fake.close_ws();
 
-    // Unrequested cancel must emit Expired (never CancelAccepted on a Resting order).
+    // Unrequested cancel must emit Expired (never CancelAccepted on a Resting order)
+    // and preserve Kraken's REST `closetm` in `venue_ts`.
     let events = poll_events_until(&mut venue, 1);
     assert!(
         matches!(&events[0].event, OrderEvent::Expired { .. }),
         "expected Expired, got {:?}",
         events[0].event
     );
+    assert_eq!(events[0].timing.venue_ts, Some(1_733_486_405_500_000_000));
 
     // Balance mismatch past settle deadline must latch fatal.
     let deadline = Instant::now() + Duration::from_secs(5);

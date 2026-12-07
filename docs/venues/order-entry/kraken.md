@@ -143,10 +143,11 @@ Shutdown:
 
 ## Timestamps
 
-- **A response's `venue_ts` is Kraken's own RFC 3339 timestamp:** `time_in` on
-  `add_order` / `cancel_order` replies and `timestamp` on `executions` channel
-  updates (`new`, `trade`, `canceled`, `expired`).
-- Local refusals and orders settled over REST without a venue timestamp carry
+- **A response's `venue_ts` is Kraken's own timestamp:** `time_in` on
+  WebSocket `add_order` / `cancel_order` replies, `timestamp` on `executions`
+  channel updates (`new`, `trade`, `canceled`, `expired`), and `time` /
+  `closetm` on REST recovery (`TradesHistory` / `QueryOrders`).
+- Local refusals (and any REST recovery entry without a venue timestamp) carry
   no `venue_ts`.
 
 ## Configuration
@@ -188,6 +189,13 @@ Shutdown:
   `crates/venues/src/kraken/`: `signing.rs` (HMAC-SHA512 + monotonic nonce),
   `units.rs`, `rest.rs`, `orders.rs`, `live.rs`, `live/recovery.rs`, and
   `order_entry_tests.rs`. Runtime wiring is in `crates/runtime/src/kraken.rs`.
+- **Transport choice (not yet benchmarked):** Kraken Spot offers both
+  WebSocket v2 (`add_order` / `cancel_order`, plus `batch_add` /
+  `batch_cancel`) and REST (`/0/private/AddOrder`, `/0/private/CancelOrder`).
+  The adapter uses persistent WebSocket v2 single-order `add_order` and
+  `cancel_order` to avoid per-request HTTP/HMAC overhead and keep `req_id`
+  unambiguous on error replies; live latency comparison against REST and batch
+  endpoints has not yet been measured.
 - **Capabilities** (`algo_mm_core::venue_capabilities`, `KRAKEN`):
   `client_order_ids: true`, `modify: ModifySupport::Unsupported`,
   `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false`.

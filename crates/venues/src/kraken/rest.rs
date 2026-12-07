@@ -28,6 +28,8 @@ pub(crate) struct OpenOrder {
 pub(crate) struct RestOrderInfo {
     pub(crate) status: String,
     pub(crate) vol_exec: f64,
+    /// Order close time (`closetm` in Unix seconds) converted to nanoseconds, if present and > 0.
+    pub(crate) close_time_ns: Option<Timestamp>,
 }
 
 /// One fill reported by REST `TradesHistory`.
@@ -469,7 +471,15 @@ fn parse_rest_order(entry: &Value) -> Result<RestOrderInfo, String> {
         .ok_or_else(|| format!("Kraken QueryOrders entry missing status: {entry}"))?
         .to_owned();
     let vol_exec = parse_json_f64(&entry["vol_exec"], "vol_exec").unwrap_or(0.0);
-    Ok(RestOrderInfo { status, vol_exec })
+    let close_time_ns = parse_json_f64(&entry["closetm"], "closetm")
+        .ok()
+        .filter(|&secs| secs > 0.0)
+        .map(|secs| (secs * 1_000_000_000.0).round() as Timestamp);
+    Ok(RestOrderInfo {
+        status,
+        vol_exec,
+        close_time_ns,
+    })
 }
 
 fn extract_balance_str(result: &Value, asset: &str) -> Result<String, String> {

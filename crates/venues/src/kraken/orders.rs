@@ -1064,12 +1064,13 @@ impl KrakenOrders {
                 )));
             }
         };
+        let at = info.close_time_ns.map_or(Stamp::Local(now), Stamp::Venue);
         let events = self.mark_ending(
             cl_ord_id,
             Ending {
                 kind,
                 venue_filled: vol_lots,
-                at: Stamp::Local(now),
+                at,
             },
         )?;
         let settled = !self.orders.contains_key(cl_ord_id);
