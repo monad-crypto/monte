@@ -61,6 +61,10 @@
         {
           "category": "perp",
           "symbol": "XAUTUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "ZECUSDT"
         }
       ],
       "extra_env": {
@@ -96,6 +100,10 @@
         {
           "category": "spot",
           "symbol": "XAUTUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "ZECUSDT"
         }
       ],
       "extra_env": {
@@ -131,6 +139,10 @@
         {
           "category": "linear",
           "symbol": "XAUTUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "ZECUSDT"
         }
       ],
       "extra_env": {
@@ -195,6 +207,9 @@
         },
         {
           "product_id": "USDT-USD"
+        },
+        {
+          "product_id": "ZEC-USD"
         }
       ],
       "extra_env": {
@@ -318,6 +333,29 @@
         },
         {
           "coin": "xyz:ANT"
+        },
+        {
+          "coin": "ZEC"
+        },
+        {
+          "coin": "@272",
+          "comment": "HYPERLIQUID.UZECUSDC"
+        },
+        {
+          "coin": "@142",
+          "comment": "HYPERLIQUID.UBTCUSDC"
+        },
+        {
+          "coin": "@151",
+          "comment": "HYPERLIQUID.UETHUSDC"
+        },
+        {
+          "coin": "@156",
+          "comment": "HYPERLIQUID.USOLUSDC"
+        },
+        {
+          "coin": "@243",
+          "comment": "HYPERLIQUID.UMONUSDC"
         }
       ],
       "extra_env": {
@@ -337,6 +375,9 @@
         },
         {
           "pair": "ETH/USD"
+        },
+        {
+          "pair": "ZEC/USD"
         }
       ],
       "extra_env": {
@@ -419,6 +460,10 @@
         {
           "market_index": 92,
           "comment": "LIGHTER.XAUUSDCP"
+        },
+        {
+          "market_index": 90,
+          "comment": "LIGHTER.ZECUSDCP"
         }
       ],
       "extra_env": {
@@ -447,6 +492,9 @@
         },
         {
           "inst_id": "XAU-USDT-SWAP"
+        },
+        {
+          "inst_id": "ZEC-USDT-SWAP"
         }
       ],
       "extra_env": {
@@ -476,6 +524,9 @@
         },
         {
           "inst_id": "XAUT-USDT"
+        },
+        {
+          "inst_id": "ZEC-USDT"
         }
       ],
       "extra_env": {
