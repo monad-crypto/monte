@@ -23,7 +23,6 @@ pub(crate) mod signing;
 mod units;
 
 pub use live::{BinanceLiveConfig, connect_binance_live_venue};
-pub use signing::api_key_hash;
 
 use crate::market_rest::{get_json, is_symbol};
 use serde::{Deserialize, Serialize};

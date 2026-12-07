@@ -150,10 +150,11 @@ pub fn claim_okx_account(uid: &str) -> Result<(), RuntimeBuildError> {
     })
 }
 
-/// Claim a Binance API key (by its SHA-256 hex hash) for this process until it
-/// exits so two live strategies cannot share one key.
-pub fn claim_binance_api_key(key_hash: &str) -> Result<(), RuntimeBuildError> {
-    claim_api_key("Binance", "binance-key", key_hash)
+/// Claim a Binance API key (by its non-secret SHA-256 fingerprint) for this
+/// process until it exits so two live strategies cannot share one key.
+pub fn claim_binance_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
+    let fp = algo_mm_venues::strategy_key::api_key_fingerprint(api_key);
+    claim_api_key("Binance", "binance-key", &fp)
 }
 
 /// Claim a Binance account (by category and numeric `uid`) for this process

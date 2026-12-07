@@ -16,8 +16,7 @@ use algo_mm_config::{
 use algo_mm_market_data::replay::units_per_step;
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::binance::{
-    BinanceLiveConfig, BinanceNetwork, Category, MarketDefinition, api_key_hash,
-    connect_binance_live_venue,
+    BinanceLiveConfig, BinanceNetwork, Category, MarketDefinition, connect_binance_live_venue,
 };
 use algo_mm_venues::strategy_key;
 use std::time::Duration;
@@ -57,14 +56,14 @@ pub fn binance_category(venue: &BinanceVenueConfig) -> Result<Category, String> 
     }
 }
 
-/// Safe non-secret account label for wallet telemetry (`binance:<category>:<hash12>`),
+/// Safe non-secret account label for wallet telemetry (`binance:<category>:<fp>`),
 /// after confirming both API key and secret env vars are set.
 pub fn binance_account_label(venue: &BinanceVenueConfig) -> Result<String, String> {
     let api_key = strategy_key::from_env_named(venue.api_key_env())?;
     let _api_secret = strategy_key::from_env_named(venue.api_secret_env())?;
     let category = binance_category(venue)?;
-    let hash = api_key_hash(&api_key);
-    Ok(format!("binance:{}:{}", category.as_str(), &hash[..12]))
+    let fp = strategy_key::api_key_fingerprint(&api_key);
+    Ok(format!("binance:{}:{fp}", category.as_str()))
 }
 
 /// Binance order size rules from the market definition read at startup,
@@ -121,7 +120,7 @@ pub fn build_binance_live_venue(
     let api_secret = strategy_key::from_env_named(venue.api_secret_env()).map_err(venue_error)?;
 
     // Claim an exclusive lock on this API key so two strategies cannot share it.
-    crate::wallet_lock::claim_binance_api_key(&api_key_hash(&api_key))?;
+    crate::wallet_lock::claim_binance_api_key(&api_key)?;
     let rest_url = network.rest_url(category).to_owned();
     if category == Category::Spot
         && let Some(uid) = algo_mm_venues::binance::fetch_spot_account_uid(
