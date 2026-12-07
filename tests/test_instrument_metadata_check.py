@@ -100,6 +100,12 @@ class MetadataCheckTests(unittest.TestCase):
         for payload in [[], [btc, btc], {'bad': 'shape'}]:
             with self.subTest(payload=payload), self.assertRaises(CheckError):
                 sources.gate(FakeClient(payload), 'BTCUSDTP')
+        # The naming rule takes uppercase letters and digits, so an all-digit
+        # base is a valid name, and a lowercase one is not.
+        four = {'name': '4_USDT', 'type': 'direct', 'quanto_multiplier': '100'}
+        self.assertEqual(sources.gate(FakeClient([four]), '4USDTP').multiplier, Decimal('100'))
+        with self.assertRaisesRegex(CheckError, 'invalid base symbol'):
+            sources.gate(FakeClient([btc]), 'btcUSDTP')
 
     def test_http_success_and_errors_are_cached(self):
         client = Client()

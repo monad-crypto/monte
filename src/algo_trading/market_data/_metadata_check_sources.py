@@ -40,7 +40,9 @@ def gate(client: Client, symbol: str) -> Observation:
     require(symbol.endswith('P'), f'Gate {symbol} is not a perpetual; spot sizes in the base and needs no entry')
     require(symbol.endswith('USDTP'), f'Gate {symbol} is not a USDT-settled perpetual')
     base = symbol[:-5]
-    require(bool(base) and base.isascii() and base.isalnum() and base.isupper(),
+    # As ``is_symbol`` in ``crates/venues/src/market_rest.rs``: uppercase ASCII
+    # letters and digits, so an all-digit base such as ``4`` is valid.
+    require(bool(base) and all(c.isascii() and (c.isupper() or c.isdigit()) for c in base),
             f'Gate {symbol} has invalid base symbol {base!r}')
     contract = f'{base}_USDT'
     rows = client.json('https://api.gateio.ws/api/v4/futures/usdt/contracts')
