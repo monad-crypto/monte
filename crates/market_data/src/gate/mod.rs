@@ -167,7 +167,9 @@ impl CategoryApp {
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
         let mut last_message = Instant::now();
-        let mut heartbeat = interval(Duration::from_secs(20));
+        let heartbeat_period = Duration::from_secs(20);
+        let mut heartbeat =
+            tokio::time::interval_at(Instant::now() + heartbeat_period, heartbeat_period);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut image_tick = interval(IMAGE_TICK);
         image_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
