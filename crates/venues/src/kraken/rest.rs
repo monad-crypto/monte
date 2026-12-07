@@ -361,6 +361,15 @@ impl Rest {
         Ok((base_amt, quote_amt))
     }
 
+    #[cfg(test)]
+    pub(crate) async fn post_private_raw(
+        &self,
+        path: &str,
+        body: Map<String, Value>,
+    ) -> Result<Value, String> {
+        self.post_private(path, body).await
+    }
+
     async fn post_private(&self, path: &str, body: Map<String, Value>) -> Result<Value, String> {
         // Retry once on `EAPI:Invalid nonce` in case wallet-balances polled
         // concurrently and arrived at Kraken out of order.

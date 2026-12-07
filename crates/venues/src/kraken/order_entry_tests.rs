@@ -1132,4 +1132,726 @@ fn trades_history_sends_consolidate_taker_false_and_errors_on_page_cap() {
     assert!(err.contains("exceeded") && err.contains("pages"), "{err}");
 }
 
+/// Live Kraken Spot verification tests and transport latency benchmark.
+///
+/// Kraken Spot has no public testnet; these tests run against mainnet at
+/// minimum order size using `KRAKEN_API_KEY` and `STRATEGY_PRIVATE_KEY` from
+/// the environment. Run individually with:
+/// `cargo test -p algo-mm-venues -- --ignored --nocapture kraken_live_`
+mod live_tests {
+    use super::*;
+    use crate::kraken::rest::Rest;
+    use crate::kraken::{DEFAULT_REST_URL, DEFAULT_WS_AUTH_URL, connect_kraken_live_venue};
+    use crate::worker::now_timestamp_ns;
+    use tokio_tungstenite::connect_async;
+
+    fn live_creds() -> (String, String, KrakenCredentials) {
+        let key = std::env::var("KRAKEN_API_KEY").expect("KRAKEN_API_KEY must be set");
+        let secret =
+            std::env::var("STRATEGY_PRIVATE_KEY").expect("STRATEGY_PRIVATE_KEY must be set");
+        let creds = KrakenCredentials::new(&key, &secret).expect("valid Kraken credentials");
+        (key, secret, creds)
+    }
+
+    async fn fetch_btc_usd_bbo() -> (f64, f64) {
+        let resp: Value = reqwest::Client::new()
+            .get(format!("{DEFAULT_REST_URL}/0/public/Ticker?pair=BTC/USD"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(resp["error"].as_array().unwrap().len(), 0, "{resp}");
+        let entry = resp["result"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap();
+        let ask: f64 = entry["a"][0].as_str().unwrap().parse().unwrap();
+        let bid: f64 = entry["b"][0].as_str().unwrap().parse().unwrap();
+        (bid, ask)
+    }
+
+    fn round_down_tick(price: f64, tick: f64) -> f64 {
+        (price / tick).floor() * tick
+    }
+
+    fn round_up_tick(price: f64, tick: f64) -> f64 {
+        (price / tick).ceil() * tick
+    }
+
+    fn round_up_lot(qty: f64, decimals: u32) -> f64 {
+        let scale = 10_f64.powi(decimals as i32);
+        (qty * scale).ceil() / scale
+    }
+
+    fn poll_events_timeout(
+        venue: &mut impl ExecutionVenue,
+        want: usize,
+        timeout: Duration,
+    ) -> Vec<TimedOrderEvent> {
+        let mut out = Vec::new();
+        let deadline = Instant::now() + timeout;
+        while out.len() < want && Instant::now() < deadline {
+            out.extend(venue.poll_with_timing());
+            if let Err(err) = venue.check_health() {
+                panic!("venue became unhealthy while waiting for events: {err}; got {out:?}");
+            }
+            if out.len() < want {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        out
+    }
+
+    fn percentile(sorted: &[f64], p: f64) -> f64 {
+        let idx = (((sorted.len() - 1) as f64) * p).round() as usize;
+        sorted[idx.min(sorted.len() - 1)]
+    }
+
+    /// Phase 1: Read-only REST checks, far-from-mid submit/cancel, reject
+    /// classification, simultaneous cancel isolation, and startup/shutdown
+    /// sweeps on live Kraken Spot BTC/USD (zero fills).
+    #[test]
+    #[ignore = "trades on live Kraken Spot (far-from-mid passive orders only)"]
+    fn kraken_live_rest_and_passive_order_lifecycle() {
+        let (api_key, api_secret_b64, creds) = live_creds();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rest = Rest::new(DEFAULT_REST_URL, creds).unwrap();
+
+        let (def, units) = rt.block_on(rest.fetch_pair_units("BTC/USD", "KRAKEN.BTCUSD")).unwrap();
+        let tick: f64 = def.tick_size.as_deref().unwrap_or("0.1").parse().unwrap();
+        let (btc_bal, usd_bal) = rt.block_on(rest.balances("BTC", "USD")).unwrap();
+        let open = rt.block_on(rest.open_orders(&units, true)).unwrap();
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let recent_trades = rt
+            .block_on(rest.trades_history("BTC/USD", now_secs - 3600))
+            .unwrap();
+        let (bid, ask) = rt.block_on(fetch_btc_usd_bbo());
+
+        eprintln!(
+            "=== Kraken BTC/USD metadata ===\n\
+             pair={} tick={tick} pair_decimals={} lot_decimals={} ordermin={:?} costmin={:?}\n\
+             balances: BTC={btc_bal} USD={usd_bal} open_orders={} recent_trades_1h={}\n\
+             BBO: bid={bid} ask={ask}",
+            def.pair,
+            def.price_precision,
+            def.qty_precision,
+            def.min_base_amount,
+            def.min_quote_amount,
+            open.len(),
+            recent_trades.len(),
+        );
+
+        let passive_price = round_down_tick(bid * 0.75, tick);
+        let min_base: f64 = def
+            .min_base_amount
+            .as_deref()
+            .unwrap_or("0.00005")
+            .parse()
+            .unwrap();
+        let min_quote: f64 = def
+            .min_quote_amount
+            .as_deref()
+            .unwrap_or("0.5")
+            .parse()
+            .unwrap();
+        let qty = round_up_lot(min_base.max((min_quote * 1.2) / passive_price), def.qty_precision);
+        assert!(
+            usd_bal >= passive_price * qty * 2.5,
+            "need at least {:.2} USD to test 2 passive orders; have {usd_bal:.2}",
+            passive_price * qty * 2.5
+        );
+        eprintln!("Using passive_price={passive_price} qty={qty} (notional={:.2} USD)", passive_price * qty);
+
+        let (mut venue, _) = connect_kraken_live_venue(KrakenLiveConfig {
+            instrument: InstrumentId::new("KRAKEN.BTCUSD"),
+            pair: "BTC/USD".to_owned(),
+            tick_size: tick,
+            rest_url: DEFAULT_REST_URL.to_owned(),
+            websocket_url: DEFAULT_WS_AUTH_URL.to_owned(),
+            api_key: api_key.clone(),
+            api_secret_b64: api_secret_b64.clone(),
+        })
+        .expect("connect Kraken live venue");
+
+        // 1. Passive submit + cancel + timestamps.
+        venue
+            .submit(submit_req("live-1", Side::Buy, passive_price, qty, true))
+            .unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        eprintln!("[1] submit event: {:?}", evs);
+        let venue_oid = match &evs[0].event {
+            OrderEvent::Accepted { venue_order_id, .. } => venue_order_id.as_str().to_owned(),
+            other => panic!("expected OrderAccepted, got {other:?}"),
+        };
+        assert!(evs[0].timing.venue_ts.is_some(), "expected venue_ts on OrderAccepted");
+
+        venue.cancel(cancel_req("live-1", None)).unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        eprintln!("[1] cancel event: {:?}", evs);
+        assert!(
+            matches!(&evs[0].event, OrderEvent::CancelAccepted { .. }),
+            "expected CancelAccepted, got {:?}",
+            evs
+        );
+        assert!(evs[0].timing.venue_ts.is_some(), "expected venue_ts on CancelAccepted");
+
+        // Confirm QueryOrders returns status=canceled and closetm once REST indexing catches up.
+        let mut info = None;
+        let q_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < q_deadline {
+            let queried = rt
+                .block_on(rest.query_orders(std::slice::from_ref(&venue_oid)))
+                .unwrap();
+            if let Some(found) = queried.get(&venue_oid)
+                && found.status == "canceled"
+            {
+                info = Some(found.clone());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let info = info.expect("QueryOrders should report status=canceled within 5s");
+        eprintln!("[1] QueryOrders({venue_oid}): {info:?}");
+        assert!(info.close_time_ns.is_some(), "expected closetm on cancelled order");
+
+        // 2. Reject classification: crossing post_only, insufficient funds.
+        // On Kraken WS v2, add_order can reply success:true (Accepted) and then
+        // immediately cancel the order on the executions channel (Expired), or
+        // reject directly as PostOnlyWouldCross if executions arrives first.
+        let cross_price = round_up_tick(ask * 1.02, tick);
+        venue
+            .submit(submit_req("live-po", Side::Buy, cross_price, qty, true))
+            .unwrap();
+        let mut po_evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        if matches!(&po_evs[0].event, OrderEvent::Accepted { .. }) && po_evs.len() < 2 {
+            po_evs.extend(poll_events_timeout(&mut venue, 1, Duration::from_secs(10)));
+        }
+        eprintln!("[2] crossing post_only events: {:?}", po_evs);
+        let rejected_post_only = matches!(
+            &po_evs[0].event,
+            OrderEvent::Rejected {
+                reason: RejectReason::PostOnlyWouldCross(_),
+                ..
+            }
+        );
+        let accepted_then_expired = po_evs.len() >= 2
+            && matches!(&po_evs[0].event, OrderEvent::Accepted { .. })
+            && matches!(&po_evs[1].event, OrderEvent::Expired { .. });
+        assert!(
+            rejected_post_only || accepted_then_expired,
+            "expected PostOnlyWouldCross or Accepted+Expired, got {po_evs:?}"
+        );
+
+        venue
+            .submit(submit_req("live-insuff", Side::Buy, passive_price, 10.0, true))
+            .unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        eprintln!("[2] insufficient funds event: {:?}", evs);
+        assert!(
+            matches!(
+                &evs[0].event,
+                OrderEvent::Rejected {
+                    reason: RejectReason::VenueError(_),
+                    ..
+                }
+            ),
+            "expected VenueError reject, got {:?}",
+            evs
+        );
+
+        // 3. Simultaneous cancels where one order is already gone on Kraken.
+        venue
+            .submit(submit_req("live-sim-a", Side::Buy, passive_price, qty, true))
+            .unwrap();
+        venue
+            .submit(submit_req(
+                "live-sim-b",
+                Side::Buy,
+                round_down_tick(passive_price - tick * 10.0, tick),
+                qty,
+                true,
+            ))
+            .unwrap();
+        let evs = poll_events_timeout(&mut venue, 2, Duration::from_secs(10));
+        assert_eq!(evs.len(), 2, "expected 2 OrderAccepted, got {evs:?}");
+        let oid_a = match &evs[0].event {
+            OrderEvent::Accepted {
+                internal_order_id,
+                venue_order_id,
+                ..
+            } if internal_order_id.as_str() == "live-sim-a" => venue_order_id.as_str().to_owned(),
+            _ => match &evs[1].event {
+                OrderEvent::Accepted { venue_order_id, .. } => venue_order_id.as_str().to_owned(),
+                other => panic!("unexpected {other:?}"),
+            },
+        };
+        // Cancel A out-of-band over REST, wait for WS execution or send cancel immediately.
+        // We queue cancels for BOTH in one cycle right after REST cancel.
+        rt.block_on(rest.cancel_order_by_txid(&oid_a)).unwrap();
+        // Drain any WS canceled event for A if it already arrived; otherwise test simultaneous cancel.
+        let _ = venue.poll_with_timing();
+        venue.cancel(cancel_req("live-sim-a", None)).unwrap();
+        venue.cancel(cancel_req("live-sim-b", None)).unwrap();
+        let evs = poll_events_timeout(&mut venue, 2, Duration::from_secs(10));
+        eprintln!("[3] simultaneous cancel events: {:?}", evs);
+        assert!(
+            evs.iter().any(|e| matches!(
+                &e.event,
+                OrderEvent::CancelAccepted { internal_order_id, .. }
+                if internal_order_id.as_str() == "live-sim-b"
+            )),
+            "live-sim-b must receive CancelAccepted: {evs:?}"
+        );
+
+        // 4. Shutdown cancel sweep on drop.
+        venue
+            .submit(submit_req("live-drop", Side::Buy, passive_price, qty, true))
+            .unwrap();
+        let evs = poll_events_timeout(&mut venue, 1, Duration::from_secs(10));
+        assert!(matches!(&evs[0].event, OrderEvent::Accepted { .. }));
+        drop(venue);
+        std::thread::sleep(Duration::from_secs(2));
+        let open_after_drop = rt.block_on(rest.open_orders(&units, true)).unwrap();
+        eprintln!("[4] open orders after drop: {:?}", open_after_drop);
+        assert!(
+            open_after_drop.is_empty(),
+            "shutdown sweep left orders open: {open_after_drop:?}"
+        );
+
+        // 5. Startup cancel sweep: rest an order directly via REST, then connect a fresh venue.
+        let mut add_body = serde_json::Map::new();
+        add_body.insert("pair".to_owned(), json!("BTC/USD"));
+        add_body.insert("type".to_owned(), json!("buy"));
+        add_body.insert("ordertype".to_owned(), json!("limit"));
+        add_body.insert("price".to_owned(), json!(format!("{passive_price:.1}")));
+        add_body.insert("volume".to_owned(), json!(format!("{qty}")));
+        add_body.insert("oflags".to_owned(), json!("post"));
+        let rest_added = rt
+            .block_on(rest.post_private_raw("/0/private/AddOrder", add_body))
+            .unwrap();
+        eprintln!("[5] placed resting order via REST: {rest_added}");
+        std::thread::sleep(Duration::from_millis(500));
+
+        let (venue2, _) = connect_kraken_live_venue(KrakenLiveConfig {
+            instrument: InstrumentId::new("KRAKEN.BTCUSD"),
+            pair: "BTC/USD".to_owned(),
+            tick_size: tick,
+            rest_url: DEFAULT_REST_URL.to_owned(),
+            websocket_url: DEFAULT_WS_AUTH_URL.to_owned(),
+            api_key,
+            api_secret_b64,
+        })
+        .expect("startup should cancel resting order");
+        let open_after_startup = rt.block_on(rest.open_orders(&units, true)).unwrap();
+        eprintln!("[5] open orders after startup: {:?}", open_after_startup);
+        assert!(open_after_startup.is_empty());
+        drop(venue2);
+    }
+
+    /// Phase 2: One minimum-size crossing IOC buy to verify real fill,
+    /// quote-denominated fee (`fee_preference: "quote"`), `TradesHistory`
+    /// `txid == exec_id`, and base balance reconciliation.
+    #[test]
+    #[ignore = "places one minimum-size crossing IOC buy on live Kraken Spot"]
+    fn kraken_live_minimum_size_fill_and_reconcile() {
+        let (api_key, api_secret_b64, creds) = live_creds();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rest = Rest::new(DEFAULT_REST_URL, creds).unwrap();
+
+        let (def, _units) = rt.block_on(rest.fetch_pair_units("BTC/USD", "KRAKEN.BTCUSD")).unwrap();
+        let tick: f64 = def.tick_size.as_deref().unwrap_or("0.1").parse().unwrap();
+        let (btc_before, usd_before) = rt.block_on(rest.balances("BTC", "USD")).unwrap();
+        let (_bid, ask) = rt.block_on(fetch_btc_usd_bbo());
+
+        let min_base: f64 = def
+            .min_base_amount
+            .as_deref()
+            .unwrap_or("0.00005")
+            .parse()
+            .unwrap();
+        let min_quote: f64 = def
+            .min_quote_amount
+            .as_deref()
+            .unwrap_or("0.5")
+            .parse()
+            .unwrap();
+        let cross_price = round_up_tick(ask * 1.005, tick);
+        let qty = round_up_lot(
+            min_base.max((min_quote * 1.2) / ask),
+            def.qty_precision,
+        );
+        eprintln!(
+            "=== Phase 2 minimum-size fill ===\n\
+             before: BTC={btc_before} USD={usd_before} ask={ask} cross_price={cross_price} qty={qty}"
+        );
+
+        let start_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            .saturating_sub(30);
+
+        let (mut venue, _) = connect_kraken_live_venue(KrakenLiveConfig {
+            instrument: InstrumentId::new("KRAKEN.BTCUSD"),
+            pair: "BTC/USD".to_owned(),
+            tick_size: tick,
+            rest_url: DEFAULT_REST_URL.to_owned(),
+            websocket_url: DEFAULT_WS_AUTH_URL.to_owned(),
+            api_key,
+            api_secret_b64,
+        })
+        .expect("connect Kraken live venue");
+
+        let mut req = submit_req("live-ioc-fill", Side::Buy, cross_price, qty, false);
+        req.time_in_force = TimeInForce::Ioc;
+        venue.submit(req).unwrap();
+
+        let mut fill_ids = Vec::new();
+        let mut total_filled = 0.0;
+        let mut total_fee = 0.0;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            for ev in venue.poll_with_timing() {
+                eprintln!("[fill] event: {ev:?}");
+                if let OrderEvent::Filled {
+                    fill_id,
+                    quantity,
+                    fee_quote,
+                    ..
+                } = &ev.event
+                {
+                    fill_ids.push(fill_id.clone());
+                    total_filled += quantity;
+                    total_fee += fee_quote;
+                }
+            }
+            venue.check_health().expect("venue healthy during fill");
+            if total_filled >= qty - 1e-12 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            total_filled >= qty - 1e-12,
+            "expected full IOC fill of {qty}, got {total_filled}"
+        );
+        assert!(total_fee > 0.0, "expected positive quote fee, got {total_fee}");
+
+        // Wait briefly for REST indexing, then verify TradesHistory & Balance.
+        std::thread::sleep(Duration::from_secs(2));
+        let trades = rt
+            .block_on(rest.trades_history("BTC/USD", start_secs))
+            .unwrap();
+        let rest_ids: Vec<&str> = trades.iter().map(|t| t.exec_id.as_str()).collect();
+        eprintln!("WS fill_ids={fill_ids:?} REST trades_history_ids={rest_ids:?}");
+        for fid in &fill_ids {
+            assert!(
+                rest_ids.contains(&fid.as_str()),
+                "WS exec_id {fid} not found in REST TradesHistory {rest_ids:?}"
+            );
+        }
+
+        let (btc_after, usd_after) = rt.block_on(rest.balances("BTC", "USD")).unwrap();
+        let delta_btc = btc_after - btc_before;
+        let lot_step = 10_f64.powi(-(def.qty_precision as i32));
+        eprintln!(
+            "after: BTC={btc_after} (delta={delta_btc}, expected={total_filled}) USD={usd_after} (delta={:.4}, fee={total_fee:.6})",
+            usd_after - usd_before
+        );
+        assert!(
+            (delta_btc - total_filled).abs() <= lot_step * 1.5,
+            "BTC balance delta {delta_btc} != filled {total_filled}"
+        );
+        drop(venue);
+    }
+
+    /// Phase 3: Benchmark WS v2 single-order (`add_order`/`cancel_order`),
+    /// WS v2 batch (`batch_add` + `cancel_order`), and REST
+    /// (`/0/private/AddOrder` + `/0/private/CancelOrder`) round-trip latency.
+    #[test]
+    #[ignore = "benchmarks live Kraken Spot order-entry transports with far-from-mid orders"]
+    fn kraken_live_transport_latency_benchmark() {
+        let (_api_key, _api_secret_b64, creds) = live_creds();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rest = Rest::new(DEFAULT_REST_URL, creds).unwrap();
+
+        let (def, units) = rt.block_on(rest.fetch_pair_units("BTC/USD", "KRAKEN.BTCUSD")).unwrap();
+        let tick: f64 = def.tick_size.as_deref().unwrap_or("0.1").parse().unwrap();
+        let (bid, _ask) = rt.block_on(fetch_btc_usd_bbo());
+        let passive_price = round_down_tick(bid * 0.70, tick);
+        let min_base: f64 = def
+            .min_base_amount
+            .as_deref()
+            .unwrap_or("0.00005")
+            .parse()
+            .unwrap();
+        let min_quote: f64 = def
+            .min_quote_amount
+            .as_deref()
+            .unwrap_or("0.5")
+            .parse()
+            .unwrap();
+        let qty = round_up_lot(
+            min_base.max((min_quote * 1.2) / passive_price),
+            def.qty_precision,
+        );
+        let price_num: serde_json::Number = format!("{passive_price:.1}").parse().unwrap();
+        let qty_num: serde_json::Number = format!("{qty}").parse().unwrap();
+
+        const N: usize = 10;
+        let token = rt.block_on(rest.ws_token()).unwrap();
+
+        // 1. WS v2 single-order add_order + cancel_order.
+        let (ws_add_ms, ws_cancel_ms, ws_batch_add_ms) = rt.block_on(async {
+            let (mut ws, _) = connect_async(DEFAULT_WS_AUTH_URL).await.unwrap();
+            let mut req_id = 100u64;
+            let mut add_lat = Vec::with_capacity(N);
+            let mut cancel_lat = Vec::with_capacity(N);
+            let mut batch_add_lat = Vec::with_capacity(N);
+
+            // Warmup frame (ping).
+            ws.send(Message::Text(
+                json!({"method": "ping", "req_id": 1}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Message::Text(t) = msg
+                    && let Ok(v) = serde_json::from_str::<Value>(&t)
+                    && v["req_id"].as_u64() == Some(1)
+                {
+                    break;
+                }
+            }
+
+            for i in 0..N {
+                req_id += 1;
+                let rid = req_id;
+                let cloid = format!("bw{:010x}{i:02x}", now_timestamp_ns() & 0xff_ffff_ffff);
+                let t0 = Instant::now();
+                ws.send(Message::Text(
+                    json!({
+                        "method": "add_order",
+                        "params": {
+                            "order_type": "limit",
+                            "side": "buy",
+                            "order_qty": qty_num,
+                            "symbol": "BTC/USD",
+                            "limit_price": price_num,
+                            "time_in_force": "gtc",
+                            "post_only": true,
+                            "fee_preference": "quote",
+                            "cl_ord_id": cloid,
+                            "token": token,
+                        },
+                        "req_id": rid,
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .unwrap();
+                let mut ok = false;
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(t) = msg
+                        && let Ok(v) = serde_json::from_str::<Value>(&t)
+                        && v["req_id"].as_u64() == Some(rid)
+                    {
+                        ok = v["success"].as_bool().unwrap_or(false);
+                        assert!(ok, "WS add_order failed: {v}");
+                        add_lat.push(t0.elapsed().as_secs_f64() * 1000.0);
+                        break;
+                    }
+                }
+                assert!(ok);
+
+                req_id += 1;
+                let crid = req_id;
+                let tc0 = Instant::now();
+                ws.send(Message::Text(
+                    json!({
+                        "method": "cancel_order",
+                        "params": {
+                            "cl_ord_id": [cloid],
+                            "token": token,
+                        },
+                        "req_id": crid,
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .unwrap();
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(t) = msg
+                        && let Ok(v) = serde_json::from_str::<Value>(&t)
+                        && v["req_id"].as_u64() == Some(crid)
+                    {
+                        assert!(v["success"].as_bool().unwrap_or(false), "WS cancel failed: {v}");
+                        cancel_lat.push(tc0.elapsed().as_secs_f64() * 1000.0);
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+            }
+
+            // Let Starter-tier order rate counter decay before batch_add.
+            tokio::time::sleep(Duration::from_secs(10)).await;
+
+            // 2. WS v2 batch_add (2 orders per batch; Kraken requires >= 2) + cancel_order.
+            for i in 0..N {
+                req_id += 1;
+                let rid = req_id;
+                let cloid1 = format!("ba{:010x}{i:02x}", now_timestamp_ns() & 0xff_ffff_ffff);
+                let cloid2 = format!("bb{:010x}{i:02x}", now_timestamp_ns() & 0xff_ffff_ffff);
+                let t0 = Instant::now();
+                ws.send(Message::Text(
+                    json!({
+                        "method": "batch_add",
+                        "params": {
+                            "symbol": "BTC/USD",
+                            "orders": [
+                                {
+                                    "order_type": "limit",
+                                    "side": "buy",
+                                    "order_qty": qty_num,
+                                    "limit_price": price_num,
+                                    "time_in_force": "gtc",
+                                    "post_only": true,
+                                    "fee_preference": "quote",
+                                    "cl_ord_id": cloid1,
+                                },
+                                {
+                                    "order_type": "limit",
+                                    "side": "buy",
+                                    "order_qty": qty_num,
+                                    "limit_price": price_num,
+                                    "time_in_force": "gtc",
+                                    "post_only": true,
+                                    "fee_preference": "quote",
+                                    "cl_ord_id": cloid2,
+                                }
+                            ],
+                            "token": token,
+                        },
+                        "req_id": rid,
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .unwrap();
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(t) = msg
+                        && let Ok(v) = serde_json::from_str::<Value>(&t)
+                        && v["req_id"].as_u64() == Some(rid)
+                    {
+                        assert!(v["success"].as_bool().unwrap_or(false), "WS batch_add failed: {v}");
+                        batch_add_lat.push(t0.elapsed().as_secs_f64() * 1000.0);
+                        break;
+                    }
+                }
+
+                req_id += 1;
+                let crid = req_id;
+                ws.send(Message::Text(
+                    json!({
+                        "method": "cancel_order",
+                        "params": {
+                            "cl_ord_id": [cloid1, cloid2],
+                            "token": token,
+                        },
+                        "req_id": crid,
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .unwrap();
+                let mut cancel_replies = 0usize;
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(t) = msg
+                        && let Ok(v) = serde_json::from_str::<Value>(&t)
+                        && v["req_id"].as_u64() == Some(crid)
+                    {
+                        cancel_replies += 1;
+                        if cancel_replies >= 2 {
+                            break;
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(2000)).await;
+            }
+            (add_lat, cancel_lat, batch_add_lat)
+        });
+
+        // Let rate counter decay before REST benchmark.
+        std::thread::sleep(Duration::from_secs(10));
+
+        // 3. REST /0/private/AddOrder + /0/private/CancelOrder.
+        let mut rest_add_ms = Vec::with_capacity(N);
+        let mut rest_cancel_ms = Vec::with_capacity(N);
+        for _ in 0..N {
+            let mut body = serde_json::Map::new();
+            body.insert("pair".to_owned(), json!("BTC/USD"));
+            body.insert("type".to_owned(), json!("buy"));
+            body.insert("ordertype".to_owned(), json!("limit"));
+            body.insert("price".to_owned(), json!(format!("{passive_price:.1}")));
+            body.insert("volume".to_owned(), json!(format!("{qty}")));
+            body.insert("oflags".to_owned(), json!("post"));
+            let t0 = Instant::now();
+            let res = rt
+                .block_on(rest.post_private_raw("/0/private/AddOrder", body))
+                .unwrap();
+            rest_add_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            let txid = res["txid"][0].as_str().unwrap().to_owned();
+
+            let tc0 = Instant::now();
+            rt.block_on(rest.cancel_order_by_txid(&txid)).unwrap();
+            rest_cancel_ms.push(tc0.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+
+        // Confirm no open orders remain.
+        let remaining = rt.block_on(rest.open_orders(&units, true)).unwrap();
+        assert!(remaining.is_empty(), "orders left open after benchmark: {remaining:?}");
+
+        for (label, mut samples) in [
+            ("WS v2 add_order", ws_add_ms),
+            ("WS v2 cancel_order", ws_cancel_ms),
+            ("WS v2 batch_add(2)", ws_batch_add_ms),
+            ("REST AddOrder", rest_add_ms),
+            ("REST CancelOrder", rest_cancel_ms),
+        ] {
+            samples.sort_by(|a, b| a.total_cmp(b));
+            eprintln!(
+                "{label:20} n={:2}  p50={:6.2}ms  p90={:6.2}ms  p99={:6.2}ms  min={:6.2}ms  max={:6.2}ms",
+                samples.len(),
+                percentile(&samples, 0.50),
+                percentile(&samples, 0.90),
+                percentile(&samples, 0.99),
+                samples[0],
+                samples[samples.len() - 1],
+            );
+        }
+    }
+}
+
+
 

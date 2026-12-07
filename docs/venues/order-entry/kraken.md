@@ -189,13 +189,30 @@ Shutdown:
   `crates/venues/src/kraken/`: `signing.rs` (HMAC-SHA512 + monotonic nonce),
   `units.rs`, `rest.rs`, `orders.rs`, `live.rs`, `live/recovery.rs`, and
   `order_entry_tests.rs`. Runtime wiring is in `crates/runtime/src/kraken.rs`.
-- **Transport choice (not yet benchmarked):** Kraken Spot offers both
-  WebSocket v2 (`add_order` / `cancel_order`, plus `batch_add` /
-  `batch_cancel`) and REST (`/0/private/AddOrder`, `/0/private/CancelOrder`).
+- **Transport choice & latency benchmark:** Kraken Spot offers WebSocket v2
+  (`add_order` / `cancel_order`, plus `batch_add` requiring ≥2 orders) and
+  REST (`/0/private/AddOrder`, `/0/private/CancelOrder`). Measured on
+  `BTC/USD` from `fal1` (10 far-from-mid cycles each, paced within the
+  Starter-tier rate counter):
+
+  | Transport | p50 | p90 | p99 | min | max |
+  | :--- | ---: | ---: | ---: | ---: | ---: |
+  | WS v2 `add_order` | 25.31 ms | 26.10 ms | 32.39 ms | 24.42 ms | 32.39 ms |
+  | WS v2 `cancel_order` | 24.83 ms | 25.09 ms | 25.63 ms | 24.03 ms | 25.63 ms |
+  | WS v2 `batch_add(2)` | 25.52 ms | 25.69 ms | 25.82 ms | 24.64 ms | 25.82 ms |
+  | REST `AddOrder` | 33.06 ms | 35.15 ms | 40.89 ms | 30.35 ms | 40.89 ms |
+  | REST `CancelOrder` | 33.25 ms | 36.06 ms | 38.25 ms | 31.32 ms | 38.25 ms |
+
   The adapter uses persistent WebSocket v2 single-order `add_order` and
-  `cancel_order` to avoid per-request HTTP/HMAC overhead and keep `req_id`
-  unambiguous on error replies; live latency comparison against REST and batch
-  endpoints has not yet been measured.
+  `cancel_order` (~8 ms faster than REST, tighter tails, and `req_id`
+  unambiguously identifies each order on error replies without a `result`
+  object). Live `#[ignore]` verification and benchmark tests live in
+  `crates/venues/src/kraken/order_entry_tests.rs` (`kraken_live_*`).
+- **Crossing `post_only` behavior (observed live):** Kraken WS v2 may reply
+  `add_order` `success: true` (`Accepted`) and then cancel the order on
+  `executions` ~50–100 µs later (`Expired`), or emit `executions` first
+  (`Rejected(PostOnlyWouldCross)`). Both transitions are valid for the order
+  manager.
 - **Capabilities** (`algo_mm_core::venue_capabilities`, `KRAKEN`):
   `client_order_ids: true`, `modify: ModifySupport::Unsupported`,
   `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false`.
