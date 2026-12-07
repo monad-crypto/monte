@@ -321,6 +321,24 @@ impl UntimedRequests {
             .extend(command.internal_order_ids().into_iter().cloned());
     }
 
+    /// Account for a single request ID taken from the strategy.
+    pub(crate) fn take_id(&mut self, internal_order_id: InternalOrderId) {
+        self.untimed.push(internal_order_id);
+    }
+
+    /// Time a single previously taken request with default timing when nothing
+    /// was sent for it (e.g. signing failed before the network write).
+    pub(crate) fn not_sent(&mut self, output: &WorkerOutput, internal_order_id: &InternalOrderId) {
+        let Some(at) = self.untimed.iter().position(|id| id == internal_order_id) else {
+            return;
+        };
+        self.untimed.remove(at);
+        output.time(
+            internal_order_id.clone(),
+            ActionLifecycleTimestamps::default(),
+        );
+    }
+
     /// Time the requests a send carried, oldest first: it started at
     /// `started` and returned at `done`, `None` when it failed. An ID not
     /// taken, such as a replace's cancel of its old order, is skipped.

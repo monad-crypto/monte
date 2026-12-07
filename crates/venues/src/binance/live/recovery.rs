@@ -9,10 +9,11 @@
 //!    expected value from startup + fills. Any unexplained discrepancy is fatal.
 
 use super::{Session, open_sockets};
-use crate::live_session::{Interrupt, position_confirmed, retry_until};
+use crate::live_session::{
+    Interrupt, drain_commands_during_recovery, position_confirmed, retry_until,
+};
 use crate::worker::now_timestamp_ns;
-use algo_mm_execution::{ExecutionError, RejectReason};
-use tokio::sync::mpsc::error::TryRecvError;
+use algo_mm_execution::ExecutionError;
 use tokio::time::{Instant, sleep};
 
 impl Session {
@@ -184,19 +185,10 @@ impl Session {
     /// record is ever left untimed, and return `Interrupt::Shutdown` if the
     /// strategy has dropped the venue.
     fn reject_queued_commands(&mut self) -> Result<(), Interrupt> {
-        loop {
-            match self.commands.try_recv() {
-                Ok(command) => {
-                    let events = command.rejected(
-                        now_timestamp_ns(),
-                        RejectReason::NotSent("Binance connection lost; recovering".to_owned()),
-                    );
-                    self.output.answered_locally(&command);
-                    self.output.emit_all(events);
-                }
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(TryRecvError::Disconnected) => return Err(Interrupt::Shutdown),
-            }
+        if drain_commands_during_recovery(&mut self.commands, &self.output, "Binance") {
+            Err(Interrupt::Shutdown)
+        } else {
+            Ok(())
         }
     }
 }

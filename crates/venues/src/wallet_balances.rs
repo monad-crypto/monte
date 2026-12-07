@@ -87,6 +87,13 @@ pub enum BalanceSource {
         api_key: String,
         api_secret: String,
     },
+    /// Coinbase Advanced Trade spot account (authenticated via CDP JWT).
+    Coinbase {
+        rest_url: String,
+        base_currency: String,
+        quote_currency: String,
+        signer: crate::coinbase::CoinbaseSigner,
+    },
 }
 
 /// Reads use a separate client and a bounded timeout.
@@ -117,6 +124,11 @@ impl BalanceReader {
                 }
             }
             BalanceSource::Binance { .. } | BalanceSource::Bybit { .. } => {}
+            BalanceSource::Coinbase { .. } => {
+                if owner.trim().is_empty() {
+                    return Err(EvmError::new("Coinbase API key name is empty"));
+                }
+            }
             _ => {
                 parse_address(&owner)?;
             }
@@ -272,6 +284,33 @@ impl BalanceReader {
         {
             return read_bybit_balances(rest_url, *category, symbol, base, quote, api_key, api_secret);
         }
+        if let BalanceSource::Coinbase {
+            rest_url,
+            base_currency,
+            quote_currency,
+            signer,
+        } = &self.source
+        {
+            let (base, quote) = crate::coinbase::fetch_spot_balances_blocking(
+                rest_url,
+                base_currency,
+                quote_currency,
+                signer,
+            )
+            .map_err(EvmError::new)?;
+            return Ok(vec![
+                WalletBalance {
+                    asset: base_currency.clone(),
+                    amount: base.to_string(),
+                    kind: "deposited".to_owned(),
+                },
+                WalletBalance {
+                    asset: quote_currency.clone(),
+                    amount: quote.to_string(),
+                    kind: "deposited".to_owned(),
+                },
+            ]);
+        }
         self.rpc
             .as_ref()
             .ok_or_else(|| EvmError::new("Balance RPC is not configured"))?;
@@ -399,7 +438,8 @@ impl BalanceReader {
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
             | BalanceSource::Binance { .. }
-            | BalanceSource::Bybit { .. } => {
+            | BalanceSource::Bybit { .. }
+            | BalanceSource::Coinbase { .. } => {
                 unreachable!("read over HTTP above")
             }
         }

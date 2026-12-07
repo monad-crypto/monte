@@ -244,9 +244,8 @@ impl Session {
                 self.output.stop(error);
                 self.untimed.drain(&self.output);
                 self.cancel_everything(connected).await;
-                while let Some(command) = self.commands.recv().await {
-                    self.output.answered_locally(&command);
-                }
+                crate::live_session::drain_commands_after_fatal(&mut self.commands, &self.output)
+                    .await;
             }
         }
     }

@@ -154,6 +154,24 @@ fn minimum(text: &Option<String>) -> f64 {
         .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap_or(0.0)
 }
+/// Coinbase: whole steps of `base_increment`, at least `base_min_size`, and
+/// worth at least `quote_min_size`, matching what simulation reads from the
+/// recorded market definition.
+pub fn coinbase_order_rules(
+    units: &algo_mm_venues::coinbase::MarketUnits,
+) -> Result<OrderSizeRules, String> {
+    let size_units = units_per_step(units.base_increment).ok_or_else(|| {
+        format!(
+            "Coinbase {} base_increment {} is not 1/N for a whole number N",
+            units.product_id, units.base_increment
+        )
+    })?;
+    Ok(OrderSizeRules {
+        size_units: Some(size_units),
+        min_notional: units.quote_min_size.unwrap_or(0.0),
+        min_quantity: units.base_min_size.unwrap_or(0.0),
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +324,29 @@ mod tests {
         assert_eq!(rules.min_notional, 5.0);
         assert!(!rules.meets_minimum(0.00001, 100_000.0));
         assert!(rules.meets_minimum(0.0001, 100_000.0));
+    }
+
+    #[test]
+    fn coinbase_rules_use_base_increment_and_minimums() {
+        let units = algo_mm_venues::coinbase::MarketUnits {
+            product_id: "MON-USD".to_owned(),
+            base_currency: "MON".to_owned(),
+            quote_currency: "USD".to_owned(),
+            quote_increment: 0.00001,
+            price_decimals: 5,
+            base_increment: 0.01,
+            size_decimals: 2,
+            base_min_size: Some(1.0),
+            base_max_size: Some(1_000_000.0),
+            quote_min_size: Some(1.0),
+            quote_max_size: None,
+        };
+        let rules = coinbase_order_rules(&units).unwrap();
+        assert_eq!(rules.size_units, Some(100.0));
+        assert_eq!(rules.min_quantity, 1.0);
+        assert_eq!(rules.min_notional, 1.0);
+        assert!(!rules.meets_minimum(0.5, 5.0));
+        assert!(!rules.meets_minimum(1.0, 0.5));
+        assert!(rules.meets_minimum(2.0, 0.5));
     }
 }

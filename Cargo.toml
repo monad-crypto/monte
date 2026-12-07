@@ -65,6 +65,7 @@ num-traits = "0.2"
 poseidon-hash = "=0.1.4"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }
+ring = "0.17"
 ryu = "1"
 secp256k1 = { version = "0.31", features = ["recovery", "global-context"] }
 serde = { version = "1", features = ["derive"] }

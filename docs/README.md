@@ -64,7 +64,7 @@ and process layout.
 | Uniswap v4 (UNIV4) | [✓](venues/market-data/univ4.md) |  | Monad | Spot (AMM) | Levels, drawn from each pool |
 | Binance | [✓](venues/market-data/binance.md) | [✓](venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
 | Bybit | [✓](venues/market-data/bybit.md) | [✓](venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
-| Coinbase | [✓](venues/market-data/coinbase.md) |  | Off-chain | Spot | Levels |
+| Coinbase | [✓](venues/market-data/coinbase.md) | [✓](venues/order-entry/coinbase.md) | Off-chain | Spot | Levels |
 | Gate | [✓](venues/market-data/gate.md) |  | Off-chain | Spot, perpetual | Levels |
 | Kraken | [✓](venues/market-data/kraken.md) | [✓](venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
 | OKX | [✓](venues/market-data/okx.md) | [✓](venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |

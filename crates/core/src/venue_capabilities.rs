@@ -277,6 +277,20 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             cancel_all: true,
             ..NO_ADAPTER
         },
+        // Established from Coinbase Advanced Trade API docs
+        // (docs.cdp.coinbase.com): `POST /api/v3/brokerage/orders/batch_cancel`
+        // takes exchange `order_ids`, not `client_order_id`; `orders/edit`
+        // mutates in place under the same `order_id` with total-including-filled
+        // size so the adapter sends no modify; `limit_limit_gtc` takes
+        // `post_only: false` and `sor_limit_ioc` crosses, so resting orders need
+        // not be post-only; `user` WebSocket `orders[]` and REST order records
+        // report `total_fees` in quote currency; and there is no scoped
+        // cancel-all endpoint (`batch_cancel` names each order ID).
+        "COINBASE" => VenueCapabilities {
+            client_order_ids: false,
+            modify: ModifySupport::Unsupported,
+            ..NO_ADAPTER
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -397,6 +411,16 @@ mod tests {
                 false,
                 true,
                 true,
+            ),
+            (
+                "COINBASE",
+                false,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
             ),
             (
                 "BINANCE",

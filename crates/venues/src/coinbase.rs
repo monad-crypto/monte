@@ -7,6 +7,23 @@
 //! keeping only ASCII letters and digits: `MON-USD` is `MONUSD`. Every market
 //! already recorded is named by it, which a test pins.
 
+mod live;
+#[cfg(test)]
+mod order_entry_tests;
+mod orders;
+pub mod signing;
+pub mod units;
+
+pub use live::{
+    CoinbaseLiveConfig, DEFAULT_BROKERAGE_REST_URL, DEFAULT_USER_WS_URL,
+    connect_coinbase_live_venue,
+};
+pub use live::rest::{
+    fetch_brokerage_product_blocking, fetch_portfolio_id_blocking, fetch_spot_balances_blocking,
+};
+pub use signing::CoinbaseSigner;
+pub use units::{BrokerageProduct, MarketUnits};
+
 use serde::{Deserialize, Serialize};
 
 /// The instrument ID prefix.
@@ -15,7 +32,7 @@ pub const VENUE: &str = "COINBASE";
 /// product the Advanced Trade websocket serves.
 pub const DEFAULT_REST_URL: &str = "https://api.exchange.coinbase.com";
 /// Bumped when [`MarketDefinition`] changes shape.
-pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+pub const DEFINITION_SCHEMA_VERSION: u32 = 2;
 
 /// Everything needed to read one Coinbase product's recording, as the
 /// products API described it when the market was resolved. Recorders write it
@@ -36,6 +53,12 @@ pub struct MarketDefinition {
     pub quote_increment: String,
     /// The size grid, in base units: `1`.
     pub base_increment: String,
+    /// Minimum base order size, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_min_size: Option<String>,
+    /// Minimum quote notional (`min_market_funds` / `quote_min_size`), when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_min_size: Option<String>,
 }
 
 impl MarketDefinition {
@@ -53,6 +76,10 @@ pub struct Product {
     pub quote_currency: String,
     pub quote_increment: String,
     pub base_increment: String,
+    #[serde(default)]
+    pub base_min_size: Option<String>,
+    #[serde(default)]
+    pub min_market_funds: Option<String>,
 }
 
 /// The definitions of `product_ids`, in order, from the `/products` listing.
@@ -85,6 +112,14 @@ pub fn resolve(
                 quote: product.quote_currency.clone(),
                 quote_increment: product.quote_increment.clone(),
                 base_increment: product.base_increment.clone(),
+                base_min_size: product
+                    .base_min_size
+                    .clone()
+                    .filter(|s| !s.trim().is_empty()),
+                quote_min_size: product
+                    .min_market_funds
+                    .clone()
+                    .filter(|s| !s.trim().is_empty()),
             })
         })
         .collect()
@@ -179,7 +214,7 @@ mod tests {
         assert_eq!(
             definition,
             MarketDefinition {
-                schema_version: 1,
+                schema_version: DEFINITION_SCHEMA_VERSION,
                 instrument: "COINBASE.MONUSD".to_owned(),
                 product_id: "MON-USD".to_owned(),
                 kind: "spot".to_owned(),
@@ -187,6 +222,8 @@ mod tests {
                 quote: "USD".to_owned(),
                 quote_increment: "0.000001".to_owned(),
                 base_increment: "1".to_owned(),
+                base_min_size: None,
+                quote_min_size: Some("1".to_owned()),
             }
         );
         assert_eq!(definition.symbol(), "MONUSD");

@@ -96,7 +96,7 @@ must not contain `strategy` or `strategy_path`.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, `Kraken`, `Lighter`, `Okx`, `Binance`, or `Bybit`. |
+| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, `Kraken`, `Lighter`, `Okx`, `Binance`, `Bybit`, or `Coinbase`. |
 | `venues` | one of `venue`, `venues` | A list of venue configs, for a strategy trading several venues: one per instrument its actors trade. Errors name each as `venues[i]`. See [Several Venues](../operations/live-strategies.md#several-venues). |
 | `onchain_blocks` | no | Which blocks on-chain feeds follow: `finalized` (the default) or `proposed`, on the live stream's proposed channel. See [Proposed Channel](market-data-spec/onchain-engine.md#proposed-channel). |
 | `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
@@ -109,7 +109,8 @@ API credentials instead of a wallet key. Venues may share a
 key only where their nonces cannot collide: at most one venue per key sends
 its own transactions (Perpl, Crystal, `Kuru2` with `order_entry` `direct`),
 at most one signs Kuru Relay intents (`Kuru2` through Relay), and a
-HelloTrade, Hyperliquid, Kraken, or Lighter venue shares its key with nothing.
+HelloTrade, Hyperliquid, Kraken, Lighter, or Coinbase venue shares its key with
+nothing.
 
 `venue` fields by `type`:
 
@@ -155,10 +156,14 @@ HelloTrade, Hyperliquid, Kraken, or Lighter venue shares its key with nothing.
   for live `spot`), and optionally `network`, `api_key_env` (default
   `BYBIT_API_KEY`), `api_secret_env` (default `BYBIT_API_SECRET`), and
   `shutdown_grace_secs`; see [Bybit Order Entry](../venues/order-entry/bybit.md).
-- `Kuru2`, `Crystal`, `Kraken`, `Okx` spot, `Binance` spot, and `Bybit` spot
-  also take `target_base_quantity`, the base balance the account holds when
-  flat. Required to trade live: the run starts at the account's base balance
-  minus it. See
+- `Coinbase`: `instrument`, `product_id`, `tick_size`, `target_base_quantity`,
+  optional `api_key_name_env` (default `COINBASE_API_KEY_NAME`), and optionally
+  `shutdown_grace_secs`; see
+  [Coinbase Live](../venues/order-entry/coinbase.md).
+- `Kuru2`, `Crystal`, `Kraken`, `Okx` spot, `Binance` spot, `Bybit` spot, and
+  `Coinbase` also take `target_base_quantity`, the base balance the account
+  holds when flat. Required to trade live: the run starts at the account's base
+  balance minus it. See
   [Position At Startup](../operations/live-strategies.md#position-at-startup).
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.
@@ -255,15 +260,15 @@ Top-level simulation fields:
 | `init_ns` | no | Warmup timestamp. Must be less than or equal to `start_ns`. |
 | `default_tick_size` | yes | Positive default tick size. |
 | `tick_sizes` | no | Instrument-specific tick-size overrides. |
-| `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment` or else `quantity_precision`, Hyperliquid `sz_decimals`, Lighter `size_decimals`). |
-| `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
+| `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment` or else `quantity_precision`, Hyperliquid `sz_decimals`, Lighter `size_decimals`, Coinbase `base_increment`). |
+| `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`, Coinbase `quote_min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
 | `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
 | `gas` | no | KURU2 instrument-to-gas map, for `direct` order entry. An instrument not listed pays no gas. See [Gas](#gas). |
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
 | `output` | no | Output paths for single-case specs. |
 
-A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`), where its segments carry it.
+A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`, Coinbase `base_min_size`), where its segments carry it.
 
 ### Gas
 

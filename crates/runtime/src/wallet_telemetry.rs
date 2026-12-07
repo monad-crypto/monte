@@ -107,6 +107,7 @@ impl WalletMonitor {
             VenueConfig::Okx(v) => v.instrument.clone(),
             VenueConfig::Binance(v) => v.instrument.clone(),
             VenueConfig::Bybit(v) => v.instrument.clone(),
+            VenueConfig::Coinbase(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -292,6 +293,17 @@ pub(crate) fn balance_reader(
                 api_secret,
             }
         }
+        VenueConfig::Coinbase(v) => {
+            let product_id = v.product_id.as_deref().ok_or("Missing Coinbase product_id")?;
+            let (base_currency, quote_currency) = crate::coinbase::coinbase_currencies(product_id)?;
+            let signer = crate::coinbase::coinbase_signer(config, v)?;
+            BalanceSource::Coinbase {
+                rest_url: algo_mm_venues::coinbase::DEFAULT_BROKERAGE_REST_URL.to_owned(),
+                base_currency,
+                quote_currency,
+                signer,
+            }
+        }
     };
     let rpc_url = if matches!(
         source,
@@ -302,6 +314,7 @@ pub(crate) fn balance_reader(
             | BalanceSource::Okx { .. }
             | BalanceSource::Binance { .. }
             | BalanceSource::Bybit { .. }
+            | BalanceSource::Coinbase { .. }
     ) {
         None
     } else {

@@ -1,11 +1,10 @@
 use crate::{
     ActorConfig, ActorFields, BinanceCategoryConfig, BinanceVenueConfig, BybitCategoryConfig,
-    BybitVenueConfig, CrystalVenueConfig,
-    FeedConfig, FeedSettings, GlobalPositionProjectorConfig, HelloTradeVenueConfig,
-    HyperliquidVenueConfig, KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig,
-    LookaheadConfig, OkxVenueConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams,
-    PostTradeConfig, PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig,
-    VenueConfig,
+    BybitVenueConfig, CoinbaseVenueConfig, CrystalVenueConfig, FeedConfig, FeedSettings,
+    GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig,
+    KrakenVenueConfig, KuruVenueConfig, LighterVenueConfig, LookaheadConfig, OkxVenueConfig,
+    PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode,
+    QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
@@ -1007,10 +1006,7 @@ fn validate_private_key_env(venue: &VenueConfig, errors: &mut Vec<ValidationErro
     let Some(name) = venue.configured_private_key_env() else {
         return;
     };
-    let valid = !name.is_empty()
-        && !name.starts_with(|c: char| c.is_ascii_digit())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid {
+    if !is_env_name(name) {
         errors.push(ValidationError::new(
             "venue.private_key_env",
             "must name an environment variable: letters, digits, and underscores",
@@ -1056,28 +1052,106 @@ fn validate_separate_signing_keys(
             format!(
                 "{} all sign with {name}, and their nonces would collide; give each venue \
                  that sends its own transactions (Perpl, Crystal, Kuru2 direct) or trades \
-                 HelloTrade, Hyperliquid, Kraken or Lighter its own key. A Kuru2 venue through Relay may share \
+                 HelloTrade, Hyperliquid, Kraken, Lighter, or Coinbase its own key. A Kuru2 venue through Relay may share \
                  one",
                 paths.join(", ")
             ),
         ));
     }
-    // HMAC API-key venues (Kraken, OKX, Binance, Bybit) do not hold a wallet key;
-    // two venues on the same exchange in one strategy must not share an API key / account.
-    let mut by_api_key: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
-    for (index, venue) in venues.iter().enumerate() {
-        let key = match venue {
-            VenueConfig::Kraken(kraken) => Some(("Kraken", kraken.api_key_env())),
-            VenueConfig::Okx(okx) => Some(("OKX", okx.api_key_env())),
-            VenueConfig::Binance(binance) => Some(("Binance", binance.api_key_env())),
-            VenueConfig::Bybit(bybit) => Some(("Bybit", bybit.api_key_env())),
+    // API-key venues (Kraken, OKX, Binance, Bybit, Coinbase) must not share an
+    // API key / account across two venues on the same exchange in one strategy.
+    validate_distinct_api_key_envs(
+        venues,
+        listed_venues,
+        "api_key_env",
+        |venue| match venue {
+            VenueConfig::Kraken(kraken) => Some(kraken.api_key_env()),
             _ => None,
-        };
-        if let Some(key) = key {
-            by_api_key.entry(key).or_default().push(index);
+        },
+        |paths, name| {
+            format!(
+                "{paths} all use Kraken API key {name}; give each Kraken venue its own API key and account"
+            )
+        },
+        errors,
+    );
+    validate_distinct_api_key_envs(
+        venues,
+        listed_venues,
+        "api_key_env",
+        |venue| match venue {
+            VenueConfig::Okx(okx) => Some(okx.api_key_env()),
+            _ => None,
+        },
+        |paths, name| {
+            format!(
+                "{paths} all use OKX API key {name}; give each OKX venue its own API key and account"
+            )
+        },
+        errors,
+    );
+    validate_distinct_api_key_envs(
+        venues,
+        listed_venues,
+        "api_key_env",
+        |venue| match venue {
+            VenueConfig::Binance(binance) => Some(binance.api_key_env()),
+            _ => None,
+        },
+        |paths, name| {
+            format!(
+                "{paths} all use Binance API key {name}; give each Binance venue its own API key and account"
+            )
+        },
+        errors,
+    );
+    validate_distinct_api_key_envs(
+        venues,
+        listed_venues,
+        "api_key_env",
+        |venue| match venue {
+            VenueConfig::Bybit(bybit) => Some(bybit.api_key_env()),
+            _ => None,
+        },
+        |paths, name| {
+            format!(
+                "{paths} all use Bybit API key {name}; give each Bybit venue its own API key and account"
+            )
+        },
+        errors,
+    );
+    validate_distinct_api_key_envs(
+        venues,
+        listed_venues,
+        "api_key_name_env",
+        |venue| match venue {
+            VenueConfig::Coinbase(cb) => Some(cb.api_key_name_env()),
+            _ => None,
+        },
+        |paths, name| {
+            format!(
+                "{paths} all use Coinbase API key name env {name}; give each Coinbase venue its own API key and portfolio"
+            )
+        },
+        errors,
+    );
+}
+
+fn validate_distinct_api_key_envs<'a>(
+    venues: &'a [VenueConfig],
+    listed_venues: bool,
+    field: &str,
+    env_for: impl Fn(&'a VenueConfig) -> Option<&'a str>,
+    message: impl Fn(&str, &str) -> String,
+    errors: &mut Vec<ValidationError>,
+) {
+    let mut by_env: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, venue) in venues.iter().enumerate() {
+        if let Some(name) = env_for(venue) {
+            by_env.entry(name).or_default().push(index);
         }
     }
-    for ((label, name), indices) in by_api_key {
+    for (name, indices) in by_env {
         if indices.len() <= 1 {
             continue;
         }
@@ -1086,11 +1160,8 @@ fn validate_separate_signing_keys(
             .map(|&index| venue_path(listed_venues, index))
             .collect();
         errors.push(ValidationError::new(
-            format!("{}.api_key_env", paths[paths.len() - 1]),
-            format!(
-                "{} all use {label} API key {name}; give each {label} venue its own API key and account",
-                paths.join(", ")
-            ),
+            format!("{}.{field}", paths[paths.len() - 1]),
+            message(&paths.join(", "), name),
         ));
     }
 }
@@ -1109,6 +1180,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Kraken(config) => validate_kraken_venue(config, errors),
         VenueConfig::Lighter(config) => validate_lighter_venue(config, errors),
         VenueConfig::Okx(config) => validate_okx_venue(config, errors),
+        VenueConfig::Coinbase(config) => validate_coinbase_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
         VenueConfig::Binance(config) => validate_binance_venue(config, errors),
         VenueConfig::Bybit(config) => validate_bybit_venue(config, errors),
@@ -1465,6 +1537,44 @@ fn validate_binance_venue(venue: &BinanceVenueConfig, errors: &mut Vec<Validatio
     );
 }
 
+fn validate_coinbase_venue(venue: &CoinbaseVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "COINBASE.", "Coinbase", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(venue.product_id.as_deref(), "venue.product_id", errors);
+    if let Some(product_id) = venue.product_id.as_deref()
+        && !product_id.trim().is_empty()
+    {
+        let valid_spot = product_id.split_once('-').is_some_and(|(base, quote)| {
+            !base.is_empty()
+                && !quote.is_empty()
+                && !quote.contains('-')
+                && !quote.eq_ignore_ascii_case("PERP")
+                && !quote.eq_ignore_ascii_case("INTX")
+                && base.bytes().all(|b| b.is_ascii_alphanumeric())
+                && quote.bytes().all(|b| b.is_ascii_alphanumeric())
+        });
+        if !valid_spot {
+            errors.push(ValidationError::new(
+                "venue.product_id",
+                "must be a Coinbase spot product ID, such as MON-USD or BTC-USD",
+            ));
+        }
+    }
+    validate_env_names(
+        &[(venue.api_key_name_env.as_deref(), "venue.api_key_name_env")],
+        errors,
+    );
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
 fn validate_whole_leverage(leverage: Option<f64>, errors: &mut Vec<ValidationError>) {
     if let Some(leverage) = validate_positive_option(leverage, "venue.leverage", errors)
         && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX))
@@ -1486,7 +1596,6 @@ fn validate_env_names(fields: &[(Option<&str>, &str)], errors: &mut Vec<Validati
         }
     }
 }
-
 fn is_address(value: &str) -> bool {
     value
         .strip_prefix("0x")

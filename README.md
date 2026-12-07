@@ -64,7 +64,7 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | **Uniswap v4 (UNIV4)** | [✓](docs/venues/market-data/univ4.md) | | Monad | Spot (AMM) | Levels (from pool) |
 | **Binance** | [✓](docs/venues/market-data/binance.md) | [✓](docs/venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
 | **Bybit** | [✓](docs/venues/market-data/bybit.md) | [✓](docs/venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
-| **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | | Off-chain | Spot | Levels |
+| **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | [✓](docs/venues/order-entry/coinbase.md) | Off-chain | Spot | Levels |
 | **Gate** | [✓](docs/venues/market-data/gate.md) | | Off-chain | Spot, perpetual | Levels |
 | **Kraken** | [✓](docs/venues/market-data/kraken.md) | [✓](docs/venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
 | **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |

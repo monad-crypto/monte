@@ -20,14 +20,14 @@
 
 use super::{Session, VENUE, open_session};
 use crate::live_session::{
-    SessionEnd, disconnected, fatal, position_confirmed, read_frame, retry_until,
+    SessionEnd, disconnected, drain_commands_during_recovery, fatal, position_confirmed,
+    read_frame, reject_command_during_recovery, retry_until,
 };
 use crate::worker::now_timestamp_ns;
-use algo_mm_execution::{ExecutionError, RejectReason};
+use algo_mm_execution::ExecutionError;
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::{Instant, sleep};
 
 impl Session {
@@ -267,7 +267,7 @@ impl Session {
                     let Some(command) = command else {
                         return Err(SessionEnd::Shutdown);
                     };
-                    self.reject_one_command(command);
+                    reject_command_during_recovery(command, &self.output, VENUE);
                 }
                 frame = self.socket.next() => {
                     match read_frame(&mut self.socket, frame, VENUE).await {
@@ -280,20 +280,10 @@ impl Session {
     }
 
     fn reject_pending_commands(&mut self) -> Result<(), SessionEnd> {
-        loop {
-            match self.commands.try_recv() {
-                Ok(command) => self.reject_one_command(command),
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(TryRecvError::Disconnected) => return Err(SessionEnd::Shutdown),
-            }
+        if drain_commands_during_recovery(&mut self.commands, &self.output, VENUE) {
+            Err(SessionEnd::Shutdown)
+        } else {
+            Ok(())
         }
-    }
-
-    fn reject_one_command(&mut self, command: crate::worker::WorkerCommand) {
-        let now = now_timestamp_ns();
-        let reason = RejectReason::NotSent("Kraken is recovering its connection".to_owned());
-        let events = command.rejected(now, reason);
-        self.output.answered_locally(&command);
-        self.output.emit_all(events);
     }
 }

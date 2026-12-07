@@ -219,6 +219,7 @@ pub enum VenueConfig {
     Kraken(KrakenVenueConfig),
     Lighter(LighterVenueConfig),
     Okx(OkxVenueConfig),
+    Coinbase(CoinbaseVenueConfig),
     Perpl(PerplVenueConfig),
     Binance(BinanceVenueConfig),
     Bybit(BybitVenueConfig),
@@ -275,6 +276,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
                 Ok(Self::Okx(config))
+            }
+            "Coinbase" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Coinbase(config))
             }
             "Perpl" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
@@ -338,6 +344,7 @@ impl VenueConfig {
             Self::Kraken(_) => "Kraken",
             Self::Lighter(_) => "Lighter",
             Self::Okx(_) => "Okx",
+            Self::Coinbase(_) => "Coinbase",
             Self::Perpl(_) => "Perpl",
             Self::Binance(_) => "Binance",
             Self::Bybit(_) => "Bybit",
@@ -353,6 +360,7 @@ impl VenueConfig {
             Self::Kraken(config) => config.instrument.as_ref(),
             Self::Lighter(config) => config.instrument.as_ref(),
             Self::Okx(config) => config.instrument.as_ref(),
+            Self::Coinbase(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
             Self::Binance(config) => config.instrument.as_ref(),
             Self::Bybit(config) => config.instrument.as_ref(),
@@ -372,6 +380,7 @@ impl VenueConfig {
             Self::Bybit(venue) if venue.category == Some(BybitCategoryConfig::Spot) => {
                 venue.target_base_quantity
             }
+            Self::Coinbase(venue) => venue.target_base_quantity,
             Self::Bybit(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
@@ -411,7 +420,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => KeyUse::Unshared,
+            | Self::Bybit(_)
+            | Self::Coinbase(_) => KeyUse::Unshared,
         }
     }
 
@@ -425,6 +435,7 @@ impl VenueConfig {
             Self::Kraken(config) => config.private_key_env.as_deref(),
             Self::Lighter(config) => config.private_key_env.as_deref(),
             Self::Okx(_) | Self::Binance(_) | Self::Bybit(_) => None,
+            Self::Coinbase(config) => config.private_key_env.as_deref(),
             Self::Perpl(config) => config.private_key_env.as_deref(),
         }
     }
@@ -438,6 +449,7 @@ impl VenueConfig {
             Self::Kraken(config) => config.tick_size,
             Self::Lighter(config) => config.tick_size,
             Self::Okx(config) => config.tick_size,
+            Self::Coinbase(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
             Self::Binance(config) => config.tick_size,
             Self::Bybit(config) => config.tick_size,
@@ -453,9 +465,10 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -468,9 +481,10 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -485,7 +499,8 @@ impl VenueConfig {
             | Self::Lighter(_)
             | Self::Okx(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_) => None,
         }
     }
 
@@ -498,9 +513,10 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -513,9 +529,10 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -528,9 +545,26 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
             | Self::Lighter(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
+        }
+    }
+
+    pub fn as_coinbase(&self) -> Option<&CoinbaseVenueConfig> {
+        match self {
+            Self::Coinbase(config) => Some(config),
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Kraken(_)
+            | Self::Lighter(_)
+            | Self::Okx(_)
+            | Self::Binance(_)
+            | Self::Bybit(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -543,9 +577,10 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -558,9 +593,10 @@ impl VenueConfig {
             | Self::Hyperliquid(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
             | Self::Binance(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -574,8 +610,9 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
-            | Self::Bybit(_) => None,
+            | Self::Bybit(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 
@@ -589,8 +626,9 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
-            | Self::Perpl(_)
-            | Self::Binance(_) => None,
+            | Self::Binance(_)
+            | Self::Coinbase(_)
+            | Self::Perpl(_) => None,
         }
     }
 }
@@ -935,6 +973,52 @@ impl OkxVenueConfig {
             .as_ref()
             .and_then(|id| id.as_str().split_once('.'))
             .is_some_and(|(_, sym)| algo_mm_core::is_perp_symbol(sym))
+    }
+}
+
+/// The default environment variable holding a Coinbase CDP API key name.
+pub const DEFAULT_COINBASE_API_KEY_NAME_ENV: &str = "COINBASE_API_KEY_NAME";
+
+/// A Coinbase Advanced Trade spot product, traded over REST with fills and
+/// order updates on the authenticated `user` WebSocket channel. Product grids
+/// and minimum sizes are read from Coinbase at startup.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoinbaseVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; must be a multiple of the product's
+    /// `quote_increment`.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// Coinbase native product ID, e.g. `MON-USD` or `BTC-USD`. Required.
+    #[serde(default)]
+    pub product_id: Option<String>,
+    /// The base balance the account holds when flat (required to trade live).
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+    /// Environment variable holding the CDP API key name; defaults to
+    /// `COINBASE_API_KEY_NAME`.
+    #[serde(default)]
+    pub api_key_name_env: Option<String>,
+    /// Environment variable holding the CDP API private key (Ed25519 or ECDSA
+    /// P-256); defaults to `STRATEGY_PRIVATE_KEY`.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
+}
+
+impl CoinbaseVenueConfig {
+    pub fn api_key_name_env(&self) -> &str {
+        self.api_key_name_env
+            .as_deref()
+            .unwrap_or(DEFAULT_COINBASE_API_KEY_NAME_ENV)
     }
 }
 

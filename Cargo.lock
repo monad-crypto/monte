@@ -251,6 +251,7 @@ dependencies = [
  "poseidon-hash",
  "rand 0.9.4",
  "reqwest",
+ "ring",
  "secp256k1",
  "serde",
  "serde_json",

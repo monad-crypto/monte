@@ -2879,3 +2879,73 @@ fn two_bybit_venues_cannot_share_api_key_env() {
     config["venues"][1]["api_secret_env"] = Value::from("BYBIT_ETH_SECRET");
     RuntimeConfig::from_json(&config.to_string()).unwrap();
 }
+
+#[test]
+fn validates_coinbase_spot_venue_config() {
+    let valid = serde_json::json!({
+        "strategy_id": "Strategy:coinbase_mon",
+        "venue": {
+            "type": "Coinbase",
+            "instrument": "COINBASE.MONUSD",
+            "tick_size": 0.000001,
+            "product_id": "MON-USD",
+            "target_base_quantity": 1000,
+            "max_order_quantity": 5000,
+            "max_order_quote_notional": 100
+        },
+        "strategy": {
+            "actors": [{
+                "id": "Quoter:q",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "COINBASE.MONUSD",
+                "quantity": 100,
+                "iterations_widen": 2,
+                "iterations_max": 4,
+                "baseline_edge_bps": 4,
+                "prop_skew_entry": 0.3,
+                "prop_skew_exit": 0.15,
+                "prop_maintain": 0.4,
+                "price_change_mode": "cancel_then_submit",
+                "post_only": true
+            }],
+            "signals": [{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "COINBASE.MONUSD"}],
+            "feeds": [{"instrument": "COINBASE.MONUSD"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let parsed = RuntimeConfig::from_json(&valid.to_string()).unwrap();
+    assert_eq!(parsed.venues[0].venue_type(), "Coinbase");
+    assert_eq!(parsed.venues[0].key_use(), KeyUse::Unshared);
+    assert_eq!(parsed.venues[0].target_base_quantity(), Some(1000.0));
+    assert_eq!(
+        parsed.venues[0].as_coinbase().unwrap().api_key_name_env(),
+        "COINBASE_API_KEY_NAME"
+    );
+
+    // Modify mode is refused on Coinbase.
+    let mut with_modify = valid.clone();
+    with_modify["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    assert!(
+        runtime_error_paths(&with_modify)
+            .iter()
+            .any(|(path, _)| path.contains("price_change_mode"))
+    );
+
+    // Fee overrides are refused because Coinbase reports fees on fills.
+    let mut with_fee = valid.clone();
+    with_fee["venue"]["maker_fee_bps"] = serde_json::json!(10);
+    let err = RuntimeConfig::from_json(&with_fee.to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("fills report their own fee"), "{err}");
+
+    // Perp product_id is refused.
+    let mut perp = valid.clone();
+    perp["venue"]["product_id"] = Value::from("BTC-PERP");
+    assert!(
+        runtime_error_paths(&perp)
+            .iter()
+            .any(|(path, _)| path == "venue.product_id")
+    );
+}

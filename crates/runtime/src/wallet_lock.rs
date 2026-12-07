@@ -197,6 +197,29 @@ pub fn claim_bybit_account(uid: &str) -> Result<(), RuntimeBuildError> {
     })
 }
 
+/// Claim Coinbase CDP API key `api_key_name` for this process until it exits.
+/// Uses a SHA-256 fingerprint for the lock filename so raw key names are not
+/// written to world-readable lock dirs.
+pub fn claim_coinbase_api_key(api_key_name: &str) -> Result<(), RuntimeBuildError> {
+    let fp = algo_mm_venues::strategy_key::api_key_fingerprint(api_key_name);
+    claim_api_key("Coinbase", "coinbase-key", &fp)
+}
+
+/// Claim Coinbase portfolio `portfolio_id` for this process until it exits.
+/// Multiple CDP API keys can share one Coinbase portfolio, so locking the
+/// portfolio prevents two strategies with different keys from cancelling each
+/// other's orders or netting fills into the same base balance.
+pub fn claim_coinbase_portfolio(portfolio_id: &str) -> Result<(), RuntimeBuildError> {
+    let trimmed = portfolio_id.trim();
+    let fp = algo_mm_venues::strategy_key::api_key_fingerprint(trimmed);
+    claim_named(&format!("coinbase-portfolio-{fp}"), |holder| {
+        format!(
+            "Coinbase portfolio {trimmed} is already trading under {holder}. Each strategy \
+             needs its own portfolio; give this one a separate portfolio or stop the other first."
+        )
+    })
+}
+
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {

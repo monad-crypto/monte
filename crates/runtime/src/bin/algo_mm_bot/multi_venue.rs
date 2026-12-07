@@ -479,7 +479,8 @@ pub(super) fn live_runtime(
             | VenueConfig::Lighter(_)
             | VenueConfig::Okx(_)
             | VenueConfig::Binance(_)
-            | VenueConfig::Bybit(_) => {
+            | VenueConfig::Bybit(_)
+            | VenueConfig::Coinbase(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;
                 (LiveVenueSlot::Worker(Box::new(venue)), rules, grace)
             }
@@ -534,6 +535,13 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                     .map_err(|error| CliError::Live(format!("Bybit: {error}")))?;
                 format!("bybit:{}", strategy_key::api_key_fingerprint(&key))
             }
+            VenueConfig::Coinbase(cb) => {
+                strategy_key::from_env_named(venue.private_key_env())
+                    .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;
+                let key_name = algo_mm_runtime::coinbase::coinbase_api_key_name(cb)
+                    .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;
+                format!("coinbase:{}", strategy_key::api_key_fingerprint(&key_name))
+            }
             _ if venue.signs_with_key() => strategy_key::from_env_named(venue.private_key_env())
                 .and_then(|key| strategy_key::address(&key))
                 .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?,
@@ -552,6 +560,7 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                         VenueConfig::Okx(okx) => okx.api_key_env(),
                         VenueConfig::Binance(binance) => binance.api_key_env(),
                         VenueConfig::Bybit(bybit) => bybit.api_key_env(),
+                        VenueConfig::Coinbase(cb) => cb.api_key_name_env(),
                         _ => venue.private_key_env(),
                     };
                     format!("{} ({key_env})", venue.venue_type())

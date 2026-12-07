@@ -237,9 +237,8 @@ impl Session {
                 }
                 self.untimed.drain(&self.output);
                 // Requests already queued are dropped; the venue refuses more.
-                while let Some(command) = self.commands.recv().await {
-                    self.output.answered_locally(&command);
-                }
+                crate::live_session::drain_commands_after_fatal(&mut self.commands, &self.output)
+                    .await;
             }
         }
     }

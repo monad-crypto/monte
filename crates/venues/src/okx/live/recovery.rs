@@ -12,13 +12,13 @@
 
 use super::{Session, VENUE, open_session};
 use crate::live_session::{
-    SessionEnd, disconnected, fatal as session_fatal, position_confirmed, read_frame, retry_until,
+    SessionEnd, disconnected, drain_commands_during_recovery, fatal as session_fatal,
+    position_confirmed, read_frame, reject_command_during_recovery, retry_until,
 };
 use crate::okx::MarketKind;
 use crate::worker::now_timestamp_ns;
-use algo_mm_execution::{ExecutionError, RejectReason};
+use algo_mm_execution::ExecutionError;
 use futures_util::StreamExt;
-use tokio::sync::mpsc::error::TryRecvError;
 use tokio::time::{Instant, sleep};
 
 /// Base tolerance for spot base balance reconciliation (scaled with balance
@@ -76,22 +76,15 @@ impl Session {
     }
 
     fn reject_ready_commands(&mut self) -> Result<(), SessionEnd> {
-        loop {
-            match self.commands.try_recv() {
-                Ok(command) => self.reject_during_recovery(command),
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(TryRecvError::Disconnected) => return Err(SessionEnd::Shutdown),
-            }
+        if drain_commands_during_recovery(&mut self.commands, &self.output, VENUE) {
+            Err(SessionEnd::Shutdown)
+        } else {
+            Ok(())
         }
     }
 
     fn reject_during_recovery(&mut self, command: crate::worker::WorkerCommand) {
-        let events = command.rejected(
-            now_timestamp_ns(),
-            RejectReason::NotSent("OKX recovering connection".to_owned()),
-        );
-        self.output.answered_locally(&command);
-        self.output.emit_all(events);
+        reject_command_during_recovery(command, &self.output, VENUE);
     }
 
     /// Wait up to `self.limits.poll` between recovery REST polls while still

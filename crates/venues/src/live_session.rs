@@ -1,13 +1,14 @@
 //! What the venues whose order entry runs one websocket session on a worker
-//! thread (HelloTrade, Hyperliquid) share: starting the worker, the socket
-//! and its frames, how a session ends, and the pieces of recovering a lost
-//! connection that do not depend on the venue.
+//! thread (HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance, Coinbase)
+//! share: starting the worker, the socket and its frames, how a session ends,
+//! and the pieces of recovering a lost connection that do not depend on the
+//! venue.
 //!
 //! Each venue keeps its own session loop and recovery: how it pings, batches
 //! requests, settles orders, and cancels on a fatal all differ.
 
-use crate::worker::{CommandQueue, WorkerOutput, WorkerVenue};
-use algo_mm_execution::ExecutionError;
+use crate::worker::{CommandQueue, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
+use algo_mm_execution::{ExecutionError, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::future::Future;
@@ -15,6 +16,7 @@ use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::{self, Message, Utf8Bytes};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config};
@@ -301,4 +303,45 @@ pub(crate) async fn within<T>(
     timeout(limit, future)
         .await
         .map_err(|_| format!("timed out waiting for {what}"))?
+}
+
+/// Reject one command that arrived while the venue is recovering its
+/// connection, and time it with default timing.
+pub(crate) fn reject_command_during_recovery(
+    command: WorkerCommand,
+    output: &WorkerOutput,
+    venue: &str,
+) {
+    let now = now_timestamp_ns();
+    let reason = RejectReason::NotSent(format!("{venue} is recovering its connection"));
+    output.emit_all(command.rejected(now, reason));
+    output.answered_locally(&command);
+}
+
+/// Drain every command currently queued on `commands`, rejecting each with
+/// `NotSent` and default timing. Returns `true` if the channel closed
+/// (the strategy dropped the venue).
+pub(crate) fn drain_commands_during_recovery(
+    commands: &mut mpsc::Receiver<WorkerCommand>,
+    output: &WorkerOutput,
+    venue: &str,
+) -> bool {
+    loop {
+        match commands.try_recv() {
+            Ok(command) => reject_command_during_recovery(command, output, venue),
+            Err(mpsc::error::TryRecvError::Empty) => return false,
+            Err(mpsc::error::TryRecvError::Disconnected) => return true,
+        }
+    }
+}
+
+/// Time every remaining command queued before or after a fatal error so no
+/// deferred action record is ever stranded untimed.
+pub(crate) async fn drain_commands_after_fatal(
+    commands: &mut mpsc::Receiver<WorkerCommand>,
+    output: &WorkerOutput,
+) {
+    while let Some(command) = commands.recv().await {
+        output.answered_locally(&command);
+    }
 }

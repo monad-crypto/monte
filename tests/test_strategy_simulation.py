@@ -2323,16 +2323,18 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_coinbase_btcusd_simulation_matches_fixtures(self) -> None:
         """COINBASE.BTCUSD, a level venue whose changes usually show a trade
-        before the trade itself arrives.
+        before the trade itself arrives. Cancels wait for the submit ack
+        because Coinbase's batch_cancel takes the exchange order_id rather
+        than a client order ID.
 
-        15 fills, 0.01431461 BTC, from changes showing the other side at or
+        14 fills, 0.01331461 BTC, from changes showing the other side at or
         through our quotes: the trades that follow find those orders already
         filled.
         """
         stats, responses = self.run_level_venue_quoter("coinbase_btcusd", "COINBASE.BTCUSD")
-        self.assertEqual(stats["num_fills"], 15)
-        self.assertAlmostEqual(stats["pass_volume"], 0.01431461)
-        self.assertEqual(stats["num_submit_rejects"], 14)
+        self.assertEqual(stats["num_fills"], 14)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01331461)
+        self.assertEqual(stats["num_submit_rejects"], 12)
         for price, side in (("79481.72", "sell"), ("79486.53", "sell")):
             (fill,) = self.fills_at(responses, price)
             self.assertEqual((fill["side"], fill["quantity"]), (side, "0.001"))

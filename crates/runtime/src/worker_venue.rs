@@ -3,8 +3,8 @@
 //! them, and the size limits each sits behind.
 
 use crate::{
-    RuntimeBuildError, binance, bybit, crystal, hellotrade, hyperliquid, kraken, lighter, okx,
-    perpl,
+    RuntimeBuildError, binance, bybit, coinbase, crystal, hellotrade, hyperliquid, kraken, lighter,
+    okx, perpl,
 };
 use algo_mm_config::VenueConfig;
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
@@ -66,6 +66,10 @@ pub fn build_worker_live_venue(
         VenueConfig::Bybit(venue) => {
             let (live, order_rules) = bybit::build_bybit_live_venue(config)?;
             Ok((live, bybit::bybit_shutdown_grace(venue), order_rules))
+        }
+        VenueConfig::Coinbase(venue) => {
+            let (live, order_rules) = coinbase::build_coinbase_live_venue(config)?;
+            Ok((live, coinbase::coinbase_shutdown_grace(venue), order_rules))
         }
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),

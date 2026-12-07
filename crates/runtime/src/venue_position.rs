@@ -44,7 +44,8 @@ pub fn venue_starting_positions(
         | VenueConfig::Kraken(_)
         | VenueConfig::Okx(_)
         | VenueConfig::Binance(_)
-        | VenueConfig::Bybit(_) => {
+        | VenueConfig::Bybit(_)
+        | VenueConfig::Coinbase(_) => {
             AccountRead::BaseBalance(config.target_base_quantity().ok_or(
                 "venue.target_base_quantity is required to trade spot live: set it to the base \
                  balance the account holds when flat",
@@ -66,9 +67,9 @@ pub fn venue_starting_positions(
 
 /// The account whose balances and position the strategy reads: the signing
 /// key's own, on Hyperliquid the account an API wallet signs for, on Lighter
-/// the configured account index, on Kraken the API key's fingerprint, and on
-/// OKX, Binance, and Bybit a non-secret label once the API key and secret are
-/// in the environment.
+/// the configured account index, on Kraken the API key's fingerprint, on OKX,
+/// Binance, and Bybit a non-secret label once the API key and secret are in
+/// the environment, and on Coinbase the CDP API key name.
 pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
     if let VenueConfig::Perpl(venue) = config
         && venue.forwarded()
@@ -98,6 +99,10 @@ pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
         let api_key = strategy_key::from_env_named(venue.api_key_env())?;
         strategy_key::from_env_named(venue.api_secret_env())?;
         return Ok(crate::bybit::bybit_account_label(&api_key));
+    }
+    if let VenueConfig::Coinbase(venue) = config {
+        strategy_key::from_env_named(config.private_key_env())?;
+        return crate::coinbase::coinbase_api_key_name(venue);
     }
     let key_address = strategy_key::from_env_named(config.private_key_env())
         .and_then(|key| strategy_key::address(&key))?;
