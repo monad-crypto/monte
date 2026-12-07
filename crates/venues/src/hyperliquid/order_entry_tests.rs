@@ -1432,6 +1432,7 @@ struct MockSocket {
     connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Option<Value>>>>>,
     /// How many cancels to come it refuses, as the exchange refuses an action.
     refused_cancels: Arc<AtomicUsize>,
+    hold_replies: tokio::sync::watch::Sender<bool>,
 }
 
 impl MockSocket {
@@ -1444,6 +1445,7 @@ impl MockSocket {
         let shared = connections.clone();
         let refused_cancels = Arc::new(AtomicUsize::new(0));
         let refusals = refused_cancels.clone();
+        let (hold_replies, held) = tokio::sync::watch::channel(false);
         thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -1459,6 +1461,7 @@ impl MockSocket {
                         received_tx.clone(),
                         from_test,
                         refusals.clone(),
+                        held.clone(),
                     ));
                 }
             });
@@ -1468,7 +1471,17 @@ impl MockSocket {
             received,
             connections,
             refused_cancels,
+            hold_replies,
         }
+    }
+
+    /// Hold automatic replies after recording each request, until [`Self::release_replies`].
+    fn hold_replies(&self) {
+        let _ = self.hold_replies.send(true);
+    }
+
+    fn release_replies(&self) {
+        let _ = self.hold_replies.send(false);
     }
 
     fn refuse_cancels(&self, count: usize) {
@@ -1509,6 +1522,7 @@ async fn serve(
     received: std_mpsc::Sender<Value>,
     mut from_test: tokio::sync::mpsc::UnboundedReceiver<Option<Value>>,
     refused_cancels: Arc<AtomicUsize>,
+    mut held: tokio::sync::watch::Receiver<bool>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -1543,10 +1557,18 @@ async fn serve(
                     }
                     _ => None,
                 };
-                if let Some(reply) = reply {
-                    socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                if *held.borrow() {
+                    let _ = received.send(request);
+                    let _ = held.wait_for(|held| !*held).await;
+                    if let Some(reply) = reply {
+                        socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                    }
+                } else {
+                    if let Some(reply) = reply {
+                        socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                    }
+                    let _ = received.send(request);
                 }
-                let _ = received.send(request);
             }
             scripted = from_test.recv() => match scripted {
                 Some(Some(message)) => {
@@ -1983,11 +2005,15 @@ fn commands_queued_during_recovery_are_timed() {
         "clearinghouseState",
         json!({"assetPositions": [{"type": "oneWay", "position": {"coin": "BTC", "szi": "0.001"}}]}),
     );
+    // Hold the reconnect subscribe reply so `o2` is queued in `commands`
+    // before `settle()` finishes in one pass and drains `commands.try_recv()`.
+    socket.hold_replies();
     socket.close();
     socket.expect("orderUpdates");
     venue
         .submit(submit("o2", Side::Buy, 60_000.0, 0.001))
         .unwrap();
+    socket.release_replies();
     socket.expect("cancelByCloid");
     let settled = wait_for(&mut venue, |events| events.len() >= 2);
     assert!(

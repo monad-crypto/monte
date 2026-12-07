@@ -736,6 +736,7 @@ struct MockVenue {
     url: String,
     received: std_mpsc::Receiver<Value>,
     connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Option<Value>>>>>,
+    hold_replies: tokio::sync::watch::Sender<bool>,
 }
 
 impl MockVenue {
@@ -746,6 +747,7 @@ impl MockVenue {
         let (received_tx, received) = std_mpsc::channel();
         let connections = Arc::new(Mutex::new(Vec::new()));
         let shared = connections.clone();
+        let (hold_replies, held) = tokio::sync::watch::channel(false);
         thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -756,7 +758,7 @@ impl MockVenue {
                 while let Ok((stream, _)) = listener.accept().await {
                     let (to_client, from_test) = tokio::sync::mpsc::unbounded_channel();
                     shared.lock().unwrap().push(to_client);
-                    tokio::spawn(serve(stream, received_tx.clone(), from_test));
+                    tokio::spawn(serve(stream, received_tx.clone(), from_test, held.clone()));
                 }
             });
         });
@@ -764,7 +766,17 @@ impl MockVenue {
             url,
             received,
             connections,
+            hold_replies,
         }
+    }
+
+    /// Hold automatic replies after recording each request, until [`Self::release_replies`].
+    fn hold_replies(&self) {
+        let _ = self.hold_replies.send(true);
+    }
+
+    fn release_replies(&self) {
+        let _ = self.hold_replies.send(false);
     }
 
     /// Send `message` on the newest connection.
@@ -802,6 +814,7 @@ async fn serve(
     stream: tokio::net::TcpStream,
     received: std_mpsc::Sender<Value>,
     mut from_test: tokio::sync::mpsc::UnboundedReceiver<Option<Value>>,
+    mut held: tokio::sync::watch::Receiver<bool>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -826,10 +839,18 @@ async fn serve(
                     "cancelAll" => vec![json!({"type": "massCanceled", "numberOfOrders": 1, "instrument": "BTC", "targetScope": "Instrument"})],
                     _ => Vec::new(),
                 };
-                for message in reply {
-                    socket.send(Message::Text(message.to_string().into())).await.unwrap();
+                if *held.borrow() {
+                    let _ = received.send(request);
+                    let _ = held.wait_for(|held| !*held).await;
+                    for message in reply {
+                        socket.send(Message::Text(message.to_string().into())).await.unwrap();
+                    }
+                } else {
+                    for message in reply {
+                        socket.send(Message::Text(message.to_string().into())).await.unwrap();
+                    }
+                    let _ = received.send(request);
                 }
-                let _ = received.send(request);
             }
             scripted = from_test.recv() => match scripted {
                 Some(Some(message)) => {
@@ -1081,11 +1102,15 @@ fn commands_queued_during_recovery_are_timed() {
         "account_summary",
         json!({"assetPositions": [{"instrument": "BTC", "szi": "0.005"}]}),
     );
+    // Hold the reconnect handshake's reply so `o2` is queued in `commands`
+    // before `settle()` finishes in one pass and drains `commands.try_recv()`.
+    mock.hold_replies();
     mock.close();
     mock.expect("authenticate");
     venue
         .submit(submit("o2", Side::Buy, 65000.0, 0.01))
         .unwrap();
+    mock.release_replies();
     mock.expect("cancelAll");
     let settled = wait_for(&mut venue, |events| events.len() >= 2);
     assert!(
