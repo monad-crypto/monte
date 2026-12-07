@@ -8,8 +8,9 @@ use crate::test_env::{
 use std::sync::atomic::Ordering;
 
 /// Rows trimmed from the live listings: two markets recorded before
-/// definitions, two recorded since (`DOGE-USDT`, and `DOGE-USDT-SWAP` at 1000
-/// DOGE a contract), and `ETH-USDT-SWAP` at a contract value
+/// definitions, one recorded since (`DOGE-USDT`), a made-up swap
+/// `NOTLISTED-USDT-SWAP` that `instrument-metadata.json` has no entry for
+/// (it lists every real one), and `ETH-USDT-SWAP` at a contract value
 /// `instrument-metadata.json` does not hold.
 fn instruments_response(target: &str) -> (u16, JsonValue) {
     let swap = |inst_id: &str, ccy: &str, ct_val: &str| {
@@ -22,7 +23,7 @@ fn instruments_response(target: &str) -> (u16, JsonValue) {
     let data = if target == "/api/v5/public/instruments?instType=SWAP" {
         json!([
             swap("BTC-USDT-SWAP", "BTC", "0.01"),
-            swap("DOGE-USDT-SWAP", "DOGE", "1000"),
+            swap("NOTLISTED-USDT-SWAP", "NOTLISTED", "1000"),
             swap("ETH-USDT-SWAP", "ETH", "1")
         ])
     } else if target == "/api/v5/public/instruments?instType=SPOT" {
@@ -229,9 +230,9 @@ fn unlisted_repeated_and_other_category_entries_are_refused() {
         (&["BTC-USDT", "BTC-USDT"], None, "listed twice"),
         // Replay and live consumers could not scale these swaps' sizes.
         (
-            &["DOGE-USDT-SWAP"],
+            &["NOTLISTED-USDT-SWAP"],
             None,
-            r#"add "OKX.DOGEUSDTP": {"quantity_multiplier": 1000}"#,
+            r#"add "OKX.NOTLISTEDUSDTP": {"quantity_multiplier": 1000}"#,
         ),
         (
             &["ETH-USDT-SWAP"],

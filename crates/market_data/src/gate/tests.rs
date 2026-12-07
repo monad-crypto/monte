@@ -48,7 +48,7 @@ fn rest_response(target: &str) -> (u16, JsonValue) {
                     "order_size_min": 1
                 },
                 {
-                    "name": "DOGE_USDT",
+                    "name": "NOTLISTED_USDT",
                     "type": "direct",
                     "quanto_multiplier": "10",
                     "order_price_round": "0.00001",
@@ -137,17 +137,18 @@ fn refuses_perp_missing_or_mismatched_in_instrument_metadata() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let socket = runtime.block_on(scripted_socket(2, Vec::new()));
 
-    // Missing from instrument-metadata.json (DOGE_USDT -> GATE.DOGEUSDTP)
+    // Missing from instrument-metadata.json, which lists every real Gate
+    // perpetual: a made-up contract (NOTLISTED_USDT -> GATE.NOTLISTEDUSDTP)
     with_gate(
         &runtime,
         "gate_missing_meta",
-        &[json!({"category": "perp", "symbol": "DOGE_USDT"})],
+        &[json!({"category": "perp", "symbol": "NOTLISTED_USDT"})],
         &socket.url,
         Some("perp"),
         |_| {
             let err = run_until_done(&runtime, run_from_env).expect_err("missing metadata");
             assert!(
-                err.to_string().contains("GATE.DOGEUSDTP"),
+                err.to_string().contains("GATE.NOTLISTEDUSDTP"),
                 "{err:#}"
             );
         },

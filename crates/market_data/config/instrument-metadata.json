@@ -1,29 +1,4736 @@
 {
   "schema_version": 1,
   "instruments": {
+    "GATE.0GUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.1INCHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.2ZUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.4USDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AALUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AAOIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AAPLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AAPUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AAVEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ABBVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ABNBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ACCELINKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ACHUSDTP": {
+      "quantity_multiplier": 11
+    },
+    "GATE.ACNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ACTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ACUUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ADAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ADBEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ADIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ADSKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AEONUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.AEROUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.AEVOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.AGGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AGPUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AGTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.AIAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AIGENSYNUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.AINUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.AIOTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AIOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AIXBTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AKAMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AKESOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AKEUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.AKTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ALABUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ALBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ALCHUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ALGOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ALICEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ALLOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ALPINEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ALTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.AMATUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AMDLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AMDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AMECUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AMGNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AMKRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AMZNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AMZUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ANDURILUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ANETUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ANIMEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ANKRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ANTAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ANTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.APDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.APEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.APHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.API3USDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.APLDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.APPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.APRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.APTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ARBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ARCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ARIAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.ARKMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ARKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ARMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ARPAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ARTYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ARUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ARXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ASMLUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.ASRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ASTERUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ASTRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ASTSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ASXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ATHUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.ATOMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AUCTIONUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AUS200USDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.AUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.AVAAIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AVAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.AVAXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.AVGOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AVNTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AWEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.AXISUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.AXPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AXSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.AXTIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.AZTECUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.B200USDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.B2USDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BABAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BABYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BACUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BANANAS31USDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.BANANAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BANDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BANKUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BANUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BARDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BASEDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BASUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BBUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BCHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BEAMXUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BEATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BEIGENEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BELUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BERAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BHPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BICOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BIDUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BIGTIMEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BIIBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BILIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BILLUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BIOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BIRBUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BITOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BIWINUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BKNGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BLENDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BLESSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BLSHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BLUAIUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BLUEFOCUSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BLURUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BMNRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BMTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BNBUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.BOEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BOMEUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.BONKUSDTP": {
+      "quantity_multiplier": 1000000
+    },
+    "GATE.BOTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BOTZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BRETTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BREVUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BRKBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BROCCOLIF3BUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BROCCOLIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BSBUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BSPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BSVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BSXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
     "GATE.BTCUSDTP": {
       "quantity_multiplier": 0.0001
+    },
+    "GATE.BTGOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.BTRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BTWUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.BUDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BULLAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.BVOLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BWETUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BWXTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.BYDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.BZUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.C98USDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CAKEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CAMBRICONUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CAPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CARDSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CARRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CARVUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CASHCATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CATIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CATLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CATUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CBRSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CCJUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CCLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CCTCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CEGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CELOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CELRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CETUSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CFGUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CFXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CGNXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CGPTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CHEEMSUSDTP": {
+      "quantity_multiplier": 10000000
+    },
+    "GATE.CHILLGUYUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CHIPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CHZUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CIENUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CIFRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CIGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CITICUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CJSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CKBUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CLANKERUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CLAUDIAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CLOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CLSKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CLSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CMCSAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CMIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CMOCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CNPYUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.COAIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.COFUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.COHRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.COINUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.COLLECTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.COMPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CONLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.COOKIEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.COPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.COREUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CORZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.COSTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.COTIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.COWUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CPNGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CRCLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CRDOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CRMLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CRMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CROSSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CROUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CRVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CRWVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.CSCOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CSOPSAMSUNG2LUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CSOPSKHYNIX2LUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CSXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CTKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CTRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.CTSIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CVCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.CVNAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CVSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CVXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CXMTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CYBERUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.CYPHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.CYSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DANGOTEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DASHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.DATAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DCTYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.DDOGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.DEEPTECHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.DEEPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.DELLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.DEMINGLIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DEXEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DFDVXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DGAIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DHRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.DIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.DISUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.DJTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.DKNGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DNAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DOGEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DOGSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DOLOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.DOODUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.DOSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DOTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.DRAMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DRIFTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DSBJUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DUOLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.DUSKUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.DYDXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.DYMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.EBAYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.EDENUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.EDUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.EEMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EGLDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EIDOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EIGENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ELSAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ENAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ENJUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ENSOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ENSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EOPTOLINKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EQTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ERAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ESPORTSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.ESPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ETCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ETHFIUSDTP": {
+      "quantity_multiplier": 0.1
     },
     "GATE.ETHUSDTP": {
       "quantity_multiplier": 0.01
     },
+    "GATE.ETHWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ETNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.EULUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.EURUSDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.EVAAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.EVOLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EWJUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.EWTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.EWYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.EWZSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.EWZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.FARTCOINUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FASTRETAILINGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FCXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.FENGHUAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FETUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FFUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.FHEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.FIDAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FIGHTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.FIIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FILUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FISVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.FIXUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.FLEXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FLNCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.FLOCKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FLOKIUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "GATE.FLOWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.FLRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.FLUIDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FLUXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FOGOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.FOLKSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FORMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.FOXAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.FRAXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.FRHCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FSLRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FTNTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.FUTUONUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.FXIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GALAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GASUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.GBPUSDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.GDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GDXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GEELYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.GENIUSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GER40USDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.GEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GEVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GFSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GGLLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GIGADEVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GIGGLEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GILDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GLDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GLMUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GLWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GLXYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GMEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GMTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.GMXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GNRCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GOATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GOOGLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GPROUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.GPSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.GRALUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.GRAMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.GRASSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GRIFFAINUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GRTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GRVTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GSUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.GTLBUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GUAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GUNUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.GUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.GVZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.GWEIUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.H100USDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.HAEDALUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.HANAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.HANMIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.HBARUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.HDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.HEIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.HEMIUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.HENGRUIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.HHGRACEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HIMSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HIVEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.HK50USDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.HLTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.HMSTRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.HNTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HOLOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.HOMEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.HOODUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.HPEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HPSPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HSBCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.HSCHKDUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.HTGDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.HUAGONGTECHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HUMAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.HUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.HUTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HYGONUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HYPERUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.HYPEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.HYUNDAIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.IAUUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.IBBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.IBITUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.IBKRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.IBMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ICNTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ICPUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.IDOLUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.IDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.IEFAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.IEITUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.IGVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ILMNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ILVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.IMXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.INFQUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.INITUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.INJUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.INTCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.INTUUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.INTWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.INUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.INXUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.IONQUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.IOSTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.IOTAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.IOTXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.IOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.IRENUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.IRYSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.ISRGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ITUBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.IVVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.IWMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.JASMYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.JCIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.JCTUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.JDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.JELLYJELLYUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.JEPQUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.JIOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.JMKEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.JNJUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.JOEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.JPMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.JPN225USDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.JSTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.JTOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.JUNZHENGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.JUPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.JUSUNGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.KAIAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KAITOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.KALSHIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KASUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.KATUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.KAVAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.KBHLDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KBLAMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KERNELUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KGENUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KIIUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.KIOXIAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.KITEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KLACUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.KMBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.KMNOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KNCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.KODEX200USDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KOMAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KORUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KR200USDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.KSMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KSTRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.KUAISHOUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.KWEBUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LABUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.LAOPUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.LAYERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LDOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LENOVOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LENUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LETTALLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LGELECTRONICSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LIGHTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.LINEAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.LINKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LINUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LISTAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.LITEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LITUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LLYUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.LMTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LNGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LONGSYSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LPTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LQDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LQTYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LRCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LRCXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.LSKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LTCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LULUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LUMIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LUNAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LUNCUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "GATE.LUNRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.LUXSHAREUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.LYNUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MAGICUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MAGMAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MANAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MANTAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MANTRAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.MARAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MARSCOINUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.MARUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MASKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MAVIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MAVUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MBABYDOGEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.MCDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MCHPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MDBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MDTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MEGAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MEITUANUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MELANIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MELIUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.MEMEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MERLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.METAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.METISUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.METUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.METUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MEWUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.MIDEAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MIHAOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.MINAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MINIMAXHKDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MINIMAXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MIRAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MITOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MMTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MNTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MOCAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MOGUSDTP": {
+      "quantity_multiplier": 100000
+    },
+    "GATE.MONTAGEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MONUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MOODENGUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MOONSHOTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MORPHOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MOUTAIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MOVEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.MOVRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MPWRUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.MRKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MRNAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MRVLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MSCIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MSFTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MSFUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MSTRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MSTUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MTLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MUBARAKUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MUFGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.MUUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.MUUUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.MVLLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MXLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.MYXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NANYAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NAORISUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.NAS100USDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.NAURAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NAVERUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NBISUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NEARUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NEEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NEMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NEOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NESUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.NETUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NEURALINKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NEWTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.NFLXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NIGHTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.NILUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NIOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NKEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NMRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NOCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NOKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NOMUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.NOTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.NOWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NVDAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NVDLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NVDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NVOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.NXPCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.NXPIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.NXTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.OGNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.OGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.OKBUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.OKLOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.OKTAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ONDOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ONDSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ONEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ONGUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ONTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ONUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.OPENAIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.OPENUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.OPGUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.OPNUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.OPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ORCAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ORCLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ORDERUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ORDIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.OURAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.OUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.OUSTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.OXYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PANWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.PAPERUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.PARTIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PATHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PAXGUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.PAYPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PBRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PDDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PENDLEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.PENGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PENGUUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.PEOPLEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PEPEUSDTP": {
+      "quantity_multiplier": 10000000
+    },
+    "GATE.PEPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.PERICUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PFEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.PHAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.PIEVERSEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PIPPINUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.PIXELUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.PLAYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.PLTRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.PLUMEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PNUTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.POLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.POLYMARKETUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.POLYXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PONSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.POPCATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.POPMARTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.POWERUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.POWRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PREDICTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.PRLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PROMPTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PROMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PROSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.PROVEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.PUMPUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.PURRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PUYAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PYPLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.PYTHUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.QCOMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.QLDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.QNTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.QNTXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.QQQUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.QTUMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.QUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.RAMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.RAREUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.RATSUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "GATE.RAVEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.RAYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.RDDTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RDWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.RECALLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.REDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.REGNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RENDERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.RESOLVUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.REUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.REZUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.RIFUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.RIOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RITUALUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.RIVERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.RIVNUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.RKLBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RLCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ROBOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.ROKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RONUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ROSEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.RPLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RSRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.RTXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.RUMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.RUNEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.RVNUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SAFEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SAGAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SAHARAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SAMSUNGEMUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.SAMSUNGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SANDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SAPIENUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SATSUSDTP": {
+      "quantity_multiplier": 10000000
+    },
+    "GATE.SBPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SBUXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SCHWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SCRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SDGRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SECZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SEIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SENTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SFPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SHAZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SHEINUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SHELLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SHENHUAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SHIBUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "GATE.SHLDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SHOPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SHTECHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SIGNUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SINOCERAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SIRENUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SKDDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SKHYNIXUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.SKHYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SKLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SKRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SKSQUAREUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.SKUUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SKYAIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SKYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SLPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SLVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SLXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SMCIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SMHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SMICUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SMRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SMTCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SNDKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SNDQUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SNOWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SNPSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SNXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SNXXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SOFIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SOFTBANKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SOLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SOLVUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SOMIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SONICUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SONYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SOONUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SOPHUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SOXLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SOXSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SOXXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SPACEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SPCHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SPCXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SPELLUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.SPKUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.SPOTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SPX500USDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.SPXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SPYMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SPYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SQDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SQQQUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SSPCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SSVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.STABLEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.STARUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.STBLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.STEEMUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.STMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.STONKUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.STOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.STRCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.STRKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.STXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SUIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SUNACUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SUNGROWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SUNUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.SUPERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SUSHIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.SWARMSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SYKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.SYRUPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.SYTECHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TACUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TAGUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "GATE.TAIJIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TAIKOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TAIYOYUDENUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TAKEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TAOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TBTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TEAMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TEMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TENCENTHKDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TENCENTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TERUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TFCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TFMEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.THETAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.THEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TJXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TLMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TLTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TMFUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TMOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TMUSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TNSRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TONGGUANUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TOSHIUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "GATE.TOWNSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.TQQQXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TRADOORUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TRAHKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TRBUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TREEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TRIAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.TRUMPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TRUSTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TRUTHUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.TRXUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.TSEMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TSLAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TSLLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TSMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TSTBSCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TTMIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TTWOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TUNGSTENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TURBOUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.TURTLEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.TUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.TUTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.TW88USDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.TWASXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TWDELTAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.TWLOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TWSTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TWTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TWUMCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.TXNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.TZAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.UAIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.UBERUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.UBUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.UK100USDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.UMAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.UMCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.UNHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.UNISUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.UNITREEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.UNIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.UPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.URNMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.US2000USDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.US30USDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.USARUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.USD1USDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.USDBRLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.USDCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.USDEXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.USELESSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.USTCUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.USUALUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.USUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.UVXYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VALEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VANAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VCXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VELOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.VELVETUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.VETUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.VICRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VIRTUALUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.VISTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VKTXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VLOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VOLXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VOOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VRTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VRTXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VSTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VTHOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.VUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.VVVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.VZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.WALUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.WANGSUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WAXPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WCTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.WDCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.WENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WETUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.WFCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.WIFUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WINBONDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WLDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WLFIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.WMTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.WOOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.WUXIAPPTECUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.WUXIBIOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.XAGUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.XAIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.XALUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.XANUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.XAUTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.XAUUSDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.XBIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.XCNUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.XCUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.XDCUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.XDPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.XIAOMIHKDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XIAOMIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.XIECHUANGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XLEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XLFUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XLKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.XLMUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.XLUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XLVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.XMRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.XNIUSDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.XNYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.XOMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.XPBUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.XPDUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.XPINUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.XPLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.XPTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.XPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XRPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.XTZUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.XUNCEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.XVSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.YAGEOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.YANGTZEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.YBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.YFIUSDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "GATE.YGGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.YINNUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.YJTECHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.YOFCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.YONGDINGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.YPFUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ZAMAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZBCNUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "GATE.ZBTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZCSHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ZECUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ZEREBROUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZESTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZETAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ZHIPUHKDUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "GATE.ZHIPUUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ZHONGJIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ZIJINMININGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ZILUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZKCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZKPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "GATE.ZKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "GATE.ZMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ZORAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "GATE.ZROUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ZRXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "GATE.ZSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "GATE.ZTTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.0GUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.1INCHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.2ZUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AAOIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AAPLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AAVEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.ABBVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ACHUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ACNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ACTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ACUUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ADAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ADBEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ADIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AEHRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AEONUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AEROUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AEVOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AGLDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AGPUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AIUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.AIXBTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AKEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ALABUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ALGOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ALLOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AMATUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AMCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AMDLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AMDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AMGNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AMZNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ANIMEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ANTHROPICUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.APEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.API3USDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.APLDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.APPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.APRUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.APTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ARBUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ARKMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ARMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ARUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.ARXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ASMLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ASTERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ASTSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ATHUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ATOMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AUCTIONUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.AUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AVAXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AVGOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AVNTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AXISUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.AXSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.AXTIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.AZTECUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.BABYUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BACUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BANDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BARDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BASEDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BCHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.BEATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BERAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.BEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BICOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BIDUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BIGTIMEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BILIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BILLUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.BIOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BITOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BLENDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BLURUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BMNRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BNBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.BOMEUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.BONKUSDTP": {
+      "quantity_multiplier": 100000
+    },
+    "OKX.BOTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BRETTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.BREVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BRKBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BSBUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.BSPUSDTP": {
+      "quantity_multiplier": 1
+    },
     "OKX.BTCUSDTP": {
       "quantity_multiplier": 0.01
+    },
+    "OKX.BTWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BWETUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.BZUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.CAPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.CASHCATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.CBRSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.CEGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CELOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CFXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.CGNXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CHIPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.CHZUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.CIENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.CNPYUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.COAIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.COHRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.COINUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.COMPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.COREUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.COSTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.CRCLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CRDOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CRMLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CRMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CROUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.CRVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CRWDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CRWVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CSCOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CSOPSAMSUNG2LUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CSOPSKHYNIX2LUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.CVNAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CVXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CXMTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.CYPHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DASHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.DATAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.DDOGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DELLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DGAIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.DISUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DJTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DKNGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DNAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.DOGEUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.DOODUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.DOSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.DOTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DRAMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.DYDXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EDENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EDGEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.EGLDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.EIDOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EIGENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ENAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ENJUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ENSOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ENSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.ESPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ETCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ETHFIUSDTP": {
+      "quantity_multiplier": 1
     },
     "OKX.ETHUSDTP": {
       "quantity_multiplier": 0.1
     },
+    "OKX.ETHWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.EWJUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EWTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EWYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EWZSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.EWZUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.FARTCOINUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.FETUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.FILUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.FLEXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.FLNCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.FLOCKUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.FLOKIUSDTP": {
+      "quantity_multiplier": 100000
+    },
+    "OKX.FLOWUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.FLYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.FOGOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.FUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.FWDIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GALAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.GASUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GEVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GIGADEVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GIGGLEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.GILDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GLMUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.GLWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GMEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GMTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GMXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.GOOGLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GPROUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GPSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.GRAMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GRASSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GRTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.GRVTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.GSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.GTLBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.H100USDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.HANMIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.HBARUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.HIMSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.HMSTRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.HOMEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.HOODUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.HPEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.HUMAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.HUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.HUTUSDTP": {
+      "quantity_multiplier": 1
+    },
     "OKX.HYPEUSDTP": {
       "quantity_multiplier": 0.1
+    },
+    "OKX.HYUNDAIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IBITUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IBKRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IBMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ICPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.ILMNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IMXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.INFQUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.INITUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.INJUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.INTCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.INTWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IONQUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IOSTUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.IOTAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.IRENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IRYSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ISRGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.IWMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.JCTUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.JDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.JELLYJELLYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.JNJUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.JP225USDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.JPMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.JTOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.JUPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.KAITOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KATUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.KGENUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.KIIUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.KIOXIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KITEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.KLACUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KMNOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.KORUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KR200USDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KSMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.KSTRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KUAISHOUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.KWEBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LABUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.LAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.LAYERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LDOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LGELECTRONICSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LIGHTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LINEAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.LINKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LITEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LITUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LLYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LPTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.LQTYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LRCXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LTCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LUNAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LUNRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.LYTEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MAGICUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MANAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.MARAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MASKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MCDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MEGAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.MEITUANUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MELIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MEMEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.MERLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.METAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.METISUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.METUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MEWUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.MINAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MINIMAXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MMTUSDTP": {
+      "quantity_multiplier": 10
     },
     "OKX.MONUSDTP": {
       "quantity_multiplier": 10
     },
+    "OKX.MOODENGUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.MOONSHOTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MORPHOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MOVEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.MPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MPWRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MRKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MRNAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MRVLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MSFTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MSTRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MSTUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MUBARAKUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.MURATAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MUUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.MVLLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NAVERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NBISUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NEARUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.NEIROUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.NEOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NESUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.NETUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NFLXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NIGHTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.NKEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NMRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.NOKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NOTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.NOWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NVDAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NVDLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.NVOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OFCUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.OKBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.OKLOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OKTAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OLUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ONDOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ONDSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ONEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ONTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ONUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OPENAIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OPGUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.OPNUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.OPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ORCLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ORDERUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ORDIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.OSCRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OURAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.OUSTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.OXYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PANWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PARTIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.PDDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PENDLEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PENGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PENGUUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.PEOPLEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.PEPEUSDTP": {
+      "quantity_multiplier": 10000000
+    },
+    "OKX.PEPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PFEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PIEVERSEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.PIPPINUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.PIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PLTRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PLUMEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.PNUTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.POETUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.POLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.PONSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.POPCATUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.POPMARTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PROSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PROVEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PUMPUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.PURRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PYPLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.PYTHUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.QCOMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.QNTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.QQQUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.QTUMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.QUANTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.RAMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RAVEUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.RAYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RDDTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RDWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RECALLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.RENDERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RESOLVUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.REUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.RIOTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RIVERUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.RIVNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RKLBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RLSUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ROBOUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ROKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.RSRUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.RUMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SAHARAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SAMSUNGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SANDUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SAPIENUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SATSUSDTP": {
+      "quantity_multiplier": 10000000
+    },
+    "OKX.SECZUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SEIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SENTUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.SHAZUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SHEINUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SHELLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SHIBUSDTP": {
+      "quantity_multiplier": 1000000
+    },
+    "OKX.SHLDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SHOPUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SIGNUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.SIMOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SKDDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SKHYNIXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SKHYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SKUUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SKYUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.SLXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SMCIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SMHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SMRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SNDKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SNOWUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SNXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SNXXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SOFIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SOFTBANKUSDTP": {
+      "quantity_multiplier": 1
+    },
     "OKX.SOLUSDTP": {
       "quantity_multiplier": 1
     },
+    "OKX.SONYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SOONUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SOXLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SOXSUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SOXXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SPACEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.SPCHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SPCXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SPKUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.SPXUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SPYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SQQQUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SSPCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SSVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.STABLEUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.STRCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.STRKUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.STXUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SUIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.SUSHIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.SYRUPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.TAOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.TEAMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TEMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TENCENTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TERUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.THETAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.TIAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TLTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TMFUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TQQQUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TRBUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.TRIAUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.TRUMPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.TRUSTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.TRUTHUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.TRXUSDTP": {
+      "quantity_multiplier": 1000
+    },
+    "OKX.TSEMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TSLAUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TSLLUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TSMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TTMIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TTWOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TURBOUSDTP": {
+      "quantity_multiplier": 10000
+    },
+    "OKX.TWLOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TWSTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.TXNUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.UBUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.UMAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.UMCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.UNHUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.UNITREEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.UNIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.UPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.URNMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.US100USDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.US500USDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.USARUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.USDCUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.USELESSUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.USOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.UVXYUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.VANAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.VICRUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.VIRTUALUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.VRTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.VSTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.VUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.VVVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.WALUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.WCTUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.WDCUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.WENUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.WETUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.WIFUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.WLDUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.WLFIUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.WMTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.WOOUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.WUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.WUXIBIOUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XAGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
     "OKX.XAUUSDTP": {
       "quantity_multiplier": 0.001
+    },
+    "OKX.XBIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XCUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XDPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.XIAOMIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XLEUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XLFUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XLMUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.XLVUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XOMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.XPDUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "OKX.XPLUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.XPTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "OKX.XRPUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.XTZUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.YBUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.YFIUSDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "OKX.YGGUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ZAMAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ZBTUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ZECUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "OKX.ZENUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "OKX.ZETAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ZHIPUUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ZHONGJIUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ZILUSDTP": {
+      "quantity_multiplier": 100
+    },
+    "OKX.ZKPUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ZKUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ZMUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ZORAUSDTP": {
+      "quantity_multiplier": 10
+    },
+    "OKX.ZROUSDTP": {
+      "quantity_multiplier": 1
+    },
+    "OKX.ZRXUSDTP": {
+      "quantity_multiplier": 10
     }
   }
 }

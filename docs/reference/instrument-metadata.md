@@ -53,28 +53,21 @@ current values, and how to check and change them.
 
 ## Catalog values
 
-- Gate USDT-settled linear perpetuals use these contract values
-  (`quanto_multiplier`), checked against
-  [Gate's public futures contracts API](https://api.gateio.ws/api/v4/futures/usdt/contracts)
-  on 2026-12-06:
+The catalog lists every contract-sized perpetual the two venues list, not
+only the ones recorded today, so a recorder can start on any of them without
+a code change. Both lists were taken from the venues' APIs on 2026-12-07:
 
-| Underlying | Units per contract |
-| --- | ---: |
-| BTC | 0.0001 |
-| ETH | 0.01 |
+- **Gate:** every USDT-settled linear (`type == "direct"`) perpetual on
+  [Gate's public futures contracts API](https://api.gateio.ws/api/v4/futures/usdt/contracts),
+  at its `quanto_multiplier`: 1,033 contracts. The 5 contracts whose names
+  are not uppercase ASCII letters and digits (such as `牛逼_USDT`) are left
+  out, because the naming rule refuses them.
+- **OKX:** every live linear swap with a `ctMult` of 1 on
+  [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP),
+  at its `ctVal`: 544 swaps, all USDT-settled.
 
-- OKX linear swaps use these contract values, checked against
-  [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP)
-  on 2026-11-20:
-
-| Underlying | Units per contract |
-| --- | ---: |
-| BTC | 0.01 |
-| ETH | 0.1 |
-| HYPE | 0.1 |
-| MON | 10 |
-| SOL | 1 |
-| XAU | 0.001 |
+A contract listed after that date needs its entry added before it can be
+recorded. Run the checker below to find entries whose contract has changed.
 
 These are linear-contract conversions. An inverse contract needs its
 price-dependent conversion, not a constant base multiplier.
