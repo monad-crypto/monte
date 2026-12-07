@@ -8,7 +8,7 @@
 //! - `binance_large_diff_latency` runs the real recorder, as
 //!   `latency_bench` does, and reports what the live stream reports.
 use super::diff_book::level_changes;
-use super::local_book::LocalBook;
+use crate::local_book::LocalBook;
 use super::recorder_tests::with_binance_vars;
 use super::*;
 use crate::latency_bench::{bench_vars, fake_nats, paced_socket};

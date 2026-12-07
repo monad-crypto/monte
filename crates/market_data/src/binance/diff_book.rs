@@ -20,7 +20,7 @@
 
 use super::book_sync::{BookSync, DepthDiff, DepthSequencing, DiffOutcome, SnapshotRejection};
 use super::depth_snapshot::{self, DepthSnapshot, FIRST_RETRY_DELAY, MAX_RETRY_DELAY};
-use super::local_book::LocalBook;
+use crate::local_book::LocalBook;
 use super::{
     BinanceCategory, BinanceEvent, BinancePayload, BookStream, CategoryApp, VENUE, WsDepth,
     levels_from_ws,

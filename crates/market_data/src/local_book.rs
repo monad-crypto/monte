@@ -7,17 +7,17 @@ use crate::level_events::{Level, LevelChange};
 use algo_mm_core::Side;
 use std::collections::BTreeMap;
 
-/// Aggregate levels by price. Binance prices are positive, so ordering their
-/// bit patterns orders the prices.
+/// Aggregate levels by price. Prices are positive and finite, so ordering their
+/// IEEE 754 bit patterns orders the prices.
 #[derive(Default)]
-pub(super) struct LocalBook {
+pub(crate) struct LocalBook {
     bids: BTreeMap<u64, f64>,
     asks: BTreeMap<u64, f64>,
 }
 
 impl LocalBook {
     /// Replace the book with a snapshot's levels.
-    pub(super) fn reset(&mut self, bids: &[Level], asks: &[Level]) {
+    pub(crate) fn reset(&mut self, bids: &[Level], asks: &[Level]) {
         self.clear();
         for level in bids {
             set_level(&mut self.bids, level.price, level.size);
@@ -27,14 +27,14 @@ impl LocalBook {
         }
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.bids.clear();
         self.asks.clear();
     }
 
     /// Apply a diff's absolute quantities; zero removes a level, and removing
     /// one the book does not hold is normal.
-    pub(super) fn apply(&mut self, changes: &[LevelChange]) {
+    pub(crate) fn apply(&mut self, changes: &[LevelChange]) {
         for change in changes {
             let side = match change.side {
                 Side::Buy => &mut self.bids,
@@ -45,7 +45,7 @@ impl LocalBook {
     }
 
     /// Every level, best first on each side, as a venue snapshot lists them.
-    pub(super) fn image(&self) -> (Vec<Level>, Vec<Level>) {
+    pub(crate) fn image(&self) -> (Vec<Level>, Vec<Level>) {
         (
             self.bids.iter().rev().map(level).collect(),
             self.asks.iter().map(level).collect(),

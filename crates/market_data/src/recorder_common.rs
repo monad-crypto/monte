@@ -268,6 +268,12 @@ pub(crate) fn timestamp_ms_to_ns(venue: &str, value: i64) -> Result<i64> {
         .ok_or_else(|| anyhow!("{venue} timestamp overflows nanoseconds: {value}"))
 }
 
+pub(crate) fn timestamp_us_to_ns(venue: &str, value: i64) -> Result<i64> {
+    value
+        .checked_mul(1_000)
+        .ok_or_else(|| anyhow!("{venue} microsecond timestamp overflows nanoseconds: {value}"))
+}
+
 pub(crate) fn json_scalar_to_string(value: &JsonValue) -> String {
     match value {
         JsonValue::String(value) => value.clone(),

@@ -137,13 +137,12 @@ struct WsFuturesTrade {
     create_time: Option<i64>,
 }
 
-/// Convert a Unix microsecond timestamp to nanoseconds.
+/// Convert a positive Unix microsecond timestamp to nanoseconds.
 pub(crate) fn timestamp_us_to_ns(us: i64) -> Result<i64> {
     if us <= 0 {
         bail!("non-positive Gate microsecond timestamp {us}");
     }
-    us.checked_mul(1_000)
-        .ok_or_else(|| anyhow!("Gate microsecond timestamp overflow: {us}"))
+    crate::recorder_common::timestamp_us_to_ns("Gate", us)
 }
 
 /// Convert a Unix second timestamp to nanoseconds.

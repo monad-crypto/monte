@@ -1,34 +1,8 @@
 //! Local order book kept by the Gate recorder for minute book images and OBU
-//! sequence tracking.
+//! sequence tracking, built on the shared [`crate::local_book::LocalBook`].
 
 use crate::level_events::{Level, LevelChange};
-use algo_mm_core::Side;
-use std::cmp::Ordering;
-use std::collections::BTreeMap;
-
-/// Total-ordered positive finite price key for `BTreeMap`.
-#[derive(Clone, Copy, Debug)]
-struct PriceKey(f64);
-
-impl PartialEq for PriceKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.total_cmp(&other.0) == Ordering::Equal
-    }
-}
-
-impl Eq for PriceKey {}
-
-impl PartialOrd for PriceKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for PriceKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.total_cmp(&other.0)
-    }
-}
+use crate::local_book::LocalBook as SharedLocalBook;
 
 /// Outcome of applying a Gate OBU incremental update against `last_update_id`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +17,7 @@ pub(crate) enum SequenceCheck {
 
 #[derive(Default)]
 pub(crate) struct LocalBook {
-    bids: BTreeMap<PriceKey, f64>,
-    asks: BTreeMap<PriceKey, f64>,
+    inner: SharedLocalBook,
     last_update_id: Option<i64>,
 }
 
@@ -60,25 +33,13 @@ impl LocalBook {
     /// Clear state after a sequence gap so subsequent incrementals are ignored
     /// until a fresh `full: true` snapshot arrives.
     pub(crate) fn invalidate(&mut self) {
-        self.bids.clear();
-        self.asks.clear();
+        self.inner.clear();
         self.last_update_id = None;
     }
 
     /// Replace the book with a full OBU snapshot.
     pub(crate) fn reset(&mut self, bids: &[Level], asks: &[Level], update_id: i64) {
-        self.bids.clear();
-        self.asks.clear();
-        for level in bids {
-            if level.size > 0.0 {
-                self.bids.insert(PriceKey(level.price), level.size);
-            }
-        }
-        for level in asks {
-            if level.size > 0.0 {
-                self.asks.insert(PriceKey(level.price), level.size);
-            }
-        }
+        self.inner.reset(bids, asks);
         self.last_update_id = Some(update_id);
     }
 
@@ -101,41 +62,21 @@ impl LocalBook {
 
     /// Apply incremental level changes and advance `last_update_id`.
     pub(crate) fn apply(&mut self, changes: &[LevelChange], update_id: i64) {
-        for change in changes {
-            let side = match change.side {
-                Side::Buy => &mut self.bids,
-                Side::Sell => &mut self.asks,
-            };
-            if change.size == 0.0 {
-                side.remove(&PriceKey(change.price));
-            } else {
-                side.insert(PriceKey(change.price), change.size);
-            }
-        }
+        self.inner.apply(changes);
         self.last_update_id = Some(update_id);
     }
 
     /// Snapshot the book in canonical order: bids best-first (descending),
     /// asks best-first (ascending).
     pub(crate) fn image(&self) -> (Vec<Level>, Vec<Level>) {
-        let bids = self
-            .bids
-            .iter()
-            .rev()
-            .map(|(p, &size)| Level { price: p.0, size })
-            .collect();
-        let asks = self
-            .asks
-            .iter()
-            .map(|(p, &size)| Level { price: p.0, size })
-            .collect();
-        (bids, asks)
+        self.inner.image()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_core::Side;
 
     #[test]
     fn reset_apply_and_sequence_checks() {

@@ -65,7 +65,6 @@ const DEFAULT_DEPTH_INTERVAL: &str = "100ms";
 mod book_sync;
 mod depth_snapshot;
 mod diff_book;
-mod local_book;
 
 use diff_book::{DiffBook, SnapshotFetcher, SnapshotResult};
 

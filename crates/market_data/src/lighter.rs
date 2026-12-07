@@ -9,7 +9,7 @@ use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, initial_lookback_env,
     market_data_root_env, now_timestamp_ns, optional_long_value, parse_decimal_f64,
     parse_segment_duration_env, raw_field, raw_str, rest_client, run_seconds_env,
-    timestamp_ms_to_ns,
+    timestamp_ms_to_ns, timestamp_us_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -352,7 +352,7 @@ impl App {
             .order_book
             .last_updated_at
             .or(message.last_updated_at)
-            .map(timestamp_us_to_ns)
+            .map(|value| timestamp_us_to_ns(VENUE, value))
             .transpose()?
             .or(message
                 .timestamp
@@ -406,7 +406,7 @@ impl App {
         for trade in message.trades.into_iter().chain(message.liquidation_trades) {
             let timestamp_ns = trade
                 .transaction_time
-                .map(timestamp_us_to_ns)
+                .map(|value| timestamp_us_to_ns(VENUE, value))
                 .transpose()?
                 .unwrap_or(timestamp_ms_to_ns(VENUE, trade.timestamp)?);
             if timestamp_ns < self.min_event_timestamp_ns {
@@ -835,12 +835,6 @@ fn parse_channel_market_index(channel: &str, prefix: &str) -> Result<i64> {
     value
         .parse::<i64>()
         .with_context(|| format!("invalid Lighter channel market index: {channel}"))
-}
-
-fn timestamp_us_to_ns(value: i64) -> Result<i64> {
-    value
-        .checked_mul(1_000)
-        .ok_or_else(|| anyhow!("Lighter microsecond timestamp overflows nanoseconds: {value}"))
 }
 
 #[cfg(test)]

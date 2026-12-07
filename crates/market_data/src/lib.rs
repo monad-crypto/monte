@@ -35,6 +35,7 @@ mod level_events;
 pub mod lighter;
 pub mod live_consume;
 pub mod live_publish;
+mod local_book;
 pub mod monad_blocks;
 pub mod nats_auth;
 pub mod okx;
