@@ -29,6 +29,7 @@ impl DatabentoBookLevel {
 pub(super) struct DatabentoEvent {
     pub(super) ts_event_ns: i64,
     pub(super) ts_recv_ns: i64,
+    pub(super) ts_in_delta: Option<i32>,
     pub(super) publisher_id: i32,
     pub(super) instrument_id: i64,
     pub(super) raw_symbol: String,
@@ -42,6 +43,7 @@ impl DatabentoEvent {
         Ok(Self {
             ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
             ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            ts_in_delta: Some(msg.ts_in_delta),
             publisher_id: i32::from(msg.hd.publisher_id),
             instrument_id: i64::from(msg.hd.instrument_id),
             raw_symbol: raw_symbol.to_string(),
@@ -69,6 +71,7 @@ impl DatabentoEvent {
         Ok(Self {
             ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
             ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            ts_in_delta: Some(msg.ts_in_delta),
             publisher_id: i32::from(msg.hd.publisher_id),
             instrument_id: i64::from(msg.hd.instrument_id),
             raw_symbol: raw_symbol.to_string(),
@@ -123,6 +126,7 @@ impl DatabentoEvent {
         Ok(Self {
             ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
             ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            ts_in_delta: Some(msg.ts_in_delta),
             publisher_id: i32::from(msg.hd.publisher_id),
             instrument_id: i64::from(msg.hd.instrument_id),
             raw_symbol: raw_symbol.to_string(),
@@ -142,6 +146,7 @@ impl DatabentoEvent {
         Ok(Self {
             ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
             ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            ts_in_delta: Some(msg.ts_in_delta),
             publisher_id: i32::from(msg.hd.publisher_id),
             instrument_id: i64::from(msg.hd.instrument_id),
             raw_symbol: raw_symbol.to_string(),
@@ -163,6 +168,7 @@ impl DatabentoEvent {
         Ok(Self {
             ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
             ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            ts_in_delta: Some(msg.ts_in_delta),
             publisher_id: i32::from(msg.hd.publisher_id),
             instrument_id: i64::from(msg.hd.instrument_id),
             raw_symbol: raw_symbol.to_string(),
@@ -263,6 +269,10 @@ impl DatabentoEvent {
                 ])),
             ),
         };
+        let ts_in_delta = match self.ts_in_delta {
+            Some(delta) => Value::Union(1, Box::new(Value::Int(delta))),
+            None => Value::Union(0, Box::new(Value::Null)),
+        };
         Value::Record(vec![
             ("eventType".to_string(), event_type),
             ("sequenceNumber".to_string(), Value::Long(sequence_number)),
@@ -272,6 +282,7 @@ impl DatabentoEvent {
             ),
             ("tsEventNs".to_string(), Value::Long(self.ts_event_ns)),
             ("tsRecvNs".to_string(), Value::Long(self.ts_recv_ns)),
+            ("tsInDelta".to_string(), ts_in_delta),
             ("publisherId".to_string(), Value::Int(self.publisher_id)),
             ("instrumentId".to_string(), Value::Long(self.instrument_id)),
             ("rawSymbol".to_string(), Value::String(self.raw_symbol)),

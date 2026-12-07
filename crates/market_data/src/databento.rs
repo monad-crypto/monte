@@ -567,7 +567,7 @@ impl MarketRuntime {
             let Some(book) = &mut self.mbo_book else {
                 return (Vec::new(), false, false);
             };
-            let updates = book.apply_record(
+            let mut updates = book.apply_record(
                 &self.instrument,
                 &MboRecord {
                     timestamp_ns: event.ts_recv_ns,
@@ -578,6 +578,10 @@ impl MarketRuntime {
                     size: *size,
                     flags: *flags,
                 },
+            );
+            crate::replay::mark_venue_time(
+                &mut updates,
+                crate::replay::venue_time(event.ts_event_ns, event.ts_recv_ns),
             );
             let emitted_snapshot = updates.iter().any(|u| u.as_book_snapshot().is_some());
             let live_updates = live_updates_from_market_data_updates(updates);

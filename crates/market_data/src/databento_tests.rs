@@ -427,6 +427,7 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
     let trade = |publisher_id: i32, price: f64| DatabentoEvent {
         ts_event_ns: 1,
         ts_recv_ns: 1,
+        ts_in_delta: None,
         publisher_id,
         instrument_id: 7,
         raw_symbol: "ANT".to_owned(),
@@ -756,6 +757,7 @@ fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
     let make_mbo = |ts: i64, order_id: &str, side: Side, price: f64, flags: u8| DatabentoEvent {
         ts_event_ns: ts,
         ts_recv_ns: ts,
+        ts_in_delta: None,
         publisher_id: 2,
         instrument_id: 42,
         raw_symbol: "SPY".to_owned(),
@@ -1055,8 +1057,9 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     let f_last = databento::dbn::flags::LAST;
     let make = |ts: i64, action: &str, side: Option<Side>, order_id: &str, price: f64, size: f64, flags: u8| {
         DatabentoEvent {
-            ts_event_ns: ts,
+            ts_event_ns: ts - 10,
             ts_recv_ns: ts,
+            ts_in_delta: Some(10),
             publisher_id: 2,
             instrument_id: 42,
             raw_symbol: "SPY".to_owned(),

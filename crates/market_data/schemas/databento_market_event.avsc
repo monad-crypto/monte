@@ -35,6 +35,12 @@
       "doc": "Databento capture-server receive timestamp as Unix epoch nanoseconds."
     },
     {
+      "name": "tsInDelta",
+      "type": ["null", "int"],
+      "default": null,
+      "doc": "Databento ts_in_delta in nanoseconds (matching-engine to gateway ingress delta) when present in the DBN record."
+    },
+    {
       "name": "publisherId",
       "type": "int",
       "doc": "Databento publisher id from the DBN record header."

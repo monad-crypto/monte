@@ -221,18 +221,22 @@ impl DatabentoHistoricalSource {
                     price,
                     size,
                     flags,
-                } => Ok(book.apply_record(
-                    instrument,
-                    &MboRecord {
-                        timestamp_ns: event.timestamp_ns,
-                        action: &action,
-                        side,
-                        order_id: &order_id,
-                        price,
-                        size,
-                        flags: u8::try_from(flags).unwrap_or(0),
-                    },
-                )),
+                } => {
+                    let mut updates = book.apply_record(
+                        instrument,
+                        &MboRecord {
+                            timestamp_ns: event.timestamp_ns,
+                            action: &action,
+                            side,
+                            order_id: &order_id,
+                            price,
+                            size,
+                            flags: u8::try_from(flags).unwrap_or(0),
+                        },
+                    );
+                    super::mark_venue_time(&mut updates, event.venue_timestamp_ns);
+                    Ok(updates)
+                }
                 _ => Ok(Vec::new()),
             },
             #[cfg(feature = "profiling")]
@@ -364,6 +368,7 @@ fn find_seed_snapshot(
 #[derive(Clone, Debug)]
 struct DatabentoRawEvent {
     timestamp_ns: i64,
+    venue_timestamp_ns: Option<i64>,
     sequence_number: i64,
     kind: DatabentoRawEventKind,
 }
@@ -376,7 +381,7 @@ impl DatabentoRawEvent {
     ) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(self.timestamp_ns).context("market-data timestamp is negative")?;
-        match self.kind {
+        let mut updates = match self.kind {
             DatabentoRawEventKind::Bbo {
                 bid_price,
                 bid_size,
@@ -384,14 +389,14 @@ impl DatabentoRawEvent {
                 ask_size,
             } => {
                 side_inferer.observe_bbo(bid_price, ask_price);
-                Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
                     feed_levels(Side::Buy, bid_price, bid_size),
                     feed_levels(Side::Sell, ask_price, ask_size),
-                ))])
+                ))]
             }
-            DatabentoRawEventKind::Trade { side, price, size } => Ok(side_inferer
+            DatabentoRawEventKind::Trade { side, price, size } => side_inferer
                 .side_for_trade(side, price)
                 .map(|side| {
                     vec![MarketDataUpdate::trade_update(
@@ -399,20 +404,22 @@ impl DatabentoRawEvent {
                         TradeUpdate::new(timestamp, side, price, size),
                     )]
                 })
-                .unwrap_or_default()),
+                .unwrap_or_default(),
             DatabentoRawEventKind::Book { bids, asks } => {
                 if let (Some(best_bid), Some(best_ask)) = (bids.first(), asks.first()) {
                     side_inferer.observe_bbo(best_bid.price, best_ask.price);
                 }
-                Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
                     feed_levels_from_slice(Side::Buy, &bids),
                     feed_levels_from_slice(Side::Sell, &asks),
-                ))])
+                ))]
             }
-            DatabentoRawEventKind::Mbo { .. } => Ok(Vec::new()),
-        }
+            DatabentoRawEventKind::Mbo { .. } => Vec::new(),
+        };
+        super::mark_venue_time(&mut updates, self.venue_timestamp_ns);
+        Ok(updates)
     }
 }
 
@@ -459,6 +466,7 @@ enum DatabentoRawEventKind {
 #[serde(rename_all = "camelCase")]
 struct ArchivedRecord {
     sequence_number: i64,
+    ts_event_ns: i64,
     ts_recv_ns: i64,
     publisher_id: i32,
     payload: DatabentoRawEventKind,
@@ -488,6 +496,7 @@ fn read_events(
         }
         events.push(DatabentoRawEvent {
             timestamp_ns,
+            venue_timestamp_ns: super::venue_time(record.ts_event_ns, timestamp_ns),
             sequence_number: record.sequence_number,
             kind: record.payload.clone(),
         });
@@ -563,7 +572,8 @@ mod tests {
     #[test]
     fn bbo_replays_as_top_of_book_snapshot() {
         let event = DatabentoRawEvent {
-            timestamp_ns: 1,
+            timestamp_ns: 100,
+            venue_timestamp_ns: Some(90),
             sequence_number: 0,
             kind: DatabentoRawEventKind::Bbo {
                 bid_price: 500.0,
@@ -578,6 +588,7 @@ mod tests {
             .apply_to_updates(InstrumentId::from("DB.EQUSM.SPY"), &mut side_inferer)
             .unwrap();
 
+        assert_eq!(updates[0].header.venue_timestamp_ns, Some(90));
         let snapshot = updates[0]
             .as_book_snapshot()
             .expect("expected book snapshot");
@@ -591,6 +602,7 @@ mod tests {
     fn trade_replays_with_aggressor_side() {
         let event = DatabentoRawEvent {
             timestamp_ns: 2,
+            venue_timestamp_ns: None,
             sequence_number: 1,
             kind: DatabentoRawEventKind::Trade {
                 side: Some(Side::Buy),
@@ -615,6 +627,7 @@ mod tests {
         let mut side_inferer = DatabentoTradeSideInferer::default();
         DatabentoRawEvent {
             timestamp_ns: 1,
+            venue_timestamp_ns: None,
             sequence_number: 0,
             kind: DatabentoRawEventKind::Bbo {
                 bid_price: 759.31,
@@ -627,6 +640,7 @@ mod tests {
         .unwrap();
         let event = DatabentoRawEvent {
             timestamp_ns: 2,
+            venue_timestamp_ns: None,
             sequence_number: 1,
             kind: DatabentoRawEventKind::Trade {
                 side: None,
@@ -650,6 +664,7 @@ mod tests {
         let mut side_inferer = DatabentoTradeSideInferer::default();
         DatabentoRawEvent {
             timestamp_ns: 1,
+            venue_timestamp_ns: None,
             sequence_number: 0,
             kind: DatabentoRawEventKind::Trade {
                 side: Some(Side::Sell),
@@ -661,6 +676,7 @@ mod tests {
         .unwrap();
         let event = DatabentoRawEvent {
             timestamp_ns: 2,
+            venue_timestamp_ns: None,
             sequence_number: 1,
             kind: DatabentoRawEventKind::Trade {
                 side: None,
