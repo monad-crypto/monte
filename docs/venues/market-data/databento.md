@@ -103,6 +103,18 @@
   trade to its book. See
   [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps)
   and [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
+- **Measured `XNAS.ITCH` `mbp-10` vs. `mbo` (2026-12-04 14:30:00–14:32:00 UTC,
+  `SPY`):** both schemas derive from the same Nasdaq ITCH capture and showed
+  identical matching-engine-to-gateway latency (`tsRecvNs - tsEventNs` =
+  `tsInDelta`: p50 `167.0 µs`, p90 `169.1 µs`, p99 `175.2 µs`, max
+  `2,319.1 µs` for `mbp-10` + `trades`; p50 `167.2 µs`, p90 `168.9 µs`, p99
+  `175.4 µs`, max `2,319.1 µs` for `mbo`). Over that 2-minute market-open
+  window, `mbp-10` + `trades` produced 87,713 events (86,170 book + 1,543
+  trades; 2.68 MB Avro) while `mbo` produced 206,604 events (4.58 MB Avro, plus
+  17 KB for 2 snapshots of 163 and 1,376 resting orders), and reconstructed top-10
+  levels and trade counts matched `mbp-10` + `trades` identically. Live
+  gateway-to-host delivery latency has not yet been benchmarked (requires a live
+  `XNAS.ITCH` license).
 
 ### Trades
 
