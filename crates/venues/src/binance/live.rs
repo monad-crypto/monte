@@ -47,6 +47,13 @@ const LISTEN_KEY_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// Binance closes WebSocket connections after 24 h; proactively rotate sockets
 /// at 23 h when no WS API requests are in flight so resting quotes stay live.
 const PLANNED_RECONNECT_INTERVAL: Duration = Duration::from_secs(23 * 3600);
+/// How soon to try a planned rotation again while requests are in flight.
+const ROTATION_RETRY_BUSY: Duration = Duration::from_millis(100);
+/// How soon to try a planned rotation again after it failed to connect.
+const ROTATION_RETRY_FAILED: Duration = Duration::from_secs(30);
+/// How long to keep reading a rotated-out socket for events Binance sent on it
+/// before the new one took over.
+const ROTATION_DRAIN_LIMIT: Duration = Duration::from_secs(5);
 
 /// Everything needed to trade one Binance Spot or USD-M perpetual market live.
 #[derive(Clone)]
@@ -79,6 +86,16 @@ pub(crate) fn spawn_live_venue_with(
     config: BinanceLiveConfig,
     limits: RecoveryLimits,
 ) -> Result<(WorkerVenue, MarketDefinition), ExecutionError> {
+    spawn_live_venue_rotating(config, limits, PLANNED_RECONNECT_INTERVAL)
+}
+
+/// [`spawn_live_venue_with`], rotating the WebSocket session every
+/// `rotate_after` instead of every 23 h.
+pub(crate) fn spawn_live_venue_rotating(
+    config: BinanceLiveConfig,
+    limits: RecoveryLimits,
+    rotate_after: Duration,
+) -> Result<(WorkerVenue, MarketDefinition), ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
     spawn_session_with(
         VENUE,
@@ -86,7 +103,7 @@ pub(crate) fn spawn_live_venue_with(
         commands,
         STARTUP_TIMEOUT,
         move |runtime, output| {
-            start(runtime, config, limits, command_rx, output)
+            start(runtime, config, limits, rotate_after, command_rx, output)
                 .map(|(definition, session)| (definition, session.run()))
         },
     )
@@ -96,6 +113,7 @@ fn start(
     runtime: &tokio::runtime::Runtime,
     config: BinanceLiveConfig,
     limits: RecoveryLimits,
+    rotate_after: Duration,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
 ) -> Result<(MarketDefinition, Session), String> {
@@ -178,6 +196,7 @@ fn start(
             usdm_user_stream_url: config.usdm_user_stream_url,
             rest,
             limits,
+            rotate_after,
             orders,
             ws_api,
             user_stream,
@@ -232,7 +251,11 @@ async fn open_sockets(
                 .ok_or_else(|| "Binance perp requires usdm_user_stream_url".to_owned())?;
             let listen_key = rest.create_listen_key().await?;
             let stream_url = format!("{}/{listen_key}", base.trim_end_matches('/'));
-            let user_stream = connect(&stream_url).await?;
+            // The listenKey grants read access to the account's user data
+            // stream, so keep it out of errors that reach the logs.
+            let user_stream = connect(&stream_url)
+                .await
+                .map_err(|error| error.replace(&listen_key, "<listenKey>"))?;
             Ok((ws_api, Some(user_stream)))
         }
     }
@@ -278,6 +301,7 @@ struct Session {
     usdm_user_stream_url: Option<String>,
     rest: Rest,
     limits: RecoveryLimits,
+    rotate_after: Duration,
     orders: BinanceOrders,
     ws_api: Socket,
     user_stream: Option<Socket>,
@@ -332,8 +356,8 @@ impl Session {
         keepalive.tick().await;
         let mut keepalive_needed = false;
         let mut keepalive_failures: u8 = 0;
-        let mut connected_at = Instant::now();
-        let mut rotate_needed = false;
+        let rotation = tokio::time::sleep(self.rotate_after);
+        tokio::pin!(rotation);
 
         loop {
             tokio::select! {
@@ -409,21 +433,23 @@ impl Session {
                             }
                         }
                     }
-                    if !rotate_needed && connected_at.elapsed() >= PLANNED_RECONNECT_INTERVAL {
-                        rotate_needed = true;
+                }
+                _ = &mut rotation => {
+                    if !self.orders.inflight.is_empty() {
+                        rotation.as_mut().reset(Instant::now() + ROTATION_RETRY_BUSY);
+                        continue;
                     }
-                    if rotate_needed && self.orders.inflight.is_empty() {
-                        match self.rotate_sockets().await {
-                            Ok(()) => {
-                                connected_at = Instant::now();
-                                rotate_needed = false;
-                                keepalive_needed = false;
-                                keepalive_failures = 0;
-                                eprintln!("Binance: rotated WebSocket session before 24 h limit");
-                            }
-                            Err(error) => {
-                                eprintln!("Binance planned reconnect failed (will retry): {error}");
-                            }
+                    match self.rotate_sockets().await {
+                        Ok(None) => {
+                            rotation.as_mut().reset(Instant::now() + self.rotate_after);
+                            keepalive_needed = false;
+                            keepalive_failures = 0;
+                            eprintln!("Binance: rotated WebSocket session before 24 h limit");
+                        }
+                        Ok(Some(end)) => return end,
+                        Err(error) => {
+                            rotation.as_mut().reset(Instant::now() + ROTATION_RETRY_FAILED);
+                            eprintln!("Binance planned reconnect failed (will retry): {error}");
                         }
                     }
                 }
@@ -448,7 +474,14 @@ impl Session {
 
     /// Open fresh WebSocket connection(s) before dropping the existing ones so
     /// resting orders stay on the book across Binance's 24 h connection limit.
-    async fn rotate_sockets(&mut self) -> Result<(), String> {
+    ///
+    /// Nothing reads the old sockets while the new ones connect, so events
+    /// Binance sent on them in that time wait there unread. Once the new ones
+    /// carry the user data stream, the old ones are closed and read to their
+    /// end, so no fill or order update is lost; an event sent on both is
+    /// applied once, by trade ID and the terminal-order guards. Returns the
+    /// session's end if one of those events ends it.
+    async fn rotate_sockets(&mut self) -> Result<Option<SessionEnd>, String> {
         let _ = self.rest.sync_server_time().await;
         let (ws_api, user_stream) = open_sockets(
             self.category,
@@ -458,12 +491,95 @@ impl Session {
             &self.orders.signer,
         )
         .await?;
-        self.ws_api = ws_api;
-        self.user_stream = user_stream;
+        let old_ws_api = std::mem::replace(&mut self.ws_api, ws_api);
+        let old_user_stream = std::mem::replace(&mut self.user_stream, user_stream);
         let now = Instant::now();
         self.last_ws_api_frame = now;
         self.last_user_stream_frame = now;
-        Ok(())
+        // Spot user data events ride the WS API socket; USD-M ones the user
+        // stream socket. Replies cannot be pending: rotation waits for an
+        // empty in-flight set.
+        if let Some(end) = self.drain_rotated_out(old_ws_api, Category::Spot).await {
+            return Ok(Some(end));
+        }
+        if let Some(old) = old_user_stream
+            && let Some(end) = self.drain_rotated_out(old, Category::Perp).await
+        {
+            return Ok(Some(end));
+        }
+        Ok(None)
+    }
+
+    /// Close a rotated-out socket and apply the user data events still on it,
+    /// reading until Binance closes it or [`ROTATION_DRAIN_LIMIT`] passes.
+    /// `carries` names the category whose user data events this socket
+    /// carries; a Spot WS API socket's stream ends with `eventStreamTerminated`
+    /// here, which is expected and not a disconnect.
+    async fn drain_rotated_out(
+        &mut self,
+        mut socket: Socket,
+        carries: Category,
+    ) -> Option<SessionEnd> {
+        if carries != self.category {
+            let _ = socket.close(None).await;
+            return None;
+        }
+        if let Err(error) = socket.send(Message::Close(None)).await {
+            eprintln!("Binance rotated-out socket close failed: {error}");
+        }
+        let deadline = Instant::now() + ROTATION_DRAIN_LIMIT;
+        loop {
+            let frame = match tokio::time::timeout_at(deadline, socket.next()).await {
+                Ok(frame) => frame,
+                Err(_) => {
+                    eprintln!(
+                        "Binance rotated-out socket did not close within {ROTATION_DRAIN_LIMIT:?}"
+                    );
+                    return None;
+                }
+            };
+            let text = match frame {
+                Some(Ok(Message::Text(text))) => text.to_string(),
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return None,
+                Some(Ok(_)) => continue,
+            };
+            let Ok(msg) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let now_ns = now_timestamp_ns();
+            let applied = match carries {
+                Category::Spot => {
+                    let event = if msg.get("event").is_some() {
+                        &msg["event"]
+                    } else {
+                        &msg
+                    };
+                    if msg.get("id").is_some()
+                        || matches!(
+                            event["e"].as_str(),
+                            Some("eventStreamTerminated" | "serverShutdown")
+                        )
+                    {
+                        continue;
+                    }
+                    self.orders.on_spot_stream_event(&msg, now_ns)
+                }
+                Category::Perp => {
+                    if msg["e"].as_str() == Some("listenKeyExpired") {
+                        continue;
+                    }
+                    self.orders.on_perp_stream_event(&msg, now_ns)
+                }
+            };
+            match applied {
+                Ok(events) => {
+                    if !events.is_empty() {
+                        self.output.emit_all(events);
+                    }
+                }
+                Err(error) => return Some(fatal(error)),
+            }
+        }
     }
 
     async fn handle_command(&mut self, command: WorkerCommand) -> Option<SessionEnd> {

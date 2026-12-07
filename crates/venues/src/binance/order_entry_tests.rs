@@ -1,7 +1,9 @@
 //! End-to-end tests of Binance Spot and USD-M perpetual order entry against a
 //! local fake Binance server (HTTP REST + WebSocket API + USD-M User Data Stream).
 
-use super::live::{BinanceLiveConfig, RecoveryLimits, spawn_live_venue_with};
+use super::live::{
+    BinanceLiveConfig, RecoveryLimits, spawn_live_venue_rotating, spawn_live_venue_with,
+};
 use super::Category;
 use crate::worker::WorkerVenue;
 use algo_mm_core::{ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce};
@@ -51,6 +53,12 @@ struct FakeState {
     next_cancel_error: Option<(i64, String)>,
     next_modify_error: Option<(i64, String)>,
     next_cancel_replace_partial_fail: Option<(i64, String)>,
+    /// The next USD-M `order.modify` ends the order the way Binance answers a
+    /// crossing `GTX` modify: success, with `status: CANCELED`.
+    next_modify_cancels: bool,
+    /// A user data event Binance sends on the old connection just as a new
+    /// one connects (a planned rotation), before the new one carries events.
+    event_on_old_at_reconnect: Option<Value>,
     cancel_all_calls: usize,
     ws_api_tx: Option<mpsc::UnboundedSender<String>>,
     user_stream_tx: Option<mpsc::UnboundedSender<String>>,
@@ -367,7 +375,16 @@ async fn handle_user_stream(stream: TcpStream, state: Arc<Mutex<FakeState>>) {
         return;
     };
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    state.lock().unwrap().user_stream_tx = Some(tx);
+    {
+        let mut s = state.lock().unwrap();
+        if s.user_stream_tx.is_some()
+            && let Some(event) = s.event_on_old_at_reconnect.take()
+            && let Some(old) = &s.user_stream_tx
+        {
+            let _ = old.send(event.to_string());
+        }
+        s.user_stream_tx = Some(tx);
+    }
     loop {
         tokio::select! {
             msg = rx.recv() => {
@@ -381,7 +398,15 @@ async fn handle_user_stream(stream: TcpStream, state: Arc<Mutex<FakeState>>) {
                     Some(Ok(Message::Ping(p))) => {
                         let _ = ws.send(Message::Pong(p)).await;
                     }
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Close(_))) => {
+                        // Like Binance, send what was queued before closing.
+                        while let Ok(text) = rx.try_recv() {
+                            let _ = ws.send(Message::Text(text.into())).await;
+                        }
+                        let _ = ws.close(None).await;
+                        break;
+                    }
+                    None | Some(Err(_)) => break,
                     _ => {}
                 }
             }
@@ -397,13 +422,22 @@ async fn handle_ws_api(stream: TcpStream, state: Arc<Mutex<FakeState>>) {
     let (drop_tx, mut drop_rx) = mpsc::unbounded_channel::<()>();
     {
         let mut s = state.lock().unwrap();
+        if s.category == Some(Category::Spot)
+            && s.ws_api_tx.is_some()
+            && let Some(event) = s.event_on_old_at_reconnect.take()
+            && let Some(old) = &s.ws_api_tx
+        {
+            let _ = old.send(json!({"subscriptionId": 0, "event": event}).to_string());
+        }
         s.ws_api_tx = Some(tx);
         s.drop_ws_api_tx = Some(drop_tx);
     }
 
     loop {
         tokio::select! {
-            _ = drop_rx.recv() => {
+            // A newer connection replacing `drop_ws_api_tx` closes this
+            // channel; that is not a request to drop this connection.
+            Some(()) = drop_rx.recv() => {
                 let _ = ws.close(None).await;
                 break;
             }
@@ -425,7 +459,14 @@ async fn handle_ws_api(stream: TcpStream, state: Arc<Mutex<FakeState>>) {
                     Some(Ok(Message::Ping(p))) => {
                         let _ = ws.send(Message::Pong(p)).await;
                     }
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Close(_))) => {
+                        while let Ok(text) = rx.try_recv() {
+                            let _ = ws.send(Message::Text(text.into())).await;
+                        }
+                        let _ = ws.close(None).await;
+                        break;
+                    }
+                    None | Some(Err(_)) => break,
                     _ => {}
                 }
             }
@@ -601,6 +642,31 @@ fn process_ws_api_request(req: &Value, state: &Arc<Mutex<FakeState>>) -> Value {
                     s.open_orders.retain(|o| o.client_order_id != cloid);
                 }
                 return json!({"id": id, "status": 400, "error": {"code": code, "msg": msg}});
+            }
+            if s.next_modify_cancels {
+                s.next_modify_cancels = false;
+                let Some(pos) = s
+                    .open_orders
+                    .iter()
+                    .position(|o| o.client_order_id == cloid)
+                else {
+                    return json!({"id": id, "status": 400, "error": {"code": -2013, "msg": "Order does not exist."}});
+                };
+                let order = s.open_orders.remove(pos);
+                return json!({
+                    "id": id,
+                    "status": 200,
+                    "result": {
+                        "orderId": order.order_id,
+                        "clientOrderId": cloid,
+                        "price": order.price,
+                        "origQty": order.qty,
+                        "executedQty": order.executed_qty,
+                        "timeInForce": "GTX",
+                        "updateTime": 1700000000500u64,
+                        "status": "CANCELED"
+                    }
+                });
             }
             let Some(order) = s.open_orders.iter_mut().find(|o| o.client_order_id == cloid) else {
                 return json!({"id": id, "status": 400, "error": {"code": -2013, "msg": "Order does not exist."}});
@@ -1375,4 +1441,195 @@ fn bnb_commission_falls_back_to_default_fee_schedule_and_spot_uid_is_fetched() {
     let fake = FakeBinance::start(Category::Spot);
     let uid = fetch_spot_account_uid(&fake.rest_url, "test_key", "test_secret").unwrap();
     assert_eq!(uid, Some(424242));
+}
+
+fn resting_order(fake: &FakeBinance) -> (String, u64) {
+    let guard = fake.state.lock().unwrap();
+    let order = guard.open_orders.last().expect("an order rests");
+    (order.client_order_id.clone(), order.order_id)
+}
+
+/// Binance answers a `GTX` modify whose new price would cross with success
+/// and `status: CANCELED` (measured on USD-M testnet), not `-5022`: the
+/// parent is cancelled and the child is refused as post-only, as simulation
+/// has it.
+#[test]
+fn perp_modify_that_would_cross_comes_back_cancelled() {
+    let fake = FakeBinance::start(Category::Perp);
+    let (mut venue, _) =
+        spawn_live_venue_with(fake.config(Category::Perp), RecoveryLimits::default()).unwrap();
+    venue
+        .submit(submit(
+            "p1",
+            "BINANCE.BTCUSDTP",
+            Side::Buy,
+            80000.0,
+            0.01,
+            true,
+        ))
+        .unwrap();
+    assert!(matches!(
+        &wait_for_events(&mut venue, 1)[0],
+        OrderEvent::Accepted { .. }
+    ));
+    let (cloid, oid) = resting_order(&fake);
+
+    fake.state.lock().unwrap().next_modify_cancels = true;
+    venue
+        .replace(ReplaceOrderRequest {
+            cancel: cancel("p1", "BINANCE.BTCUSDTP", Side::Buy),
+            submit: submit("p2", "BINANCE.BTCUSDTP", Side::Buy, 80100.0, 0.01, true),
+        })
+        .unwrap();
+    let events = wait_for_events(&mut venue, 2);
+    assert!(
+        matches!(&events[0], OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "p1"),
+        "{events:?}"
+    );
+    assert!(
+        matches!(
+            &events[1],
+            OrderEvent::Rejected { internal_order_id, reason: RejectReason::PostOnlyWouldCross(_), .. }
+                if internal_order_id.as_str() == "p2"
+        ),
+        "{events:?}"
+    );
+
+    // The stream's report of the cancel changes nothing more.
+    fake.push_event(json!({
+        "e": "ORDER_TRADE_UPDATE",
+        "E": 1700000000600u64,
+        "o": {
+            "s": "BTCUSDT", "c": cloid, "i": oid, "x": "CANCELED", "X": "CANCELED",
+            "l": "0", "L": "0", "z": "0", "n": "0", "N": "USDT", "m": false, "t": 0,
+            "T": 1700000000600u64
+        }
+    }));
+    let late = wait_for_events(&mut venue, 1);
+    assert!(late.is_empty(), "{late:?}");
+    venue.check_health().unwrap();
+}
+
+/// `-5027` ("No need to modify the order") means the requested order already
+/// rests, so the child takes it over as from a successful modify.
+#[test]
+fn perp_modify_with_nothing_to_change_hands_the_order_to_the_child() {
+    let fake = FakeBinance::start(Category::Perp);
+    let (mut venue, _) =
+        spawn_live_venue_with(fake.config(Category::Perp), RecoveryLimits::default()).unwrap();
+    venue
+        .submit(submit(
+            "p1",
+            "BINANCE.BTCUSDTP",
+            Side::Buy,
+            80000.0,
+            0.01,
+            true,
+        ))
+        .unwrap();
+    assert!(matches!(
+        &wait_for_events(&mut venue, 1)[0],
+        OrderEvent::Accepted { .. }
+    ));
+
+    fake.state.lock().unwrap().next_modify_error =
+        Some((-5027, "No need to modify the order.".to_owned()));
+    venue
+        .replace(ReplaceOrderRequest {
+            cancel: cancel("p1", "BINANCE.BTCUSDTP", Side::Buy),
+            submit: submit("p2", "BINANCE.BTCUSDTP", Side::Buy, 80000.0, 0.01, true),
+        })
+        .unwrap();
+    let events = wait_for_events(&mut venue, 2);
+    assert!(
+        matches!(&events[0], OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "p1"),
+        "{events:?}"
+    );
+    assert!(
+        matches!(&events[1], OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "p2"),
+        "{events:?}"
+    );
+
+    venue
+        .cancel(cancel("p2", "BINANCE.BTCUSDTP", Side::Buy))
+        .unwrap();
+    let events = wait_for_events(&mut venue, 1);
+    assert!(
+        matches!(&events[0], OrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "p2"),
+        "{events:?}"
+    );
+}
+
+/// A fill Binance sends on the old connection while a planned rotation opens
+/// the new one is applied, not dropped with the old socket.
+#[test]
+fn rotation_applies_a_fill_sent_on_the_old_connection() {
+    for category in [Category::Perp, Category::Spot] {
+        let fake = FakeBinance::start(category);
+        let instrument = match category {
+            Category::Perp => "BINANCE.BTCUSDTP",
+            Category::Spot => "BINANCE.BTCUSDT",
+        };
+        let (mut venue, _) = spawn_live_venue_rotating(
+            fake.config(category),
+            RecoveryLimits::default(),
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        venue
+            .submit(submit("r1", instrument, Side::Buy, 80000.0, 0.01, true))
+            .unwrap();
+        assert!(matches!(
+            &wait_for_events(&mut venue, 1)[0],
+            OrderEvent::Accepted { .. }
+        ));
+        let (cloid, oid) = resting_order(&fake);
+
+        let fill = match category {
+            Category::Perp => json!({
+                "e": "ORDER_TRADE_UPDATE",
+                "E": 1700000001000u64,
+                "o": {
+                    "s": "BTCUSDT", "c": cloid, "i": oid, "x": "TRADE", "X": "PARTIALLY_FILLED",
+                    "l": "0.004", "L": "80000.0", "z": "0.004", "n": "0.0128", "N": "USDT",
+                    "m": true, "t": 8101, "T": 1700000001000u64
+                }
+            }),
+            Category::Spot => json!({
+                "e": "executionReport", "E": 1700000001000u64, "s": "BTCUSDT", "c": cloid,
+                "i": oid, "x": "TRADE", "X": "PARTIALLY_FILLED", "l": "0.00400000",
+                "L": "80000.00", "z": "0.00400000", "n": "0.032", "N": "USDT", "m": true,
+                "t": 8101, "T": 1700000001000u64
+            }),
+        };
+        fake.state.lock().unwrap().event_on_old_at_reconnect = Some(fill);
+
+        let events = wait_for_events(&mut venue, 1);
+        assert!(
+            matches!(
+                &events[..],
+                [OrderEvent::Filled { internal_order_id, quantity, .. }]
+                    if internal_order_id.as_str() == "r1" && (*quantity - 0.004).abs() < 1e-12
+            ),
+            "{category:?}: {events:?}"
+        );
+        assert!(
+            fake.state
+                .lock()
+                .unwrap()
+                .event_on_old_at_reconnect
+                .is_none()
+        );
+        venue.check_health().unwrap();
+
+        // The new connection carries requests.
+        venue
+            .submit(submit("r2", instrument, Side::Buy, 79000.0, 0.01, true))
+            .unwrap();
+        let events = wait_for_events(&mut venue, 1);
+        assert!(
+            matches!(&events[..], [OrderEvent::Accepted { internal_order_id, .. }] if internal_order_id.as_str() == "r2"),
+            "{category:?}: {events:?}"
+        );
+    }
 }

@@ -122,15 +122,32 @@ pub fn build_binance_live_venue(
     // Claim an exclusive lock on this API key so two strategies cannot share it.
     crate::wallet_lock::claim_binance_api_key(&api_key)?;
     let rest_url = network.rest_url(category).to_owned();
-    if category == Category::Spot
-        && let Some(uid) = algo_mm_venues::binance::fetch_spot_account_uid(
-            &rest_url,
+    // Claim the account too, so two keys on one account cannot both trade it.
+    // Only Spot's `/api/v3/account` names the account (`uid`); USD-M's account
+    // endpoint does not, so a perp reads the same `uid` there with its key.
+    // Spot and USD-M wallets are separate, so each category has its own lock.
+    match category {
+        Category::Spot => {
+            if let Some(uid) =
+                algo_mm_venues::binance::fetch_spot_account_uid(&rest_url, &api_key, &api_secret)
+                    .map_err(venue_error)?
+            {
+                crate::wallet_lock::claim_binance_account("spot", uid)?;
+            }
+        }
+        Category::Perp => match algo_mm_venues::binance::fetch_spot_account_uid(
+            network.rest_url(Category::Spot),
             &api_key,
             &api_secret,
-        )
-        .map_err(venue_error)?
-    {
-        crate::wallet_lock::claim_binance_account("spot", uid)?;
+        ) {
+            Ok(Some(uid)) => crate::wallet_lock::claim_binance_account("perp", uid)?,
+            // A futures-only key (such as a USD-M testnet key) cannot read
+            // the Spot account; the API key lock still holds.
+            Ok(None) | Err(_) => eprintln!(
+                "Binance: cannot read the account uid with this key, so only the API key \
+                 is locked; do not run another key on this account"
+            ),
+        },
     }
 
     let (live, definition) = connect_binance_live_venue(BinanceLiveConfig {

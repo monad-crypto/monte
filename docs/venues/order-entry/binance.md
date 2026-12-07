@@ -38,9 +38,14 @@ and User Data Streams.
     `orderId` and `clientOrderId` and transferring them to the child on
     acceptance. Because Binance's `order.modify` `quantity` is the order's
     total `origQty` (including already-filled quantity), the adapter sends
-    cumulative fills plus the requested remaining size. If a `GTX` modify would
-    cross (`-5022`), Binance cancels the parent and rejects the child with
-    `PostOnlyWouldCross`.
+    cumulative fills plus the requested remaining size. A `GTX` modify that
+    would cross comes back as success with `status: CANCELED` (measured on
+    testnet; `-5022` is only for new orders): Binance cancels the order, so
+    the parent is cancelled and the child is rejected with
+    `PostOnlyWouldCross`. A new quantity at or below what has filled also
+    cancels the order, and the child is rejected with `InvalidSize`. A modify
+    to the price and quantity already resting gets `-5027` ("No need to
+    modify the order"), and the child takes over the unchanged order.
 - **Local filter checks:** prices, quantities, and quote notionals are checked
   against `PRICE_FILTER`, `LOT_SIZE`, and `NOTIONAL` / `MIN_NOTIONAL` from
   `exchangeInfo` before signing, rejecting locally as `InvalidPrice`,
@@ -84,9 +89,13 @@ and User Data Streams.
 
 At startup, before trading:
 
-1. Claims an exclusive process lock on the API key's SHA-256 hash—and, on Spot,
-   on the account's numeric `uid` from `/api/v3/account`—so two live strategies
-   cannot share one key or Spot account.
+1. Claims an exclusive process lock on the API key's SHA-256 hash and on the
+   account's numeric `uid`, so two live strategies cannot share one key or one
+   account. Only Spot's `/api/v3/account` returns `uid`, so a perp reads it
+   there with the same key; Spot and USD-M wallets are separate, so each
+   category has its own account lock. A key that cannot read the Spot account
+   (a futures-only key, such as a USD-M testnet key) leaves a perp with only
+   the API key lock, and it logs so.
 2. Fetches `exchangeInfo`, verifies `status == "TRADING"`, confirms the
    configured `instrument` matches Binance's naming rule, and confirms
    `tick_size` is a whole multiple of `PRICE_FILTER.tickSize`.
@@ -113,7 +122,11 @@ a final REST cancel-all sweep for the symbol.
 - **Planned 24 h rotation:** Binance closes WebSocket connections after 24 h.
   At 23 h, once no WS API requests are in flight, the worker opens fresh
   socket(s) before dropping the existing ones so resting orders stay on the
-  book without triggering cancel-all recovery.
+  book without triggering cancel-all recovery. Events Binance sent on the old
+  socket(s) while the new ones connected are still there unread, so the
+  worker then closes the old socket(s) and applies everything on them before
+  they end (for at most 5 s); an event that also came on the new socket is
+  applied once.
 - **Disconnects and silence:** WebSocket pings run every 20 s, with independent
   60 s silence timers on the order WebSocket API and the USD-M User Data
   Stream; silence on either socket, a socket close, repeated `listenKey`

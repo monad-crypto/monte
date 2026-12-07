@@ -236,6 +236,14 @@ impl BinanceOrders {
         let mut events = Vec::new();
         if status == 200 {
             let result = &msg["result"];
+            // Binance answers a modify that ends the order with success and
+            // the order's final status: a `GTX` modify whose new price would
+            // cross, or a new quantity at or below what has filled, cancels
+            // the order (measured on USD-M testnet; no `-5022` comes back).
+            if matches!(result["status"].as_str(), Some("CANCELED" | "EXPIRED")) {
+                self.on_perp_modify_ended_order(parent_id, child_id, result, now_ns, &mut events);
+                return events;
+            }
             let oid = result["orderId"].as_u64();
             let venue_ms = result["updateTime"].as_u64();
             let stamp = Stamp::from_ms(venue_ms, now_ns);
@@ -312,6 +320,18 @@ impl BinanceOrders {
             return events;
         }
         let (code, err_msg) = parse_error(msg, status);
+        if code == -5027 {
+            // "No need to modify the order": the requested price and total
+            // quantity are what already rests, so the order is unchanged and
+            // the child takes it over as a successful modify would.
+            return self.on_perp_modify_reply(
+                parent_id,
+                child_id,
+                200,
+                &serde_json::json!({"result": {}}),
+                now_ns,
+            );
+        }
         if code == -5022 {
             // GTX post-only modify would cross: Binance cancels the order.
             if let Some(parent) = self.orders.get_mut(parent_id) {
@@ -418,6 +438,40 @@ impl BinanceOrders {
                 events
             }
         }
+    }
+
+    /// A USD-M `order.modify` that Binance answered by ending the order: the
+    /// parent is cancelled (once its fills are in) and the child never rests,
+    /// as [`algo_mm_execution::Replacement::canceled_without_child`] describes.
+    fn on_perp_modify_ended_order(
+        &mut self,
+        parent_id: &InternalOrderId,
+        child_id: &InternalOrderId,
+        result: &Value,
+        now_ns: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) {
+        let executed = result["executedQty"]
+            .as_str()
+            .and_then(|s| self.units.qty_from_str(s).ok());
+        let reason = match self.orders.get(child_id) {
+            Some(child) if executed.is_some_and(|filled| filled >= child.quantity_steps) => {
+                RejectReason::InvalidSize(
+                    "binance: modify quantity is not above the filled quantity; the order was \
+                     cancelled"
+                        .to_owned(),
+                )
+            }
+            Some(child) if child.post_only => RejectReason::PostOnlyWouldCross(
+                "binance: post-only modify would cross; the order was cancelled".to_owned(),
+            ),
+            _ => RejectReason::VenueError(format!(
+                "binance: modify ended the order ({})",
+                result["status"].as_str().unwrap_or("?")
+            )),
+        };
+        self.finish_parent_cancel(parent_id, result, now_ns, events);
+        self.reject_child_order(child_id, reason, now_ns, events);
     }
 
     fn finish_parent_cancel(
