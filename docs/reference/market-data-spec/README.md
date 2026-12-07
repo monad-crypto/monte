@@ -127,8 +127,8 @@ nanoseconds:
 | **Lighter** — book (`order_book`) | `receivedTimestampNs` | `last_updated_at` (μs) | — (not archived separately) |
 | **Lighter** — trades (`trade`) | `receivedTimestampNs` | `transaction_time` (μs) | — (not archived separately) |
 | **OKX** — book & trades | `receivedTimestampNs` | `ts` (ms) | — (not archived separately) |
-| **Upbit** — book (`orderbook`) | `receivedTimestampNs` | `timestamp` (ms) | `timestamp` (ms) |
-| **Upbit** — trades (`trade`) | `receivedTimestampNs` | `trade_timestamp` (matching-engine execution time, ms) | `timestamp` (message publish time, ms) |
+| **Upbit** — book (`orderbook`) | `receivedTimestampNs` | `timestamp` (`tms`, ms) | `timestamp` (`tms`, ms) |
+| **Upbit** — trades (`trade`) | `receivedTimestampNs` | `trade_timestamp` (`ttms`, matching-engine execution time, ms) | `timestamp` (`tms`, message publish time, ms) |
 | **Databento** | `tsRecvNs` (Databento gateway `ts_recv`) | `tsEventNs` (`ts_event`) | — (not archived separately) |
 | **HelloTrade** | `timestampNs` (recorder receive time) | `sourceTimestampNs` (0 when absent) | — (not archived separately) |
 | **On-chain** (Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4) | `receivedTimestampNs` where not null, else `timestampNs` (block time) | `timestampNs` (block time; `venue_timestamp_ns` is `None` on chain) | — |

@@ -123,7 +123,8 @@
   Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **Subscriptions:** `orderbook` (`{code}.30`) and `trade`
-  (`is_only_realtime: true`). Verified live against
+  (`is_only_realtime: true`) with `format: "SIMPLE"` (abbreviated JSON keys,
+  ~30% smaller wire frames than `DEFAULT`). Verified live against
   `wss://api.upbit.com/websocket/v1` (2026-12-06): sending a new subscription
   array on an open connection replaces the previous subscription (subscribing
   to a new code alone stops delivery of earlier codes, while re-sending the

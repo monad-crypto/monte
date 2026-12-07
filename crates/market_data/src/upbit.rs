@@ -233,7 +233,7 @@ impl App {
             { "ticket": self.publisher_session_id },
             { "type": "orderbook", "codes": orderbook_codes },
             { "type": "trade", "codes": codes, "is_only_realtime": true },
-            { "format": "DEFAULT" }
+            { "format": "SIMPLE" }
         ]);
         ws.send(Message::Text(payload.to_string().into()))
             .await
@@ -671,7 +671,7 @@ type UpbitPayload = LevelPayload<()>;
 
 #[derive(Deserialize)]
 struct WsMessage {
-    #[serde(rename = "type", default)]
+    #[serde(rename = "ty", default)]
     message_type: Option<String>,
     #[serde(default)]
     status: Option<String>,
@@ -689,29 +689,43 @@ struct WsErrorBody {
 
 #[derive(Deserialize)]
 struct WsOrderbook {
+    #[serde(rename = "cd")]
     code: String,
+    #[serde(rename = "tms")]
     timestamp: i64,
+    #[serde(rename = "obu")]
     orderbook_units: Vec<WsOrderbookUnit>,
 }
 
 #[derive(Deserialize)]
 struct WsOrderbookUnit {
+    #[serde(rename = "ap")]
     ask_price: f64,
+    #[serde(rename = "bp")]
     bid_price: f64,
+    #[serde(rename = "as")]
     ask_size: f64,
+    #[serde(rename = "bs")]
     bid_size: f64,
 }
 
 #[derive(Deserialize)]
 struct WsTrade {
+    #[serde(rename = "cd")]
     code: String,
+    #[serde(rename = "tms")]
     timestamp: i64,
+    #[serde(rename = "ttms")]
     trade_timestamp: i64,
+    #[serde(rename = "tp")]
     trade_price: f64,
+    #[serde(rename = "tv")]
     trade_volume: f64,
+    #[serde(rename = "ab")]
     ask_bid: String,
+    #[serde(rename = "sid")]
     sequential_id: i64,
-    #[serde(default)]
+    #[serde(rename = "st", default)]
     stream_type: Option<String>,
 }
 

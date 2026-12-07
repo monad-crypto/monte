@@ -56,33 +56,33 @@ fn now_ms() -> i64 {
 
 fn orderbook_msg(code: &str, ts_ms: i64) -> JsonValue {
     json!({
-        "type": "orderbook",
-        "code": code,
-        "timestamp": ts_ms,
-        "total_ask_size": 1.5,
-        "total_bid_size": 2.25,
-        "orderbook_units": [
+        "ty": "orderbook",
+        "cd": code,
+        "tms": ts_ms,
+        "tas": 1.5,
+        "tbs": 2.25,
+        "obu": [
             {
-                "ask_price": 63700000.0,
-                "bid_price": 63677000.0,
-                "ask_size": 0.5,
-                "bid_size": 1.25
+                "ap": 63700000.0,
+                "bp": 63677000.0,
+                "as": 0.5,
+                "bs": 1.25
             },
             {
-                "ask_price": 63710000.0,
-                "bid_price": 63670000.0,
-                "ask_size": 1.0,
-                "bid_size": 1.0
+                "ap": 63710000.0,
+                "bp": 63670000.0,
+                "as": 1.0,
+                "bs": 1.0
             },
             {
-                "ask_price": 0.0,
-                "bid_price": 0.0,
-                "ask_size": 0.0,
-                "bid_size": 0.0
+                "ap": 0.0,
+                "bp": 0.0,
+                "as": 0.0,
+                "bs": 0.0
             }
         ],
-        "stream_type": "REALTIME",
-        "level": 0
+        "st": "REALTIME",
+        "lv": 0
     })
 }
 
@@ -98,17 +98,17 @@ fn trade_msg(
     stream_type: &str,
 ) -> JsonValue {
     json!({
-        "type": "trade",
-        "code": code,
-        "timestamp": publish_ts_ms,
-        "trade_date": "2026-12-06",
-        "trade_time": "22:00:00",
-        "trade_timestamp": trade_ts_ms,
-        "trade_price": price,
-        "trade_volume": volume,
-        "ask_bid": ask_bid,
-        "sequential_id": seq,
-        "stream_type": stream_type
+        "ty": "trade",
+        "cd": code,
+        "tms": publish_ts_ms,
+        "td": "2026-12-06",
+        "ttm": "22:00:00",
+        "ttms": trade_ts_ms,
+        "tp": price,
+        "tv": volume,
+        "ab": ask_bid,
+        "sid": seq,
+        "st": stream_type
     })
 }
 
@@ -436,18 +436,19 @@ fn binary_frames_and_lookback_filter_work_as_specified() {
             assert_eq!(sub_json[2]["type"], "trade");
             assert_eq!(sub_json[2]["codes"], json!(["KRW-BTC"]));
             assert_eq!(sub_json[2]["is_only_realtime"], true);
+            assert_eq!(sub_json[3]["format"], "SIMPLE");
 
             let frames = vec![
                 // Old orderbook snapshot with asymmetric padding (2 bids, 1 ask).
                 json!({
-                    "type": "orderbook",
-                    "code": "KRW-BTC",
-                    "timestamp": stale_ms,
-                    "orderbook_units": [
-                        {"ask_price": 63700000.0, "bid_price": 63677000.0, "ask_size": 0.5, "bid_size": 1.25},
-                        {"ask_price": 0.0, "bid_price": 63670000.0, "ask_size": 0.0, "bid_size": 1.0}
+                    "ty": "orderbook",
+                    "cd": "KRW-BTC",
+                    "tms": stale_ms,
+                    "obu": [
+                        {"ap": 63700000.0, "bp": 63677000.0, "as": 0.5, "bs": 1.25},
+                        {"ap": 0.0, "bp": 63670000.0, "as": 0.0, "bs": 1.0}
                     ],
-                    "stream_type": "SNAPSHOT"
+                    "st": "SNAPSHOT"
                 }),
                 // Stale REALTIME trade -> dropped by INITIAL_LOOKBACK_SECONDS=5.
                 trade_msg("KRW-BTC", stale_ms, stale_ms + 40, "BID", 63700000.0, 0.1, 200, "REALTIME"),
