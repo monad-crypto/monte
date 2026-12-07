@@ -26,7 +26,7 @@ flowchart LR
 | Stage | Tool / Module | Output | Canonical Doc |
 | --- | --- | --- | --- |
 | Explore data | `SignalSampling`, Data Dashboard, Segment Index, `market_stats` | Market data tables, coverage, spreads, volume | [Signal Sampling](core-workflow/signal-sampling.md), [Segment Index](architecture/segment-index.md), [Dashboard](operations/dashboard.md), [Market Stats](operations/market-stats.md) |
-| Build Signals | `algo_trading.signals`, `fit_signals` | Signal graph spec | [Signal Library](core-workflow/signal-library.md), [Signal Types](reference/signal-types.md) |
+| Build Signals | `algo_trading.signals`, `fit_signals` | Signal graph spec | [Signal Library](signals/README.md), [Fit Signals](signals/fit-signals.md) |
 | Sample & targets | `signal_sampling` (`ALGO_MM_CARGO_PROFILE=release`) | `samples.csv` (features + lookaheads) | [Signal Sampling](core-workflow/signal-sampling.md), [Signal Viewer](core-workflow/signal-viewer.md) |
 | Fit & validate | Python (`pandas`, any modeling library) | Runtime Signal valuation | [Fitting A Model](core-workflow/fitting-a-model.md) |
 | Simulate & sweep | `StrategySimulation`, `StrategySimulationBatch` | `result.json`, `actions.csv`, `responses.csv`, `fills.csv` | [Build A Strategy](core-workflow/build-a-strategy.md), [Fill Model](concepts/simulator-fill-model/README.md) |
@@ -84,9 +84,9 @@ flowchart LR
   composing existing building-block Signals and writing a new Signal in Rust. If
   your Signal can be expressed as a composition of existing building blocks, it
   is usually better to do it that way: see
-  [Signal Library](core-workflow/signal-library.md),
-  [Signals](concepts/signals.md), and
-  [Signal Types](reference/signal-types.md). When you need custom state or
+  [Signal Library](signals/README.md),
+  [Fit Signals](signals/fit-signals.md), and
+  [Signals](concepts/signals.md). When you need custom state or
   logic, see [Writing A New Signal](core-workflow/writing-a-new-signal.md).
 
 ## 3. Sample Features And Targets In One Pass

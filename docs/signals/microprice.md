@@ -1,0 +1,76 @@
+# Microprice
+
+Best-level quantity-weighted midpoint for a single instrument—the midpoint
+leaned toward the side with less resting quantity:
+
+```text
+(best_bid * best_ask_quantity + best_ask * best_bid_quantity)
+  / (best_bid_quantity + best_ask_quantity)
+```
+
+Optionally excludes this strategy's own resting orders from the book before
+computing the best levels.
+
+- **Feed subscription:** book updates for `instrument`
+- **Impulse:** no
+
+## Parameters
+
+| Parameter | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `instrument` | `str` | required | Canonical instrument ID |
+| `exclude_own_orders` | `bool` | `false` | If `true`, subtracts this strategy's own resting orders before reading the top of book |
+
+## Behavior And Validity
+
+- Starts invalid until the first book update for `instrument`.
+- Updates on every book update for `instrument`.
+- **Excluding own orders (`exclude_own_orders=true`):**
+  - This strategy's own resting quantity is subtracted from each level first,
+    and any level left empty is skipped. Only this strategy's orders are
+    excluded, not other strategies' on the same account.
+  - A live strategy passes the graph its orders that the venue's book shows
+    (accepted good-til-cancelled orders, including those with a cancel or
+    modify unanswered) before each market data packet and clock tick.
+  - When a packet updates `instrument`'s book, dirty own orders are staged
+    without notifying first so `Microprice` recomputes once against the updated
+    book (matching simulation).
+  - Signal sampling and simulation replay recorded books, which never show the
+    strategy's orders, so offline both settings give the same value. Setting
+    `exclude_own_orders=true` keeps live and offline configs identical.
+- **Invalid when:**
+  - Either side is missing (with `exclude_own_orders=true`, also when the top
+    16 levels of a side are all ours).
+  - Either best quantity is not positive.
+  - The book is crossed (`best_bid > best_ask`).
+- A locked book (`best_bid == best_ask`) is valid and emits the shared price.
+
+## Markouts
+
+`Microprice(instrument, exclude_own_orders=True)` is the standard markout mark
+across live monitoring, simulation analysis, and research scripts. See
+[Glossary](../glossary.md).
+
+## Python Usage
+
+```python
+from algo_trading.signals import Microprice
+
+mark = Microprice("KURU2.MONUSDC", exclude_own_orders=True)
+```
+
+## FitSignal
+
+See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
+fitting metadata and a stable feature name.
+
+- [`MicropriceFitSignal`](fit-signals.md#micropricefitsignal): `price_centered`
+  wrapper around `Microprice`. Defaults to `exclude_own_orders=True` (unlike
+  raw `Microprice`, which defaults to `False`) so live fitted models read the
+  book without our own orders, matching recorded books sampled during fitting.
+
+## Related Signals
+
+- [`Midpoint`](midpoint.md): unweighted best bid/ask midpoint.
+- [`PriceForRestingQuantity`](price-for-resting-quantity.md): depth-aware price
+  driven by resting quantity across one or more levels.

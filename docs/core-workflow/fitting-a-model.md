@@ -27,7 +27,7 @@ Key rules:
   simple baselines such as the current midpoint.
 
 Producing the sample table: [Signal Sampling](signal-sampling.md). Choosing
-Signals: [Signal Library](signal-library.md). Using the valuation:
+Signals: [Signal Library](../signals/README.md). Using the valuation:
 [Build A Strategy](build-a-strategy.md).
 
 ## Contents
@@ -95,8 +95,8 @@ deltas against the fit instrument midpoint before regression.
 | `TradeFlowImbalanceFitSignal` | Quantity-weighted net trade side over recent volume, in `[-1, 1]`. Zero-centered. |
 
 When no recipe fits, compose lower-level signals directly: see
-[Use the Signal Library](signal-library.md) and
-[Signal Types](../reference/signal-types.md).
+[Signal Library](../signals/README.md) (and [Fit Signals](../signals/fit-signals.md)
+for the full list of recipes).
 
 ## Build A Matrix
 
@@ -259,6 +259,6 @@ Before treating a fit as usable:
 
 - [Quant Workflow](../quant-workflow.md)
 - [SignalSampling](signal-sampling.md)
-- [Use the Signal Library](signal-library.md)
+- [Signal Library](../signals/README.md) and [Fit Signals](../signals/fit-signals.md)
 - [Build A Strategy](build-a-strategy.md)
 - [Config Schema](../reference/config-schema.md)

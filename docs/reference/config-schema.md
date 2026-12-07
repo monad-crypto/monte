@@ -83,7 +83,7 @@ not take, and any value of the wrong type, when the config loads; the error
 names the key and the section, such as
 ``actors[0] (Quoter:q1): unknown field `postOnly` ``. See
 [Actors](../concepts/actors/README.md); Signal fields are in
-[Signal Types](signal-types.md).
+[Signal Library](../signals/README.md).
 
 ## Runtime Config
 

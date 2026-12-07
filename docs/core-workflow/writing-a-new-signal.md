@@ -11,7 +11,7 @@ with a signal sampling test.
 | 1. Implement the `Signal` trait | `crates/signals/src/` |
 | 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/registry.rs` |
 | 3. Add the Python wrapper (deterministic ID) | `src/algo_trading/signals/` |
-| 4. Document parameters | [Signal Types](../reference/signal-types.md) |
+| 4. Document parameters & behavior | `docs/signals/<name>.md` and [Signal Library](../signals/README.md) |
 | 5. Add Rust unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
 
 Key rules:
@@ -33,9 +33,10 @@ Key rules:
 - **Compute from elapsed time, never per callback,** or signal sampling and
   the strategy diverge.
 - **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a
-  Python wrapper with deterministic IDs, documented in
-  [Signal Types](../reference/signal-types.md), Rust unit tests, and a signal
-  sampling test of at least 200 rows with market context columns.
+  Python wrapper with deterministic IDs, a dedicated page in
+  `docs/signals/<name>.md` linked from [Signal Library](../signals/README.md),
+  Rust unit tests, and a signal sampling test of at least 200 rows with market
+  context columns.
 
 Read [Signals](../concepts/signals.md) first. Callback rules:
 [Signal Callbacks](../concepts/signal-callbacks.md). Samplers and specs:
@@ -76,7 +77,7 @@ The Signal infrastructure supports both composing existing building blocks and
 writing new Signals in Rust. As a rule of thumb:
 
 1. Compose existing Signals (`Expression`, `LinearCombination`, `Hold`,
-   `Accumulator`, and the rest of the [Signal Library](signal-library.md)) when
+   `Accumulator`, and the rest of the [Signal Library](../signals/README.md)) when
    the formula fits naturally.
 2. Write a small stateless Rust Signal when an operation is reusable or clearer
    as a named component.
@@ -180,7 +181,7 @@ class MySignal(Signal):
   `feeds` from that key; under any other name, override
   `required_instruments`, or the feed is silently left out of replay.
 - The ID is `{name}:{first 16 hex of sha256(sorted params JSON)}`; see
-  [Signal Types](../reference/signal-types.md).
+  [Signal Library](../signals/README.md).
 
 ## Practical Patterns
 
@@ -330,8 +331,9 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
 6. Add a [Python wrapper](#python-wrapper) that emits deterministic config
    and IDs.
-7. Document its parameters and behavior in
-   [Signal Types](../reference/signal-types.md).
+7. Add a dedicated page at `docs/signals/<name>.md` documenting its parameters,
+   behavior, validity rules, and Python usage (plus any `FitSignal` wrapper),
+   and add a row to [Signal Library](../signals/README.md).
 8. Add tests (below).
 
 ## Testing

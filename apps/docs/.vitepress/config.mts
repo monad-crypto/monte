@@ -69,7 +69,8 @@ const config = withMermaid({
         text: "Research Workflow",
         collapsed: true,
         items: [
-          { text: "Signal Library", link: "/core-workflow/signal-library" },
+          { text: "Signal Library", link: "/signals/" },
+          { text: "Fit Signals", link: "/signals/fit-signals" },
           { text: "Sample Signals", link: "/core-workflow/signal-sampling" },
           { text: "Signal Viewer", link: "/core-workflow/signal-viewer" },
           { text: "Fit a Model", link: "/core-workflow/fitting-a-model" },
@@ -120,7 +121,6 @@ const config = withMermaid({
           { text: "Feed Validity", link: "/architecture/feed-validity" },
           { text: "Packet Lifecycle", link: "/architecture/packet-lifecycle" },
           { text: "Prod Strategy Architecture", link: "/architecture/prod-strategy-architecture" },
-          { text: "Signal Types", link: "/reference/signal-types" },
           { text: "Config Schema", link: "/reference/config-schema" },
           { text: "CLI Commands", link: "/reference/cli-commands" },
           { text: "Instruments", link: "/reference/instruments" },

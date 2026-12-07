@@ -120,7 +120,7 @@ coinbase_mid = Midpoint("COINBASE.MONUSD")
 coinbase_depth = PriceForSize("COINBASE.MONUSD", target_qty=25_000)
 ```
 
-Learn more: [Signals](concepts/signals.md) and [Signal Library](core-workflow/signal-library.md).
+Learn more: [Signals](concepts/signals.md) and [Signal Library](signals/README.md).
 
 ### Step B — Sample at informative moments (`signal_sampling`)
 

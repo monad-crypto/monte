@@ -1,0 +1,80 @@
+# Expression
+
+Evaluates a scalar formula over positional child Signals (`s0`, `s1`, ...),
+supporting arithmetic, comparisons, standard math functions, and lazy
+`if(condition, true_value, false_value)` branching.
+
+- **Dependencies:** all Signals listed in `signals`
+- **Impulse:** no
+
+## Parameters
+
+| Parameter | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `expression` | `str` | required | Formula string using `s0`, `s1`, ... (see [Syntax](#syntax)) |
+| `signals` | `Sequence[Signal]` | required | Ordered list of child Signals bound to `s0`, `s1`, ... |
+
+## Behavior And Validity
+
+- Evaluates `expression` whenever any dependency updates.
+- Valid only when every referenced Signal needed for evaluation is valid.
+- **Lazy `if(...)`:** `if(condition, true_value, false_value)` evaluates
+  `condition` first, then evaluates only the selected branch. An invalid Signal
+  in the unselected branch does not make the expression invalid.
+- Comparisons emit `1.0` for true and `0.0` for false. Unary `!` emits `1.0`
+  when its input is `0.0`, otherwise `0.0`.
+- Integer inputs (such as [`Now`](now.md)) are converted to `f64` during
+  evaluation.
+
+## Syntax
+
+`Expression` supports:
+
+- **Variables:** `s0`, `s1`, `s2`, ... (0-based indices into `signals`)
+- **Numeric literals** and **parentheses** `(...)`
+- **Arithmetic:** `+`, `-`, `*`, `/`
+- **Unary operators:** negation `-x`, logical negation `!x`
+- **Comparisons:** `>`, `>=`, `<`, `<=`, `==`, `!=`
+- **Functions:**
+  - `min(x, ...)`: minimum of one or more values.
+  - `max(x, ...)`: maximum of one or more values.
+  - `exp(x)`: $e^x$.
+  - `abs(x)`: absolute value.
+  - `clamp(x, lo, hi)`: `x` bounded to `[lo, hi]`. If `lo > hi` or any argument
+    is `NaN`, the result is `NaN`.
+  - `ln(x)`: natural logarithm.
+  - `sqrt(x)`: square root.
+  - `pow(x, y)`: $x^y$.
+  - `sign(x)`: `-1.0` for negative values, `0.0` for zero, `1.0` for positive
+    values, and `NaN` for `NaN`.
+  - `if(condition, true_value, false_value)`: emits `true_value` when
+    `condition != 0.0`, otherwise emits `false_value`.
+
+## Python Usage
+
+```python
+from algo_trading.signals import BookField, Expression
+
+bid = BookField("KURU2.MONUSDC", side="bid", field="price")
+ask = BookField("KURU2.MONUSDC", side="ask", field="price")
+
+rel_spread = Expression("(s1 - s0) * 2 / (s1 + s0)", [bid, ask])
+```
+
+## FitSignal
+
+See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
+fitting metadata and a stable feature name.
+
+`Expression` is used across many recipe `FitSignal`s, including
+[`SpreadFilteredMidpointFitSignal`](fit-signals.md#spreadfilteredmidpointfitsignal),
+[`TopOfBookImbalanceFitSignal`](fit-signals.md#topofbookimbalancefitsignal),
+[`StaticRatioRelativePriceFitSignal`](fit-signals.md#staticratiorelativepricefitsignal),
+and [`AutoRatioRelativePriceFitSignal`](fit-signals.md#autoratiorelativepricefitsignal).
+
+## Related Signals
+
+- [`LinearCombination`](linear-combination.md): specialized weighted sum for
+  fitted linear models.
+- [`Cond`](cond.md): top-level branching between two Signals (including
+  [`Invalid`](invalid.md)).

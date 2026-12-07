@@ -134,8 +134,8 @@ analysis) and see which files answer which debugging questions, see
 - **Add an `Aggressor`:** pair an [Aggressor](../concepts/actors/aggressor.md)
   with `Quoter` inside `Strategy(actors=[...])` so the strategy takes liquidity
   when the book crosses far enough through `fair_value`.
-- **Browse more Signals:** see the [Signal Library](signal-library.md) for
-  `TradeFlowImbalance`, `TopOfBookImbalance`, `VolumeClockedEMA`, and
-  `BollingerBand`.
+- **Browse more Signals:** see the [Signal Library](../signals/README.md) and
+  [Fit Signals](../signals/fit-signals.md) for `TradeFlowImbalance`,
+  `TopOfBookImbalance`, `VolumeClockedEMA`, and `BollingerBand`.
 - **Scale up to real recorded data:** set up a cloud host with
   [Production Setup](../operations/production-setup.md).

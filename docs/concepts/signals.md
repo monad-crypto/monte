@@ -22,8 +22,8 @@ Key rules:
 - **Order is guaranteed only through dependencies.** If one Signal must see
   another's new value, it has to depend on it.
 
-Catalog: [Signal Types](../reference/signal-types.md). Choosing Signals:
-[Signal Library](../core-workflow/signal-library.md). How the graph calls
+Catalog and recipes: [Signal Library](../signals/README.md) and
+[Fit Signals](../signals/fit-signals.md). How the graph calls
 them: [Signal Callbacks](signal-callbacks.md). Implementing one:
 [Writing A New Signal](../core-workflow/writing-a-new-signal.md).
 

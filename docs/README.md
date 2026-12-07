@@ -103,8 +103,8 @@ and process layout.
 ## Research
 
 - Signals:
-  [Use the Signal Library](core-workflow/signal-library.md),
-  [Signal Types](reference/signal-types.md) (every type's parameters),
+  [Signal Library](signals/README.md) (every built-in Signal and its parameters),
+  [Fit Signals](signals/fit-signals.md),
   [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Sample Signals](core-workflow/signal-sampling.md),
   [Use Signal Viewer](core-workflow/signal-viewer.md)

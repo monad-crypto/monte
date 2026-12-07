@@ -1,0 +1,84 @@
+# PriceForNotional
+
+Average fill price (VWAP) to execute a target quote notional against an
+instrument's aggregate order book.
+
+- **Feed subscription:** book updates for `instrument`
+- **Impulse:** no
+
+## Parameters
+
+| Parameter | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `instrument` | `str` | required | Canonical instrument ID |
+| `target_notional` | `int \| float` | required | Must be positive (quote units) |
+| `metric` | `str` | `"mean"` | `"bid"`, `"ask"`, or `"mean"` |
+| `invalid_if_out_of_size` | `bool` | `true` | If `true`, becomes invalid when displayed depth is insufficient |
+| `max_depth_bps` | `int \| float \| None` | `None` | Optional; must be finite and non-negative |
+
+## Behavior And Validity
+
+- Starts invalid until the first book update for `instrument`.
+- **`metric`:**
+  - `bid`: walks aggregate bid depth by cumulative `price * quantity` (along
+    the curve for AMM levels) and emits the average fill price for a sale
+    receiving `target_notional`.
+  - `ask`: walks aggregate ask depth and emits the average fill price for a
+    purchase spending `target_notional`.
+  - `mean`: emits the average of the `bid` and `ask` VWAP prices.
+- **AMM pool levels:** levels drawn from an AMM pool (UNIV3, UNIV4) carry the
+  curve range they cover, and `PriceForNotional` prices them along the curve
+  (exactly what the pool charges for that portion) rather than at the level's
+  far-edge price.
+- **Depth limits (`max_depth_bps`):**
+  - Measured from the best price on the side being consumed. Levels farther
+    than `max_depth_bps` from that best price are ignored.
+  - On thin books, setting `max_depth_bps` prevents a stray far-away order from
+    dominating the walk (for example, a 2-cent bid behind \$1,000 of real depth
+    could otherwise price a \$1,000 sale near zero). `invalid_if_out_of_size=true`
+    alone does not protect against this, since a large enough stray order counts
+    as available depth.
+  - With `invalid_if_out_of_size=true`, insufficient depth inside the limit
+    makes the signal invalid.
+  - With `invalid_if_out_of_size=false`, if the limit excluded a level,
+    remaining notional is priced at the limit price; if the book simply ends
+    inside the limit, remaining notional is priced at the outermost available
+    level (as without a limit).
+  - Large walks on deep books can reach past 25 bps; pass a wider limit or
+    `max_depth_bps=None` to walk the whole book.
+- **Invalid when:** a required side is empty, or lacks enough displayed
+  notional (within `max_depth_bps` if set) and `invalid_if_out_of_size=true`.
+
+## Python Usage
+
+```python
+from algo_trading.signals import PriceForNotional
+
+pfn = PriceForNotional(
+    "KURU2.XAUT0USDC",
+    target_notional=1_000,
+    metric="mean",
+    max_depth_bps=25,
+)
+```
+
+## FitSignal
+
+See [Fit Signals](fit-signals.md) for what a `FitSignal` is and how it adds
+fitting metadata and a stable feature name.
+
+- [`PriceForNotionalFitSignal`](fit-signals.md#pricefornotionalfitsignal):
+  `price_centered` wrapper around `PriceForNotional`. Defaults to
+  `invalid_if_out_of_size=False` and `max_depth_bps=25` (adding `_d25` to the
+  feature name).
+- Also used as the underlying book price in
+  [`StaticRatioRelativePriceFitSignal`](fit-signals.md#staticratiorelativepricefitsignal)
+  and [`AutoRatioRelativePriceFitSignal`](fit-signals.md#autoratiorelativepricefitsignal).
+
+## Related Signals
+
+- [`PriceForSize`](price-for-size.md): same book walk targeting base quantity
+  instead of quote notional.
+- [`PriceForRestingQuantity`](price-for-resting-quantity.md): target size
+  derived from opposite-side resting quantity.
+- [`Midpoint`](midpoint.md), [`Microprice`](microprice.md): top-of-book prices.

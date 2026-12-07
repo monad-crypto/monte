@@ -17,7 +17,7 @@ build feature/target matrices for model fitting.
   partial file.
 
 Phase order: [Packet Lifecycle](../architecture/packet-lifecycle.md#signal-sampling-consumer).
-Choosing Signals: [Signal Library](signal-library.md). Viewing a run:
+Choosing Signals: [Signal Library](../signals/README.md). Viewing a run:
 [Signal Viewer](signal-viewer.md).
 
 ## Contents
