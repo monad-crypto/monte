@@ -9,12 +9,12 @@
 //! trade the same key or account.
 
 use crate::RuntimeBuildError;
+pub use crate::order_rules::bybit_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{BybitCategoryConfig, BybitNetworkConfig, BybitVenueConfig, VenueConfig};
-use algo_mm_market_data::replay::units_per_step;
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::bybit::{
-    BybitLiveConfig, BybitNetwork, Category, MarketDefinition, connect_bybit_live_venue,
+    BybitLiveConfig, BybitNetwork, Category, connect_bybit_live_venue,
 };
 use algo_mm_venues::strategy_key;
 use std::time::Duration;
@@ -56,29 +56,6 @@ pub fn bybit_category(category: BybitCategoryConfig) -> Category {
 pub fn bybit_account_label(api_key: &str) -> String {
     let prefix: String = api_key.chars().take(4).collect();
     format!("bybit:{prefix}...")
-}
-
-/// The market's order size rules: whole steps of `qty_step`, at least
-/// `min_order_qty`, and worth at least `min_notional`, matching what
-/// `recorded_size_rules` gives simulation.
-pub fn bybit_order_rules(definition: &MarketDefinition) -> Result<OrderSizeRules, String> {
-    let step: f64 = definition
-        .qty_step
-        .parse()
-        .map_err(|_| format!("invalid Bybit qty_step {:?}", definition.qty_step))?;
-    let size_units = units_per_step(step)
-        .ok_or_else(|| format!("Bybit qty_step {step} is not one over a whole number"))?;
-    let parse_opt = |text: &Option<String>| {
-        text.as_deref()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(0.0)
-    };
-    Ok(OrderSizeRules {
-        size_units: Some(size_units),
-        min_notional: parse_opt(&definition.min_notional),
-        min_quantity: parse_opt(&definition.min_order_qty),
-    })
 }
 
 /// Connect to Bybit and start the venue. Startup validates credentials,
@@ -153,6 +130,7 @@ fn venue_error(message: String) -> RuntimeBuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_venues::bybit::MarketDefinition;
 
     #[test]
     fn order_rules_come_from_the_market_definition() {

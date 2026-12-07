@@ -108,16 +108,42 @@ pub fn okx_order_rules(info: &algo_mm_venues::okx::OkxStartupInfo) -> OrderSizeR
 pub fn binance_order_rules(
     definition: &algo_mm_venues::binance::MarketDefinition,
 ) -> Result<OrderSizeRules, String> {
-    let step: f64 = definition
-        .step_size
+    step_order_rules(
+        "step_size",
+        &definition.step_size,
+        &definition.min_qty,
+        &definition.min_notional,
+    )
+}
+
+/// Bybit: whole steps of `qty_step`, at least `min_order_qty`, and worth at
+/// least `min_notional`, matching what `recorded_size_rules` gives simulation.
+pub fn bybit_order_rules(
+    definition: &algo_mm_venues::bybit::MarketDefinition,
+) -> Result<OrderSizeRules, String> {
+    step_order_rules(
+        "qty_step",
+        &definition.qty_step,
+        &definition.min_order_qty,
+        &definition.min_notional,
+    )
+}
+
+fn step_order_rules(
+    step_field: &str,
+    step_text: &str,
+    min_quantity: &Option<String>,
+    min_notional: &Option<String>,
+) -> Result<OrderSizeRules, String> {
+    let step: f64 = step_text
         .parse()
-        .map_err(|e| format!("invalid step_size {:?}: {e}", definition.step_size))?;
+        .map_err(|e| format!("invalid {step_field} {step_text:?}: {e}"))?;
     let size_units = units_per_step(step)
-        .ok_or_else(|| format!("step_size {step} is not one over a whole number"))?;
+        .ok_or_else(|| format!("{step_field} {step} is not one over a whole number"))?;
     Ok(OrderSizeRules {
         size_units: Some(size_units),
-        min_notional: minimum(&definition.min_notional),
-        min_quantity: minimum(&definition.min_qty),
+        min_notional: minimum(min_notional),
+        min_quantity: minimum(min_quantity),
     })
 }
 
@@ -128,7 +154,6 @@ fn minimum(text: &Option<String>) -> f64 {
         .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap_or(0.0)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

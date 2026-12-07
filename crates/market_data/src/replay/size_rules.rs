@@ -227,15 +227,14 @@ fn kraken_rules(definition: &Value) -> Result<RecordedSizeRules> {
 }
 
 fn decimal_and_min_rules(definition: &Value, decimals_field: &str) -> Result<RecordedSizeRules> {
-    let number = |field: &str| decimal_field(definition, field);
     let size_units = match definition[decimals_field].as_u64() {
         Some(decimals) => Some(10f64.powi(i32::try_from(decimals)?)),
         None => None,
     };
     Ok(RecordedSizeRules {
         size_units,
-        min_notional: number("min_quote_amount")?,
-        min_quantity: number("min_base_amount")?,
+        min_notional: decimal_field(definition, "min_quote_amount")?,
+        min_quantity: decimal_field(definition, "min_base_amount")?,
     })
 }
 
@@ -268,35 +267,32 @@ fn okx_rules(definition: &Value) -> Result<RecordedSizeRules> {
 /// Whole steps of `step_size`, `min_qty`, and `min_notional`, all decimal
 /// text. A sidecar written before Binance definitions carries none of them.
 fn binance_rules(definition: &Value) -> Result<RecordedSizeRules> {
-    let number = |field: &str| decimal_field(definition, field);
-    let size_units = match number("step_size")? {
-        Some(step) => Some(
-            units_per_step(step)
-                .with_context(|| format!("step_size {step} is not one over a whole number"))?,
-        ),
-        None => None,
-    };
-    Ok(RecordedSizeRules {
-        size_units,
-        min_notional: number("min_notional")?,
-        min_quantity: number("min_qty")?,
-    })
+    step_and_min_rules(definition, "step_size", "min_qty", "min_notional")
 }
 
 /// Whole steps of `qty_step`, `min_order_qty`, and `min_notional` (schema v2).
 /// A schema v1 definition carries `qty_step` only; a legacy sidecar carries none.
 fn bybit_rules(definition: &Value) -> Result<RecordedSizeRules> {
-    let size_units = match decimal_field(definition, "qty_step")? {
+    step_and_min_rules(definition, "qty_step", "min_order_qty", "min_notional")
+}
+
+fn step_and_min_rules(
+    definition: &Value,
+    step_field: &str,
+    min_qty_field: &str,
+    min_notional_field: &str,
+) -> Result<RecordedSizeRules> {
+    let size_units = match decimal_field(definition, step_field)? {
         Some(step) => Some(
             units_per_step(step)
-                .with_context(|| format!("qty_step {step} is not one over a whole number"))?,
+                .with_context(|| format!("{step_field} {step} is not one over a whole number"))?,
         ),
         None => None,
     };
     Ok(RecordedSizeRules {
         size_units,
-        min_notional: decimal_field(definition, "min_notional")?,
-        min_quantity: decimal_field(definition, "min_order_qty")?,
+        min_notional: decimal_field(definition, min_notional_field)?,
+        min_quantity: decimal_field(definition, min_qty_field)?,
     })
 }
 
