@@ -97,6 +97,24 @@
   on-chain recorder in `crates/market_data/src/onchain/` rather than a new
   recording loop; it already provides finality, windows, snapshots,
   resume, the spool, and the live stream.
+- Avoid duplicating recorder, parser, or replay logic across venues. Reuse
+  existing shared helpers (`OnchainVenue`, `RotatingAvroWriter`,
+  `LiveBatcher`, `ReadyFrames`, `BackgroundAvroWriter`, etc.), and when a new
+  venue shares logic with existing ones, factor it into a shared helper rather
+  than copy-pasting.
+- Do not throw away exchange timestamps. Map venue timestamps onto the common
+  archive fields in `docs/reference/market-data-spec/README.md` ("Clock field
+  per venue"): `receivedTimestampNs` (recorder receive time, the replay
+  clock), `timestampNs` (venue matching-engine or execution time, exposed as
+  `venue_timestamp_ns`), and `eventTimestampNs` (venue publish/message time,
+  when reported separately from execution time). Preserve any additional
+  distinct venue timestamps rather than dropping them, and update the
+  clock-field table in `docs/reference/market-data-spec/README.md`.
+- When a venue offers multiple feed or transport options (such as diff vs.
+  snapshot depth streams, combined vs. per-symbol streams, or different
+  endpoints/encodings), benchmark them to see which is faster and document the
+  measurements and chosen option on the venue's page under
+  `docs/venues/market-data/`.
 - Every recorder must announce each finalized segment to the segment spool
   (`MARKET_DATA_SEGMENT_SPOOL`). The variable is required: resolve it with
   `avro_files::require_segment_spool` at startup so a misconfigured recorder
@@ -206,24 +224,38 @@
   orders with the venue's grid, minimum quantity, and minimum value from
   `order_rules`, and record the same limits in the market definition so
   `recorded_size_rules` gives them to simulation.
-- Order entry runs on its own `<venue>-oe` worker thread (`WorkerVenue`), so
-  the main thread only enqueues requests and drains events. Websocket venues
-  share `live_session`; on-chain venues share `evm::live`. Do not block the
+- Avoid duplicating order-entry boilerplate across venues. Order entry runs on
+  its own `<venue>-oe` worker thread (`WorkerVenue`), so the main thread only
+  enqueues requests and drains events. Reuse shared infrastructure
+  (`live_session` for websocket venues, `evm::live` for on-chain venues,
+  `UntimedRequests`, `resting_at_startup`), and consolidate common logic into
+  shared helpers rather than copy-pasting across adapters. Do not block the
   main thread on the network.
 - Startup, before any order: check the configured instrument and tick
   against the venue's own market data, cancel resting orders through
   `resting_at_startup`, and read the starting position from the account
   (perps) or from `target_base_quantity` (spot) in `venue_position`. Refuse
   to start on an order in another market.
-- Record send times. The strategy holds each action record until the
-  worker times its request (`WorkerOutput::time`), so time every request:
-  `send_start_ts` and `send_done_ts` around the send, after
-  signing, and default timing for one nothing is sent for (refused, already
-  covered, or dropped in recovery or after a fatal), or its record is never
-  written. `UntimedRequests` keeps that account for a worker that queues
+- Record all common order-entry timestamps
+  (`docs/core-workflow/post-trade-analysis.md`, "Latency Timestamps") and do
+  not throw away exchange timestamps. The strategy holds each action record
+  until the worker times its request (`WorkerOutput::time`), so time every
+  request: `send_start_ts` and `send_done_ts` around the send, after signing
+  (plus `receipt_poll_start_ts` when polling on-chain receipts), and default
+  timing for one nothing is sent for (refused, already covered, or dropped in
+  recovery or after a fatal), or its record is never written. On every
+  response, set `answer_observed_ts` when the worker receives the reply or
+  update, and map the venue's own timestamp (fill time, order-update time,
+  execution-report time, or block time) to `venue_ts` whenever the venue
+  provides one. `UntimedRequests` keeps that account for a worker that queues
   requests; test it as `every_request_is_timed_sent_or_not` does, and add
   the venue to the table in `docs/core-workflow/post-trade-analysis.md`
   ("What each venue sets").
+- When a venue offers multiple order-entry mechanisms or transport options
+  (such as websocket vs. REST, batch vs. single-order endpoints, or direct
+  vs. relayed/forwarded submission), benchmark them to see which is faster
+  and document the measurements and chosen path on the venue's page under
+  `docs/venues/order-entry/`.
 - Map every venue refusal to a specific `RejectReason`. Local checks
   (tick, size, minimum value) must be classified as such, so a strategy
   repeating them stops quickly. `VenueError` is for refusals nothing else

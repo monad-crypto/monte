@@ -225,6 +225,12 @@ feed review.
 Before accepting a new feed:
 
 - [ ] Source side convention confirmed and mapped to aggressor side.
+- [ ] All venue timestamps preserved and mapped to `receivedTimestampNs`,
+      `timestampNs`, and `eventTimestampNs` (where reported separately), and
+      added to the clock-field table in
+      [Market Data Storage and Replay Specification](../reference/market-data-spec/README.md#clock-field-per-venue).
+- [ ] Where the venue offers multiple feed or transport options, latency was
+      measured and findings documented on the venue's market-data page.
 - [ ] Book update kind confirmed: absolute quantities, deltas, order-level
       changes, or periodic snapshots.
 - [ ] Snapshot and sequence-gap recovery behavior confirmed.
