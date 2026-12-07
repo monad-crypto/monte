@@ -13,15 +13,14 @@
 - **Each `(dataset, schema)` subscription is its own namespace,** so one share
   recorded from two subscriptions is two instruments: `DB.EQUSM.SPY`,
   `DB.XNASB.SPY`, `DB.XNASI.SPY`, and `DB.XNASMBO.SPY`.
-- **Engine handling:** Databento resolves to `SourceExchange::Other`: not
-  capped by `max_book_depth_bps` and no trade applied to the book. For
-  `MBP-1`/`CMBP-1`/`MBP-10`, every book message is a full image so the Feed is
-  valid immediately; for `MBO` (`DB.XNASMBO.*`), order updates do not seed the
-  Feed, so a live consumer joining mid-session waits up to 1 minute for the
-  next `RecorderBookSnapshot` (note: because `DB.XNASMBO.*` resolves to
-  `SourceExchange::Other`, the Engine's order-by-order stale-order cleanup and
-  `algo_mm_bot`'s `without_seeded_recorder_snapshots` /
-  `is_unexpected_snapshot` guards do not yet apply to it).
+- **Engine handling:** `MBP-1`/`CMBP-1`/`MBP-10` subscriptions resolve to
+  `SourceExchange::Other("DB")` (every book message is a full image, so the
+  Feed is valid immediately). `MBO` (`DB.XNASMBO.*`) resolves to
+  `SourceExchange::DatabentoMbo` (`is_order_by_order() == true`,
+  `feed_waits_for_a_snapshot() == true`), so a live consumer joining
+  mid-session waits up to 1 minute for the next `RecorderBookSnapshot` and
+  gets the Engine's order-by-order stale-order and snapshot guards. Neither is
+  capped by `max_book_depth_bps` or applies trades to the book.
 - **Trade side can be unknown** (`N`); replay and the live stream infer it.
 - **Backfillable.** Unlike the live-only venues, a gap can be filled from
   Databento's historical API.
@@ -98,9 +97,10 @@
   (`databento_market_event.avsc`), with separate union branches for `Bbo`,
   `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots
   use `databento_orderbook_snapshot.avsc`.
-- **The Engine keeps it all and corrects nothing.** Databento resolves to
-  `SourceExchange::Other`: not capped by `max_book_depth_bps`, and applies no
-  trade to its book. See
+- **The Engine keeps it all and corrects nothing.** Non-MBO Databento
+  subscriptions resolve to `SourceExchange::Other("DB")` and `MBO` resolves to
+  `SourceExchange::DatabentoMbo`: neither is capped by `max_book_depth_bps`,
+  and neither applies trades to its book. See
   [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps)
   and [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
 - **Measured `XNAS.ITCH` `mbp-10` vs. `mbo` (2026-12-04 14:30:00–14:32:00 UTC,

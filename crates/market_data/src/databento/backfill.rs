@@ -229,8 +229,21 @@ impl BackfillApp {
                     event.source_sequence.unwrap_or_default(),
                 )
             });
+            let mut snapshot_due_at: Option<(i64, i64)> = None;
             for event in events {
                 let timestamp_ns = event.ts_recv_ns;
+                if let Some((due_ts, last_seq)) = snapshot_due_at
+                    && timestamp_ns != due_ts
+                {
+                    if book.is_complete() && !book.in_snapshot() {
+                        snapshot_writer.append(
+                            due_ts,
+                            book.to_snapshot_avro(due_ts, last_seq, &market.raw_symbol),
+                        )?;
+                        next_snapshot_ns = Some(due_ts.saturating_add(SNAPSHOT_INTERVAL_NS));
+                    }
+                    snapshot_due_at = None;
+                }
                 if let DatabentoPayload::Mbo {
                     action,
                     side,
@@ -254,17 +267,25 @@ impl BackfillApp {
                     );
                 }
                 writer.append(timestamp_ns, event.to_avro(sequence_number))?;
-                if book.is_complete()
+                if snapshot_due_at.is_some() {
+                    snapshot_due_at = Some((timestamp_ns, sequence_number));
+                } else if book.is_complete()
                     && !book.in_snapshot()
                     && next_snapshot_ns.is_none_or(|due| timestamp_ns >= due)
                 {
-                    snapshot_writer.append(
-                        timestamp_ns,
-                        book.to_snapshot_avro(timestamp_ns, sequence_number, &market.raw_symbol),
-                    )?;
-                    next_snapshot_ns = Some(timestamp_ns.saturating_add(SNAPSHOT_INTERVAL_NS));
+                    snapshot_due_at = Some((timestamp_ns, sequence_number));
                 }
                 sequence_number += 1;
+            }
+            if let Some((due_ts, last_seq)) = snapshot_due_at
+                && book.is_complete()
+                && !book.in_snapshot()
+            {
+                snapshot_writer.append(
+                    due_ts,
+                    book.to_snapshot_avro(due_ts, last_seq, &market.raw_symbol),
+                )?;
+                next_snapshot_ns = Some(due_ts.saturating_add(SNAPSHOT_INTERVAL_NS));
             }
             chunk_start_ns = chunk_end_ns;
         }

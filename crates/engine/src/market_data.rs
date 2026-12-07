@@ -70,6 +70,8 @@ pub enum SourceExchange {
     /// Uniswap v4 pools, drawn as a book of one-tick levels.
     Univ4,
     Upbit,
+    /// Databento Nasdaq TotalView-ITCH order-by-order (`DB.XNASMBO.*`).
+    DatabentoMbo,
     Other(String),
 }
 
@@ -78,34 +80,32 @@ impl SourceExchange {
     /// prefix without allocating; the same answer as
     /// `SourceExchange::from_instrument(instrument).is_order_by_order()`.
     pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
-        matches!(
-            instrument.as_str().split_once('.').map(|(venue, _)| venue),
-            Some("KURU1" | "KURU2" | "PERPL" | "CRYSTAL")
-        )
+        match instrument.as_str().split_once('.') {
+            Some(("KURU1" | "KURU2" | "PERPL" | "CRYSTAL", _)) => true,
+            Some(("DB", rest)) => rest.starts_with("XNASMBO."),
+            _ => false,
+        }
     }
 
     pub fn from_instrument(instrument: &InstrumentId) -> Self {
-        match instrument
-            .as_str()
-            .split_once('.')
-            .map(|(exchange, _)| exchange)
-        {
-            Some("BINANCE") => Self::Binance,
-            Some("BYBIT") => Self::Bybit,
-            Some("COINBASE") => Self::Coinbase,
-            Some("HYPERLIQUID") => Self::Hyperliquid,
-            Some("KRAKEN") => Self::Kraken,
-            Some("KURU1") => Self::Kuru,
-            Some("KURU2") => Self::Kuru2,
-            Some("LIGHTER") => Self::Lighter,
-            Some("OKX") => Self::Okx,
-            Some("PERPL") => Self::Perpl,
-            Some("CRYSTAL") => Self::Crystal,
-            Some("HELLOTRADE") => Self::HelloTrade,
-            Some("UNIV3") => Self::Univ3,
-            Some("UNIV4") => Self::Univ4,
-            Some("UPBIT") => Self::Upbit,
-            Some(other) => Self::Other(other.to_owned()),
+        match instrument.as_str().split_once('.') {
+            Some(("BINANCE", _)) => Self::Binance,
+            Some(("BYBIT", _)) => Self::Bybit,
+            Some(("COINBASE", _)) => Self::Coinbase,
+            Some(("HYPERLIQUID", _)) => Self::Hyperliquid,
+            Some(("KRAKEN", _)) => Self::Kraken,
+            Some(("KURU1", _)) => Self::Kuru,
+            Some(("KURU2", _)) => Self::Kuru2,
+            Some(("LIGHTER", _)) => Self::Lighter,
+            Some(("OKX", _)) => Self::Okx,
+            Some(("PERPL", _)) => Self::Perpl,
+            Some(("CRYSTAL", _)) => Self::Crystal,
+            Some(("HELLOTRADE", _)) => Self::HelloTrade,
+            Some(("UNIV3", _)) => Self::Univ3,
+            Some(("UNIV4", _)) => Self::Univ4,
+            Some(("UPBIT", _)) => Self::Upbit,
+            Some(("DB", rest)) if rest.starts_with("XNASMBO.") => Self::DatabentoMbo,
+            Some((other, _)) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
     }
@@ -127,6 +127,7 @@ impl SourceExchange {
             | Self::Okx
             | Self::HelloTrade
             | Self::Upbit
+            | Self::DatabentoMbo
             | Self::Other(_) => false,
         }
     }
@@ -137,7 +138,11 @@ impl SourceExchange {
     /// simulator queues an order of ours behind.
     pub fn is_order_by_order(&self) -> bool {
         match self {
-            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Crystal => true,
+            Self::Kuru
+            | Self::Kuru2
+            | Self::Perpl
+            | Self::Crystal
+            | Self::DatabentoMbo => true,
             Self::Binance
             | Self::Bybit
             | Self::Coinbase
@@ -180,6 +185,7 @@ impl SourceExchange {
             | Self::Crystal
             | Self::HelloTrade
             | Self::Upbit
+            | Self::DatabentoMbo
             | Self::Other(_) => false,
         }
     }
@@ -207,9 +213,11 @@ impl SourceExchange {
     /// Only Binance and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
-    /// through `Feed::apply_order_book_update`, which never counted. Nor is
-    /// Databento, which has no variant here and sends a whole book as every
-    /// message, so `Other` leaves it where it already was.
+    /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
+    /// Databento subscriptions send a whole book as every message, so `Other`
+    /// leaves them where they already were; Databento MBO (`DB.XNASMBO.*`)
+    /// maps to `DatabentoMbo` and waits for a snapshot like every other
+    /// order-keyed venue.
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::Binance
@@ -222,7 +230,8 @@ impl SourceExchange {
             | Self::Crystal
             | Self::Univ3
             | Self::Univ4
-            | Self::Upbit => true,
+            | Self::Upbit
+            | Self::DatabentoMbo => true,
             // An unknown venue keeps the seeding it had before it was named.
             Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx | Self::Other(_) => false,
         }
@@ -251,6 +260,7 @@ impl SourceExchange {
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
+            | Self::DatabentoMbo
             | Self::Other(_) => false,
         }
     }
@@ -1276,6 +1286,30 @@ mod tests {
                 "{venue}"
             );
         }
+        for full in ["DB.EQUSM.SPY", "DB.XNASI.SPY", "DB.XNASMBO.SPY"] {
+            let instrument = InstrumentId::from(full);
+            assert_eq!(
+                SourceExchange::instrument_is_order_by_order(&instrument),
+                SourceExchange::from_instrument(&instrument).is_order_by_order(),
+                "{full}"
+            );
+        }
+    }
+
+    #[test]
+    fn databento_mbo_is_order_by_order_and_waits_for_a_snapshot() {
+        let mbo = exchange("DB.XNASMBO.SPY");
+        assert_eq!(mbo, SourceExchange::DatabentoMbo);
+        assert!(!mbo.is_onchain());
+        assert!(mbo.is_order_by_order());
+        assert!(!mbo.caps_book_depth());
+        assert!(mbo.feed_waits_for_a_snapshot());
+        assert!(!mbo.trades_lead_the_book());
+
+        let mbp10 = exchange("DB.XNASI.SPY");
+        assert_eq!(mbp10, SourceExchange::Other("DB".to_owned()));
+        assert!(!mbp10.is_order_by_order());
+        assert!(!mbp10.feed_waits_for_a_snapshot());
     }
 
     fn exchange(instrument: &str) -> SourceExchange {

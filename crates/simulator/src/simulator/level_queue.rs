@@ -60,6 +60,7 @@ impl QueueModel {
             SourceExchange::Univ3
             | SourceExchange::Univ4
             | SourceExchange::Upbit
+            | SourceExchange::DatabentoMbo
             | SourceExchange::Other(_) => None,
         }
     }
