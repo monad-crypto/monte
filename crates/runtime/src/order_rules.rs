@@ -77,16 +77,10 @@ pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> Result<Order
 pub fn kraken_order_rules(
     definition: &algo_mm_venues::kraken::MarketDefinition,
 ) -> OrderSizeRules {
-    let number = |text: &Option<String>| {
-        text.as_deref()
-            .and_then(|text| text.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(0.0)
-    };
     OrderSizeRules {
         size_units: Some(10f64.powi(definition.qty_precision as i32)),
-        min_notional: number(&definition.min_quote_amount),
-        min_quantity: number(&definition.min_base_amount),
+        min_notional: minimum(&definition.min_quote_amount),
+        min_quantity: minimum(&definition.min_base_amount),
     }
 }
 
@@ -106,6 +100,33 @@ pub fn okx_order_rules(info: &algo_mm_venues::okx::OkxStartupInfo) -> OrderSizeR
         min_notional: 0.0,
         min_quantity,
     }
+}
+
+/// Binance: whole lots of `LOT_SIZE.stepSize`, at least `minQty`, and worth at
+/// least the `NOTIONAL` / `MIN_NOTIONAL` minimum, matching what simulation
+/// reads from the recorded market definition.
+pub fn binance_order_rules(
+    definition: &algo_mm_venues::binance::MarketDefinition,
+) -> Result<OrderSizeRules, String> {
+    let step: f64 = definition
+        .step_size
+        .parse()
+        .map_err(|e| format!("invalid step_size {:?}: {e}", definition.step_size))?;
+    let size_units = units_per_step(step)
+        .ok_or_else(|| format!("step_size {step} is not one over a whole number"))?;
+    Ok(OrderSizeRules {
+        size_units: Some(size_units),
+        min_notional: minimum(&definition.min_notional),
+        min_quantity: minimum(&definition.min_qty),
+    })
+}
+
+/// A venue's optional decimal minimum; absent or unreadable means none.
+fn minimum(text: &Option<String>) -> f64 {
+    text.as_deref()
+        .and_then(|text| text.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(0.0)
 }
 
 #[cfg(test)]
@@ -238,5 +259,27 @@ mod tests {
         assert!(!rules.meets_minimum(0.00005, 65_000.0));
         assert!(!rules.meets_minimum(0.0001, 5_000.0));
         assert!(rules.meets_minimum(0.0001, 65_000.0));
+    }
+
+    #[test]
+    fn binance_rules_use_step_size_min_qty_and_min_notional() {
+        let definition = algo_mm_venues::binance::MarketDefinition {
+            schema_version: 2,
+            instrument: "BINANCE.BTCUSDT".into(),
+            category: algo_mm_venues::binance::Category::Spot,
+            symbol: "BTCUSDT".into(),
+            base: "BTC".into(),
+            quote: "USDT".into(),
+            tick_size: "0.01000000".into(),
+            step_size: "0.00001000".into(),
+            min_qty: Some("0.00001000".into()),
+            min_notional: Some("5.00000000".into()),
+        };
+        let rules = binance_order_rules(&definition).unwrap();
+        assert_eq!(rules.size_units, Some(100_000.0));
+        assert_eq!(rules.min_quantity, 0.00001);
+        assert_eq!(rules.min_notional, 5.0);
+        assert!(!rules.meets_minimum(0.00001, 100_000.0));
+        assert!(rules.meets_minimum(0.0001, 100_000.0));
     }
 }

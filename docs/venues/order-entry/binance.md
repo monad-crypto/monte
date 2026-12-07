@@ -94,7 +94,7 @@ and User Data Streams.
 
 At startup, before trading:
 
-1. Claims an exclusive process lock on the API key's SHA-256 hash and on the
+1. Claims an exclusive process lock on the API key's fingerprint (a SHA-256 prefix) and on the
    account's numeric `uid`, so two live strategies cannot share one key or one
    account. Only Spot's `/api/v3/account` returns `uid`, so a perp reads it
    there with the same key; Spot and USD-M wallets are separate, so each

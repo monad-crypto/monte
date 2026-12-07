@@ -24,7 +24,8 @@ mod units;
 
 pub use live::{KrakenLiveConfig, connect_kraken_live_venue};
 pub use rest::read_balances_blocking;
-pub use signing::{KrakenCredentials, api_key_fingerprint};
+pub use crate::signing::api_key_fingerprint;
+pub use signing::KrakenCredentials;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

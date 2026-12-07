@@ -18,6 +18,7 @@ mod market_rest;
 pub mod okx;
 pub mod perpl;
 pub mod resting_at_startup;
+pub mod signing;
 pub mod strategy_key;
 mod units;
 pub mod univ3;

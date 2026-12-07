@@ -9,8 +9,10 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use crate::signing::hmac;
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde_json::Value;
+use sha2::Sha256;
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
@@ -63,9 +65,7 @@ impl BinanceSigner {
     /// Sign `payload` (the UTF-8 query string without `signature`).
     pub(crate) fn sign_payload(&self, payload: &str) -> String {
         match &self.key {
-            SigningMaterial::Hmac(secret) => {
-                hex::encode(crate::strategy_key::hmac_sha256(secret, payload.as_bytes()))
-            }
+            SigningMaterial::Hmac(secret) => hex::encode(hmac::<Sha256>(secret, payload.as_bytes())),
             SigningMaterial::Ed25519(signing_key) => {
                 let sig = signing_key.sign(payload.as_bytes());
                 BASE64.encode(sig.to_bytes())

@@ -47,7 +47,7 @@ impl std::fmt::Debug for OkxCredentials {
 
 /// Base64-encoded HMAC-SHA256 signature for an OKX v5 prehash string.
 pub(crate) fn sign_prehash(secret_key: &str, prehash: &str) -> String {
-    let mac = crate::strategy_key::hmac_sha256(secret_key.as_bytes(), prehash.as_bytes());
+    let mac = crate::signing::hmac::<sha2::Sha256>(secret_key.as_bytes(), prehash.as_bytes());
     BASE64.encode(mac)
 }
 
@@ -107,7 +107,9 @@ impl OkxCredentials {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::strategy_key::hmac_sha256;
+    fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+        crate::signing::hmac::<sha2::Sha256>(key, msg).into()
+    }
 
     /// RFC 4231 test cases 1, 2, 3, and 6 (key longer than block size).
     #[test]

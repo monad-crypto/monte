@@ -6,19 +6,18 @@
 //! `api_key_env` (default `BINANCE_API_KEY`) and `api_secret_env` (default
 //! `BINANCE_API_SECRET`) in `--secrets-env`; both HMAC-SHA256 secrets and
 //! Ed25519 PKCS#8 PEM keys are supported. Startup claims a process lock on the
-//! API key's SHA-256 hash so two live strategies cannot share one key.
+//! API key's fingerprint so two live strategies cannot share one key.
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{
     BinanceCategoryConfig, BinanceNetworkConfig, BinanceVenueConfig, VenueConfig,
 };
-use algo_mm_market_data::replay::units_per_step;
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::binance::{
-    BinanceLiveConfig, BinanceNetwork, Category, MarketDefinition, connect_binance_live_venue,
+    BinanceLiveConfig, BinanceNetwork, Category, connect_binance_live_venue,
 };
-use algo_mm_venues::strategy_key;
+use algo_mm_venues::{signing::api_key_fingerprint, strategy_key};
 use std::time::Duration;
 
 /// Cancels are acknowledged within a round trip, with no chain to wait on.
@@ -56,38 +55,17 @@ pub fn binance_category(venue: &BinanceVenueConfig) -> Result<Category, String> 
     }
 }
 
-/// Safe non-secret account label for wallet telemetry (`binance:<category>:<fp>`),
+/// Safe non-secret account label for wallet telemetry (`binance:<category>:<fingerprint>`),
 /// after confirming both API key and secret env vars are set.
 pub fn binance_account_label(venue: &BinanceVenueConfig) -> Result<String, String> {
     let api_key = strategy_key::from_env_named(venue.api_key_env())?;
     let _api_secret = strategy_key::from_env_named(venue.api_secret_env())?;
     let category = binance_category(venue)?;
-    let fp = strategy_key::api_key_fingerprint(&api_key);
-    Ok(format!("binance:{}:{fp}", category.as_str()))
-}
-
-/// Binance order size rules from the market definition read at startup,
-/// matching what simulation reads from recorded segments.
-pub fn binance_order_rules(definition: &MarketDefinition) -> Result<OrderSizeRules, String> {
-    let step: f64 = definition
-        .step_size
-        .parse()
-        .map_err(|e| format!("invalid step_size {:?}: {e}", definition.step_size))?;
-    let size_units = Some(
-        units_per_step(step)
-            .ok_or_else(|| format!("step_size {step} is not one over a whole number"))?,
-    );
-    let number = |text: &Option<String>| {
-        text.as_deref()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(0.0)
-    };
-    Ok(OrderSizeRules {
-        size_units,
-        min_notional: number(&definition.min_notional),
-        min_quantity: number(&definition.min_qty),
-    })
+    Ok(format!(
+        "binance:{}:{}",
+        category.as_str(),
+        api_key_fingerprint(&api_key)
+    ))
 }
 
 /// Connect to Binance (Spot or USD-M perpetual) and start the worker venue.
@@ -165,7 +143,7 @@ pub fn build_binance_live_venue(
     })
     .map_err(|error| venue_error(error.to_string()))?;
 
-    let order_rules = binance_order_rules(&definition).map_err(venue_error)?;
+    let order_rules = crate::order_rules::binance_order_rules(&definition).map_err(venue_error)?;
     Ok((
         guard(
             live,
@@ -178,31 +156,4 @@ pub fn build_binance_live_venue(
 
 fn venue_error(message: String) -> RuntimeBuildError {
     RuntimeBuildError::Venue(format!("Binance: {message}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn order_rules_come_from_market_definition() {
-        let def = MarketDefinition {
-            schema_version: 2,
-            instrument: "BINANCE.BTCUSDT".into(),
-            category: Category::Spot,
-            symbol: "BTCUSDT".into(),
-            base: "BTC".into(),
-            quote: "USDT".into(),
-            tick_size: "0.01000000".into(),
-            step_size: "0.00001000".into(),
-            min_qty: Some("0.00001000".into()),
-            min_notional: Some("5.00000000".into()),
-        };
-        let rules = binance_order_rules(&def).unwrap();
-        assert_eq!(rules.size_units, Some(100_000.0));
-        assert_eq!(rules.min_quantity, 0.00001);
-        assert_eq!(rules.min_notional, 5.0);
-        assert!(!rules.meets_minimum(0.00001, 100_000.0));
-        assert!(rules.meets_minimum(0.0001, 100_000.0));
-    }
 }

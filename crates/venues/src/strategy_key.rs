@@ -10,7 +10,6 @@
 use crate::evm::signer::EvmLocalSigner;
 use sha2::{Digest, Sha256};
 use std::env;
-use zeroize::Zeroize;
 
 pub const STRATEGY_PRIVATE_KEY: &str = "STRATEGY_PRIVATE_KEY";
 
@@ -42,38 +41,4 @@ pub fn address(private_key_hex: &str) -> Result<String, String> {
 pub fn api_key_fingerprint(api_key: &str) -> String {
     let digest = Sha256::digest(api_key.trim().as_bytes());
     hex::encode(&digest[..8])
-}
-
-/// RFC 2104 HMAC-SHA256 using `sha2::Sha256`, zeroizing key material before
-/// returning. Shared by HMAC-SHA256 exchange signers (Binance, OKX).
-pub(crate) fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    const BLOCK_SIZE: usize = 64;
-    let mut padded_key = [0u8; BLOCK_SIZE];
-    if key.len() > BLOCK_SIZE {
-        let digest = Sha256::digest(key);
-        padded_key[..32].copy_from_slice(&digest);
-    } else {
-        padded_key[..key.len()].copy_from_slice(key);
-    }
-
-    let mut ipad = [0x36u8; BLOCK_SIZE];
-    let mut opad = [0x5cu8; BLOCK_SIZE];
-    for i in 0..BLOCK_SIZE {
-        ipad[i] ^= padded_key[i];
-        opad[i] ^= padded_key[i];
-    }
-
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(message);
-    let inner_hash = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_hash);
-    let result: [u8; 32] = outer.finalize().into();
-    padded_key.zeroize();
-    ipad.zeroize();
-    opad.zeroize();
-    result
 }

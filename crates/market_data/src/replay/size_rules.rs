@@ -179,15 +179,7 @@ fn crystal_rules(definition: &Value) -> Result<RecordedSizeRules> {
 /// Whole steps of `quantity_increment` (or `10^-quantity_precision` when no
 /// increment is recorded), and `min_quantity`, both decimal text.
 fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
-    let number = |field: &str| -> Result<Option<f64>> {
-        definition[field]
-            .as_str()
-            .map(|text| {
-                text.parse::<f64>()
-                    .with_context(|| format!("{field} {text:?} is not a number"))
-            })
-            .transpose()
-    };
+    let number = |field: &str| decimal_field(definition, field);
     let size_units = match number("quantity_increment")? {
         Some(step) => Some(units_per_step(step).with_context(|| {
             format!("quantity_increment {step} is not one over a whole number")
@@ -233,15 +225,7 @@ fn kraken_rules(definition: &Value) -> Result<RecordedSizeRules> {
 }
 
 fn decimal_and_min_rules(definition: &Value, decimals_field: &str) -> Result<RecordedSizeRules> {
-    let number = |field: &str| -> Result<Option<f64>> {
-        definition[field]
-            .as_str()
-            .map(|text| {
-                text.parse::<f64>()
-                    .with_context(|| format!("{field} {text:?} is not a number"))
-            })
-            .transpose()
-    };
+    let number = |field: &str| decimal_field(definition, field);
     let size_units = match definition[decimals_field].as_u64() {
         Some(decimals) => Some(10f64.powi(i32::try_from(decimals)?)),
         None => None,
@@ -282,15 +266,7 @@ fn okx_rules(definition: &Value) -> Result<RecordedSizeRules> {
 /// Whole steps of `step_size`, `min_qty`, and `min_notional`, all decimal
 /// text. A sidecar written before Binance definitions carries none of them.
 fn binance_rules(definition: &Value) -> Result<RecordedSizeRules> {
-    let number = |field: &str| -> Result<Option<f64>> {
-        definition[field]
-            .as_str()
-            .map(|text| {
-                text.parse::<f64>()
-                    .with_context(|| format!("{field} {text:?} is not a number"))
-            })
-            .transpose()
-    };
+    let number = |field: &str| decimal_field(definition, field);
     let size_units = match number("step_size")? {
         Some(step) => Some(
             units_per_step(step)
@@ -303,6 +279,17 @@ fn binance_rules(definition: &Value) -> Result<RecordedSizeRules> {
         min_notional: number("min_notional")?,
         min_quantity: number("min_qty")?,
     })
+}
+
+/// The decimal text `field` of a market definition, or `None` when absent.
+fn decimal_field(definition: &Value, field: &str) -> Result<Option<f64>> {
+    definition[field]
+        .as_str()
+        .map(|text| {
+            text.parse::<f64>()
+                .with_context(|| format!("{field} {text:?} is not a number"))
+        })
+        .transpose()
 }
 
 /// `1 / step` when it is a whole number, as `100_000_000` for 0.00000001:
