@@ -65,9 +65,11 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | **Binance** | [✓](docs/venues/market-data/binance.md) | | Off-chain | Spot, perpetual | Levels |
 | **Bybit** | [✓](docs/venues/market-data/bybit.md) | | Off-chain | Spot, perpetual | Levels |
 | **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | | Off-chain | Spot | Levels |
-| **Kraken** | [✓](docs/venues/market-data/kraken.md) | | Off-chain | Spot | Levels |
-| **OKX** | [✓](docs/venues/market-data/okx.md) | | Off-chain | Spot, perpetual | Levels |
-| **Databento** | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
+| **Gate** | [✓](docs/venues/market-data/gate.md) | | Off-chain | Spot, perpetual | Levels |
+| **Kraken** | [✓](docs/venues/market-data/kraken.md) | [✓](docs/venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
+| **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
+| **Upbit** | [✓](docs/venues/market-data/upbit.md) | | Off-chain | Spot | Levels |
+| **Databento** | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book, levels, order by order |
 
 ---
 
