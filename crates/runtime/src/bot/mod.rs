@@ -569,18 +569,28 @@ fn run_shadow_live(
     );
     let mut client = NatsClient::connect(&settings.nats_addr, "monte-shadow-bot", &subjects)
         .map_err(|error| CliError::Shadow(format!("{error:#}")))?;
-    let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
-    runtime.strategy_log.attach(&comms);
+    drive_shadow_live(&mut runtime, &mut client, &comms, &settings, &startup_line)
+}
+
+fn drive_shadow_live(
+    runtime: &mut ShadowRuntime,
+    feed: &mut impl live::LiveFeed,
+    comms: &strategy_control::StrategyComms,
+    settings: &ShadowLiveSettings,
+    startup_line: &str,
+) -> Result<String, CliError> {
+    let mut stats = ShadowLiveStats::default();
+    runtime.strategy_log.attach(comms);
     runtime
         .strategy_log
         .info(now_timestamp_ns(), format!("started {startup_line}"));
-    runtime.publish_status_force(&comms, now_timestamp_ns());
+    runtime.publish_status_force(comms, now_timestamp_ns());
 
     // However the loop ends, the strategy log's tail is only worth having if it
     // goes out before the process does.
     pin_loop_thread(settings.pin_cpu)?;
-    let result = run_shadow_live_loop(&mut runtime, &comms, &mut client, &settings, &mut stats);
+    let result = run_shadow_live_loop(runtime, comms, feed, settings, &mut stats);
     runtime.strategy_log.flush();
     result
 }
@@ -588,7 +598,7 @@ fn run_shadow_live(
 fn run_shadow_live_loop(
     runtime: &mut ShadowRuntime,
     comms: &strategy_control::StrategyComms,
-    client: &mut NatsClient,
+    feed: &mut impl live::LiveFeed,
     settings: &ShadowLiveSettings,
     stats: &mut ShadowLiveStats,
 ) -> Result<String, CliError> {
@@ -602,7 +612,7 @@ fn run_shadow_live_loop(
         // waiting: packets always go first.
         let now = now_timestamp_ns();
         if live_event_due(runtime.next_timed_event_ns(), now)
-            && !client
+            && !feed
                 .has_pending_data()
                 .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         {
@@ -616,7 +626,8 @@ fn run_shadow_live_loop(
         }
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
         stats.busy.finish(&mut stats.busy_timings);
-        let LiveRead::Message(message) = next_live_message(client, timeout, settings.busy_poll)
+        let LiveRead::Message(message) = feed
+            .next_message(timeout, settings.busy_poll)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         else {
             stats.busy.begin(

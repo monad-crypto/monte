@@ -184,7 +184,8 @@ impl InstrumentFeed {
         snapshot_label: Option<&str>,
         event_at_ns: u64,
         draw: DeliveryDraw,
-        plan: &Plan,
+        start_ns: u64,
+        faults: &super::plan::FeedPlan,
         log: &mut Vec<String>,
         messages: &mut Vec<(u64, NatsMessage)>,
     ) {
@@ -202,14 +203,9 @@ impl InstrumentFeed {
             ));
         }
 
-        let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
+        let ms = |at_ms: u64| start_ns + at_ms * 1_000_000;
         let mut at_ns = event_at_ns + draw.delay_ns;
-        for lag in plan
-            .feed
-            .lags
-            .iter()
-            .filter(|lag| lag.instrument == instrument)
-        {
+        for lag in faults.lags.iter().filter(|lag| lag.instrument == instrument) {
             if (ms(lag.at_ms)..ms(lag.at_ms + lag.duration_ms)).contains(&event_at_ns) {
                 at_ns = at_ns.max(event_at_ns + lag.lag_ms * 1_000_000);
             }
@@ -245,8 +241,16 @@ impl InstrumentFeed {
 /// Each market event as the envelope a recorder would publish for it, with
 /// the plan's faults applied, in delivery order; and a log of the faults.
 fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Vec<String>) {
-    let faults = &plan.feed;
-    let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
+    schedule_with_faults(plan.seed, plan.run.start_ns, &plan.feed, market)
+}
+
+fn schedule_with_faults(
+    seed: u64,
+    start_ns: u64,
+    faults: &super::plan::FeedPlan,
+    market: &[MarketEvent],
+) -> (Vec<(u64, NatsMessage)>, Vec<String>) {
+    let ms = |at_ms: u64| start_ns + at_ms * 1_000_000;
     let mut feeds: BTreeMap<String, InstrumentFeed> = BTreeMap::new();
     let mut log = Vec::new();
     let mut messages = Vec::new();
@@ -254,7 +258,7 @@ fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Ve
         let instrument = event.instrument.as_str();
         let feed = feeds
             .entry(event.instrument.clone())
-            .or_insert_with(|| InstrumentFeed::new(plan.seed, instrument));
+            .or_insert_with(|| InstrumentFeed::new(seed, instrument));
 
         let session = faults
             .recorder_restarts
@@ -321,7 +325,8 @@ fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Ve
                 primary_snapshot_label,
                 event.at_ns,
                 draw,
-                plan,
+                start_ns,
+                faults,
                 &mut log,
                 &mut messages,
             );
@@ -335,7 +340,8 @@ fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Ve
                 Some("minute"),
                 event.at_ns,
                 snap_draw,
-                plan,
+                start_ns,
+                faults,
                 &mut log,
                 &mut messages,
             );
@@ -351,6 +357,39 @@ fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Ve
         last = *at_ns;
     }
     (messages, log)
+}
+
+/// Build the clean, monotonic packet stream that archived recordings carry for
+/// offline `strategy_simulation` by reusing `schedule_with_faults` without
+/// live-only NATS transport faults (drops, garbles, crosses, lags, disconnect).
+pub(super) fn replay_packets(
+    plan: &Plan,
+    market: &[MarketEvent],
+) -> (Vec<MarketDataPacket>, Vec<String>) {
+    let clean_faults = super::plan::FeedPlan {
+        delay_ms: plan.feed.delay_ms,
+        recorder_restarts: plan.feed.recorder_restarts.clone(),
+        ..super::plan::FeedPlan::default()
+    };
+    let (messages, log) =
+        schedule_with_faults(plan.seed, plan.run.start_ns, &clean_faults, market);
+    let packets = messages
+        .into_iter()
+        .filter_map(|(receive_at_ns, message)| {
+            let parsed = parse_market_data_envelope(&message.payload)
+                .expect("clean simulation envelope parses")
+                .expect("data envelope is not a heartbeat");
+            let packet = parsed.packet?;
+            let venue_ts = parsed.meta.event_ts_ns;
+            let mut updates = packet.into_updates();
+            for update in &mut updates {
+                update.set_timestamp(receive_at_ns);
+                update.header.venue_timestamp_ns = venue_ts;
+            }
+            Some(MarketDataPacket::new(updates))
+        })
+        .collect();
+    (packets, log)
 }
 
 /// Encode `updates` as the live envelope a recorder publishes.

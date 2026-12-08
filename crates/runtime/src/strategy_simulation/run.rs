@@ -70,9 +70,47 @@ fn write_summary_json(output: &super::spec::OutputSpec, summary: &SimulationSumm
         .with_context(|| format!("failed to write simulation summary {}", path.display()))
 }
 
+enum ReplaySource {
+    Historical,
+    #[cfg(test)]
+    InMemory(Vec<MarketDataPacket>),
+}
+
+#[cfg(test)]
+pub(crate) fn run_simulation_with_packets(
+    spec: SimulationSpec,
+    packets: Vec<MarketDataPacket>,
+    registry: &SignalRegistry,
+) -> Result<SimulationSummary> {
+    if spec.strategy_cases.len() != 1 {
+        bail!(
+            "in-memory simulation requires a single strategy case, got {}",
+            spec.strategy_cases.len()
+        );
+    }
+    let case = &spec.strategy_cases[0];
+    run_single_simulation_with_source(&spec, case, ReplaySource::InMemory(packets), false, registry)
+}
+
 fn run_single_simulation(
     spec: &SimulationSpec,
     case: &SimulationStrategyCaseSpec,
+    profile_enabled: bool,
+    registry: &SignalRegistry,
+) -> Result<SimulationSummary> {
+    run_single_simulation_with_source(
+        spec,
+        case,
+        ReplaySource::Historical,
+        profile_enabled,
+        registry,
+    )
+}
+
+fn run_single_simulation_with_source(
+    spec: &SimulationSpec,
+    case: &SimulationStrategyCaseSpec,
+    source: ReplaySource,
     profile_enabled: bool,
     registry: &SignalRegistry,
 ) -> Result<SimulationSummary> {
@@ -107,84 +145,124 @@ fn run_single_simulation(
     let post_trade_sink = SimulationPostTradeSink::create(&case.output, &engine)
         .with_context(|| "failed to open simulation post-trade CSV logs")?;
     let runner = StrategyRunner::new(engine, simulator, post_trade_sink);
-    let replay = replay_from_spec(spec, init_ns, replay_end_ns(spec, &timelines))?;
-    #[cfg(feature = "profiling")]
-    let replay = {
-        let mut replay = replay;
-        replay.set_profiling_enabled(profile.enabled());
-        replay
-    };
     let mut event_loop = VenueEventLoop::new(
         init_ns,
         spec.end_ns,
         EventLoopClockConfig::from_signal_configs(&case.strategy.signals)?,
     )?;
     let mut handler = SimulationReplayHandler::new(runner, spec.start_ns, profile_enabled);
-    let run_summary = if timelines.only_receive_time_without_lookahead() {
-        #[cfg(feature = "profiling")]
-        let replay_load_start = profile_start(profile.enabled());
-        let mut packet_stream =
-            replay.load_continuous_packet_stream(CONTINUOUS_REPLAY_WINDOW_NS)?;
-        #[cfg(feature = "profiling")]
-        record_profile_counter(&mut profile.replay_load_total, replay_load_start);
-        #[cfg(feature = "profiling")]
-        let event_loop_start = profile_start(profile.enabled());
-        let run_summary = event_loop.run_replay(&mut packet_stream, &mut handler)?;
-        packet_stream.take_error()?;
-        #[cfg(feature = "profiling")]
-        {
-            profile.packets_loaded = packet_stream.packet_count() as u64;
-            profile.updates_loaded = packet_stream.update_count() as u64;
-            profile.packets_seen = run_summary.packets_seen as u64;
-            profile.packets_in_window = run_summary.packets_in_window as u64;
-            record_profile_counter(&mut profile.event_loop, event_loop_start);
-        }
+    #[cfg(feature = "profiling")]
+    let replay_profiling_summary: String;
+    let run_summary = match source {
+        ReplaySource::Historical => {
+            let replay = replay_from_spec(spec, init_ns, replay_end_ns(spec, &timelines))?;
+            #[cfg(feature = "profiling")]
+            let replay = {
+                let mut replay = replay;
+                replay.set_profiling_enabled(profile.enabled());
+                replay
+            };
+            let run_summary = if timelines.only_receive_time_without_lookahead() {
+                #[cfg(feature = "profiling")]
+                let replay_load_start = profile_start(profile.enabled());
+                let mut packet_stream =
+                    replay.load_continuous_packet_stream(CONTINUOUS_REPLAY_WINDOW_NS)?;
+                #[cfg(feature = "profiling")]
+                record_profile_counter(&mut profile.replay_load_total, replay_load_start);
+                #[cfg(feature = "profiling")]
+                let event_loop_start = profile_start(profile.enabled());
+                let run_summary = event_loop.run_replay(&mut packet_stream, &mut handler)?;
+                packet_stream.take_error()?;
+                #[cfg(feature = "profiling")]
+                {
+                    profile.packets_loaded = packet_stream.packet_count() as u64;
+                    profile.updates_loaded = packet_stream.update_count() as u64;
+                    profile.packets_seen = run_summary.packets_seen as u64;
+                    profile.packets_in_window = run_summary.packets_in_window as u64;
+                    record_profile_counter(&mut profile.event_loop, event_loop_start);
+                }
 
-        #[cfg(feature = "profiling")]
-        let final_poll_start = profile_start(profile.enabled());
-        handler.runner.venue.advance_to(spec.end_ns);
-        handler.poll_venue_and_record("at end", spec.end_ns)?;
-        #[cfg(feature = "profiling")]
-        record_profile_counter(&mut profile.final_venue_poll, final_poll_start);
-        run_summary
-    } else {
-        #[cfg(feature = "profiling")]
-        let replay_load_start = profile_start(profile.enabled());
-        let packets = replay.load_packets()?;
-        #[cfg(feature = "profiling")]
-        {
-            profile.packets_loaded = packets.len() as u64;
-            profile.updates_loaded = packets.iter().map(|packet| packet.len() as u64).sum();
-            record_profile_counter(&mut profile.replay_load_total, replay_load_start);
-        }
-        let mut cursor = timelines.cursor(&packets);
-        #[cfg(feature = "profiling")]
-        let event_loop_start = profile_start(profile.enabled());
-        let run_summary = run_replay_with_simulator_lookahead(
-            &mut event_loop,
-            &packets,
-            &mut cursor,
-            &mut handler,
-        )?;
-        #[cfg(feature = "profiling")]
-        {
-            profile.packets_seen = run_summary.packets_seen as u64;
-            profile.packets_in_window = run_summary.packets_in_window as u64;
-            record_profile_counter(&mut profile.event_loop, event_loop_start);
-        }
+                #[cfg(feature = "profiling")]
+                let final_poll_start = profile_start(profile.enabled());
+                handler.runner.venue.advance_to(spec.end_ns);
+                handler.poll_venue_and_record("at end", spec.end_ns)?;
+                #[cfg(feature = "profiling")]
+                record_profile_counter(&mut profile.final_venue_poll, final_poll_start);
+                run_summary
+            } else {
+                #[cfg(feature = "profiling")]
+                let replay_load_start = profile_start(profile.enabled());
+                let packets = replay.load_packets()?;
+                #[cfg(feature = "profiling")]
+                {
+                    profile.packets_loaded = packets.len() as u64;
+                    profile.updates_loaded = packets.iter().map(|packet| packet.len() as u64).sum();
+                    record_profile_counter(&mut profile.replay_load_total, replay_load_start);
+                }
+                let mut cursor = timelines.cursor(&packets);
+                #[cfg(feature = "profiling")]
+                let event_loop_start = profile_start(profile.enabled());
+                let run_summary = run_replay_with_simulator_lookahead(
+                    &mut event_loop,
+                    &packets,
+                    &mut cursor,
+                    &mut handler,
+                )?;
+                #[cfg(feature = "profiling")]
+                {
+                    profile.packets_seen = run_summary.packets_seen as u64;
+                    profile.packets_in_window = run_summary.packets_in_window as u64;
+                    record_profile_counter(&mut profile.event_loop, event_loop_start);
+                }
 
-        #[cfg(feature = "profiling")]
-        let final_poll_start = profile_start(profile.enabled());
-        cursor.advance_simulator_to_public_time(
-            &packets,
-            spec.end_ns,
-            packets.len(),
-            &mut handler,
-        )?;
-        handler.poll_simulator_until("at end", spec.end_ns)?;
-        #[cfg(feature = "profiling")]
-        record_profile_counter(&mut profile.final_venue_poll, final_poll_start);
-        run_summary
+                #[cfg(feature = "profiling")]
+                let final_poll_start = profile_start(profile.enabled());
+                cursor.advance_simulator_to_public_time(
+                    &packets,
+                    spec.end_ns,
+                    packets.len(),
+                    &mut handler,
+                )?;
+                handler.poll_simulator_until("at end", spec.end_ns)?;
+                #[cfg(feature = "profiling")]
+                record_profile_counter(&mut profile.final_venue_poll, final_poll_start);
+                run_summary
+            };
+            #[cfg(feature = "profiling")]
+            {
+                replay_profiling_summary = replay.profiling_summary();
+            }
+            run_summary
+        }
+        #[cfg(test)]
+        ReplaySource::InMemory(packets) => {
+            #[cfg(feature = "profiling")]
+            {
+                replay_profiling_summary = String::new();
+            }
+            if timelines.only_receive_time_without_lookahead() {
+                let run_summary = event_loop.run_replay(packets, &mut handler)?;
+                handler.runner.venue.advance_to(spec.end_ns);
+                handler.poll_venue_and_record("at end", spec.end_ns)?;
+                run_summary
+            } else {
+                let mut cursor = timelines.cursor(&packets);
+                let run_summary = run_replay_with_simulator_lookahead(
+                    &mut event_loop,
+                    &packets,
+                    &mut cursor,
+                    &mut handler,
+                )?;
+                cursor.advance_simulator_to_public_time(
+                    &packets,
+                    spec.end_ns,
+                    packets.len(),
+                    &mut handler,
+                )?;
+                handler.poll_simulator_until("at end", spec.end_ns)?;
+                run_summary
+            }
+        }
     };
 
     if run_summary.packets_seen == 0 {
@@ -204,7 +282,7 @@ fn run_single_simulation(
     if profile.enabled() {
         record_profile_counter(&mut profile.total, total_start);
         let mut summary_text = profile.summary();
-        summary_text.push_str(&replay.profiling_summary());
+        summary_text.push_str(&replay_profiling_summary);
         summary_text.push_str(&handler.profile.summary());
         summary_text.push_str(&handler.runner.engine.profiling_summary());
         summary_text.push_str(&handler.runner.engine.market_data.profiling_summary());

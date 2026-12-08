@@ -52,7 +52,7 @@ mod venue;
 mod world;
 
 pub(super) use feed::Crashed;
-use plan::{Plan, TICK_SIZE};
+use plan::{Plan, RunMode, TICK_SIZE};
 
 #[test]
 #[ignore = "run with SEED, SEEDS or PLAN and --ignored"]
@@ -189,12 +189,17 @@ fn print_record(plan: &Plan, record: &[String]) {
 fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
     let config = runtime_config(plan);
     let started = std::time::Instant::now();
-    let run = world::run(plan, &config);
+    let run = world::run(plan, &config)?;
     if env::var_os("SIM_LOG").is_some() {
         print_record(plan, &run.record);
     }
+    let mode_label = match run.mode {
+        RunMode::Live => "live",
+        RunMode::ShadowLive => "shadow_live",
+        RunMode::StrategySimulation => "strategy_simulation",
+    };
     println!(
-        "SEED={:#x} position={} crashes={} fills={} simulated={:.1}s wall={:.2}s",
+        "SEED={:#x} mode={mode_label} position={} crashes={} fills={} simulated={:.1}s wall={:.2}s",
         plan.seed,
         run.venue_position,
         run.processes - 1,
@@ -202,7 +207,7 @@ fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
         run.simulated_ns as f64 / 1e9,
         started.elapsed().as_secs_f64(),
     );
-    let mut problems = Vec::new();
+    let mut problems = run.problems;
     let tolerance = 1e-9 * run.venue_position.abs().max(1.0);
     if (run.strategy_position - run.venue_position).abs() > tolerance {
         problems.push(format!(
@@ -214,7 +219,7 @@ fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
         problems.push(format!("{} orders rest after shutdown", run.resting));
     }
     if determinism {
-        let again = world::run(plan, &config);
+        let again = world::run(plan, &config)?;
         if let Some(line) = (0..run.record.len().max(again.record.len()))
             .find(|line| run.record.get(*line) != again.record.get(*line))
         {
@@ -363,4 +368,34 @@ fn venue_config_json(traded: &str) -> serde_json::Value {
         }),
         other => panic!("unsupported simulation traded venue: {other} ({traded})"),
     }
+}
+
+#[test]
+fn plan_rejects_both_strategy_simulation_and_shadow_live() {
+    let mut plan = Plan::from_seed(1);
+    plan.run.strategy_simulation = true;
+    plan.run.shadow_live = true;
+    let error = check(&plan, false).unwrap_err();
+    assert!(
+        error.contains("mutually exclusive"),
+        "expected mutual exclusivity error, got: {error}"
+    );
+}
+
+#[test]
+fn strategy_simulation_scenario_passes_and_is_deterministic() {
+    let plan = load_plan(Path::new(
+        "src/bot/simulation_test/scenarios/strategy-simulation.json",
+    ));
+    assert_eq!(plan.run.mode(), Ok(RunMode::StrategySimulation));
+    check(&plan, true).expect("strategy-simulation scenario passes");
+}
+
+#[test]
+fn shadow_live_scenario_passes_and_is_deterministic() {
+    let plan = load_plan(Path::new(
+        "src/bot/simulation_test/scenarios/shadow-live.json",
+    ));
+    assert_eq!(plan.run.mode(), Ok(RunMode::ShadowLive));
+    check(&plan, true).expect("shadow-live scenario passes");
 }

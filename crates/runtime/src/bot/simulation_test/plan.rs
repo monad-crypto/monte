@@ -55,6 +55,17 @@ fn default_reference_instrument() -> String {
     DEFAULT_REFERENCE.to_owned()
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunMode {
+    Live,
+    ShadowLive,
+    StrategySimulation,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Plan {
@@ -88,6 +99,28 @@ pub(super) struct RunPlan {
     pub(super) duration_ms: u64,
     /// How long graceful shutdown waits for its cancels.
     pub(super) shutdown_grace_ms: u64,
+    /// Run offline strategy simulation (`strategy_simulation` +
+    /// `OrderBookExchangeSimulator`) instead of the live bot loop. Mutually
+    /// exclusive with `shadow_live`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(super) strategy_simulation: bool,
+    /// Run `--shadow-live` (`ShadowRuntime` + `ShadowExecutionVenue`) instead
+    /// of the live bot loop. Mutually exclusive with `strategy_simulation`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(super) shadow_live: bool,
+}
+
+impl RunPlan {
+    pub(super) fn mode(&self) -> Result<RunMode, String> {
+        match (self.strategy_simulation, self.shadow_live) {
+            (false, false) => Ok(RunMode::Live),
+            (false, true) => Ok(RunMode::ShadowLive),
+            (true, false) => Ok(RunMode::StrategySimulation),
+            (true, true) => {
+                Err("run.strategy_simulation and run.shadow_live are mutually exclusive".to_owned())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -312,6 +345,11 @@ impl Plan {
                 command: control_command(&mut at(&format!("control.{index}"))),
             })
             .collect();
+        let (strategy_simulation, shadow_live) = match at("run.mode").int(0, 9) {
+            0 | 1 => (true, false),
+            2 | 3 => (false, true),
+            _ => (false, false),
+        };
         Self {
             description: None,
             seed,
@@ -319,6 +357,8 @@ impl Plan {
                 start_ns: 1_800_000_000_000_000_000 + start_offset_s * 1_000_000_000,
                 duration_ms,
                 shutdown_grace_ms: 5_000,
+                strategy_simulation,
+                shadow_live,
             },
             market: MarketPlan {
                 traded_instrument: traded_instrument.to_owned(),

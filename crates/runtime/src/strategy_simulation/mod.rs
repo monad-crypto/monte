@@ -19,7 +19,13 @@ use anyhow::Result;
 use cli::CliArgs;
 use monte_signals::SignalRegistry;
 use run::run_simulation;
+#[cfg(test)]
+pub(crate) use run::run_simulation_with_packets;
 use spec::SimulationSpec;
+#[cfg(test)]
+pub(crate) use spec::{ClockSpec, SimulationSpec as InMemorySimulationSpec, SimulatorSpec};
+#[cfg(test)]
+pub(crate) use summary::SimulationSummary;
 
 /// Run the `strategy_simulation` CLI using the provided [`SignalRegistry`].
 ///

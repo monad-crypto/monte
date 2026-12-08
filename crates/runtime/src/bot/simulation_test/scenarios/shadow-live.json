@@ -1,0 +1,103 @@
+{
+  "description": "Shadow-live mode (--shadow-live via drive_shadow_live) under feed faults, operator controls, and a crash/restart: local acks, no exchange orders, and flat position throughout.",
+  "seed": 2,
+  "run": {
+    "start_ns": 1800000000000000000,
+    "duration_ms": 30000,
+    "shutdown_grace_ms": 5000,
+    "shadow_live": true
+  },
+  "market": {
+    "start_price": 0.025,
+    "volatility_bps": 10.0,
+    "update_interval_ms": [
+      50,
+      200
+    ],
+    "traded": {
+      "basis_bps": 0.0,
+      "spread_bps": 5.0,
+      "levels": 3,
+      "level_spacing_bps": 2.0,
+      "level_quantity": [
+        1000.0,
+        5000.0
+      ],
+      "trade_rate": 0.3,
+      "trade_quantity": [
+        100.0,
+        1000.0
+      ]
+    },
+    "reference": {
+      "basis_bps": 0.0,
+      "spread_bps": 5.0,
+      "levels": 3,
+      "level_spacing_bps": 2.0,
+      "level_quantity": [
+        1000.0,
+        5000.0
+      ],
+      "trade_rate": 0.0,
+      "trade_quantity": [
+        100.0,
+        1000.0
+      ]
+    }
+  },
+  "feed": {
+    "drop_rate": 0.01,
+    "garble_rate": 0.002,
+    "cross_rate": 0.02,
+    "delay_ms": [
+      0,
+      50
+    ],
+    "recorder_restarts": [
+      {
+        "instrument": "COINBASE.MONUSD",
+        "at_ms": 12000
+      }
+    ]
+  },
+  "venue": {
+    "latency_ms": [
+      20,
+      20
+    ]
+  },
+  "strategy": {
+    "valuation_instrument": "COINBASE.MONUSD",
+    "quantity": 250.0,
+    "baseline_edge_bps": 2.0,
+    "iterations_widen": 2,
+    "iterations_max": 4,
+    "prop_skew_entry": 0.3,
+    "prop_skew_exit": 0.15,
+    "prop_maintain": 0.1,
+    "price_change_mode": "cancel_then_submit"
+  },
+  "control": [
+    {
+      "at_ms": 5000,
+      "command": {
+        "command": "set_mode",
+        "mode": "Stopped"
+      }
+    },
+    {
+      "at_ms": 8000,
+      "command": {
+        "command": "set_mode",
+        "mode": "Normal"
+      }
+    }
+  ],
+  "crashes_at_ms": [
+    16000
+  ],
+  "restart": {
+    "delay_ms": 4000,
+    "resume_after_ms": 2000
+  }
+}

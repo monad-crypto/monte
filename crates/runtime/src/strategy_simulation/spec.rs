@@ -172,6 +172,45 @@ impl SimulationSpec {
         })
     }
 
+    /// Build a single-case simulation spec in memory, running the same
+    /// validation and default fee resolution as [`Self::from_path_with_registry`]
+    /// without reading files or recorded archive metadata from disk.
+    #[cfg(test)]
+    pub(crate) fn in_memory(
+        strategy: StrategyConfig,
+        instruments: Vec<InstrumentId>,
+        start_ns: Timestamp,
+        end_ns: Timestamp,
+        default_tick_size: f64,
+        simulators: Vec<SimulatorSpec>,
+        validation_registry: &ValidationRegistry,
+    ) -> Result<Self> {
+        let spec = Self {
+            strategy_cases: vec![SimulationStrategyCaseSpec {
+                name: "default".to_owned(),
+                strategy,
+                output: OutputSpec::default(),
+                starting_positions: BTreeMap::new(),
+            }],
+            market_data_root: PathBuf::new(),
+            instruments: dedup_in_order(instruments),
+            start_ns,
+            end_ns,
+            init_ns: Some(start_ns),
+            default_tick_size,
+            tick_sizes: BTreeMap::new(),
+            size_steps: BTreeMap::new(),
+            min_order_notionals: BTreeMap::new(),
+            simulators,
+            order_rules: BTreeMap::new(),
+            fees: BTreeMap::new(),
+            gas: BTreeMap::new(),
+        };
+        spec.validate_with_registry(validation_registry)?;
+        let fees = resolve_fees(&spec.simulators, &BTreeMap::new())?;
+        Ok(Self { fees, ..spec })
+    }
+
     /// The rules of every simulated instrument and every one the spec gives
     /// rules for, each field from the spec if it gives it, else from the
     /// recording. A Hyperliquid main-dex perp's minimum, which its recording
