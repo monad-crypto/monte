@@ -1,0 +1,42 @@
+name: Stress Proptest & Mutation Testing
+
+on:
+  schedule:
+    - cron: "0 7 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proptest-stress:
+    name: High-case-count proptest stress
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Run proptest suites with 2048 cases
+        env:
+          PROPTEST_CASES: "2048"
+        run: |
+          cargo test --locked -p monte-signals --lib prop_tests
+          cargo test --locked -p monte-signals --test proptest_signal_graph
+          cargo test --locked -p monte-feed --test proptest_feed_book
+          cargo test --locked -p monte-execution --test proptest_order_manager
+          cargo test --locked -p monte-strategy --test proptest_strategy_state
+
+  mutants:
+    name: cargo-mutants on risk & circuit-breaker modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-mutants
+      - name: Run cargo-mutants
+        run: cargo mutants --config mutants.toml --no-shuffle

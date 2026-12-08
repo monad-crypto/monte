@@ -1,0 +1,68 @@
+name: Formal Verification
+
+on:
+  pull_request:
+    paths:
+      - "specs/**"
+      - "crates/venues/src/kuru2/packed.rs"
+      - "crates/signals/src/pending.rs"
+      - "crates/execution/src/fees.rs"
+      - "crates/simulator/src/simulator.rs"
+      - "crates/simulator/src/simulator/kani_proofs.rs"
+      - ".github/workflows/formal-verification.yml"
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tlc:
+    name: TLA+ TLC model checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Download tla2tools.jar
+        run: |
+          curl -fsSL -o /tmp/tla2tools.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+      - name: Check strategy_modes.tla
+        run: |
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
+            -deadlock -metadir /tmp/tlc-strategy \
+            -config specs/strategy_modes.cfg specs/strategy_modes.tla
+      - name: Check evm_nonce_sweep.tla
+        run: |
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
+            -deadlock -metadir /tmp/tlc-evm \
+            -config specs/evm_nonce_sweep.cfg specs/evm_nonce_sweep.tla
+
+  kani:
+    name: Kani bounded model checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Kani & verify monte-venues (kuru2/packed)
+        uses: model-checking/kani-github-action@v1.1
+        with:
+          args: >-
+            -p monte-venues
+            --harness outcome_code_roundtrip
+            --harness decode_book_updates_never_panics_on_bounded_input
+            --harness decode_trades_never_panics_on_bounded_input
+            --harness decode_passive_band_never_panics_on_bounded_input
+      - name: Verify monte-signals (PendingSignals)
+        run: cargo kani -p monte-signals --harness insert_remove_first_preserves_min_and_emptiness
+      - name: Verify monte-execution (FeeBps)
+        run: cargo kani -p monte-execution --harness valid_fee_bps_produces_finite_quote_for_bounded_notional
+      - name: Verify monte-simulator (LevelKey)
+        run: cargo kani -p monte-simulator --harness level_key_roundtrip_and_strict_order_for_finite_prices

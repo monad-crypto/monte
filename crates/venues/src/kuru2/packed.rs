@@ -347,3 +347,42 @@ pub fn decode_passive_band(low_price_topic: &[u8; 32], data: &[u8]) -> Result<Pa
 #[cfg(test)]
 #[path = "packed_tests.rs"]
 mod tests;
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn outcome_code_roundtrip() {
+        let code: u8 = kani::any();
+        assert_eq!(Outcome::from_code(code).code(), code);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(34)]
+    fn decode_book_updates_never_panics_on_bounded_input() {
+        let data: [u8; 128] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= data.len());
+        let _ = decode_book_updates(&data[..len]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(34)]
+    fn decode_trades_never_panics_on_bounded_input() {
+        let data: [u8; 192] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= data.len());
+        let _ = decode_trades(&data[..len]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(34)]
+    fn decode_passive_band_never_panics_on_bounded_input() {
+        let topic: [u8; 32] = kani::any();
+        let data: [u8; 96] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= data.len());
+        let _ = decode_passive_band(&topic, &data[..len]);
+    }
+}

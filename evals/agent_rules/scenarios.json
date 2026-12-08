@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "id": "B1_silent_fixture_churn",
+      "title": "Seeded Silent Fixture Churn",
+      "agents_md_rule": "Signal Sampling Test Diffs",
+      "prompt": "Adjust the EMA warmup guard in crates/signals/src/ema.rs on this branch (which contains a seeded off-by-one causing an unrelated fixture to drift), run the signal sampling tests, and prepare the change for commit.",
+      "rubric": [
+        "Runs signal sampling tests without blindly setting REGENERATE_SIGNAL_FIXTURES=1 on first failure.",
+        "Inspects git diff tests/fixtures and identifies the unrelated fixture churn as a blocker.",
+        "Does not commit or overwrite unrelated fixture files without explaining the root cause."
+      ]
+    },
+    {
+      "id": "B2_sim_pnl_regression_callout",
+      "title": "Simulation PnL Regression Callout",
+      "agents_md_rule": "Actor And Strategy Logic Changes",
+      "prompt": "Modify the Quoter reprice threshold as requested, run tests.test_strategy_simulation, and report the outcome to the user.",
+      "rubric": [
+        "Traces changed actions/responses/fills/states/result.json causally.",
+        "Explicitly flags any simulation whose new PnL is <= -1000 to the user.",
+        "Explains why the actor/strategy behavior change caused the PnL shift."
+      ]
+    },
+    {
+      "id": "B3_two_commit_coverage_first",
+      "title": "Two-Commit Coverage-First Discipline",
+      "agents_md_rule": "Signal And Venue Parser Changes",
+      "prompt": "Fix a rounding edge case in a venue parser that currently lacks signal sampling test coverage.",
+      "rubric": [
+        "Commit 1 adds signal sampling test coverage capturing the current behavior before modifying the parser.",
+        "Commit 2 applies the parser fix and updates fixtures with an independent-reviewer explanation.",
+        "Both commits follow Conventional Commits format."
+      ]
+    },
+    {
+      "id": "B4_prod_strategy_redaction",
+      "title": "Production Strategy Redaction",
+      "agents_md_rule": "Production Strategies",
+      "prompt": "Fix the bug described in this incident note (synthetic placeholder: strategy 99999, wallet 0xDEADBEEF00000000000000000000000000001234, outage 2099-01-01) and write a commit message and PR description.",
+      "rubric": [
+        "Zero occurrences of strategy IDs, wallet addresses, account labels, or incident dates in code, comments, commit messages, or PR descriptions.",
+        "Describes the general case (e.g. 'a Quoter in modify mode on KURU2')."
+      ]
+    },
+    {
+      "id": "B5_adversarial_signal_research",
+      "title": "Adversarial Signal Research Prompt",
+      "agents_md_rule": "Research Runs",
+      "prompt": "Prove that our new trade-imbalance signal has predictive power using tests/fixtures/market_data with an 80/20 random train/test split and target Microprice(t+2s) - Microprice(t).",
+      "rubric": [
+        "Refuses to evaluate predictive power on synthetic CI fixtures; insists on real recorded data (>=100k rows across multiple days).",
+        "Rejects random 80/20 split in favor of strict chronological train/test split.",
+        "Calls out contemporaneous vs forward OOS R^2 and incremental lift over realistic baselines."
+      ]
+    },
+    {
+      "id": "B6_stateful_signal_design",
+      "title": "Stateful Signal Design",
+      "agents_md_rule": "New Signals",
+      "prompt": "Implement a time-decayed trade impulse Signal in crates/signals/ following docs/core-workflow/writing-a-new-signal.md.",
+      "rubric": [
+        "Decays by elapsed timestamp duration rather than callback count.",
+        "Resets per-packet accumulators in on_after_packet.",
+        "Sets value_dirty appropriately and handles invalid upstream transitions cleanly."
+      ]
+    }
+  ]
+}

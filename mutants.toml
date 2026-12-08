@@ -1,0 +1,20 @@
+# cargo-mutants configuration for Monte's highest-risk risk, fee, and
+# circuit-breaker modules. Run locally with:
+#   cargo mutants --config mutants.toml
+
+examine_globs = [
+    "crates/execution/src/fees.rs",
+    "crates/execution/src/limits.rs",
+    "crates/strategy/src/state.rs",
+    "crates/strategy/src/submit_reject_policy.rs",
+    "crates/strategy/src/rate_limit_backoff.rs",
+    "crates/runtime/src/bot/feed_silence.rs",
+]
+
+exclude_globs = [
+    "**/*_tests.rs",
+    "**/tests.rs",
+]
+
+additional_cargo_test_args = ["--locked"]
+timeout = 120

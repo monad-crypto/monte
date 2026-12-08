@@ -81,3 +81,23 @@ mod tests {
         assert!(FeeBps::new(1.0, f64::INFINITY).is_err());
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn valid_fee_bps_produces_finite_quote_for_bounded_notional() {
+        let maker: f64 = kani::any();
+        let taker: f64 = kani::any();
+        let notional: f64 = kani::any();
+        kani::assume(notional.is_finite() && notional.abs() <= 1e12);
+        if let Ok(fees) = FeeBps::new(maker, taker) {
+            assert!(fees.maker_bps().is_finite());
+            assert!(fees.taker_bps().is_finite());
+            assert!(fees.fee_quote(FillLiquidity::Passive, notional).is_finite());
+            assert!(fees.fee_quote(FillLiquidity::Aggressive, notional).is_finite());
+            assert!(fees.fee_quote(FillLiquidity::Unknown, notional).is_finite());
+        }
+    }
+}

@@ -122,3 +122,38 @@ mod tests {
         assert_eq!(popped, vec![2, 5, 70, 300]);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::PendingSignals;
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn insert_remove_first_preserves_min_and_emptiness() {
+        let a: usize = kani::any();
+        let b: usize = kani::any();
+        kani::assume(a < 128 && b < 128);
+
+        let mut pending = PendingSignals::default();
+        assert!(pending.is_empty());
+        assert_eq!(pending.first(), None);
+
+        pending.insert(a);
+        pending.insert(b);
+        let lo = a.min(b);
+        let hi = a.max(b);
+        assert!(!pending.is_empty());
+        assert_eq!(pending.first(), Some(lo));
+
+        assert!(pending.remove(lo));
+        if lo == hi {
+            assert!(pending.is_empty());
+            assert_eq!(pending.first(), None);
+        } else {
+            assert_eq!(pending.first(), Some(hi));
+            assert!(pending.remove(hi));
+            assert!(pending.is_empty());
+            assert_eq!(pending.first(), None);
+        }
+    }
+}

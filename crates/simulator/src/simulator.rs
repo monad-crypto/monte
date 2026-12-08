@@ -1926,3 +1926,6 @@ fn post_only_reject_reason(crossed_liquidity: CrossedRealLiquidity) -> RejectRea
         CrossedRealLiquidity::SimulatedOnly => RejectReason::PostOnlyWouldCrossSimulatedLiquidity,
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs;
