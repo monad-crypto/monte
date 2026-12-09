@@ -1,0 +1,80 @@
+{
+  "t": 1700000000000,
+  "solUsd": 100,
+  "balances": {"hot331n": 1.0, "cfg12nqk": 0.1},
+  "holosol": {"credits": 0, "tipLag": null, "plane": "example-plane", "healthy": false, "slot": 1},
+  "infra": {"runwayHours": null},
+  "target": {"targetUsd": 1, "realizedUsd": null, "pct": null, "compoundedUsd": 0, "pendingUsd": 0},
+  "liq": {
+    "passiveSurfaceUsd": 1,
+    "ownedLockedUsd": 1,
+    "lstBackingUsd": 1,
+    "otherWalletsUsd": 1,
+    "grossFootprintUsd": 1,
+    "scanWalletsUsd": 1
+  },
+  "payout": {"sentSol": 0, "sentUsd": 0, "sends": 0, "lastSig": null, "to": "ExamplePayoutPubkey"},
+  "link": {"mac2": "down", "mac2Host": null, "mac2LastGoodAgeSec": null, "staleValues": true},
+  "strategys": [
+    {
+      "id": "arb-inducer",
+      "label": "ARB INDUCER",
+      "state": "idle",
+      "value": 0,
+      "unit": "n",
+      "unitLabel": "EXT ARBS",
+      "evUsd": 0,
+      "tier": "T3",
+      "sub": [{"k": "nudges", "v": 0}, {"k": "txs", "v": 0}]
+    },
+    {
+      "id": "pump-launcher",
+      "label": "PUMP LAUNCHER",
+      "state": "idle",
+      "value": 0,
+      "unit": "n",
+      "unitLabel": "LAUNCHES",
+      "tier": "T5c",
+      "sub": [{"k": "fees", "v": "0"}, {"k": "gate", "v": "example"}]
+    }
+  ],
+  "matrix": [{"v": "example-rail", "h": "ASSET/SOL", "b": 100, "t": 1, "s": 1}],
+  "counts": {
+    "matrixEdges": 1,
+    "inventedEdges": 0,
+    "spawnQueue": 0,
+    "gapCloses": 0,
+    "gapNudges": 0,
+    "engines": 1,
+    "verticals": 1,
+    "horizontals": 1,
+    "cells": 1,
+    "existingEdges": 1,
+    "explosion": 1,
+    "setupUsd": 0
+  },
+  "events": [{"ts": 1700000000000, "tag": "FILL", "text": "example fill"}],
+  "rates": {
+    "usdPerHour": null,
+    "extArbsPerMin": 0,
+    "txsPerMin": 0,
+    "fillsPerMin": 0,
+    "ratchetsPerMin": 0,
+    "usdPerMinTwa": null,
+    "twa": {"m1": null, "m5": null, "m15": null, "h1": null, "h24": null}
+  },
+  "pnl": {
+    "revenueUsd": null,
+    "costUsd": 0,
+    "pnlUsd": null,
+    "upnlUsd": 0,
+    "upnlGrossUsd": 0,
+    "impairmentUsd": 0,
+    "profitUsd": null
+  },
+  "pnlTwa": {"reliable": false, "profitPerHr": null},
+  "revenueIntegrity": {
+    "status": "unreconciled",
+    "reason": "Synthetic example. Not a live snapshot."
+  }
+}
