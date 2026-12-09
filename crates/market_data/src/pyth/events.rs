@@ -119,6 +119,24 @@ impl PythTick {
             update_market_session: feed.update_market_session.clone(),
         })
     }
+
+    /// The tick of an archived row.
+    pub(crate) fn from_archived(row: ArchivedTick) -> Self {
+        Self {
+            ts_update_ns: row.ts_update_ns,
+            ts_feed_ns: row.ts_feed_ns,
+            ts_local_recv_ns: row.ts_local_recv_ns,
+            price_feed_id: row.price_feed_id as u32,
+            exponent: row.exponent,
+            price: row.price,
+            best_bid_price: row.best_bid_price,
+            best_ask_price: row.best_ask_price,
+            confidence: row.confidence,
+            publisher_count: row.publisher_count,
+            market_session: row.market_session,
+            update_market_session: row.update_market_session,
+        }
+    }
 }
 
 fn mantissa(value: Option<&str>, field: &str) -> Result<Option<i64>> {
@@ -153,6 +171,25 @@ pub(crate) struct StreamFeed {
     #[serde(default)]
     pub(crate) feed_update_timestamp: Option<i64>,
     #[serde(default)]
+    pub(crate) update_market_session: Option<String>,
+}
+
+/// An archived row, as far as replay reads it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArchivedTick {
+    pub(crate) sequence_number: i64,
+    pub(crate) ts_update_ns: i64,
+    pub(crate) ts_feed_ns: Option<i64>,
+    pub(crate) ts_local_recv_ns: Option<i64>,
+    pub(crate) price_feed_id: i32,
+    pub(crate) exponent: i32,
+    pub(crate) price: Option<i64>,
+    pub(crate) best_bid_price: Option<i64>,
+    pub(crate) best_ask_price: Option<i64>,
+    pub(crate) confidence: Option<i64>,
+    pub(crate) publisher_count: Option<i32>,
+    pub(crate) market_session: Option<String>,
     pub(crate) update_market_session: Option<String>,
 }
 

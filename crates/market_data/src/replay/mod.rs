@@ -21,6 +21,7 @@ pub(crate) mod level_archive;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
+mod pyth;
 mod receive_time;
 pub(crate) mod recorded_markets;
 pub(crate) mod segments;
@@ -69,6 +70,7 @@ use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
+use pyth::PythHistoricalSource;
 use receive_time::ReceiveClock;
 use upbit::UpbitHistoricalSource;
 #[cfg(feature = "profiling")]
@@ -650,6 +652,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "COINBASE" => CoinbaseHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            monte_venues::pyth::VENUE => PythHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

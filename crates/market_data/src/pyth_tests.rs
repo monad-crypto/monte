@@ -2,11 +2,16 @@ use super::config::ApiKey;
 use super::events::{StreamFeed, scaled, usable_quote};
 use super::*;
 use crate::recorder_common::now_timestamp_ns;
-use crate::test_env::{run_until_done, segment_files, segment_rows, serve_json, with_recorder_env};
+use crate::test_env::{
+    capturing_nats, run_until_done, segment_definition, segment_files, segment_rows, serve_json,
+    with_recorder_env,
+};
 use futures_util::StreamExt;
-use monte_engine::{MarketDataUpdate, SourceExchange};
+use monte_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
+use monte_venues::pyth::MarketDefinition;
 use serde_json::{Value as JsonValue, json};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 const KEY: &str = "test-key-not-real";
@@ -405,6 +410,43 @@ fn a_tick_is_taken_once_from_the_first_connection() {
 
 // ---- Archive format ------------------------------------------------------
 
+#[test]
+fn a_tick_round_trips_through_its_avro_row() {
+    let schema = parse_event_schema().unwrap();
+    let full = PythTick {
+        ts_local_recv_ns: Some(1_700_000_000_000_100_000),
+        ..tick(
+            1_700_000_000_000_000_000,
+            Some(1_699_999_999_950_000_000),
+            Some(1),
+            Some(2),
+        )
+    };
+    let empty = PythTick {
+        price: None,
+        confidence: None,
+        publisher_count: None,
+        market_session: None,
+        update_market_session: None,
+        ..tick(1_700_000_000_200_000_000, None, None, None)
+    };
+    let mut writer = apache_avro::Writer::new(schema, Vec::new());
+    for (sequence, tick) in [&full, &empty].into_iter().enumerate() {
+        writer
+            .append(tick.to_avro(sequence as i64, "Metal.XAU/USD", "fixed_rate@200ms"))
+            .unwrap();
+    }
+    let bytes = writer.into_inner().unwrap();
+    let rows: Vec<ArchivedTick> = apache_avro::Reader::new(&bytes[..])
+        .unwrap()
+        .map(|value| apache_avro::from_value(&value.unwrap()).unwrap())
+        .collect();
+    assert_eq!(rows[0].sequence_number, 0);
+    assert_eq!(rows[1].sequence_number, 1);
+    let read: Vec<PythTick> = rows.into_iter().map(PythTick::from_archived).collect();
+    assert_eq!(read, vec![full, empty]);
+}
+
 /// A crashed run's open segment is named for its last row's tick time.
 #[test]
 fn a_crashed_segment_is_finalized_on_its_tick_time() {
@@ -653,11 +695,14 @@ enum Script {
 
 struct FakeEndpoint {
     url: String,
+    subscriptions: Arc<Mutex<Vec<JsonValue>>>,
 }
 
 /// A Pyth Pro websocket endpoint: refuses an upgrade without the bearer key,
-/// then follows `script` on every connection.
+/// records each subscription, then follows `script` on every connection.
 fn fake_endpoint(runtime: &tokio::runtime::Runtime, script: Script) -> FakeEndpoint {
+    let subscriptions = Arc::new(Mutex::new(Vec::new()));
+    let kept = subscriptions.clone();
     let url = runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/v1/stream", listener.local_addr().unwrap());
@@ -665,6 +710,7 @@ fn fake_endpoint(runtime: &tokio::runtime::Runtime, script: Script) -> FakeEndpo
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
                 let script = script.clone();
+                let kept = kept.clone();
                 tokio::spawn(async move {
                     let check = |request: &Request, response: Response| {
                         let authorized = request
@@ -686,9 +732,12 @@ fn fake_endpoint(runtime: &tokio::runtime::Runtime, script: Script) -> FakeEndpo
                         return;
                     };
                     use futures_util::SinkExt;
-                    let Some(Ok(Message::Text(_))) = socket.next().await else {
+                    let Some(Ok(Message::Text(subscribe))) = socket.next().await else {
                         return;
                     };
+                    kept.lock()
+                        .unwrap()
+                        .push(serde_json::from_str(&subscribe).unwrap());
                     let confirm = json!({"type": "subscribed", "subscriptionId": 1}).to_string();
                     match script {
                         Script::SendThenClose(batches) => {
@@ -725,7 +774,7 @@ fn fake_endpoint(runtime: &tokio::runtime::Runtime, script: Script) -> FakeEndpo
         });
         url
     });
-    FakeEndpoint { url }
+    FakeEndpoint { url, subscriptions }
 }
 
 /// Ticks of XAU/USD and SPY 200 ms apart ending a minute ago, as batches of
@@ -783,6 +832,120 @@ fn live_vars<'a>(
         ("PYTH_PRO_REST_URL", Some(rest)),
         ("MARKET_DATA_NATS_URL", nats),
     ]
+}
+
+/// Three endpoints that each send every tick, the second and third a little
+/// after the first. The recorder archives each tick once, publishes each as
+/// one envelope with no gap in its sequence even when it normalizes to
+/// nothing, ends with an error when the first endpoint closes, and what it
+/// published is what replay builds from its segments, venue time included.
+#[test]
+fn a_live_recording_matches_replay_over_the_same_ticks() {
+    let runtime = runtime();
+    let batches = live_batches(20);
+    let first = fake_endpoint(&runtime, Script::SendThenClose(batches.clone()));
+    let mut late = batches.clone();
+    late.insert(0, Vec::new());
+    let second = fake_endpoint(&runtime, Script::SendThenClose(late.clone()));
+    late.insert(0, Vec::new());
+    let third = fake_endpoint(&runtime, Script::SendThenClose(late));
+    let urls = format!("{},{},{}", first.url, second.url, third.url);
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    let (nats_url, payloads) = capturing_nats();
+    with_pyth_env(
+        "pyth_live",
+        &[json!({"pyth_lazer_id": XAU}), json!({"pyth_lazer_id": SPY})],
+        &live_vars(&urls, &rest, Some(&nats_url)),
+        |root| {
+            let error =
+                run_until_done(&runtime, run_from_env).expect_err("a closed endpoint ends it");
+            assert!(format!("{error:#}").contains("closed"), "{error:#}");
+            // The recorder flushed before it returned; wait for the fake NATS
+            // server to read every envelope (20 per market) off its socket.
+            let envelopes = || {
+                payloads
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|payload| {
+                        crate::live_consume::parse_market_data_envelope(payload)
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    })
+                    .count()
+            };
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while envelopes() < 40 && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(envelopes(), 40, "every tick's envelope reached NATS");
+
+            for endpoint in [&first, &second, &third] {
+                let subscriptions = endpoint.subscriptions.lock().unwrap();
+                assert_eq!(subscriptions.len(), 1);
+                assert_eq!(subscriptions[0]["priceFeedIds"], json!([XAU, SPY]));
+            }
+
+            for (id, name, fresh) in [
+                // XAU: ticks 0, 2, 4, ... are fresh (tick 10's crossed quote
+                // empties the book); the odd ones carry a price forward.
+                (XAU, "PYTH.METAL.XAUUSD", 10),
+                // SPY: ticks 0 to 5, then the close clears the book once,
+                // and the ticks carried forward after it add nothing.
+                (SPY, "PYTH.EQUITY.US.SPYUSD", 7),
+            ] {
+                let market_dir = root.join(format!("market_data/pyth/events/{id}"));
+                let files = segment_files(&market_dir);
+                assert!(!files.is_empty(), "{id}");
+                assert_eq!(
+                    files.iter().map(|f| segment_rows(f)).sum::<usize>(),
+                    20,
+                    "every tick once"
+                );
+                let definition: MarketDefinition = segment_definition(files.last().unwrap());
+                assert_eq!(definition.instrument, name);
+
+                let instrument = InstrumentId::from(name);
+                let envelopes: Vec<_> = payloads
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|payload| {
+                        crate::live_consume::parse_market_data_envelope(payload)
+                            .ok()
+                            .flatten()
+                    })
+                    .filter(|envelope| envelope.meta.instrument == instrument)
+                    .collect();
+                let sequences: Vec<_> = envelopes
+                    .iter()
+                    .map(|e| e.meta.publisher_sequence)
+                    .collect();
+                assert_eq!(
+                    sequences,
+                    (0..20u64).map(Some).collect::<Vec<_>>(),
+                    "{name}: every tick's sequence is published, carried-forward ones too"
+                );
+                let live: Vec<MarketDataPacket> =
+                    envelopes.into_iter().filter_map(|e| e.packet).collect();
+                assert_eq!(live.len(), fresh, "{name}");
+                if id == SPY {
+                    let last = live.last().unwrap().updates()[0]
+                        .as_book_snapshot()
+                        .unwrap();
+                    assert!(
+                        last.bids.is_empty() && last.asks.is_empty(),
+                        "closed: cleared"
+                    );
+                }
+
+                let replayed =
+                    crate::test_env::replay_recent(&root.join("market_data"), name).unwrap();
+                assert_eq!(live, replayed, "{name}: live equals replay");
+            }
+        },
+    );
 }
 
 /// The recorder as `run_from_env` runs it, minus the archive lock, which a

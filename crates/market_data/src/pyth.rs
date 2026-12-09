@@ -21,7 +21,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema as AvroSchema};
 use config::{Config, MarketConfig};
 use dotenvy::dotenv;
-pub(crate) use events::{PythQuoteNormalizer, PythTick};
+pub(crate) use events::{ArchivedTick, PythQuoteNormalizer, PythTick};
 use futures_util::SinkExt;
 use monte_core::InstrumentId;
 use monte_venues::pyth as definitions;
