@@ -45,6 +45,7 @@ pub mod okx;
 mod onchain;
 pub mod perpl;
 pub mod process_lock;
+pub mod pyth;
 mod quantity_scaling;
 pub mod recorded_instruments;
 pub mod recorder_common;

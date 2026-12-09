@@ -182,7 +182,7 @@ fn header_naming(stream_root: &Path, instrument: &str) -> Option<(String, Vec<u8
 /// header until its window closes (it is an empty file until then): skipping
 /// it keeps a market that is still recording visible to a replay of the
 /// segments already closed.
-fn newest_definition_json(dir: &Path) -> Option<Vec<u8>> {
+pub(crate) fn newest_definition_json(dir: &Path) -> Option<Vec<u8>> {
     newest_header_under(dir)?
 }
 

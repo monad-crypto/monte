@@ -1,0 +1,269 @@
+//! One Pyth Pro tick: how it reads from the live stream and from REST
+//! history, how it is archived, and the normalizer that turns it into
+//! market data updates for replay and the live stream alike.
+//!
+//! A fixed-rate channel sends every feed on every tick whether or not its
+//! price changed. Every tick is archived as published. Only a fresh quote
+//! becomes a book update: one whose `feedUpdateTimestamp` is later than the
+//! last one applied (or, where history reports none, whose bid, ask, or price
+//! differs from the tick before). A tick that carries a price forward (a
+//! closed market, or too few publishers) normalizes to nothing, except that
+//! the book is cleared, once, when its quote stops being one to act on: the
+//! market's session is `closed`, or the quote is more than
+//! [`STALE_QUOTE_AGE_NS`] older than the tick. A cleared book leaves the feed
+//! unseeded, which holds every strategy reading it until a fresh quote
+//! arrives.
+
+use crate::recorder_common::{optional_long_value, optional_value, timestamp_us_to_ns};
+use anyhow::{Context, Result, bail};
+use apache_avro::types::Value;
+use monte_core::{InstrumentId, Side, Timestamp};
+use monte_engine::{BookSnapshot, MarketDataUpdate};
+use monte_feed::{BookOrder, FeedBookLevel};
+use monte_venues::pyth::NOMINAL_QUANTITY;
+use serde::Deserialize;
+
+/// How much older than its tick a quote (`feedUpdateTimestamp`) may be and
+/// still be acted on: the age at which the live runtime judges arriving data
+/// stale.
+pub(crate) const STALE_QUOTE_AGE_NS: i64 = 30_000_000_000;
+
+/// The `marketSession` of a market outside its trading hours.
+const CLOSED_SESSION: &str = "closed";
+
+/// One feed's quote at one tick, as archived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PythTick {
+    /// The tick (`timestampUs` / `publish_time`), in ns: the replay clock.
+    pub(crate) ts_update_ns: i64,
+    /// When the price was generated (`feedUpdateTimestamp`), in ns.
+    pub(crate) ts_feed_ns: Option<i64>,
+    /// When our socket read returned it; `None` when backfilled.
+    pub(crate) ts_local_recv_ns: Option<i64>,
+    pub(crate) price_feed_id: u32,
+    pub(crate) exponent: i32,
+    pub(crate) price: Option<i64>,
+    pub(crate) best_bid_price: Option<i64>,
+    pub(crate) best_ask_price: Option<i64>,
+    pub(crate) confidence: Option<i64>,
+    pub(crate) publisher_count: Option<i32>,
+    pub(crate) market_session: Option<String>,
+    pub(crate) update_market_session: Option<String>,
+}
+
+impl PythTick {
+    /// The archive row, carrying the envelope's `sequence_number`.
+    pub(crate) fn to_avro(&self, sequence_number: i64, symbol: &str, channel: &str) -> Value {
+        Value::Record(vec![
+            ("eventType".into(), Value::Enum(1, "Quote".into())),
+            ("sequenceNumber".into(), Value::Long(sequence_number)),
+            ("tsUpdateNs".into(), Value::Long(self.ts_update_ns)),
+            ("tsFeedNs".into(), optional_long_value(self.ts_feed_ns)),
+            (
+                "tsLocalRecvNs".into(),
+                optional_long_value(self.ts_local_recv_ns),
+            ),
+            ("priceFeedId".into(), Value::Int(self.price_feed_id as i32)),
+            ("symbol".into(), Value::String(symbol.to_owned())),
+            ("channel".into(), Value::String(channel.to_owned())),
+            ("exponent".into(), Value::Int(self.exponent)),
+            ("price".into(), optional_long_value(self.price)),
+            (
+                "bestBidPrice".into(),
+                optional_long_value(self.best_bid_price),
+            ),
+            (
+                "bestAskPrice".into(),
+                optional_long_value(self.best_ask_price),
+            ),
+            ("confidence".into(), optional_long_value(self.confidence)),
+            (
+                "publisherCount".into(),
+                optional_value(self.publisher_count.map(Value::Int)),
+            ),
+            (
+                "marketSession".into(),
+                optional_value(self.market_session.clone().map(Value::String)),
+            ),
+            (
+                "updateMarketSession".into(),
+                optional_value(self.update_market_session.clone().map(Value::String)),
+            ),
+        ])
+    }
+
+    /// One feed of a live `streamUpdated` message published at
+    /// `timestamp_us`, received at `received_ns`.
+    pub(crate) fn from_stream(
+        feed: &StreamFeed,
+        timestamp_us: i64,
+        received_ns: i64,
+    ) -> Result<Self> {
+        Ok(Self {
+            ts_update_ns: timestamp_us_to_ns("Pyth", timestamp_us)?,
+            ts_feed_ns: feed
+                .feed_update_timestamp
+                .map(|us| timestamp_us_to_ns("Pyth", us))
+                .transpose()?,
+            ts_local_recv_ns: Some(received_ns),
+            price_feed_id: feed.price_feed_id,
+            exponent: feed
+                .exponent
+                .with_context(|| format!("Pyth feed {} sent no exponent", feed.price_feed_id))?,
+            price: mantissa(feed.price.as_deref(), "price")?,
+            best_bid_price: mantissa(feed.best_bid_price.as_deref(), "bestBidPrice")?,
+            best_ask_price: mantissa(feed.best_ask_price.as_deref(), "bestAskPrice")?,
+            confidence: feed.confidence,
+            publisher_count: feed.publisher_count,
+            market_session: feed.market_session.clone(),
+            update_market_session: feed.update_market_session.clone(),
+        })
+    }
+}
+
+fn mantissa(value: Option<&str>, field: &str) -> Result<Option<i64>> {
+    value
+        .map(|text| {
+            text.parse::<i64>()
+                .with_context(|| format!("Pyth {field} {text:?} is not an integer mantissa"))
+        })
+        .transpose()
+}
+
+/// One feed of a `streamUpdated` message's `parsed.priceFeeds`. A property
+/// is present only if it was requested and Pyth has a value for it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StreamFeed {
+    pub(crate) price_feed_id: u32,
+    #[serde(default)]
+    pub(crate) price: Option<String>,
+    #[serde(default)]
+    pub(crate) best_bid_price: Option<String>,
+    #[serde(default)]
+    pub(crate) best_ask_price: Option<String>,
+    #[serde(default)]
+    pub(crate) exponent: Option<i32>,
+    #[serde(default)]
+    pub(crate) confidence: Option<i64>,
+    #[serde(default)]
+    pub(crate) publisher_count: Option<i32>,
+    #[serde(default)]
+    pub(crate) market_session: Option<String>,
+    #[serde(default)]
+    pub(crate) feed_update_timestamp: Option<i64>,
+    #[serde(default)]
+    pub(crate) update_market_session: Option<String>,
+}
+
+/// `mantissa` x 10^`exponent`.
+pub(crate) fn scaled(mantissa: i64, exponent: i32) -> f64 {
+    // Dividing by an exact power of ten rounds once; multiplying by an
+    // inexact negative power would round twice.
+    if exponent < 0 {
+        mantissa as f64 / 10f64.powi(-exponent)
+    } else {
+        mantissa as f64 * 10f64.powi(exponent)
+    }
+}
+
+/// The book a Pyth feed's ticks build: each fresh quote replaces it whole.
+/// Replay carries one per feed across windows (`ReplayContinuation`), and the
+/// recorder one per market, so both apply the same ticks the same way.
+#[derive(Debug, Default)]
+pub(crate) struct PythQuoteNormalizer {
+    /// The newest `feedUpdateTimestamp` applied.
+    last_feed_ns: Option<i64>,
+    /// The bid, ask, and price of the tick before.
+    last_quote: Option<(Option<i64>, Option<i64>, Option<i64>)>,
+    /// Whether the last book published has a bid and an ask.
+    holds_quote: bool,
+}
+
+impl PythQuoteNormalizer {
+    /// Whether `tick` is a new quote rather than one carried forward.
+    fn take_fresh(&mut self, tick: &PythTick) -> bool {
+        let quote = (tick.best_bid_price, tick.best_ask_price, tick.price);
+        let fresh = match tick.ts_feed_ns {
+            Some(feed_ns) => self.last_feed_ns.is_none_or(|last| feed_ns > last),
+            None => self.last_quote != Some(quote),
+        };
+        if let Some(feed_ns) = tick.ts_feed_ns {
+            self.last_feed_ns = Some(self.last_feed_ns.map_or(feed_ns, |last| last.max(feed_ns)));
+        }
+        self.last_quote = Some(quote);
+        fresh
+    }
+
+    /// The updates `tick` makes on `instrument`: one book snapshot for a
+    /// fresh quote, with no levels when the quote is unusable (a side absent
+    /// or not positive, the bid at or above the ask) or not current (see
+    /// [`is_current`]), so the feed goes unseeded rather than keep a stale
+    /// book. A carried-forward tick makes nothing, unless it is the first
+    /// that is not current while the book holds a quote: that one clears the
+    /// book.
+    pub(crate) fn apply(
+        &mut self,
+        tick: &PythTick,
+        instrument: &InstrumentId,
+    ) -> Result<Vec<MarketDataUpdate>> {
+        let fresh = self.take_fresh(tick);
+        let current = is_current(tick);
+        if !fresh && (current || !self.holds_quote) {
+            return Ok(Vec::new());
+        }
+        let Ok(timestamp) = Timestamp::try_from(tick.ts_update_ns) else {
+            bail!("Pyth tick at negative time {}", tick.ts_update_ns);
+        };
+        let quote = if current { usable_quote(tick) } else { None };
+        self.holds_quote = quote.is_some();
+        let (bids, asks) = match quote {
+            Some((bid, ask)) => (vec![level(Side::Buy, bid)], vec![level(Side::Sell, ask)]),
+            None => (Vec::new(), Vec::new()),
+        };
+        let mut updates = vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            timestamp,
+            instrument.clone(),
+            bids,
+            asks,
+        ))];
+        crate::replay::mark_venue_time(
+            &mut updates,
+            tick.ts_feed_ns
+                .and_then(|feed_ns| crate::replay::venue_time(feed_ns, tick.ts_update_ns)),
+        );
+        Ok(updates)
+    }
+}
+
+/// Whether `tick`'s quote is one to act on: its market is not `closed`, and
+/// its price was generated no more than [`STALE_QUOTE_AGE_NS`] before the
+/// tick (history too old to report when a price was generated passes).
+pub(crate) fn is_current(tick: &PythTick) -> bool {
+    tick.market_session.as_deref() != Some(CLOSED_SESSION)
+        && tick
+            .ts_feed_ns
+            .is_none_or(|feed_ns| tick.ts_update_ns - feed_ns <= STALE_QUOTE_AGE_NS)
+}
+
+/// The bid and ask of `tick`, scaled, when both are present, positive, and
+/// uncrossed.
+pub(crate) fn usable_quote(tick: &PythTick) -> Option<(f64, f64)> {
+    let (bid, ask) = (tick.best_bid_price?, tick.best_ask_price?);
+    (bid > 0 && ask > 0 && bid < ask)
+        .then(|| (scaled(bid, tick.exponent), scaled(ask, tick.exponent)))
+}
+
+fn level(side: Side, price: f64) -> FeedBookLevel {
+    let side = match side {
+        Side::Buy => "bid",
+        Side::Sell => "ask",
+    };
+    FeedBookLevel::new(
+        price,
+        vec![BookOrder::new(
+            format!("pyth-{side}:{price:.12}"),
+            NOMINAL_QUANTITY,
+        )],
+    )
+}

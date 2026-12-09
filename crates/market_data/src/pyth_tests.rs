@@ -1,0 +1,1055 @@
+use super::config::ApiKey;
+use super::events::{StreamFeed, scaled, usable_quote};
+use super::*;
+use crate::recorder_common::now_timestamp_ns;
+use crate::test_env::{run_until_done, segment_files, segment_rows, serve_json, with_recorder_env};
+use futures_util::StreamExt;
+use monte_engine::{MarketDataUpdate, SourceExchange};
+use serde_json::{Value as JsonValue, json};
+use std::path::Path;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+
+const KEY: &str = "test-key-not-real";
+const XAU: u32 = 346;
+const SPY: u32 = 1398;
+
+fn catalogue_json() -> JsonValue {
+    serde_json::from_str(include_str!("../../venues/src/testdata/pyth_symbols.json")).unwrap()
+}
+
+fn tick(
+    ts_update_ns: i64,
+    ts_feed_ns: Option<i64>,
+    bid: Option<i64>,
+    ask: Option<i64>,
+) -> PythTick {
+    PythTick {
+        ts_update_ns,
+        ts_feed_ns,
+        ts_local_recv_ns: None,
+        price_feed_id: XAU,
+        exponent: -3,
+        price: Some(2_650_000),
+        best_bid_price: bid,
+        best_ask_price: ask,
+        confidence: Some(250),
+        publisher_count: Some(9),
+        market_session: Some("regular".to_owned()),
+        update_market_session: Some("regular".to_owned()),
+    }
+}
+
+fn instrument() -> InstrumentId {
+    InstrumentId::from("PYTH.METAL.XAUUSD")
+}
+
+/// The best bid and ask of the one snapshot `updates` holds, or `None` for
+/// each side it has no level on.
+fn top(updates: &[MarketDataUpdate]) -> (Option<f64>, Option<f64>) {
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    let snapshot = updates[0].as_book_snapshot().expect("a book snapshot");
+    let bid = snapshot.bids.first().map(|level| level.price);
+    let ask = snapshot.asks.first().map(|level| level.price);
+    (bid, ask)
+}
+
+// ---- Normalizer ---------------------------------------------------------
+
+#[test]
+fn a_fresh_quote_replaces_the_book_and_a_carried_one_adds_nothing() {
+    let mut normalizer = PythQuoteNormalizer::default();
+    let t0 = 1_700_000_000_000_000_000;
+    let first = normalizer
+        .apply(
+            &tick(t0, Some(t0), Some(2_649_900), Some(2_650_100)),
+            &instrument(),
+        )
+        .unwrap();
+    assert_eq!(top(&first), (Some(2649.9), Some(2650.1)));
+    assert_eq!(first[0].header.timestamp_ns, t0 as u64);
+    assert_eq!(first[0].header.instrument, instrument());
+    // Fresh at its own tick: no venue time apart from the tick.
+    assert_eq!(first[0].header.venue_timestamp_ns, None);
+
+    // The next tick carries the same price forward: nothing.
+    let carried = tick(t0 + 200_000_000, Some(t0), Some(2_649_900), Some(2_650_100));
+    assert!(
+        normalizer
+            .apply(&carried, &instrument())
+            .unwrap()
+            .is_empty()
+    );
+
+    // A new aggregate made between ticks is fresh, with its own venue time.
+    let generated = t0 + 350_000_000;
+    let fresh = normalizer
+        .apply(
+            &tick(
+                t0 + 400_000_000,
+                Some(generated),
+                Some(2_650_000),
+                Some(2_650_200),
+            ),
+            &instrument(),
+        )
+        .unwrap();
+    assert_eq!(top(&fresh), (Some(2650.0), Some(2650.2)));
+    assert_eq!(fresh[0].header.venue_timestamp_ns, Some(generated as u64));
+
+    // Even a changed quote is not applied when its generation time is not
+    // newer: only the feed's own clock says what is new.
+    let stale = tick(t0 + 600_000_000, Some(generated), Some(1), Some(2));
+    assert!(normalizer.apply(&stale, &instrument()).unwrap().is_empty());
+}
+
+#[test]
+fn without_a_feed_time_a_quote_is_fresh_when_it_changes() {
+    let mut normalizer = PythQuoteNormalizer::default();
+    let t0 = 1_600_000_000_000_000_000;
+    let a = tick(t0, None, Some(2_649_900), Some(2_650_100));
+    assert_eq!(normalizer.apply(&a, &instrument()).unwrap().len(), 1);
+    let same = PythTick {
+        ts_update_ns: t0 + 200_000_000,
+        ..a.clone()
+    };
+    assert!(normalizer.apply(&same, &instrument()).unwrap().is_empty());
+    let moved = PythTick {
+        ts_update_ns: t0 + 400_000_000,
+        price: Some(2_650_001),
+        ..a
+    };
+    assert_eq!(normalizer.apply(&moved, &instrument()).unwrap().len(), 1);
+}
+
+/// A quote that cannot be a book leaves the feed with none, so signals go
+/// invalid rather than hold a plausible stale value.
+#[test]
+fn an_unusable_quote_empties_the_book() {
+    let t0 = 1_700_000_000_000_000_000;
+    for (bid, ask) in [
+        (None, Some(2_650_100)),
+        (Some(2_649_900), None),
+        (Some(0), Some(2_650_100)),
+        (Some(-5), Some(2_650_100)),
+        (Some(2_650_100), Some(2_650_100)),
+        (Some(2_650_200), Some(2_650_100)),
+    ] {
+        let mut normalizer = PythQuoteNormalizer::default();
+        let updates = normalizer
+            .apply(&tick(t0, Some(t0), bid, ask), &instrument())
+            .unwrap();
+        assert_eq!(top(&updates), (None, None), "{bid:?} {ask:?}");
+        assert!(usable_quote(&tick(t0, Some(t0), bid, ask)).is_none());
+    }
+}
+
+/// A closed market's last price, or a quote older than the runtime's stale
+/// limit, clears the book once, so a strategy holds rather than act on it,
+/// and the next fresh quote in session seeds it again.
+#[test]
+fn a_closed_or_stale_quote_clears_the_book_once() {
+    let t0 = 1_700_000_000_000_000_000;
+    let (bid, ask) = (Some(2_649_900), Some(2_650_100));
+    let closed = |ts: i64, feed: i64| PythTick {
+        market_session: Some("closed".to_owned()),
+        ..tick(ts, Some(feed), bid, ask)
+    };
+
+    let mut normalizer = PythQuoteNormalizer::default();
+    normalizer
+        .apply(&tick(t0, Some(t0), bid, ask), &instrument())
+        .unwrap();
+    // The market closes: its first carried-forward tick clears the book,
+    // and the ticks after it add nothing.
+    let cleared = normalizer
+        .apply(&closed(t0 + 200_000_000, t0), &instrument())
+        .unwrap();
+    assert_eq!(top(&cleared), (None, None));
+    assert!(
+        normalizer
+            .apply(&closed(t0 + 400_000_000, t0), &instrument())
+            .unwrap()
+            .is_empty()
+    );
+    // A fresh quote while closed is not acted on either.
+    let generated = t0 + 500_000_000;
+    let fresh_closed = normalizer
+        .apply(&closed(t0 + 600_000_000, generated), &instrument())
+        .unwrap();
+    assert_eq!(top(&fresh_closed), (None, None));
+    // The market reopens: the first fresh quote seeds the book.
+    let reopened = t0 + 3_600_000_000_000;
+    let seeded = normalizer
+        .apply(&tick(reopened, Some(reopened), bid, ask), &instrument())
+        .unwrap();
+    assert_eq!(top(&seeded), (Some(2649.9), Some(2650.1)));
+
+    // In session, a quote carried forward up to the limit keeps the book;
+    // one tick past it clears the book, once.
+    let limit = super::events::STALE_QUOTE_AGE_NS;
+    let carried = |age: i64| tick(reopened + age, Some(reopened), bid, ask);
+    assert!(
+        normalizer
+            .apply(&carried(limit), &instrument())
+            .unwrap()
+            .is_empty()
+    );
+    let stale = normalizer
+        .apply(&carried(limit + 200_000_000), &instrument())
+        .unwrap();
+    assert_eq!(top(&stale), (None, None));
+    assert!(
+        normalizer
+            .apply(&carried(limit + 400_000_000), &instrument())
+            .unwrap()
+            .is_empty()
+    );
+
+    // A market that is closed from the first tick never seeds, and does not
+    // clear a book it never had.
+    let mut joined_closed = PythQuoteNormalizer::default();
+    let first = joined_closed
+        .apply(&closed(t0, t0 - 3_600_000_000_000), &instrument())
+        .unwrap();
+    assert_eq!(top(&first), (None, None));
+    assert!(
+        joined_closed
+            .apply(
+                &closed(t0 + 200_000_000, t0 - 3_600_000_000_000),
+                &instrument()
+            )
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn both_sides_carry_the_nominal_quantity() {
+    let t0 = 1_700_000_000_000_000_000;
+    let updates = PythQuoteNormalizer::default()
+        .apply(
+            &tick(t0, Some(t0), Some(2_649_900), Some(2_650_100)),
+            &instrument(),
+        )
+        .unwrap();
+    let snapshot = updates[0].as_book_snapshot().unwrap();
+    for level in snapshot.bids.iter().chain(&snapshot.asks) {
+        assert_eq!(level.quantity(), monte_venues::pyth::NOMINAL_QUANTITY);
+    }
+}
+
+#[test]
+fn mantissas_scale_by_their_exponent() {
+    assert_eq!(scaled(11_223_872_331_053, -8), 112_238.723_310_53);
+    assert_eq!(scaled(2_650_123, -3), 2650.123);
+    assert_eq!(scaled(68_512_345, -5), 685.12345);
+    assert_eq!(scaled(7, 2), 700.0);
+}
+
+// ---- Wire formats -------------------------------------------------------
+
+fn stream_update(timestamp_us: i64, feeds: Vec<JsonValue>) -> JsonValue {
+    json!({
+        "type": "streamUpdated",
+        "subscriptionId": 1,
+        "parsed": {"timestampUs": timestamp_us.to_string(), "priceFeeds": feeds}
+    })
+}
+
+fn stream_feed(
+    id: u32,
+    mantissas: (i64, i64, i64),
+    exponent: i32,
+    feed_us: Option<i64>,
+) -> JsonValue {
+    let (bid, price, ask) = mantissas;
+    let mut feed = json!({
+        "priceFeedId": id,
+        "price": price.to_string(),
+        "bestBidPrice": bid.to_string(),
+        "bestAskPrice": ask.to_string(),
+        "exponent": exponent,
+        "confidence": 1373,
+        "publisherCount": 9,
+        "marketSession": "regular",
+        "updateMarketSession": "regular",
+    });
+    if let Some(feed_us) = feed_us {
+        feed["feedUpdateTimestamp"] = json!(feed_us);
+    }
+    feed
+}
+
+#[test]
+fn a_stream_update_reads_as_ticks() {
+    let text = stream_update(
+        1_758_690_761_750_000,
+        vec![stream_feed(
+            1,
+            (11_222_498_842_767, 11_223_872_331_053, 11_224_513_591_935),
+            -8,
+            Some(1_758_690_761_700_000),
+        )],
+    )
+    .to_string();
+    let ServerMessage::Update {
+        timestamp_us,
+        feeds,
+    } = stream::parse_server_message(&text).unwrap()
+    else {
+        panic!("an update");
+    };
+    assert_eq!(timestamp_us, 1_758_690_761_750_000);
+    let tick = PythTick::from_stream(&feeds[0], timestamp_us, 42).unwrap();
+    assert_eq!(tick.ts_update_ns, 1_758_690_761_750_000_000);
+    assert_eq!(tick.ts_feed_ns, Some(1_758_690_761_700_000_000));
+    assert_eq!(tick.ts_local_recv_ns, Some(42));
+    assert_eq!(tick.best_bid_price, Some(11_222_498_842_767));
+    assert_eq!(tick.price, Some(11_223_872_331_053));
+    assert_eq!(tick.exponent, -8);
+    assert_eq!(tick.publisher_count, Some(9));
+
+    // A feed with no properties beyond its ID (none available yet) has no
+    // quote, but still needs an exponent to be archived.
+    let bare: StreamFeed =
+        serde_json::from_value(json!({"priceFeedId": 1, "exponent": -8})).unwrap();
+    let tick = PythTick::from_stream(&bare, 1, 0).unwrap();
+    assert_eq!(
+        (tick.best_bid_price, tick.best_ask_price, tick.ts_feed_ns),
+        (None, None, None)
+    );
+    let no_exponent: StreamFeed = serde_json::from_value(json!({"priceFeedId": 1})).unwrap();
+    assert!(PythTick::from_stream(&no_exponent, 1, 0).is_err());
+}
+
+#[test]
+fn server_errors_end_the_recorder_with_their_words() {
+    assert!(matches!(
+        stream::parse_server_message(r#"{"type":"subscribed","subscriptionId":1}"#).unwrap(),
+        ServerMessage::Subscribed { ignored: None }
+    ));
+    for message in [
+        json!({"type": "subscriptionError", "subscriptionId": 1, "error": "feed 999 not found"}),
+        json!({"type": "error", "error": "client too slow"}),
+        json!({"type": "subscribedWithInvalidFeedIdsIgnored", "subscriptionId": 1,
+               "subscribedFeedIds": [],
+               "ignoredInvalidFeedIds": {"unknownIds": [], "notEntitled": [346]}}),
+    ] {
+        let error = stream::parse_server_message(&message.to_string()).unwrap_err();
+        let text = format!("{error:#}");
+        let quoted = message
+            .get("error")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("346");
+        assert!(text.contains(quoted), "{text}");
+    }
+    let other = stream_update(1, vec![])
+        .to_string()
+        .replace("\"subscriptionId\":1", "\"subscriptionId\":7");
+    assert!(stream::parse_server_message(&other).is_err());
+}
+
+/// Pyth's reply when it drops some feeds (as sent on 11 Dec 2026 for an
+/// unknown id): the subscription stands, and the dropped feeds are named by
+/// reason, empty reasons left out.
+#[test]
+fn a_subscription_that_drops_some_feeds_names_them_and_stands() {
+    let reply = json!({"type": "subscribedWithInvalidFeedIdsIgnored", "subscriptionId": 1,
+        "subscribedFeedIds": [1, 2],
+        "ignoredInvalidFeedIds": {"unknownIds": [99999999], "unknownSymbols": [],
+            "unsupportedChannels": [], "unstable": [], "notEntitled": [346]}});
+    let ServerMessage::Subscribed { ignored } =
+        stream::parse_server_message(&reply.to_string()).unwrap()
+    else {
+        panic!("not a subscription");
+    };
+    assert_eq!(
+        ignored.as_deref(),
+        Some("notEntitled [346]; unknownIds [99999999]")
+    );
+}
+
+#[test]
+fn the_subscription_names_feeds_by_id_and_drops_an_invalid_one() {
+    let request =
+        stream::subscribe_request(&[XAU, 172], monte_venues::pyth::Channel::FixedRate200Ms);
+    assert_eq!(request["priceFeedIds"], json!([346, 172]));
+    assert!(request.get("symbols").is_none());
+    assert_eq!(request["channel"], "fixed_rate@200ms");
+    assert_eq!(request["formats"], json!([]));
+    assert_eq!(request["ignoreInvalidFeeds"], true);
+    assert_eq!(request["parsed"], true);
+    let properties: Vec<&str> = request["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    let unique: std::collections::BTreeSet<_> = properties.iter().collect();
+    assert_eq!(unique.len(), properties.len(), "properties must be unique");
+}
+
+#[test]
+fn a_tick_is_taken_once_from_the_first_connection() {
+    let mut dedupe = stream::Dedupe::default();
+    assert!(dedupe.take(XAU, 100));
+    assert!(
+        !dedupe.take(XAU, 100),
+        "the same tick from another connection"
+    );
+    assert!(dedupe.take(SPY, 100), "another feed's tick");
+    assert!(dedupe.take(XAU, 300));
+    assert!(!dedupe.take(XAU, 200), "a lagging connection's older tick");
+    assert_eq!(dedupe.duplicates, 2);
+}
+
+// ---- Archive format ------------------------------------------------------
+
+/// A crashed run's open segment is named for its last row's tick time.
+#[test]
+fn a_crashed_segment_is_finalized_on_its_tick_time() {
+    let dir = std::env::temp_dir().join(format!("pyth_recover_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("1700000000000000000.avro");
+    let mut writer = apache_avro::Writer::new(
+        parse_event_schema().unwrap(),
+        std::fs::File::create(&path).unwrap(),
+    );
+    for (i, ts) in [1_700_000_000_000_000_000_i64, 1_700_000_000_200_000_000]
+        .iter()
+        .enumerate()
+    {
+        // A backfilled row has no local receive time.
+        writer
+            .append(tick(*ts, Some(*ts), Some(1), Some(2)).to_avro(
+                i as i64,
+                "Metal.XAU/USD",
+                "fixed_rate@200ms",
+            ))
+            .unwrap();
+    }
+    writer.flush().unwrap();
+    drop(writer);
+    let finalized = crate::avro_files::recover_unfinalized_avro_file(
+        &path,
+        1_700_000_000_000_000_000,
+        Codec::Null,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        finalized.file_name().unwrap().to_str().unwrap(),
+        "1700000000000000000_1700000000200000000.avro"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- Engine and simulator ------------------------------------------------
+
+/// Pyth is classified as `Other`, as Databento's top of book is: no queue
+/// model (so not simulatable), no trades, not order by order, not capped, no
+/// venue time for a simulator, base units: every engine and simulator
+/// classification, as `every_databento_dataset_matches_engine_source_exchange`
+/// checks Databento's. The level queue, sampling trace, and cancel identifier arms need no check
+/// here: the simulation spec refuses Pyth instruments before reaching them
+/// (`rejects_a_simulator_on_a_venue_it_cannot_queue_on`).
+#[test]
+fn every_pyth_instrument_takes_the_other_venue_defaults() {
+    for name in [
+        "PYTH.METAL.XAUUSD",
+        "PYTH.EQUITY.US.SPYUSD",
+        "PYTH.CRYPTO.XAUTUSD",
+    ] {
+        let instrument = InstrumentId::from(name);
+        let exchange = SourceExchange::from_instrument(&instrument);
+        assert_eq!(exchange, SourceExchange::Other("PYTH".to_owned()), "{name}");
+        assert!(!exchange.is_onchain());
+        assert!(!exchange.is_order_by_order());
+        assert!(!SourceExchange::instrument_is_order_by_order(&instrument));
+        assert!(!exchange.caps_book_depth());
+        assert!(!exchange.feed_waits_for_a_snapshot());
+        assert!(!exchange.trades_lead_the_book());
+        assert!(!monte_simulator::supports_venue_time(&instrument), "{name}");
+        assert_eq!(
+            crate::instrument_metadata::quantity_units(name).unwrap(),
+            crate::instrument_metadata::QuantityUnits::Base
+        );
+        assert!(monte_venues::fees::default_fee_bps(name).is_none());
+    }
+}
+
+// ---- Config --------------------------------------------------------------
+
+fn with_pyth_env(
+    name: &str,
+    entries: &[JsonValue],
+    vars: &[(&str, Option<&str>)],
+    body: impl FnOnce(&Path),
+) {
+    let mut all = vec![
+        ("PYTH_PRO_API_KEY", Some(KEY)),
+        ("PYTH_PRO_CHANNEL", None),
+        ("PYTH_PRO_WS_URLS", None),
+        ("PYTH_PRO_REST_URL", None),
+        ("WRITE_START_NS", None),
+        ("WRITE_END_NS", None),
+        ("PYTH_PRO_ARCHIVE_ROOT", None),
+    ];
+    all.extend_from_slice(vars);
+    with_recorder_env(name, entries, &all, body);
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// A catalogue server, with `range` answering `price/range` requests by
+/// their query.
+fn fake_rest(
+    runtime: &tokio::runtime::Runtime,
+    range: impl Fn(&str) -> (u16, JsonValue) + Send + Sync + 'static,
+) -> String {
+    let catalogue = catalogue_json();
+    runtime.block_on(serve_json(move |target, _| {
+        assert!(
+            !target.contains(KEY),
+            "the key must never be in a URL: {target}"
+        );
+        if target == "/v1/symbols" {
+            (200, catalogue.clone())
+        } else if target.starts_with("/v1/fixed_rate@200ms/price/range?") {
+            range(target)
+        } else {
+            (404, json!({"error": target}))
+        }
+    })) + "/v1"
+}
+
+#[test]
+fn the_config_resolves_listed_feeds_from_the_catalogue() {
+    let runtime = runtime();
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    let refused =
+        |name: &str, entries: &[JsonValue], vars: &[(&str, Option<&str>)], expected: &str| {
+            let mut all = vec![("PYTH_PRO_REST_URL", Some(rest.as_str()))];
+            all.extend_from_slice(vars);
+            with_pyth_env(name, entries, &all, |_| {
+                let error = runtime.block_on(Config::from_env()).expect_err("refused");
+                let text = format!("{error:#}");
+                assert!(text.contains(expected), "{text}");
+                assert!(!text.contains(KEY), "{text}");
+            });
+        };
+    let xau = json!({"pyth_lazer_id": XAU});
+    refused(
+        "pyth_twice",
+        &[xau.clone(), xau.clone()],
+        &[],
+        "listed twice",
+    );
+    refused(
+        "pyth_symbol",
+        &[json!({"symbol": "Metal.XAU/USD"})],
+        &[],
+        "unknown field",
+    );
+    refused(
+        "pyth_unknown",
+        &[json!({"pyth_lazer_id": 424242})],
+        &[],
+        "lists no feed 424242",
+    );
+    refused(
+        "pyth_inactive",
+        &[json!({"pyth_lazer_id": 1521})],
+        &[],
+        "not stable",
+    );
+    refused(
+        "pyth_too_fast",
+        std::slice::from_ref(&xau),
+        &[("PYTH_PRO_CHANNEL", Some("fixed_rate@50ms"))],
+        "cannot be recorded on fixed_rate@50ms",
+    );
+    refused(
+        "pyth_bad_channel",
+        std::slice::from_ref(&xau),
+        &[("PYTH_PRO_CHANNEL", Some("fast"))],
+        "unknown PYTH_PRO_CHANNEL",
+    );
+    refused(
+        "pyth_no_key",
+        std::slice::from_ref(&xau),
+        &[("PYTH_PRO_API_KEY", None)],
+        "PYTH_PRO_API_KEY is required",
+    );
+    refused(
+        "pyth_key_in_url",
+        std::slice::from_ref(&xau),
+        &[(
+            "PYTH_PRO_WS_URLS",
+            Some("wss://example.invalid/v1/stream?ACCESS_TOKEN=x"),
+        )],
+        "must not carry the key",
+    );
+    refused(
+        "pyth_no_spool",
+        std::slice::from_ref(&xau),
+        &[("MARKET_DATA_SEGMENT_SPOOL", None)],
+        "MARKET_DATA_SEGMENT_SPOOL",
+    );
+    with_pyth_env(
+        "pyth_config_ok",
+        &[
+            xau,
+            json!({"pyth_lazer_id": SPY, "comment": "PYTH.EQUITY.US.SPYUSD"}),
+        ],
+        &[("PYTH_PRO_REST_URL", Some(rest.as_str()))],
+        |_| {
+            let config = runtime.block_on(Config::from_env()).unwrap();
+            assert_eq!(config.channel, monte_venues::pyth::Channel::FixedRate200Ms);
+            assert_eq!(config.ws_urls.len(), 3);
+            assert!(config.data_dir.ends_with("pyth"));
+            let names: Vec<&str> = config
+                .markets
+                .iter()
+                .map(|m| m.definition.instrument.as_str())
+                .collect();
+            assert_eq!(names, ["PYTH.METAL.XAUUSD", "PYTH.EQUITY.US.SPYUSD"]);
+            assert!(!format!("{config:?}").contains(KEY), "the key is redacted");
+        },
+    );
+}
+
+#[test]
+fn the_key_is_redacted_and_sent_only_as_a_bearer_header() {
+    let key = ApiKey::for_test("abc");
+    assert_eq!(format!("{key:?}"), "ApiKey(<redacted>)");
+    assert_eq!(key.bearer(), "Bearer abc");
+}
+
+// ---- Backfill ------------------------------------------------------------
+
+// ---- Live recorder -------------------------------------------------------
+
+/// What one fake endpoint does once a client has subscribed.
+#[derive(Clone)]
+enum Script {
+    /// Confirm, send each batch in one write 20 ms apart, then close, as
+    /// Pyth does after 24 hours.
+    SendThenClose(Vec<Vec<JsonValue>>),
+    /// Confirm, then hold the connection open and silent.
+    Hold,
+    /// Refuse the subscription.
+    Refuse,
+    /// Never confirm.
+    Ignore,
+}
+
+struct FakeEndpoint {
+    url: String,
+}
+
+/// A Pyth Pro websocket endpoint: refuses an upgrade without the bearer key,
+/// then follows `script` on every connection.
+fn fake_endpoint(runtime: &tokio::runtime::Runtime, script: Script) -> FakeEndpoint {
+    let url = runtime.block_on(async move {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v1/stream", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let script = script.clone();
+                tokio::spawn(async move {
+                    let check = |request: &Request, response: Response| {
+                        let authorized = request
+                            .headers()
+                            .get("Authorization")
+                            .is_some_and(|value| value == format!("Bearer {KEY}").as_str());
+                        assert!(!request.uri().to_string().contains(KEY));
+                        if authorized {
+                            Ok(response)
+                        } else {
+                            let mut refused = ErrorResponse::new(None);
+                            *refused.status_mut() =
+                                tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
+                            Err(refused)
+                        }
+                    };
+                    let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, check).await
+                    else {
+                        return;
+                    };
+                    use futures_util::SinkExt;
+                    let Some(Ok(Message::Text(_))) = socket.next().await else {
+                        return;
+                    };
+                    let confirm = json!({"type": "subscribed", "subscriptionId": 1}).to_string();
+                    match script {
+                        Script::SendThenClose(batches) => {
+                            socket.send(Message::Text(confirm.into())).await.unwrap();
+                            for batch in batches {
+                                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                                for message in batch {
+                                    socket
+                                        .feed(Message::Text(message.to_string().into()))
+                                        .await
+                                        .unwrap();
+                                }
+                                socket.flush().await.unwrap();
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                            let _ = socket.send(Message::Close(None)).await;
+                        }
+                        Script::Hold => {
+                            socket.send(Message::Text(confirm.into())).await.unwrap();
+                        }
+                        Script::Refuse => {
+                            let refusal = json!({"type": "subscriptionError", "subscriptionId": 1,
+                                                 "error": "price feed 346 not entitled"});
+                            socket
+                                .send(Message::Text(refusal.to_string().into()))
+                                .await
+                                .unwrap();
+                        }
+                        Script::Ignore => {}
+                    }
+                    while socket.next().await.is_some() {}
+                });
+            }
+        });
+        url
+    });
+    FakeEndpoint { url }
+}
+
+/// Ticks of XAU/USD and SPY 200 ms apart ending a minute ago, as batches of
+/// messages: XAU's price moves every other tick and is carried forward
+/// between; SPY's market is closed from the sixth tick, its price carried
+/// forward from then on; and one tick's quote is crossed.
+fn live_batches(count: i64) -> Vec<Vec<JsonValue>> {
+    let now_us = now_timestamp_ns().unwrap() / 1000;
+    let start_us = now_us - 60_000_000 - count * 200_000;
+    let start_us = start_us - start_us % 200_000;
+    (0..count)
+        .map(|i| {
+            let us = start_us + i * 200_000;
+            let xau_step = i - i % 2;
+            let xau_feed_us = start_us + xau_step * 200_000;
+            let mut xau = stream_feed(
+                XAU,
+                (
+                    2_649_900 + xau_step,
+                    2_650_000 + xau_step,
+                    2_650_100 + xau_step,
+                ),
+                -3,
+                Some(xau_feed_us),
+            );
+            if i == 10 {
+                // A fresh but crossed quote: the book empties until the next
+                // fresh quote.
+                xau["bestBidPrice"] = json!("2660000");
+            }
+            let spy_i = i.min(5);
+            let mut spy = stream_feed(
+                SPY,
+                (68_510_000 + spy_i, 68_512_000 + spy_i, 68_514_000 + spy_i),
+                -5,
+                Some(start_us + spy_i * 200_000),
+            );
+            if i > 5 {
+                spy["marketSession"] = json!("closed");
+                spy["updateMarketSession"] = json!("regular");
+            }
+            // Two ticks in one read: one message each.
+            vec![stream_update(us, vec![xau, spy])]
+        })
+        .collect()
+}
+
+fn live_vars<'a>(
+    urls: &'a str,
+    rest: &'a str,
+    nats: Option<&'a str>,
+) -> Vec<(&'a str, Option<&'a str>)> {
+    vec![
+        ("PYTH_PRO_WS_URLS", Some(urls)),
+        ("PYTH_PRO_REST_URL", Some(rest)),
+        ("MARKET_DATA_NATS_URL", nats),
+    ]
+}
+
+/// The recorder as `run_from_env` runs it, minus the archive lock, which a
+/// process takes once: a test that restarts the recorder runs it twice.
+async fn run_without_the_archive_lock() -> Result<()> {
+    let config = Config::from_env().await?;
+    App::new(config, parse_event_schema()?)?.run().await
+}
+
+/// A restart within one window splits it where data is missing, as a
+/// live-only source must: the first run's segment ends where it stopped, the
+/// second's starts where the restart began, and no tick is in both.
+#[test]
+fn a_restart_within_a_window_ends_one_segment_and_starts_another() {
+    let runtime = runtime();
+    let mut batches = live_batches(20);
+    let later = batches.split_off(10);
+    let first = fake_endpoint(&runtime, Script::SendThenClose(batches));
+    let second = fake_endpoint(&runtime, Script::SendThenClose(later));
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_restart",
+        &[json!({"pyth_lazer_id": XAU}), json!({"pyth_lazer_id": SPY})],
+        &live_vars(&first.url, &rest, None),
+        |root| {
+            let market_dir = root.join(format!("market_data/pyth/events/{XAU}"));
+            run_until_done(&runtime, run_without_the_archive_lock).unwrap_err();
+            let before = segment_files(&market_dir);
+            // SAFETY: `with_pyth_env` holds the environment lock.
+            unsafe { std::env::set_var("PYTH_PRO_WS_URLS", &second.url) };
+            run_until_done(&runtime, run_without_the_archive_lock).unwrap_err();
+            let after = segment_files(&market_dir);
+
+            let added: Vec<_> = after.iter().filter(|f| !before.contains(f)).collect();
+            assert!(!before.is_empty() && !added.is_empty(), "{after:?}");
+            let rows = |files: &[&std::path::PathBuf]| -> usize {
+                files.iter().map(|f| segment_rows(f)).sum()
+            };
+            assert_eq!(rows(&before.iter().collect::<Vec<_>>()), 10);
+            assert_eq!(rows(&added), 10);
+            // Names are `<start>_<stop>`: the first run's last segment stops
+            // no later than the restart's first one starts.
+            let bounds = |file: &std::path::PathBuf| -> (i64, i64) {
+                let stem = file.file_stem().unwrap().to_str().unwrap();
+                let (start, stop) = stem.split_once('_').unwrap();
+                (start.parse().unwrap(), stop.parse().unwrap())
+            };
+            let stopped = before.iter().map(|f| bounds(f).1).max().unwrap();
+            let restarted = added.iter().map(|f| bounds(f).0).min().unwrap();
+            assert!(stopped <= restarted, "{before:?} then {added:?}");
+        },
+    );
+}
+
+/// Windows close by the local clock but ticks are filed by Pyth's time. A
+/// tick stamped before a boundary that arrives within the grace goes in its
+/// window; one that arrives after the window closed is dropped and counted,
+/// not reopened into a second file of a finalized window.
+#[test]
+fn a_tick_late_for_its_window_is_kept_within_the_grace_and_dropped_after() {
+    let runtime = runtime();
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_late_tick",
+        &[json!({"pyth_lazer_id": XAU})],
+        &[
+            ("PYTH_PRO_REST_URL", Some(rest.as_str())),
+            ("SEGMENT_SECONDS", Some("60")),
+        ],
+        |root| {
+            let config = runtime.block_on(Config::from_env()).unwrap();
+            let mut app = App::new(config, parse_event_schema().unwrap()).unwrap();
+            let minute: i64 = 60_000_000_000;
+            let boundary = (app.recording_start_ns / minute + 1) * minute;
+            let grace = LATE_TICK_GRACE.as_nanos() as i64;
+            let at = |ts| tick(ts, Some(ts), Some(2_649_900), Some(2_650_100));
+
+            app.take(at(boundary - 3_000_000)).unwrap();
+            // Within the grace the first window stays open.
+            app.close_expired_writers(boundary + grace / 2).unwrap();
+            app.take(at(boundary - 2_000_000)).unwrap();
+            // Past it, the first window is closed and its ticks refused:
+            // reopening it would make a second file of the window, which
+            // fails to finalize when the next window's tick closes it.
+            app.close_expired_writers(boundary + grace + 1).unwrap();
+            app.take(at(boundary - 1_000_000)).unwrap();
+            app.take(at(boundary + 1_000_000)).unwrap();
+            assert_eq!(app.late_ticks, 1);
+            app.flush_live().unwrap();
+            app.close_writers().unwrap();
+
+            let files = segment_files(&root.join(format!("market_data/pyth/events/{XAU}")));
+            let rows: Vec<usize> = files.iter().map(|f| segment_rows(f)).collect();
+            assert_eq!(rows, vec![2, 1], "{files:?}");
+        },
+    );
+}
+
+#[test]
+fn a_refused_subscription_ends_the_recorder_with_the_feed() {
+    let runtime = runtime();
+    let refusing = fake_endpoint(&runtime, Script::Refuse);
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_refused",
+        &[json!({"pyth_lazer_id": XAU})],
+        &live_vars(&refusing.url, &rest, None),
+        |_| {
+            let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
+            assert!(error.contains("price feed 346 not entitled"), "{error}");
+        },
+    );
+}
+
+#[test]
+fn a_connection_may_be_silent_for_ten_intervals_and_at_least_ten_seconds() {
+    use monte_venues::pyth::Channel;
+    let floor = std::time::Duration::from_secs(10);
+    let limit = |channel| super::silence_limit(channel, floor).as_millis();
+    assert_eq!(limit(Channel::FixedRate50Ms), 10_000);
+    assert_eq!(limit(Channel::FixedRate200Ms), 10_000);
+    assert_eq!(limit(Channel::FixedRate1000Ms), 10_000);
+    assert_eq!(limit(Channel::RealTime), 10_000);
+    let short = std::time::Duration::from_millis(100);
+    assert_eq!(
+        super::silence_limit(Channel::FixedRate200Ms, short).as_millis(),
+        2_000
+    );
+    assert_eq!(
+        super::silence_limit(Channel::FixedRate50Ms, short).as_millis(),
+        500
+    );
+}
+
+/// A connection that confirms the subscription and then delivers nothing
+/// ends the recorder, rather than leaving it hung or short of a connection.
+#[test]
+fn a_connection_that_goes_silent_ends_the_recorder() {
+    let runtime = runtime();
+    let silent = fake_endpoint(&runtime, Script::Hold);
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_silent",
+        &[json!({"pyth_lazer_id": XAU})],
+        &live_vars(&silent.url, &rest, None),
+        |_| {
+            let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
+            assert!(error.contains("delivered nothing"), "{error}");
+        },
+    );
+}
+
+/// An endpoint that accepts the connection but never answers the websocket
+/// handshake ends the recorder instead of hanging its start.
+#[test]
+fn an_endpoint_that_never_opens_ends_the_recorder() {
+    let runtime = runtime();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/v1/stream", listener.local_addr().unwrap());
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_never_opens",
+        &[json!({"pyth_lazer_id": XAU})],
+        &live_vars(&url, &rest, None),
+        |_| {
+            let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
+            assert!(error.contains("did not open"), "{error}");
+        },
+    );
+    drop(listener);
+}
+
+/// With one endpoint down the recorder starts on the others, and records
+/// every tick they send.
+#[test]
+fn the_recorder_starts_when_one_endpoint_is_down() {
+    let runtime = runtime();
+    let open = fake_endpoint(&runtime, Script::SendThenClose(live_batches(10)));
+    let down = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let urls = format!("ws://{}/v1/stream,{}", down.local_addr().unwrap(), open.url);
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_one_down",
+        &[json!({"pyth_lazer_id": XAU}), json!({"pyth_lazer_id": SPY})],
+        &live_vars(&urls, &rest, None),
+        |root| {
+            // It ends when the endpoint it recorded from closes.
+            let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
+            assert!(!error.contains("did not open"), "{error}");
+            let files = segment_files(&root.join(format!("market_data/pyth/events/{XAU}")));
+            let rows: usize = files.iter().map(|f| segment_rows(f)).sum();
+            assert_eq!(rows, 10, "{files:?}");
+        },
+    );
+    drop(down);
+}
+
+/// A restart on another channel would mix two tick rates in one market's
+/// directory; the recorder refuses it, as a backfill does.
+#[test]
+fn the_recorder_refuses_a_channel_its_archive_was_recorded_on() {
+    let runtime = runtime();
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_record_channel",
+        &[json!({"pyth_lazer_id": SPY})],
+        &[("PYTH_PRO_REST_URL", Some(rest.as_str()))],
+        |root| {
+            let mut definition = monte_venues::pyth::resolve(
+                &[SPY],
+                &serde_json::from_value::<Vec<monte_venues::pyth::CatalogueFeed>>(catalogue_json())
+                    .unwrap(),
+                monte_venues::pyth::Channel::FixedRate50Ms,
+            )
+            .unwrap()
+            .remove(0);
+            definition.channel = "fixed_rate@50ms".to_owned();
+            crate::replay::recorded_markets::write_segment(
+                &root.join("market_data/pyth/events/1398/2024/12/01/1_2.avro"),
+                &serde_json::to_value(&definition).unwrap(),
+            );
+            let config = runtime.block_on(Config::from_env()).unwrap();
+            let error = App::new(config, parse_event_schema().unwrap())
+                .err()
+                .expect("a channel other than the recorded one");
+            assert!(
+                format!("{error:#}").contains("refusing to record it on"),
+                "{error:#}"
+            );
+        },
+    );
+}
+
+#[test]
+fn an_unconfirmed_subscription_ends_the_recorder() {
+    let runtime = runtime();
+    let ignoring = fake_endpoint(&runtime, Script::Ignore);
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_unconfirmed",
+        &[json!({"pyth_lazer_id": XAU})],
+        &live_vars(&ignoring.url, &rest, None),
+        |_| {
+            let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
+            assert!(
+                error.contains("did not confirm the subscription"),
+                "{error}"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_refused_key_ends_the_recorder_without_printing_it() {
+    let runtime = runtime();
+    let endpoint = fake_endpoint(&runtime, Script::Hold);
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    let mut vars = live_vars(&endpoint.url, &rest, None);
+    vars.push(("PYTH_PRO_API_KEY", Some("wrong-key")));
+    with_pyth_env(
+        "pyth_bad_key",
+        &[json!({"pyth_lazer_id": XAU})],
+        &vars,
+        |_| {
+            let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
+            assert!(error.contains("HTTP 401"), "{error}");
+            assert!(!error.contains("wrong-key"), "{error}");
+        },
+    );
+}

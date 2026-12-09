@@ -100,6 +100,9 @@ pub const ROW_TIMESTAMP_FIELDS: &[&str] = &[
     "tsRecvNs",
     "timestampNs",
     "snapshotTimestampNs",
+    // Pyth: the tick time, which segments its files; its local receive time
+    // is null on backfilled rows.
+    "tsUpdateNs",
 ];
 
 /// Finalize a file a run left named only for its start (`<start>.avro`)
