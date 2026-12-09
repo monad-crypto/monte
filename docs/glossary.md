@@ -49,8 +49,8 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Backfill**: a bounded run that records a past time range. A backfill writes
   the same segments a recorder would. Never use it for a process that follows
   the chain head. On-chain venues backfill by running their recorder with
-  `END_BLOCK`; Databento has a separate `databento_backfill` for its historical
-  API.
+  `END_BLOCK`; Databento and Pyth Pro have separate `databento_backfill` and
+  `pyth_backfill` for their historical APIs.
   - Replaces: backpopulate, historical writer.
 - **Follow**: a recorder keeps tailing new data instead of stopping at an end
   block or time.
@@ -142,6 +142,9 @@ commit messages. Use these terms; do not introduce synonyms.
   then has an **owner key**, which owns the AccountCore root account holding its
   funds, and a separate **trading key** (`STRATEGY_PRIVATE_KEY`), which the
   owner grants `TRADE` and which only signs intents.
+- **Pyth Pro**: Pyth's aggregated price feed (formerly Pyth Lazer), venue
+  `PYTH`. Not a venue we trade on: each instrument is one feed's aggregate of
+  publisher prices, named by its dotted Pyth symbol (`PYTH.METAL.XAUUSD`).
 - **Databento**: the market data vendor we record US equities from. It is not
   a venue we trade on. Composite `EQUS.MINI` uses venue `DB` (`DB.EQUSM.ANT`);
   single-exchange feeds put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`,

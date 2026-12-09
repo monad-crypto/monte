@@ -158,7 +158,7 @@ Fields:
 Update types:
 
 - `MarketDataUpdate`: a whole normalized update in its serde form. Every
-  on-chain venue, HelloTrade, Hyperliquid, Upbit, and Databento MBO send
+  on-chain venue, HelloTrade, Hyperliquid, Pyth Pro, Upbit, and Databento MBO send
   these, so the consumer rebuilds exactly the update replay builds, with no
   per-venue code on either side.
 - `BookSnapshot`, `BookDelta`, `Trade`, and `Status`: legacy hand-written

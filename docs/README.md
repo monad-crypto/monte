@@ -78,6 +78,7 @@ and process layout.
 | Cboe EDGX | [✓](venues/market-data/edgx.md) (Databento) |  | Off-chain | US equities | Levels, order by order |
 | IEX | [✓](venues/market-data/iex.md) (Databento) |  | Off-chain | US equities | Top of book |
 | Databento blended markets (`EQUS.MINI`) | [✓](venues/market-data/databento.md) |  | Off-chain | US equities | Top of book |
+| Pyth Pro (price feed) | [✓](venues/market-data/pyth.md) |  | Off-chain | Metals, FX, US equities, crypto | Top of book (aggregate, no sizes) |
 
 ## Concepts
 

@@ -87,7 +87,8 @@ dot. A rule must:
 - give two markets the same name never: the resolver refuses a duplicate;
 - use only uppercase ASCII letters and digits, plus a dot where a venue has
   namespaces within it (a Hyperliquid builder dex: `HYPERLIQUID.XYZ.TSLAUSDCP`;
-  a Databento subscription: `DB.EQUSM.SPY`, `XNAS.DBMBP10.SPY`).
+  a Databento subscription: `DB.EQUSM.SPY`, `XNAS.DBMBP10.SPY`; a Pyth Pro
+  feed keeps its symbol's asset class: `PYTH.METAL.XAUUSD`).
 
 ## Where each piece lives
 
@@ -122,6 +123,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Lighter | `{"market_index": 91}` |
 | Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` / `DATABENTO_SCHEMA`; named `DB.EQUSM.<symbol>` for `EQUS.MINI` and `<MIC>.<schema namespace>.<symbol>` (e.g. `XNAS.DBCMBP1.<symbol>`, `XNAS.DBMBP10.<symbol>`, `XNAS.DBMBO.<symbol>`) for single-exchange feeds |
 | HelloTrade | `{"native_id": "BTC"}` |
+| Pyth Pro | `{"pyth_lazer_id": 346}`; named `PYTH.<dotted symbol>` from Pyth's `/v1/symbols` (`Metal.XAU/USD` is `PYTH.METAL.XAUUSD`) |
 | Kuru | `{"market_address": "0x..."}` |
 | KURU2 | `{"market_address": "0x..."}` |
 | Crystal | `{"market_address": "0x..."}` |

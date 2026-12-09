@@ -470,6 +470,26 @@ fn a_tick_round_trips_through_its_avro_row() {
     assert_eq!(read, vec![full, empty]);
 }
 
+/// Every archive field is documented on the venue page, so a reader of the
+/// page sees the whole row.
+#[test]
+fn the_venue_page_documents_every_archive_field() {
+    let schema: JsonValue =
+        serde_json::from_str(include_str!("../schemas/pyth_market_event.avsc")).unwrap();
+    let page = include_str!("../../../docs/venues/market-data/pyth.md");
+    for field in schema["fields"].as_array().unwrap() {
+        let name = field["name"].as_str().unwrap();
+        assert!(
+            page.contains(&format!("`{name}`")),
+            "{name} is not on the venue page"
+        );
+        assert!(
+            field["doc"].as_str().is_some_and(|doc| !doc.is_empty()),
+            "{name}"
+        );
+    }
+}
+
 /// A crashed run's open segment is named for its last row's tick time.
 #[test]
 fn a_crashed_segment_is_finalized_on_its_tick_time() {

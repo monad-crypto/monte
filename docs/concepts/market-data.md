@@ -46,7 +46,7 @@ corrections below.
 
 | | Coalesced level books | Order-by-order books |
 | --- | --- | --- |
-| Venues | Binance, Bitget, Bybit, CDC, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), and Kuru (retired; archived data only) |
+| Venues | Binance, Bitget, Bybit, CDC, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Pyth Pro, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), and Kuru (retired; archived data only) |
 | Book | Aggregate price levels, sent on a cadence | Rebuilt from each order's create, change, cancel, and fill, from finalized blocks |
 | Trades | A separate stream, so a trade can arrive before the book update it causes | Carried with the order change they cause |
 | Cadence | Fixed throttle, such as 100 ms | Block time |
@@ -91,6 +91,9 @@ are in [Timestamps](timestamps.md).
 - **Databento** is not capped and applies no trade to its book; non-MBO
   Databento feeds do not wait for a book image, while Databento MBO
   (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) waits for a snapshot like other order-by-order venues.
+- **Pyth Pro** is like non-MBO Databento: `SourceExchange::Other`, not
+  capped, no trades, and no wait for a book image, since every fresh quote
+  is one.
 
 ## When A Feed Is Invalid
 
@@ -139,6 +142,7 @@ dispatching the trade callback:
 | --- | --- | --- |
 | On | Binance, Bitget, Bybit, CDC, HelloTrade, Kraken, Lighter, OKX | Trades reliably lead the matching book reduction |
 | Off | Coinbase, Gate, Hyperliquid, KuCoin, Upbit | The leading-trade pattern is less consistent (or not yet established) |
+| Off | Pyth Pro | Resolves to `SourceExchange::Other`, and publishes no trades |
 | Off | Databento | Non-MBO resolves to `SourceExchange::Other` and MBO to `SourceExchange::DatabentoMbo`; neither applies trades to its book |
 | Not needed | Crystal, KURU2, Perpl, Kuru | Order updates already carry the book change |
 | Not needed | UNIV3, UNIV4 | Each swap's level changes follow its trade in the same packet |

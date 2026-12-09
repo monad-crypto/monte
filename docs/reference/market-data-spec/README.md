@@ -139,6 +139,7 @@ nanoseconds:
 | **Upbit** — trades (`trade`) | `receivedTimestampNs` | `trade_timestamp` (`ttms`, matching-engine execution time, ms) | `timestamp` (`tms`, message publish time, ms) |
 | **Databento** — events | `tsRecvNs` (Databento gateway `ts_recv`) | `tsEventNs` (`ts_event`) | `tsInDelta` (optional ns delta; not a separate epoch timestamp) |
 | **Databento** — MBO `snapshots` | `snapshotTimestampNs` (Databento gateway `ts_recv`) | `snapshotTimestampNs` | — |
+| **Pyth Pro** | `tsUpdateNs` (Pyth's channel tick time) | `tsFeedNs` (when the price was generated) | — (`tsLocalRecvNs`, the recorder's receive time, is archived for latency analysis) |
 | **HelloTrade** | `timestampNs` (recorder receive time) | `sourceTimestampNs` (0 when absent) | — (not archived separately) |
 | **On-chain** (Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4) | `receivedTimestampNs` where not null, else `timestampNs` (block time) | `timestampNs` (block time; `venue_timestamp_ns` is `None` on chain) | — |
 | **On-chain snapshot streams** | `snapshotTimestampNs` (block time) | `snapshotTimestampNs` (block time) | — |
@@ -148,6 +149,9 @@ Two things the field names do not say:
 - **Databento's receive time** is `ts_recv` as the DBN message carries it,
   which is Databento's gateway, not our host. Every other websocket venue uses
   the recorder's own clock.
+- **Pyth Pro** replays on `tsUpdateNs`, the channel tick Pyth published the
+  quote at, not on receive time, so a backfill from Pyth's history replays
+  like the recording. See [Pyth Pro](../../venues/market-data/pyth.md#clock).
 - **HelloTrade** is off-chain and stores receive time, but under
   `timestampNs`, the name on-chain venues use for block time. Its files carry a
   `timestamp_basis` metadata key saying which it is.

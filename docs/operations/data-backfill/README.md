@@ -6,8 +6,8 @@
   Gate, KuCoin,
   HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). A stopped recorder
   there leaves a gap only an independent recording can fill.
-- **On-chain backfills run by block; Databento by timestamp.**
-  `backfill.py` covers Databento, Kuru, and Perpl; KURU2, Crystal, UNIV3,
+- **On-chain backfills run by block; Databento and Pyth Pro by timestamp.**
+  `backfill.py` covers Databento, Pyth Pro, Kuru, and Perpl; KURU2, Crystal, UNIV3,
   and UNIV4 run their recorder with `END_BLOCK`.
 - **Every run needs `MARKET_DATA_RECORDED_INSTRUMENTS`,** listing markets by
   native ID. There is no "all", and no recorder reads a market config.
@@ -29,13 +29,14 @@ Read [Recording](../../architecture/recording.md) first. Fixtures:
 - [Common Flow](#common-flow)
 - [Venue Summary](#venue-summary)
 - [Databento](#databento)
+- [Pyth Pro](#pyth-pro)
 - [References](#references)
 
 ## Entry Points
 
 | Task | Entry point |
 | --- | --- |
-| Backfill Databento, Kuru, or Perpl | `scripts/market_data/backfill.py` |
+| Backfill Databento, Pyth Pro, Kuru, or Perpl | `scripts/market_data/backfill.py` |
 | Backfill or record Crystal | `crystal_recorder`; see [Crystal](crystal.md) |
 | Generate checked-in fixtures | `scripts/market_data/fixture.py` |
 | Refresh the catalog | `scripts/market_data/catalog.py` |
@@ -55,6 +56,7 @@ markets to record, by native ID. There is no "all".
 | Venue | Entry shape |
 | --- | --- |
 | Databento | `{"instruments": [{"raw_symbol": "SPY"}]}` |
+| Pyth Pro | `{"instruments": [{"pyth_lazer_id": 346}]}` |
 | Perpl | `{"instruments": [{"market_id": 10}]}` |
 | Kuru, KURU2, Crystal | `{"instruments": [{"market_address": "0x..."}]}` |
 | UNIV3 | `{"instruments": [{"chain_id": 143, "pool_address": "0x..."}]}` |
@@ -83,6 +85,7 @@ command to inspect paths before `run`.
 | Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
 | --- | --- | --- | --- | --- |
 | Databento | `backfill.py --exchange db\|xnas\|arcx\|bats\|xnys\|iexg\|edgx` | Timestamps | None for `mbp-1`/`cmbp-1`/`mbp-10`; most recent `20:30 America/New_York` (or `DATABENTO_MBO_SEED_START_NS`) for `mbo` | None |
+| Pyth Pro | `backfill.py --exchange pyth` | Timestamps | None: every fresh quote is a full image | None |
 | Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [the market data spec](../../venues/market-data/kuru.md) | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | [Closing orders; V1/V2 and expiry](perpl.md#repairing-recorded-history) |
 | Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
@@ -128,6 +131,30 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --exchange db \
   --start 2026-09-18T14:30:00Z \
   --end 2026-09-18T14:31:00Z \
+  --market-data-root /data/market_data \
+  --segment-seconds 900
+```
+
+## Pyth Pro
+
+- **Range:** timestamps. No block, RPC, or checkpoint options.
+- **Data:** `GET /v1/{channel}/price/range` for the feed ids in the recorded
+  instruments file, one minute at a time, into the same Avro schema and
+  `market_definition` header as live recording. Minutes Pyth has no rows
+  for are logged and counted. See [Pyth Pro](../../venues/market-data/pyth.md#backfill).
+- **`PYTH_PRO_API_KEY`:** required, from the caller's environment; it is sent
+  only as an `Authorization: Bearer` header.
+- **`PYTH_PRO_CHANNEL`:** must be the channel the feed was recorded on
+  (default `fixed_rate@200ms`). `backfill.py` passes the target root as
+  `PYTH_PRO_ARCHIVE_ROOT`, and the backfill refuses a channel other than the
+  one the feed's segments there were recorded on, and a feed whose instrument
+  ID another archived feed already holds.
+
+```bash
+PYTHONPATH=src python3 scripts/market_data/backfill.py run \
+  --exchange pyth \
+  --start 2026-11-23T20:00:00Z \
+  --end 2026-11-23T21:00:00Z \
   --market-data-root /data/market_data \
   --segment-seconds 900
 ```

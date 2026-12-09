@@ -196,7 +196,8 @@ Recorder entrypoints. This crate owns the `<venue>_recorder` binaries, such as
 ### `market_data_backfill`
 
 Historical market-data backfill and repair entrypoints. This crate owns
-`databento_backfill` (Databento's historical API) and the maintenance tool
+`databento_backfill` (Databento's historical API), `pyth_backfill` (Pyth
+Pro's REST history), and the maintenance tool
 `finalize_market_data_files`.
 The exchange parsers and Avro helpers still live in `market_data`.
 
