@@ -48,6 +48,7 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "upbit_recorder": {"market": str},
     "lighter_recorder": {"market_index": int},
     "databento_recorder": {"raw_symbol": str},
+    "pyth_recorder": {"pyth_lazer_id": int},
     # A strategy's HelloTrade venue block names the same symbol `native_id`.
     "hellotrade_recorder": {"native_id": str},
     "kuru_recorder": {"market_address": str},

@@ -270,6 +270,25 @@
       }
     },
     {
+      "name": "pyth",
+      "binary": "pyth_recorder",
+      "instruments": [
+        {
+          "pyth_lazer_id": 346,
+          "comment": "PYTH.METAL.XAUUSD"
+        },
+        {
+          "pyth_lazer_id": 172,
+          "comment": "PYTH.CRYPTO.XAUTUSD"
+        }
+      ],
+      "extra_env": {
+        "PYTH_PRO_CHANNEL": "fixed_rate@200ms",
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
       "name": "hellotrade",
       "binary": "hellotrade_recorder",
       "instruments": [

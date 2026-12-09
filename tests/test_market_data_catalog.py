@@ -377,6 +377,10 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("edgx", "dbmbo", "snapshots", "SPY"), "EDGX.DBMBO.SPY", "snapshots"),
             (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP", "events"),
             (("upbit", "events", "KRW-BTC"), "UPBIT.BTCKRW", "events"),
+            # Pyth Pro's market directory is the feed id; the instrument
+            # keeps every dotted part of the Pyth symbol.
+            (("pyth", "events", "346"), "PYTH.METAL.XAUUSD", "events"),
+            (("pyth", "events", "3153"), "PYTH.METAL.INDEX.GOLDUSD", "events"),
         ]
         with TemporaryDirectory() as tmp:
             for prefix, instrument, expected_stream in cases:
