@@ -1,6 +1,6 @@
 # The book
 
-Forensic record of how newly launched tokens are worked, written from public chain data. Each chapter can be read on its own. The Kingmakers manuscript that this record supports is [Kingmakers](../kingmakers.md).
+Forensic record of how newly launched tokens are worked, written from public chain data. Each chapter can be read on its own. The Kingmakers manuscript this record supports is `docs/kingmakers.md`.
 
 The committed chapter list is [00-index.md](00-index.md), from [`staccDOTsol/the-book`](https://github.com/staccDOTsol/the-book/tree/kingmaker-test) branch `kingmaker-test` at [`41bcd39`](https://github.com/staccDOTsol/the-book/commit/41bcd39cb8acfb914075c5406be66b3831017942). Chapters 80, 100, and 110 were in the working tree at `~/the-book` and were not in that commit. The definitions file, the results memo, and the October revision notes were the same way: definitions and results from that commit, the 19 October results section from the uncommitted diff, and the revision notes from the untracked working tree.
 
