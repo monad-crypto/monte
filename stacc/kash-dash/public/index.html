@@ -1,0 +1,1270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>STACC :: LIVE FABRIC</title>
+<meta name="description" content="Realtime extraction fabric: launchd fleet, venues, assets, K x V matrix." />
+<style>
+  :root{
+    --bg:#05060a; --fg:#d9ffe9; --dim:#5f7f72; --line:rgba(0,255,156,.14);
+    --go:#00ff9c; --warn:#ffb020; --bad:#ff3b5c; --blue:#38bdf8;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{background:radial-gradient(1200px 700px at 50% -10%,#08201a 0%,var(--bg) 60%) fixed;color:var(--fg);
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow:hidden;letter-spacing:.02em}
+  body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:9;
+    background:repeating-linear-gradient(to bottom,rgba(0,255,156,.035) 0 1px,transparent 1px 3px);mix-blend-mode:screen;opacity:.45}
+  #app{display:grid;grid-template-rows:auto auto auto 1fr auto;height:100%;padding:8px 12px 0;gap:5px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:nowrap;overflow:hidden;min-height:0}
+  .brand{font-weight:700;font-size:15px;letter-spacing:.28em;color:var(--go)}
+  .brand small{display:block;letter-spacing:.18em;font-size:9px;color:var(--dim);font-weight:400}
+  .hstat{display:flex;flex-direction:column;line-height:1.05}
+  .hstat b{font-size:16px;font-variant-numeric:tabular-nums}
+  .hstat span{font-size:8.5px;color:var(--dim);letter-spacing:.16em}
+  .pulse{width:8px;height:8px;border-radius:50%;background:var(--go);box-shadow:0 0 12px var(--go);animation:beat 1.1s infinite}
+  @keyframes beat{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+  .spacer{flex:1}
+  #hero{display:flex;flex-direction:column;gap:3px;flex:none;padding:0 2px}
+  .heroRow{display:flex;align-items:baseline;gap:16px;flex-wrap:nowrap;overflow:hidden}
+  .heroRow.sub{display:flex;gap:14px;font-size:8px;letter-spacing:.14em;color:var(--dim);opacity:.95}
+  .heroRow.sub div{display:flex;flex-direction:column;line-height:1.1}
+  .heroRow.sub .hl b{font-size:15px;font-weight:700}
+  .heroRow.sub .hl b.pos{color:var(--go)} .heroRow.sub .hl b.neg{color:var(--bad)}
+  .heroRow.sub .sep{width:1px;height:18px;background:var(--line);align-self:center}
+  .heroRow.sub b{font-size:11.5px;color:var(--fg);font-variant-numeric:tabular-nums;letter-spacing:0}
+  .heroRow.sub u{text-decoration:none;font-size:6.5px;letter-spacing:.18em;margin-top:1px}
+  .heroNum b{font-size:clamp(34px,4.6vw,62px);font-weight:800;color:var(--go);font-variant-numeric:tabular-nums;
+    text-shadow:0 0 30px rgba(0,255,156,.45),0 0 70px rgba(0,255,156,.15);letter-spacing:-.02em;line-height:.88;display:block}
+  .heroNum u{display:block;font-size:8px;letter-spacing:.26em;color:var(--dim);text-decoration:none;margin-top:3px}
+  .cash-line{display:flex;align-items:baseline;gap:clamp(8px,2vw,20px);flex-wrap:wrap}
+  .cash-line u{display:block;color:var(--dim);text-decoration:none;font-size:8px;letter-spacing:.16em}
+  .cash-line .cash-stat b{font-variant-numeric:tabular-nums;font-size:clamp(13px,1.5vw,20px)}
+  .cash-line button{align-self:center}
+  #accounting-detail .heroRow{flex-wrap:wrap}
+  .heroRate{display:flex;gap:14px}
+  .heroRate b{display:block;font-size:clamp(13px,1.5vw,19px);font-variant-numeric:tabular-nums;color:var(--fg);line-height:1}
+  .heroRate u{display:block;font-size:6.5px;letter-spacing:.18em;color:var(--dim);text-decoration:none;margin-top:3px}
+  .heroNum b{font-size:clamp(26px,3.1vw,44px);font-weight:800;color:var(--go);font-variant-numeric:tabular-nums;
+    text-shadow:0 0 26px rgba(0,255,156,.45),0 0 60px rgba(0,255,156,.18);letter-spacing:-.01em;line-height:.9;display:block}
+  .heroNum u{display:block;font-size:8px;letter-spacing:.24em;color:var(--dim);text-decoration:none;margin-top:2px}
+  .heroSide b{display:block;font-size:clamp(13px,1.6vw,20px);font-variant-numeric:tabular-nums;color:var(--fg);line-height:1}
+  .heroSide u{display:block;font-size:7.5px;letter-spacing:.2em;color:var(--dim);text-decoration:none;margin-top:3px}
+  .twa{display:flex;gap:7px;margin-top:4px;font-size:7px;letter-spacing:.1em;color:var(--dim)}
+  .twa i{font-style:normal;color:var(--fg);font-variant-numeric:tabular-nums}
+  .ring{position:relative;width:58px;height:58px;flex:none}
+  .ring svg{transform:rotate(-90deg);width:58px;height:58px}
+  .ring .mid{position:absolute;inset:0;display:grid;place-items:center;text-align:center;line-height:1}
+  .ring .mid b{font-size:10px;font-variant-numeric:tabular-nums}
+  .ring .mid span{font-size:6px;color:var(--dim);letter-spacing:.14em}
+  #strip{display:flex;gap:2px;height:8px;align-items:stretch;overflow:hidden}
+  #strip i{flex:1;min-width:2px;border-radius:1px;background:rgba(0,255,156,.18);transition:background .6s}
+  nav{display:flex;gap:2px;align-items:center;font-size:8.5px;letter-spacing:.18em;color:var(--dim);position:relative;line-height:1;padding-bottom:2px}
+  #prog{position:absolute;left:0;bottom:-5px;height:1.5px;width:0%;background:linear-gradient(90deg,transparent,var(--go));transition:width .2s linear}
+  a.tile{color:inherit;text-decoration:none}
+  nav a{color:inherit;text-decoration:none;padding:2px 7px;border:1px solid transparent;border-radius:999px;opacity:.55;transition:opacity .4s}
+  nav a.on{color:#04120c;background:var(--go);border-color:var(--go);opacity:1}
+  nav .agg{margin-left:auto;color:var(--dim);letter-spacing:.14em}
+  nav .agg b{color:var(--fg);font-variant-numeric:tabular-nums}
+  main{overflow:hidden;position:relative;display:grid;grid-template-columns:1fr 232px;gap:7px;min-height:0}
+  #grid{display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(184px,1fr));grid-auto-rows:minmax(78px,1fr);align-content:start;overflow:hidden}
+  .tile{position:relative;border:1px solid var(--line);border-radius:9px;padding:6px 8px;
+    background:linear-gradient(180deg,rgba(0,255,156,.045),rgba(0,0,0,.25));overflow:hidden;
+    transition:box-shadow .35s,transform .35s,border-color .35s;display:flex;flex-direction:column;justify-content:space-between;min-height:0}
+  .tile .top{display:flex;align-items:center;gap:6px}
+  .tile .name{font-size:9.5px;letter-spacing:.18em;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--dim)}
+  .dot.live{background:var(--go);box-shadow:0 0 9px var(--go);animation:beat 1.4s infinite}
+  .dot.idle{background:var(--go);opacity:.5;animation:beat 2.4s infinite} .dot.down{background:var(--bad);box-shadow:0 0 9px var(--bad)}
+  .val{font-size:clamp(18px,1.9vw,28px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1;margin-top:2px}
+  .val u{font-size:.4em;text-decoration:none;color:var(--dim);margin-left:5px;letter-spacing:.1em}
+  .ev{position:absolute;top:6px;right:8px;font-size:10px;font-variant-numeric:tabular-nums;letter-spacing:0;
+    padding:1px 5px;border-radius:5px;background:rgba(0,255,156,.1);color:var(--go);opacity:.95}
+  .ev.neg{background:rgba(255,59,92,.12);color:var(--bad)}
+  .ev.zero{background:rgba(255,255,255,.06);color:var(--dim)}
+  .vel{position:absolute;top:7px;right:9px;font-size:9px;font-variant-numeric:tabular-nums;color:var(--go);opacity:0;transition:opacity .3s}
+  .vel.on{opacity:.9}
+  .sub{display:flex;gap:9px;flex-wrap:wrap;font-size:9px;color:var(--dim);margin-top:3px}
+  .sub b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums}
+  .dlt{font-variant-numeric:tabular-nums;letter-spacing:0}
+  .dlt.up{color:var(--go)} .dlt.dn{color:var(--bad)}
+  canvas.spark{position:absolute;right:0;bottom:0;width:100%;height:32%;opacity:.45;pointer-events:none}
+  .tile.flash{box-shadow:0 0 0 1px var(--go),0 0 26px -6px var(--go)}
+  .tile.zero{opacity:.55;border-style:dashed}
+  .tile.zero .val{color:var(--dim)}
+  .tile.dead{opacity:.72}
+  #summary{font-size:8.5px;letter-spacing:.18em;color:var(--dim);margin-left:10px}
+  #summary b{color:var(--fg)}
+  .tile.spot{border-color:rgba(0,255,156,.55);box-shadow:0 0 0 1px rgba(0,255,156,.5),0 0 40px -10px var(--go);transform:translateY(-1px)}
+  #mtx{display:none;grid-column:1/-1;width:100%;height:100%;min-height:0;border-radius:10px;background:rgba(0,0,0,.25)}
+  #mtx.on{display:block}
+  #focus{border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px;min-height:0;
+    background:linear-gradient(180deg,rgba(0,255,156,.06),rgba(0,0,0,.3))}
+  #focus h4{margin:0;font-size:9px;letter-spacing:.22em;color:var(--dim);font-weight:500}
+  #focus .big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+  #focus .big u{font-size:11px;text-decoration:none;color:var(--dim);margin-left:5px}
+  #focus .rows{display:flex;flex-direction:column;gap:3px;font-size:9.5px;color:var(--dim);overflow:hidden}
+  #focus .rows div{display:flex;justify-content:space-between;gap:6px}
+  #focus .rows b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #focus canvas{width:100%;height:52px;opacity:.85}
+  footer{height:24px;border-top:1px solid var(--line);display:flex;align-items:center;overflow:hidden}
+  #tape{white-space:nowrap;font-size:10px;color:var(--dim);will-change:transform}
+  #tape i{color:var(--blue);font-style:normal} #tape em{color:var(--warn);font-style:normal}
+  .disc{color:#33544a;margin:0 12px}
+  #bg{position:fixed;inset:0;z-index:0;opacity:.55;pointer-events:none}
+  #app{position:relative;z-index:2}
+  #sweep{position:fixed;inset:0;z-index:7;pointer-events:none;opacity:0;background:linear-gradient(90deg,transparent,rgba(0,255,156,.22),transparent);transform:translateX(-100%)}
+  #sweep.go{animation:sweep .75s ease-out}
+  @keyframes sweep{0%{opacity:.9;transform:translateX(-100%)}100%{opacity:0;transform:translateX(100%)}}
+  #ekg{position:fixed;left:0;right:0;bottom:30px;height:26px;width:100%;z-index:1;opacity:.5;pointer-events:none}
+  .ripple{position:fixed;z-index:6;border-radius:50%;pointer-events:none;border:1px solid rgba(0,255,156,.85);animation:rip .9s ease-out forwards}
+  @keyframes rip{0%{width:6px;height:6px;opacity:.95}100%{width:240px;height:240px;opacity:0;margin:-117px 0 0 -117px}}
+  .tile.hot{box-shadow:0 0 0 1px rgba(0,255,156,.9),0 0 60px -8px var(--go)}
+  .tile.bumped{animation:bump .55s cubic-bezier(.2,.9,.25,1)}
+  @keyframes bump{0%{transform:scale(.94);filter:brightness(1.6)}55%{transform:scale(1.045)}100%{transform:scale(1);filter:brightness(1)}}
+  .tile .new{position:absolute;top:-1px;left:-1px;font-size:7.5px;letter-spacing:.22em;padding:1px 5px;border-radius:0 0 7px 0;
+    background:var(--go);color:#04120c;opacity:0;transform:translateY(-6px);transition:opacity .2s,transform .3s}
+  .tile .new.on{opacity:1;transform:translateY(0)}
+  .tile .twin{position:absolute;inset:0;pointer-events:none;border-radius:10px;
+    background:radial-gradient(circle at 50% 0%,rgba(0,255,156,.5),transparent 62%);opacity:0}
+  .tile .twin.go{animation:twin .85s ease-out}
+  @keyframes twin{0%{opacity:.9}100%{opacity:0}}
+  .tile.spot{transform:none}
+  #focus.bump{transform:scale(1.012);box-shadow:0 0 0 1px rgba(0,255,156,.45),0 0 50px -14px var(--go)}
+  #focus{transition:transform .28s,box-shadow .28s}
+  #flash{position:fixed;inset:0;pointer-events:none;z-index:8;background:radial-gradient(600px 300px at 50% 0%,rgba(0,255,156,.45),transparent 70%);opacity:0;transition:opacity .5s}
+  #flash.on{opacity:.55;transition:opacity .05s}
+  #rates{display:flex;gap:14px;align-items:baseline;font-size:9px;letter-spacing:.16em;color:var(--dim)}
+  #rates b{font-size:15px;color:var(--fg);font-variant-numeric:tabular-nums;letter-spacing:0}
+  #net{position:fixed;top:7px;right:12px;font-size:8.5px;letter-spacing:.18em;color:var(--dim);z-index:10}
+  #net.on{color:var(--go)}
+  #solo{position:fixed;inset:0;z-index:20;background:rgba(3,8,6,.96);display:none;padding:18px;flex-direction:column;gap:14px}
+  #solo.on{display:flex}
+  #solo h2{margin:0;font-size:12px;letter-spacing:.3em;color:var(--dim);font-weight:500}
+  #solo .hero{font-size:clamp(54px,11vw,150px);font-weight:800;line-height:.9;font-variant-numeric:tabular-nums;color:var(--go)}
+  #solo .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;font-size:11px;color:var(--dim)}
+  #solo .grid b{display:block;color:var(--fg);font-size:22px;font-variant-numeric:tabular-nums}
+  #solo canvas{width:100%;height:min(28vh,220px)}
+  #solo .hint{font-size:9px;color:#33544a;letter-spacing:.2em}
+  #dive{position:fixed;inset:0;z-index:30;background:rgba(3,8,6,.985);display:none;overflow:auto;padding:22px}
+  #dive.on{display:block}
+  #dive .top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+  #dive h1{margin:0;font-size:15px;letter-spacing:.3em;color:var(--go);font-weight:600}
+  #dive .tag{font-size:9px;letter-spacing:.2em;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:3px 9px}
+  #dive .cols{display:grid;grid-template-columns:minmax(280px,1.1fr) minmax(280px,1fr);gap:18px}
+  #dive .hero{font-size:clamp(48px,9vw,120px);font-weight:800;line-height:.9;color:var(--go);font-variant-numeric:tabular-nums}
+  #dive .hero u{font-size:12px;text-decoration:none;color:var(--dim);margin-left:10px;letter-spacing:.2em}
+  #dive canvas{width:100%;height:110px;opacity:.9;margin:8px 0 12px}
+  #dive .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:9px}
+  #dive .stats div{border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+  #dive .stats span{display:block;font-size:8.5px;letter-spacing:.18em;color:var(--dim)}
+  #dive .stats b{font-size:17px;font-variant-numeric:tabular-nums}
+  #dive section{margin-bottom:14px}
+  #dive h3{margin:0 0 5px;font-size:9px;letter-spacing:.26em;color:var(--dim);font-weight:500}
+  #dive p{margin:0;font-size:11.5px;line-height:1.55;color:#bfe7d4;max-width:62ch}
+  #dive .chips{display:flex;gap:6px;flex-wrap:wrap}
+  #dive .chips a,#dive .chips code{min-height:26px;display:inline-flex;align-items:center;font-size:9.5px;letter-spacing:.06em;color:var(--dim);border:1px solid var(--line);
+    border-radius:6px;padding:3px 7px;text-decoration:none;font-family:inherit}
+  #dive .chips a:hover{color:var(--go);border-color:rgba(0,255,156,.5)}
+  #dive .feed{font-size:10px;color:var(--dim);max-height:160px;overflow:hidden;line-height:1.7}
+  #dive .feed i{color:var(--blue);font-style:normal}
+  #dive .back{position:fixed;top:16px;right:20px;font-size:9px;letter-spacing:.2em;color:var(--dim);text-decoration:none}
+  @media (max-width:900px){#dive .cols{grid-template-columns:1fr}}
+  .mob-hide{display:none !important}
+  @media (max-width:900px){
+    #app{padding:10px calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left));gap:6px}
+    main{grid-template-columns:1fr}
+    header{gap:10px 12px}
+    .brand{font-size:12px;letter-spacing:.2em} .brand small{font-size:7.5px;letter-spacing:.12em}
+    .hstat b{font-size:13.5px} .hstat span{font-size:7px;letter-spacing:.1em}
+    .heroNum b{font-size:clamp(24px,7.4vw,40px)}
+    .heroSide b{font-size:11px} .heroSide u,.heroNum u{font-size:6px}
+    #hero .heroSide:nth-of-type(n+5){display:none}
+    #hero{gap:10px}
+    .ring{display:none} .ring svg{width:64px;height:64px}
+    .ring .mid b{font-size:12px} .ring .mid span{font-size:6px}
+    #rates{gap:9px;font-size:7.5px} #rates b{font-size:11.5px}
+    #grid{gap:6px;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));grid-auto-rows:minmax(88px,1fr)}
+    .tile{padding:6px 8px;border-radius:9px}
+    .tile .name{font-size:8px;letter-spacing:.14em}
+    .val{font-size:clamp(17px,6vw,26px)} .val u{font-size:7.5px}
+    .sub{font-size:7.5px;gap:6px} .vel{font-size:8px}
+    nav{font-size:8px;letter-spacing:.14em;gap:3px;overflow-x:auto;scrollbar-width:none}
+    nav::-webkit-scrollbar{display:none}
+    nav a{padding:2px 6px;white-space:nowrap}
+    nav .agg{display:none}
+    footer{height:26px} #tape{font-size:9px}
+    #ekg{height:20px;bottom:24px}
+    #dive{padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom))}
+    #dive .cols{grid-template-columns:1fr;gap:12px}
+    #dive .hero{font-size:clamp(38px,14vw,74px)}
+    #dive .hero u{font-size:9px;display:block;margin:4px 0 0}
+    #dive canvas{height:72px}
+    #dive p{font-size:11px;line-height:1.5;max-width:none}
+    #dive .stats{grid-template-columns:repeat(2,1fr);gap:6px}
+    #dive .stats b{font-size:14px}
+    #dive .back{top:calc(10px + env(safe-area-inset-top));right:12px;font-size:8px}
+    #solo{padding:14px}
+    #solo .hero{font-size:clamp(40px,15vw,90px)}
+    #solo canvas{height:22vh}
+    #solo .grid{grid-template-columns:repeat(2,1fr)}
+    #net{top:calc(6px + env(safe-area-inset-top));right:10px;font-size:7.5px}
+  }
+  @media (max-width:460px){
+    .hstat.opt{display:none}
+    #rates span:nth-child(n+4){display:none}
+    #grid{grid-template-columns:repeat(2,1fr)}
+    .tile .sub span:nth-child(n+3){display:none}
+    .tile .spark{height:26%}
+  }
+  @media (hover:none){ a.tile:active{transform:scale(.97);filter:brightness(1.25)} }
+</style>
+<meta name="theme-color" content="#05060a" />
+<meta http-equiv="cache-control" content="no-cache, no-store, must-revalidate" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+</head>
+<body>
+<div id="net">CONNECTING</div>
+<div id="flash"></div>
+<canvas id="bg"></canvas>
+<div id="sweep"></div>
+<div id="app">
+  <header>
+    <div class="brand">STACC<small>EXTRACTION FABRIC / LIVE</small></div>
+    <div id="hero">
+      <div style="display:flex;align-items:center;gap:8px;padding:2px 0;font-size:11px;flex-wrap:wrap"><b id="run-scope"></b><button id="run-mode" type="button">Show lifetime</button><button id="accounting-toggle" type="button" aria-expanded="false" aria-controls="accounting-detail">Show accounting</button></div>
+      <div class="cash-line">
+        <div class="heroNum"><b id="hero-liquid">—</b><u>SPENDABLE ABOVE RESERVE</u></div>
+        <div class="cash-stat"><b id="wallet-now">—</b><u>HOT WALLET · SOL</u></div>
+        <div class="cash-stat"><b>0.025000</b><u>RESERVE · SOL</u></div>
+        <div class="cash-stat"><b id="hero-sent">—</b><u>PAID OUT · SOL</u></div>
+        <div class="cash-stat"><b id="hero-sends">—</b><u>RECORDED SENDS</u></div>
+        <div class="cash-stat"><b id="cash-accounting-note">—</b><u>REVENUE / P&L</u></div>
+      </div>
+      <div id="accounting-detail" hidden>
+      <div style="font-size:10px;color:var(--dim);padding:4px 0">Accounting is incomplete. Payouts are transfers, not P&L. Cost and inventory estimates do not change spendable cash.</div>
+      <div class="heroRow sub" title="Receipt sample is filled from verified claims. This copy does not include a live sample. Not a full expense ledger.">
+        <div><b>—</b><u>FINALIZED CLAIM RECEIPTS CHECKED</u></div>
+        <div><b>—</b><u>NETWORK FEES ON THOSE RECEIPTS · SOL</u></div>
+        <div><b>PARTIAL</b><u>RECEIPT COVERAGE · NOT TOTAL EXPENSE</u></div>
+      </div>
+      <div class="heroRow main">
+        <div class="heroNum"><b id="hero-ext">—</b><u id="gross-revenue-label">GROSS REVENUE</u></div>
+        <div class="heroRate">
+          <div><b id="hero-rate">-</b><u>USD / HR (1H)</u></div>
+          <div><b id="hero-epm">-</b><u>USD / MIN (15M)</u></div>
+        </div>
+        <div class="twa" title="USD per hour, estimated over each labeled window"><span>1m <i id="twa1m">-</i></span><span>5m <i id="twa5">-</i></span><span>15m <i id="twa15">-</i></span><span>1h <i id="twa1h">-</i></span><span>24h <i id="twa24">-</i></span></div>
+      </div>
+      <div class="heroRow sub">
+        <div class="hl"><b id="pnl-rev">-</b><u>REVENUE</u></div>
+        <div class="hl"><b id="pnl-cost">-</b><u>COST EST.</u></div>
+        <div class="hl" id="run-cost-estimate" hidden><b id="run-cost-estimate-value">—</b><u>LIFETIME COST EST. Δ</u></div>
+        <div class="hl"><b id="pnl-pnl">-</b><u>PNL</u></div>
+        <div class="hl"><b id="pnl-upnl">-</b><u>UPNL NET OF IMPAIRMENT</u></div>
+        <div class="hl"><b id="pnl-total">-</b><u>TOTAL (PARTIAL EST)</u></div>
+        <div class="hl twa2"><b id="pnl-twa">-</b><u>PROFIT / HR TWA</u></div>
+        <div class="sep"></div>
+        <div><b id="hero-gross">—</b><u>TRACKED FOOTPRINT · NOT CASH</u></div>
+      </div>
+      </div>
+    </div>
+  </header>
+  <div id="strip"></div>
+  <nav>
+    <div id="prog"></div>
+    <a href="#/all" data-scene="all">ALL</a>
+    <a href="#/engines" data-scene="engines">FLEET</a>
+    <a href="#/verticals" data-scene="verticals">VENUES</a>
+    <a href="#/horizontals" data-scene="horizontals">ASSETS</a>
+    <a href="#/matrix" data-scene="matrix">MATRIX</a>
+    <div class="agg" id="agg"></div>
+  </nav>
+  <main>
+    <div id="grid"></div>
+    <canvas id="mtx"></canvas>
+    <aside id="focus">
+      <h4>FOCUS</h4>
+      <div class="big"><span id="f-val">-</span><u id="f-unit"></u></div>
+      <div id="f-name" style="font-size:9px;letter-spacing:.18em;color:var(--dim)"></div>
+      <canvas id="f-spark" width="460" height="110"></canvas>
+      <div class="rows" id="f-rows"></div>
+    </aside>
+  </main>
+  <footer><div id="tape"></div></footer>
+<canvas id="ekg"></canvas>
+</div>
+<div id="dive">
+  <a class="back" href="#/engines">ESC / BACK</a>
+  <div class="top"><h1 id="d-name">-</h1><span class="tag" id="d-id">-</span><span class="tag" id="d-state">-</span></div>
+  <div class="cols">
+    <div>
+      <div class="hero"><span id="d-val">-</span><u id="d-unit"></u></div>
+      <canvas id="d-spark" width="900" height="220"></canvas>
+      <div class="stats" id="d-stats"></div>
+      <div id="d-ev" style="margin-top:10px;font-size:11px;letter-spacing:.18em;color:var(--dim)"></div>
+      <section style="margin-top:14px"><h3>LIVE FEED</h3><div class="feed" id="d-feed"></div></section>
+    </div>
+    <div>
+      <section><h3>WHAT THIS IS</h3><p id="d-what"></p></section>
+      <section><h3>HOW IT EXTRACTS</h3><p id="d-how"></p></section>
+      <section><h3>ETHOS</h3><p id="d-ethos"></p></section>
+      <section><h3>PROVENANCE</h3><div class="chips" id="d-prov"></div></section>
+      <section><h3>DEEP LINKS</h3><div class="chips" id="d-links"></div></section>
+    </div>
+  </div>
+</div>
+<div id="solo">
+  <h2 id="solo-name">SOLO</h2>
+  <div class="hero" id="solo-val">-</div>
+  <canvas id="solo-spark" width="1600" height="320"></canvas>
+  <div class="grid" id="solo-rows"></div>
+  <div class="hint" id="solo-hint"></div>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const setText = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  const setAttr = (id, a, v) => { const e = document.getElementById(id); if (e) e.setAttribute(a, v); };
+  const tiles = new Map();
+  const MAX_ALL = 24;
+  const SCENES = ["all", "engines", "verticals", "horizontals", "matrix"];
+  let scene = "all", sceneIdx = 0, spotIdx = 0, focusIdx = 0, pinned = false, soloId = null;
+  let snapLast = null;
+  let focusHoldUntil = 0;
+  let focusId = null;
+  let sceneApplied = false;
+  const hist = new Map();
+  let cadence = 0.15;   // 0..1 activity level driving every animation
+  let energy = 0;       // decays after each frame
+  const bg = { pts: [], t: 0 };
+  const bumped = new Map(); // id -> ts of last change
+  // only counters that the stream confirms act as activity signals
+  const COUNTERS = new Set(['arb-inducer','mega-router','fleet','keeper','deadzone','empire','payout','max-extract','edge-spawner','fee-compounder','split','twa','graph','holosol','link','liq-controlled','build-matrix','build-spawn','build-gap','build-wall']);
+  const lastBumpAt = new Map();
+  let order = [];
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  const isNarrow = () => window.matchMedia("(max-width: 900px)").matches;
+  const fmt = (v, unit) => {
+    if (v === null || v === undefined || Number.isNaN(Number(v))) return "-";
+    const n = Number(v);
+    if (unit === "usd") return n >= 1000 ? (n / 1000).toFixed(3) + "k" : n < 1 ? n.toFixed(4) : n < 10 ? n.toFixed(3) : n.toFixed(2);
+    if (unit === "sol") return n < 0.01 ? n.toFixed(6) : n < 1 ? n.toFixed(4) : n.toFixed(3);
+    if (unit === "cr") return n >= 1000 ? (n / 1000).toFixed(0) + "k" : n.toFixed(0);
+    if (unit === "n" && n === 0) return "0";
+    return Number.isInteger(n) ? n.toLocaleString() : n < 10 ? n.toFixed(2) : n.toFixed(1);
+  };
+
+  // ---------------- hash router: every view is a deep link ----------------
+  function parseHash() {
+    const raw = location.hash || "#/all";
+    const dm = raw.match(/#\/d\/(.+)$/);
+    if (dm) { openDive(decodeURIComponent(dm[1])); return; }
+    closeDive();
+    const h = raw.replace(/^#\/?/, "");
+    const parts = h.split(/[/?&]/).filter(Boolean);
+    pinned = parts.includes("pin");
+    const solo = parts.find((p) => p.startsWith("solo="));
+    soloId = solo ? solo.slice(5) : null;
+    const s = parts.find((p) => SCENES.includes(p));
+    if (s) scene = s;
+    applyScene();
+  }
+  function sweep() {
+    const s = $("sweep");
+    s.classList.remove("go");
+    void s.offsetWidth;
+    s.classList.add("go");
+  }
+  function applyScene() {
+    sweep();
+    const isM = scene === "matrix";
+    $("grid").style.display = isM ? "none" : "grid";
+    $("mtx").classList.toggle("on", isM);
+    $("focus").style.display = isM || isNarrow() ? "none" : "flex";
+    const showAll = scene === "all";
+    const allTiles = [...tiles.values()];
+    const rank = (id) => {
+      const st = (snapLast?.strategys || []).find((x) => x.id === id);
+      if (!st) return 0;
+      if (st.state === 'down') return -2;
+      return Number(st.value) > 0 ? 2 : 0;
+    };
+    const ranked = showAll
+      ? allTiles.slice().sort((a, b) => {
+          const ea = (snapLast?.strategys || []).find((x) => x.id === a.id);
+          const eb = (snapLast?.strategys || []).find((x) => x.id === b.id);
+          const sa = (a.scene === "engines" ? 1e9 : 0) + Math.abs(Number(ea?.evUsd ?? 0)) * 1e6 + (bumped.get(a.id) ?? 0) / 1e9;
+          const sb = (b.scene === "engines" ? 1e9 : 0) + Math.abs(Number(eb?.evUsd ?? 0)) * 1e6 + (bumped.get(b.id) ?? 0) / 1e9;
+          return sb - sa;
+        }).sort((a, b) => rank(b.id) - rank(a.id))
+      : [];
+    const keep = new Set(ranked.slice(0, MAX_ALL).map((t) => t.id));
+    for (const [, t] of tiles) {
+      const visible = !isM && (showAll ? keep.has(t.id) : t.el.dataset.scene === scene);
+      t.el.style.display = visible ? "flex" : "none";
+    }
+    const vis = allTiles.filter((t) => (showAll ? keep.has(t.id) : t.el.dataset.scene === scene));
+    vis.sort((a, b) => (bumped.get(b.id) ?? 0) - (bumped.get(a.id) ?? 0));
+    order = [...vis.map((t) => t.id), ...[...tiles.keys()].filter((id) => !vis.some((t) => t.id === id))];
+    reorderNow();
+    document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.scene === scene));
+    spotIdx = 0; focusIdx = 0;
+    renderAgg();
+    $("solo").classList.toggle("on", Boolean(soloId));
+  }
+  window.addEventListener("hashchange", parseHash);
+
+  function makeTile(s) {
+    const el = document.createElement("a");
+    el.className = "tile";
+    el.href = "#/d/" + encodeURIComponent(s.id);
+    el.innerHTML = `<div class="top"><div class="dot"></div><div class="name"></div></div>
+      <div><div class="val"><span class="v"></span><u></u></div><div class="sub"></div></div>
+      <div class="new">LIVE</div>
+      <div class="ev"></div>
+      <div class="twin"></div>
+      <div class="vel"></div>
+      <canvas class="spark" width="300" height="60"></canvas>`;
+    el.querySelector(".name").textContent = s.label;
+    const sc = s.id.startsWith("v:") ? "verticals" : s.id.startsWith("h:") ? "horizontals" : "engines";
+    el.dataset.scene = sc;
+    el.style.display = scene === "matrix" ? "none" : "flex";
+    el.addEventListener("pointerenter", () => setFocus(s.id, false));
+    el.addEventListener("pointerdown", () => setFocus(s.id, true));
+    el.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      openDive(s.id);
+    });
+    $("grid").appendChild(el);
+    const t = { el, spark: el.querySelector("canvas"), id: s.id, label: s.label, scene: sc };
+    tiles.set(s.id, t);
+    order.push(s.id);
+    return t;
+  }
+
+  function drawLine(canvas, arr, color) {
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    if (arr.length < 2) return;
+    const min = Math.min(...arr), max = Math.max(...arr), span = max - min || 1;
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = (i / (arr.length - 1)) * w;
+      const y = h - ((v - min) / span) * (h - 8) - 4;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+    const lastX = w, lastY = h - ((arr[arr.length - 1] - min) / span) * (h - 8) - 4;
+    ctx.beginPath(); ctx.arc(lastX - 2, lastY, 3 * devicePixelRatio, 0, 6.2832);
+    ctx.fillStyle = color; ctx.shadowBlur = 14 * devicePixelRatio; ctx.shadowColor = color; ctx.fill(); ctx.shadowBlur = 0;
+    ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "rgba(0,255,156,.3)"); g.addColorStop(1, "rgba(0,255,156,0)");
+    ctx.fillStyle = g; ctx.fill();
+  }
+
+  let flashTimer = null;
+  function flash() {
+    const f = $("flash");
+    f.classList.add("on");
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => f.classList.remove("on"), 140);
+  }
+  // ---------- background particle field ----------
+  function initBg() {
+    const c = $("bg");
+    c.width = innerWidth * devicePixelRatio;
+    c.height = innerHeight * devicePixelRatio;
+    const n = innerWidth < 700 ? 26 : 70;
+    bg.pts = Array.from({ length: n }, () => ({
+      x: Math.random() * c.width,
+      y: Math.random() * c.height,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: (Math.random() - 0.5) * 0.35,
+      r: (Math.random() * 1.8 + 0.6) * devicePixelRatio,
+    }));
+  }
+  function drawBg() {
+    const c = $("bg");
+    if (c.width !== Math.floor(innerWidth * devicePixelRatio)) initBg();
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    const sp = 0.4 + cadence * 3.2;
+    for (const q of bg.pts) {
+      q.x += q.vx * sp; q.y += q.vy * sp;
+      if (q.x < 0) q.x = c.width; if (q.x > c.width) q.x = 0;
+      if (q.y < 0) q.y = c.height; if (q.y > c.height) q.y = 0;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, q.r * (1 + energy * 0.8), 0, 6.2832);
+      ctx.fillStyle = `rgba(0,255,156,${0.06 + cadence * 0.14})`;
+      ctx.fill();
+    }
+    // connective haze
+    ctx.strokeStyle = `rgba(0,255,156,${0.02 + cadence * 0.05})`;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < bg.pts.length; i += 2) {
+      const a = bg.pts[i], b = bg.pts[(i + 7) % bg.pts.length];
+      const d2 = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+      if (d2 < (260 * devicePixelRatio) ** 2) {
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    }
+    requestAnimationFrame(drawBg);
+  }
+
+  // ---------- ekg heartbeat ----------
+  let ekgX = 0;
+  function drawEkg() {
+    const c = $("ekg");
+    if (c.width !== Math.floor(innerWidth * devicePixelRatio)) {
+      c.width = innerWidth * devicePixelRatio; c.height = 26 * devicePixelRatio; ekgX = 0;
+    }
+    const ctx = c.getContext("2d");
+    const mid = c.height / 2;
+    const w = c.width, h = c.height;
+    if (ekgX === 0) { ctx.clearRect(0, 0, w, h); ekgX = 0; }
+    // scroll left
+    ctx.globalCompositeOperation = "copy";
+    ctx.drawImage(c, -3 * devicePixelRatio, 0);
+    ctx.globalCompositeOperation = "source-over";
+    const amp = (2 + cadence * 14 + energy * 10) * devicePixelRatio;
+    const phase = Math.random();
+    let y = mid;
+    if (phase > 0.86) y = mid - amp;
+    else if (phase > 0.78) y = mid + amp * 0.55;
+    else y = mid + (Math.random() - 0.5) * 1.5 * devicePixelRatio;
+    ctx.strokeStyle = `rgba(0,255,156,${0.35 + cadence * 0.4})`;
+    ctx.lineWidth = 1.4 * devicePixelRatio;
+    ctx.beginPath();
+    ctx.moveTo(w - 3 * devicePixelRatio, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+    ekgX += 3;
+    energy *= 0.94;
+    requestAnimationFrame(drawEkg);
+  }
+
+  // ---------- pump-style bump order with FLIP ----------
+  // literal bump order: whatever updated most recently is the top-left card
+  function reorderNow() {
+    const grid = $("grid");
+    const rects = new Map();
+    for (const c of grid.children) rects.set(c, c.getBoundingClientRect());
+    for (const id of order) {
+      const t = tiles.get(id);
+      if (t && t.el.dataset.scene === scene) grid.appendChild(t.el);
+    }
+    for (const c of grid.children) {
+      const a = rects.get(c);
+      if (!a) continue;
+      const b = c.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      c.style.transition = "none";
+      c.style.transform = `translate(${dx}px,${dy}px)`;
+      requestAnimationFrame(() => {
+        c.style.transition = "transform .5s cubic-bezier(.2,.85,.2,1)";
+        c.style.transform = "";
+      });
+    }
+  }
+  function bump(id) {
+    const i = order.indexOf(id);
+    if (i > 0) order.splice(i, 1);
+    order.unshift(id);
+    const t = tiles.get(id);
+    if (!t) return;
+    if (scene !== "all" && t.el.dataset.scene !== scene) return;
+    const grid = $("grid");
+    if (grid.firstElementChild === t.el) { t.el.classList.remove("bumped"); void t.el.offsetWidth; t.el.classList.add("bumped"); return; }
+    const rects = new Map();
+    for (const c of grid.children) rects.set(c, c.getBoundingClientRect());
+    grid.insertBefore(t.el, grid.firstElementChild);
+    for (const c of grid.children) {
+      const a = rects.get(c);
+      if (!a) continue;
+      const b = c.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      c.style.transition = "none";
+      c.style.transform = `translate(${dx}px,${dy}px)`;
+      requestAnimationFrame(() => {
+        c.style.transition = "transform .5s cubic-bezier(.2,.85,.2,1)";
+        c.style.transform = "";
+      });
+    }
+  }
+  function twinkle(el) {
+    el.classList.remove("bumped");
+    void el.offsetWidth;
+    el.classList.add("bumped");
+    const twin = el.querySelector(".twin");
+    if (twin) { twin.classList.remove("go"); void twin.offsetWidth; twin.classList.add("go"); }
+    const nw = el.querySelector(".new");
+    if (nw) { nw.classList.add("on"); setTimeout(() => nw.classList.remove("on"), 2200); }
+  }
+
+  // ---------- per-card deep dive: what / how / ethos / provenance ----------
+  const SOLSCAN = "https://solscan.io";
+  const META = {
+    "arb-inducer": {
+      what: "The induction loop on 331n. It watches 49 mesh pools, sends calibrated imbalance nudges so outside arbers take the other side, ratchets fee rates on our own configs, and closes atomic triangles in a single 0x81 v1 transaction.",
+      how: "Every external arb is a third party paying our fee twice, once on each leg. We never need to win the trade, only to be the venue it crosses.",
+      ethos: "Sell the road, not the car. The fastest way to extract is to own the toll booths on other people's routes.",
+      prov: [
+        ["program", "7LHp1cBFPnEMvyLHbbQ9qsXtDby8JdTv1QFrYkcNDPeN", SOLSCAN + "/account/7LHp1cBFPnEMvyLHbbQ9qsXtDby8JdTv1QFrYkcNDPeN"],
+        ["operator", "331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth", SOLSCAN + "/account/331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth"],
+        ["state", "~/Library/Logs/kash-superearner/arb-inducer-state.json", null],
+      ],
+    },
+    "mega-router": {
+      what: "Cross-venue scanner across Pump, Orca, and the duo pools. Only executes strictly positive EV above a 0.00005 SOL threshold.",
+      how: "When an edge is positive it takes it. When it is not, it publishes the gap so an outside arber takes it and pays our fee instead of us paying gas.",
+      ethos: "Never pay for a trade a stranger will pay us to take.",
+      prov: [["program", "7LHp1cBF", SOLSCAN + "/account/7LHp1cBFPnEMvyLHbbQ9qsXtDby8JdTv1QFrYkcNDPeN"], ["state", "mega-router-state.json", null]],
+    },
+    "fee-compounder": {
+      what: "Sweeps every fee vault the local signers can reach: Orca protocol fees on 12nqk, Orca LP on 331n, Kash 0x01 harvest, Token-2022 withheld on HQUD and toroSOL, Pump creator vaults.",
+      how: "It does not invent yield, it collects what other people already paid while crossing our venues.",
+      ethos: "Accrued fee is a promise. Collected fee is money.",
+      prov: [["config authority", "12Nqk2jyA3XNe3rPxAaLFixytmohnMrBfCsdwrCfWNm2", SOLSCAN + "/account/12Nqk2jyA3XNe3rPxAaLFixytmohnMrBfCsdwrCfWNm2"], ["state", "fee-compounder-state.json", null]],
+    },
+    "pump-launcher": {
+      what: "Mints new coins in pairs and immediately gives each one three edges, two at 600bp against WSOL and one cross-coin edge at 600bp.",
+      how: "A new token has exactly one venue, ours. Anyone who wants it pays our 6 percent, and the buy wallet takes 4 percent of supply at launch.",
+      ethos: "If a coin must exist, make its only road a toll road.",
+      prov: [["catalog", "ops/pump_assets/catalog.json", null], ["registry", "ops/orca_pol_mesh_registry.json", null]],
+    },
+    deadzone: {
+      what: "Meteora dead-zone arber running on Mac 2. Trades spot versus Jupiter mid when the spread clears its hurdle, with a hard 331n floor.",
+      how: "It is the demand side of our own fee lines: every fill crosses a pool where we take the protocol and LP share.",
+      ethos: "Own the spread between what a venue says and what the market says.",
+      prov: [["host", "Williams-MacBook-Pro-2.local", null], ["src", "~/qwencoin-antigravity/torosol/src/27_meteora_deadzone_arber.ts", null]],
+    },
+    fleet: {
+      what: "Fleet inducer on Mac 2. Runs fee-rate changes across 128 active pools on our 384 grandfathered configs, measuring which fee level the flow tolerates.",
+      how: "Elasticity pricing: raise until fills fall, drop until they return. Every change is one slot and zero rent.",
+      ethos: "A fee is a question. The chain answers it every block.",
+      prov: [["configs", "384 x 12Nqk2jy (0% Orca DAO cut)", null], ["src", "08_fleet_inducer.ts", null]],
+    },
+    keeper: {
+      what: "Sniper keeper on Mac 2. Watches launch waves and lands atomic one-transaction waves.",
+      how: "Being early is the whole edge. It converts latency into position before anyone else sees the pool.",
+      ethos: "Latency is the only honest alpha left.",
+      prov: [["host", "Mac 2", null], ["src", "03_keeper_service.ts", null]],
+    },
+    empire: {
+      what: "Empire fee harvester. Sweeps locked Meteora, Raydium, LaunchLab, and DBC positions across the owned wallet set, then burns 30 percent to toroSOL NAV.",
+      how: "It converts permanently locked principal into a permanent fee stream, and routes a slice of that stream into the up-only SOL floor.",
+      ethos: "Locked principal still breathes fees.",
+      prov: [["src", "26_empire_fee_harvester_v1.ts", null], ["scan", "empire_3000key_lp_scan.json", null]],
+    },
+    graph: {
+      what: "The fee-line graph: 15 verticals, 343 live edges, 282 nodes. Ranks every edge by our take rate, fee surface, and demonstrated flow, then emits five action classes.",
+      how: "It answers one question per edge: are we charging less than the flow will bear, or more than it will pay.",
+      ethos: "Map the toll roads before you build new ones.",
+      prov: [["plan", "graph-induction-plan.json", null], ["scan source", "Mac 2 empire scan", null]],
+    },
+    "max-extract": {
+      what: "Deterministic sweep: closes empty token accounts for rent, liquidates dust through Jupiter Ultra, harvests every reachable vault.",
+      how: "No strategy, just arithmetic. Rent and dust are already ours, the sweep only converts them to SOL.",
+      ethos: "Money you already own should not sit in someone else's account.",
+      prov: [["loop", "ops/max_extract_loop.ts", null], ["ledger", "max-extract-ledger.ndjson", null]],
+    },
+    toroSOL: {
+      what: "The stake pool. 500bp transfer wall for everyone else, zero net for 331n, plus an up-only NAV fed by harvested fees.",
+      how: "External holders pay 5 percent to move it. We pay nothing and we are the withdraw authority, so every outside transfer is a transfer into our pocket.",
+      ethos: "Charge the queue, not the destination.",
+      prov: [["mint", "Gmd2K22WVRjhMH7eFfAWNa2y782zKSgHcgd8Gd457Mzt", SOLSCAN + "/token/Gmd2K22WVRjhMH7eFfAWNa2y782zKSgHcgd8Gd457Mzt"], ["pool", "3X1zrKG6mkWPrbKNuBckNEwUKeQkEB3FEcbSAUdzzAfp", SOLSCAN + "/account/3X1zrKG6mkWPrbKNuBckNEwUKeQkEB3FEcbSAUdzzAfp"]],
+    },
+    holosol: {
+      what: "The RPC and streaming plane. Dual bare-metal EU leaves, first-seen dedupe, E8 archive, sold per credit over x402.",
+      how: "Our own bots read it for free relative to the revenue it bills, and every external tenant pays per call.",
+      ethos: "Own the pipe, sell the water.",
+      prov: [["site", "https://holosol.xyz", "https://holosol.xyz"], ["manifest", "https://rpc.holosol.xyz/.well-known/x402.json", "https://rpc.holosol.xyz/.well-known/x402.json"]],
+    },
+    "build-matrix": {
+      what: "Composes new venues from coins that already exist. For a pair it builds the cross product of rails and tick spacings, so a buyer of either coin has several of our pools to cross and every combination is its own fee line.",
+      how: "No new supply is minted, so the only cost is pool rent. Each cell is a 600bp pool seeded with a one-sided ask ladder from inventory we already hold.",
+      ethos: "One mint, many venues. Rent is cheap, attention is not.",
+      prov: [["file", "ops/edge_additions.json"], ["builder", "ops/launch_matrix.ts"]],
+    },
+    "build-spawn": {
+      what: "Creates parallel venues for launched coins and wrappers on a loop, then records each pool so the gap and fee engines can price it.",
+      how: "It dedupes on pair plus tick spacing, checks the ATA balance before seeding, and respects an income-funded pools-per-hour budget.",
+      ethos: "Density is a moat only if every cell is priced.",
+      prov: [["state", "edge-spawner-state.json"], ["builder", "ops/edge_spawner.ts"]],
+    },
+    "build-gap": {
+      what: "Manufactures the dislocations that other people close. It nudges one of our pools, then sets the fee to roughly half the gap it created.",
+      how: "Cost to skew by G is about G/2 of impact. Revenue when an outsider closes is the pool fee plus the transfer wall, so any gap where our take exceeds half the gap pays for itself.",
+      ethos: "Sell the road, not the car.",
+      prov: [["state", "gap-introducer-state.json"], ["builder", "ops/gap_introducer.ts"]],
+    },
+    "build-wall": {
+      what: "Prices every pool we own against measured flow, in one slot, with no rent.",
+      how: "Flow up means the fee ratchets toward the hot ceiling; dead flow means it falls back to the cold floor so routers still route it.",
+      ethos: "A fee is a question the chain answers every block.",
+      prov: [["state", "fee-wall-state.json"], ["builder", "ops/fee_wall_engine.ts"]],
+    },
+    split: {
+      what: "The 50/50 rule, applied to proceeds and never to principal. Half of what the engines earn may be paid out; the other half stays as working capital above a floor.",
+      how: "Budget equals half of income minus what has already been sent. When the budget is exhausted the sweeper holds, regardless of how much SOL sits in the wallet.",
+      ethos: "Spend the yield, keep the stake.",
+      prov: [["state", "payout-state.json"], ["policy", "ops/governor.ts"]],
+    },
+    twa: {
+      what: "Time-weighted average of realised income across five windows, so a burst cannot make the headline lie.",
+      how: "Each interval contributes its own rate weighted by its duration; the series is price-invariant so a SOL move cannot look like negative yield.",
+      ethos: "Average the flow, not the noise.",
+      prov: [["series", "dash-rate.json"], ["builder", "ops/telemetry_hub.ts"]],
+    },
+    payout: {
+      what: "Moves confirmed chunks to the cashout address, only while the 50 percent budget allows.",
+      how: "Chunk size is the smaller of the configured chunk, the room above the capital floor, and the remaining yield budget.",
+      ethos: "Confirmed beats accrued.",
+      prov: [["state", "payout-state.json"], ["ledger", "payouts.ndjson"]],
+    },
+    link: {
+      what: "Health of the second machine, which hosts the Meteora dead-zone arber, the fee fleet, the keeper and the empire harvester.",
+      how: "The hub pushes and pulls over ssh with a short time budget, so an absent box never slows the board; its engines render as down instead of idle zeros.",
+      ethos: "No single link is load bearing.",
+      prov: [["agent", "com.stacc.kash.dash-hub"], ["transport", "push relay /m2"]],
+    },
+  };
+  function metaFor(id) {
+    if (META[id]) return META[id];
+    if (id.startsWith("v:")) {
+      const dex = id.slice(2);
+      return {
+        what: `A vertical: the ${dex.replace(/_/g, " ")} venue class. Every edge here is a pool where the fee accrues to us, either as protocol share through 12nqk or as LP through 331n.`,
+        how: "Surface tells you how much fee one full turnover of this vertical pays us. It is not a forecast, it is the size of the toll road.",
+        ethos: "Depth is a moat only if you own the fee on it.",
+        prov: [["edges", "empire scan", null]],
+      };
+    }
+    if (id.startsWith("h:")) {
+      const sym = id.slice(2);
+      return {
+        what: `A horizontal: the asset ${sym}. If it is marked invent, we can mint it ourselves through the monolith, so our cost basis is zero and the wall is ours to set.`,
+        how: "BP WALL is the Token-2022 transfer fee we charge every outside transfer. For us it nets to zero because we are the withdraw authority.",
+        ethos: "Mint the asset, own the wall, rent the road.",
+        prov: [["mint", "fee_wrappers.json", null]],
+      };
+    }
+    const s = (snapLast?.strategys || []).find((x) => x.id === id);
+    const subs = (s?.sub || []).map((p) => `${p.k} ${p.v}`).join(', ');
+    return {
+      what: s ? `${s.label.replace(/ · .*/, '')}: ${subs || 'no sub-metrics reported yet'}.` : `No description for ${id} yet.`,
+      how: s ? `Current reading ${s.value ?? '-'} ${s.unitLabel || ''}, state ${s.state}. ${s.tier ? `Tier ${s.tier}.` : ''}` : 'No live reading.',
+      ethos: 'Measured, not promised.',
+      prov: [['id', id], ['state', s?.state ?? 'unknown']],
+    };
+  }
+
+  function openDive(id) {
+    const s = (snapLast?.strategys || []).find((x) => x.id === id);
+    const meta = metaFor(id);
+    $("dive").classList.add("on");
+    setText("d-name", s?.label || id);
+    setText("d-id", id);
+    setText("d-state", s?.state || "-");
+    setText("d-val", s ? fmt(s.value, s.unit) : "-");
+    setText("d-unit", s?.unitLabel || "");
+    $("d-stats").innerHTML = (s?.sub || []).map((p) => `<div><span>${p.k}</span><b>${p.v}</b></div>`).join("");
+    setText("d-ev", s && s.evUsd !== undefined && s.evUsd !== null
+      ? `EV ${Number(s.evUsd) >= 0 ? "+" : "-"}$${Math.abs(Number(s.evUsd)).toFixed(6)} USD`
+      : "EV n/a (structure, not a trade)");
+    setText("d-what", meta.what);
+    setText("d-how", meta.how);
+    setText("d-ethos", meta.ethos);
+    $("d-prov").innerHTML = (meta.prov || [])
+      .map(([k, v, href]) => (href ? `<a href="${href}" target="_blank" rel="noreferrer">${k}: ${v.slice(0, 28)}</a>` : `<code>${k}: ${v}</code>`))
+      .join("");
+    const links = [
+      ["x", "https://x.com/staccDOTsol"],
+      ["gist", "https://gist.github.com/staccDOTsol/d188f1d24a0265c2ed533347cbcae47a"],
+      ["dash", location.origin + "/#/d/" + encodeURIComponent(id)],
+      ["solscan", SOLSCAN + "/account/331nEBz4i3XjyaUHVyHnpw9xBoW7D6P1qMPnUPd76Mth"],
+    ];
+    $("d-links").innerHTML = links.map(([k, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${k}</a>`).join("");
+    renderDive();
+    location.hash = "#/d/" + id;
+  }
+  function renderDive() {
+    const id = location.hash.split("/d/")[1];
+    if (!id) return;
+    const s = (snapLast?.strategys || []).find((x) => x.id === decodeURIComponent(id));
+    if (!s) return;
+    setText("d-val", fmt(s.value, s.unit));
+    setText("d-state", s.state);
+    $("d-stats").innerHTML = (s.sub || []).map((p) => `<div><span>${p.k}</span><b>${p.v}</b></div>`).join("");
+    drawLine($("d-spark"), (hist.get(s.id) || []).slice(-60), "rgba(0,255,156,.9)");
+    $("d-feed").innerHTML = (snapLast?.events || []).slice(-8).map((e) => `<div><i>${e.tag}</i> ${e.text}</div>`).join("");
+  }
+  function closeDive() { $("dive").classList.remove("on"); }
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDive(); });
+
+  function ripple(el) {
+    const r = el.getBoundingClientRect();
+    const d = document.createElement("div");
+    d.className = "ripple";
+    d.style.left = r.left + r.width / 2 + "px";
+    d.style.top = r.top + r.height / 2 + "px";
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 950);
+  }
+
+  function renderRates(r) {
+    if (!r) return;
+    setText("r-usd", Number.isFinite(r.usdPerHour) ? r.usdPerHour.toFixed(6) : "—");
+    setText("r-arb", Number(r.extArbsPerMin || 0).toFixed(1));
+    setText("r-tx", Number(r.txsPerMin || 0).toFixed(1));
+    setText("r-fill", Number(r.fillsPerMin || 0).toFixed(1));
+    setText("r-rat", Number(r.ratchetsPerMin || 0).toFixed(1));
+    const act = (Number(r.txsPerMin || 0) + Number(r.fillsPerMin || 0) + Number(r.extArbsPerMin || 0) * 0.6 + Number(r.ratchetsPerMin || 0) * 0.4);
+    cadence = Math.min(1, 0.1 + act / 40);
+    const beat = $("beat");
+    const hz = Math.min(4, 0.8 + (Number(r.txsPerMin || 0) + Number(r.fillsPerMin || 0)) * 0.3);
+    beat.style.animationDuration = (1 / hz).toFixed(2) + "s";
+  }
+  function renderTile(s) {
+    const t = tiles.get(s.id) || makeTile(s);
+    const { el } = t;
+    el.querySelector(".dot").className = "dot " + (s.state || "idle");
+    const vEl = el.querySelector(".v");
+    const isZero = !(Number(s.value) > 0);
+    el.classList.toggle("zero", isZero);
+    el.classList.toggle("dead", s.state === "down");
+    if (s.value == null && s.unitLabel === "UNRECONCILED") {
+      delete vEl.dataset.v;
+      vEl.textContent = "—";
+    }
+    const target = s.value == null && s.unitLabel === "UNRECONCILED" ? null : Number(s.value ?? 0), prev = Number(vEl.dataset.v ?? NaN);
+    vEl.dataset.v = String(target);
+    if (target !== null && prev !== target) {
+      const from = Number.isFinite(prev) ? prev : 0, t0 = performance.now();
+      const step = (now) => {
+        const k = clamp((now - t0) / 420, 0, 1);
+        vEl.textContent = fmt(from + (target - from) * (1 - Math.pow(1 - k, 3)), s.unit);
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+      if (Number.isFinite(prev)) {
+        const isCounter = COUNTERS.has(s.id);
+        const rose = target > prev;
+        const stateChanged = el.dataset.state && el.dataset.state !== (s.state || '');
+        const quietEnough = performance.now() - (lastBumpAt.get(s.id) ?? -1e9) > 1400;
+        // twinkle / reorder only when something actually moved and the stream confirmed it
+        if (quietEnough && ((isCounter && rose) || stateChanged)) {
+          lastBumpAt.set(s.id, performance.now());
+          bumped.set(s.id, Date.now());
+          bump(s.id);
+          twinkle(el);
+        }
+      }
+      el.dataset.state = s.state || '';
+      if (Number.isFinite(prev) && target > prev) {
+        el.classList.add("flash", "hot");
+        ripple(el);
+        energy = Math.min(1.6, energy + 0.55);
+        setTimeout(() => el.classList.remove("flash"), 700);
+        setTimeout(() => el.classList.remove("hot"), 1400);
+      }
+    } else if (!vEl.textContent) vEl.textContent = fmt(target, s.unit);
+    const evEl = el.querySelector(".ev");
+    if (evEl) {
+      const ev = s.evUsd;
+      if (ev === null || ev === undefined) { evEl.textContent = ""; evEl.className = "ev"; }
+      else {
+        const v = Number(ev);
+        const sign = v > 0 ? "+" : v < 0 ? "-" : "";
+        evEl.textContent = `${sign}$${Math.abs(v) < 0.01 ? Math.abs(v).toFixed(6) : Math.abs(v).toFixed(2)}`;
+        evEl.className = "ev " + (v > 0 ? "" : v < 0 ? "neg" : "zero");
+      }
+    }
+    const velEl = el.querySelector(".vel");
+    if (velEl) {
+      if (Number.isFinite(prev) && target > prev) {
+        velEl.textContent = "+" + (target - prev).toLocaleString(undefined, { maximumFractionDigits: 2 });
+        velEl.classList.add("on");
+        setTimeout(() => velEl.classList.remove("on"), 1600);
+      }
+    }
+    el.querySelector(".val u").textContent = s.unitLabel || "";
+    const delta = Number.isFinite(prev) ? target - prev : 0;
+    const dTag = Number.isFinite(prev) && Math.abs(delta) > 1e-9
+      ? `<span class="dlt ${delta > 0 ? 'up' : 'dn'}">Δ ${delta > 0 ? '+' : ''}${Math.abs(delta) < 0.01 ? Math.abs(delta).toFixed(6) : Math.abs(delta).toFixed(3)}</span>`
+      : '';
+    el.querySelector(".sub").innerHTML = (s.sub || []).slice(0, 4).map((p) => `<span>${p.k} <b>${p.v}</b></span>`).join("") + dTag;
+    const h = hist.get(s.id) || [];
+    h.push(target); if (h.length > 60) h.shift();
+    hist.set(s.id, h);
+    drawLine(t.spark, h, "rgba(0,255,156,.85)");
+  }
+
+  function setFocus(id, touch) {
+    focusId = id;
+    focusHoldUntil = Date.now() + (touch ? 30000 : 12000);
+    renderFocus(true);
+  }
+  function renderFocus(force) {
+    const list = (snapLast?.strategys || []).filter((s) => scene === "all" || (s.id.startsWith("v:") ? "verticals" : s.id.startsWith("h:") ? "horizontals" : "engines") === scene);
+    if (!list.length) return;
+    if (soloId) {
+      const s = list.find((x) => x.id === soloId) || (snapLast?.strategys || []).find((x) => x.id === soloId);
+      if (s) {
+        $("solo").classList.add("on");
+        setText("solo-name", s.label);
+        setText("solo-val", fmt(s.value, s.unit) + " " + (s.unitLabel || ""));
+        $("solo-rows").innerHTML = (s.sub || []).map((p) => `<div>${p.k}<b>${p.v}</b></div>`).join("");
+        drawLine($("solo-spark"), hist.get(s.id) || [], "rgba(0,255,156,.9)");
+        setText("solo-hint", `${s.id}  ·  ${s.state}  ·  #/${scene}/solo=${s.id}  ·  ESC or clear hash to resume`);
+      }
+      return;
+    }
+    $("solo").classList.remove("on");
+    let s = list[focusIdx % list.length];
+    if (force && focusId) {
+      const picked = (snapLast?.strategys || []).find((x) => x.id === focusId);
+      if (picked) s = picked;
+    }
+    if (!s) return;
+    setText("f-name", s.label);
+    const fv = $("f-val");
+    if (fv.textContent && fv.textContent !== fmt(s.value, s.unit)) {
+      const f = $("focus"); f.classList.add("bump"); setTimeout(() => f.classList.remove("bump"), 260);
+    }
+    fv.textContent = fmt(s.value, s.unit);
+    setText("f-unit", s.unitLabel || "");
+    $("f-rows").innerHTML = (s.sub || []).map((p) => `<div><span>${p.k}</span><b>${p.v}</b></div>`).join("");
+    drawLine($("f-spark"), hist.get(s.id) || [], "rgba(0,255,156,.9)");
+  }
+
+  function renderAgg() {
+    const all = snapLast?.strategys || [];
+    const pick = (pref) => all.filter((s) => s.id.startsWith(pref));
+    let txt = "";
+    if (scene === "all") { const c = snapLast?.counts || {};
+      txt = `<b>${c.inventedEdges ?? 0}</b> invented edges (${c.matrixEdges ?? 0} matrix, ${c.spawnQueue ?? 0} queued) · <b>${(c.cells||0).toLocaleString()}</b> cells · gap hit <b>${c.gapNudges ? Math.round((c.gapCloses / c.gapNudges) * 100) : 0}%</b>`; }
+    if (false) { const c = snapLast?.counts || {}; txt = `<b>${pick("v:").length}</b> V · <b>${pick("h:").length}</b> H · <b>${(c.cells||0).toLocaleString()}</b> CELLS · <b>$${Number(c.setupUsd||0).toLocaleString()}</b> GRID`; }
+    if (scene === "engines") txt = `<b>${pick("v:").length}</b> V · <b>${pick("h:").length}</b> H · <b>${snapLast?.counts?.cells ?? 0}</b> CELLS`;
+    if (scene === "verticals") {
+      const surf = pick("v:").reduce((a, s) => a + Number(s.value || 0), 0);
+      txt = `<b>${pick("v:").length}</b> VENUES · <b>$${surf.toFixed(0)}</b> FEE SURFACE / FULL TURNOVER`;
+    }
+    if (scene === "matrix") { const c = snapLast?.counts || {}; txt = `<b>${c.horizontals}</b> assets x <b>${c.verticals}</b> venues = <b>${Number(c.cells||0).toLocaleString()}</b> cells · <b>x${c.explosion}</b> vs <b>${c.existingEdges}</b> live edges`; }
+    if (scene === "horizontals") {
+      const live = pick("h:").filter((s) => s.state === "live").length;
+      txt = `<b>${pick("h:").length}</b> ASSETS · <b>${live}</b> MINTED · <b>${pick("h:").length - live}</b> MINTABLE`;
+    }
+    const counted = snapLast?.strategys || [];
+    const live = counted.filter((s) => s.state === 'live' && Number(s.value) > 0).length;
+    const idle = counted.filter((s) => s.state !== 'down' && !(Number(s.value) > 0)).length;
+    const down = counted.filter((s) => s.state === 'down').length;
+    $("agg").innerHTML = txt + `<span id="summary"><b>${live}</b> LIVE · <b>${idle}</b> IDLE · <b>${down}</b> DOWN</span>`;
+  }
+
+  function renderMatrix() {
+    const c = $("mtx");
+    const rect = c.getBoundingClientRect();
+    if (!rect.width) return;
+    c.width = Math.floor(rect.width * devicePixelRatio);
+    c.height = Math.floor(rect.height * devicePixelRatio);
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    const cells = snapLast?.matrix || [];
+    if (!cells.length) return;
+    const cols = Math.max(8, Math.round(Math.sqrt(cells.length * (c.width / c.height))));
+    const rows = Math.ceil(cells.length / cols);
+    const pad = 2 * devicePixelRatio;
+    const cw = (c.width - pad * (cols + 1)) / cols;
+    const ch = (c.height - pad * (rows + 1) - 24 * devicePixelRatio) / rows;
+    const max = Math.max(...cells.map((x) => Number(x.t) || 0), 1);
+    cells.forEach((m, i) => {
+      const r = Math.floor(i / cols), q = i % cols;
+      const k = Math.max(0.08, Math.pow((Number(m.t) || 0) / max, 0.6));
+      const col = m.b >= 500 ? `rgba(0,255,156,${k})` : m.b >= 100 ? `rgba(56,189,248,${k})` : `rgba(255,176,32,${k})`;
+      ctx.fillStyle = col;
+      ctx.fillRect(pad + q * (cw + pad), pad + r * (ch + pad), cw, ch);
+    });
+    const top = cells.slice(0, 3);
+    ctx.fillStyle = "rgba(217,255,233,.85)";
+    ctx.font = `${11 * devicePixelRatio}px ui-monospace,monospace`;
+    ctx.fillText(
+      `TOP  ${top.map((t) => `${t.h}@${t.v}:${t.b}bp`).join("   ")}   |   cells ${snapLast?.counts?.cells}  V ${snapLast?.counts?.verticals}  H ${snapLast?.counts?.horizontals}  x${snapLast?.counts?.explosion}`,
+      pad + 2,
+      c.height - 8 * devicePixelRatio,
+    );
+  }
+
+  function renderStrip(matrix) {
+    const strip = $("strip");
+    if (!matrix || !matrix.length) return;
+    if (strip.childElementCount !== matrix.length) strip.innerHTML = matrix.map(() => "<i></i>").join("");
+    const max = Math.max(...matrix.map((m) => Number(m.t) || 0), 1);
+    [...strip.children].forEach((el, i) => {
+      const m = matrix[i], k = Math.max(0.06, (Number(m.t) || 0) / max);
+      el.style.background = m.b >= 500 ? `rgba(0,255,156,${k})` : m.b >= 100 ? `rgba(56,189,248,${k})` : `rgba(255,176,32,${k})`;
+      el.title = `${m.h} @ ${m.v} ${m.b}bp`;
+    });
+  }
+
+  function applyTape(events) {
+    if (!events || !events.length) return;
+    const tape = $("tape"), frag = document.createDocumentFragment();
+    for (const e of events) {
+      const s = document.createElement("span");
+      s.innerHTML = `<span class="disc">◆</span><i>${e.tag}</i> ${e.text}`;
+      frag.appendChild(s);
+    }
+    tape.appendChild(frag);
+    while (tape.childNodes.length > 60) tape.removeChild(tape.firstChild);
+    startTape();
+  }
+  let tapeX = 0, tapeRaf = null;
+  function startTape() {
+    if (tapeRaf) return;
+    const tape = $("tape");
+    const tick = () => {
+      tapeX -= 0.5;
+      if (tape.scrollWidth && -tapeX > tape.scrollWidth) tapeX = $("app").clientWidth;
+      tape.style.transform = `translateX(${tapeX}px)`;
+      tapeRaf = requestAnimationFrame(tick);
+    };
+    tapeRaf = requestAnimationFrame(tick);
+  }
+
+const KASH_USD_DECIMALS = 6;
+const KASH_USD_SCALE = 10 ** KASH_USD_DECIMALS;
+// Synthetic reset anchor. The production run baseline is not stored in this tree.
+const KASH_RUN_BASE = {"t":1700000000000,"gross":0,"r":0,"c":0,"u":0,"sol":0,"n":0};
+  function runMetrics(s) {
+    const b=KASH_RUN_BASE;
+    if (!Number.isFinite(s.t) || s.t < b.t) return null;
+    const delta=(x,y,k=KASH_USD_SCALE)=>Number.isFinite(x)?(Math.round(x*k)-Math.round(y*k))/k:null;
+    const r=delta(s.pnl?.revenueUsd,b.r), estimatedCostChange=delta(s.pnl?.costUsd,b.c), u=delta(s.pnl?.upnlUsd,b.u);
+    // Lifetime costs reprice old launches. They are never a substitute for this run's actual expenses.
+    return {r,estimatedCostChange,u,c:null,p:null,total:null,
+      gross:delta(s.target?.realizedUsd,b.gross,1e6),sol:delta(s.payout?.sentSol,b.sol,1e6),n:delta(s.payout?.sends,b.n,1),
+      minutes:(s.t-b.t)/60000};
+  }
+  $("accounting-toggle").addEventListener("click", () => {
+    const details = $("accounting-detail"), button = $("accounting-toggle");
+    details.hidden = !details.hidden;
+    button.setAttribute("aria-expanded",String(!details.hidden));
+    button.textContent = details.hidden ? "Show accounting" : "Hide accounting";
+  });
+  let showLifetime = false;
+  $("run-mode").addEventListener("click", () => {
+    showLifetime=!showLifetime;
+    $("run-mode").textContent=showLifetime?"Show since reset":"Show lifetime";
+    if(snapLast) render(snapLast);
+  });
+  function render(snap) {
+    // Legacy frames (including previously cached fallbacks) lack receipt proof.
+    if (snap.revenueIntegrity?.status !== "unreconciled") {
+      snap = {...snap,
+        revenueIntegrity:{status:"unreconciled",reason:"Revenue needs verified receipts."},
+        target:{...snap.target,realizedUsd:null,pct:null},
+        pnl:{...snap.pnl,revenueUsd:null,pnlUsd:null,profitUsd:null},
+        pnlTwa:{...snap.pnlTwa,reliable:false},
+        rates:{...snap.rates,usdPerHour:null,usdPerMinTwa:null,twa:{}},
+        strategys:(snap.strategys ?? []).map(s=>["twa","pnl-revenue","pnl-net","pnl-profit","split"].includes(s.id) ?
+          {...s,value:null,evUsd:null,unitLabel:"UNRECONCILED",label:s.id==="pnl-revenue"?"REVENUE":s.label,state:"idle",sub:[{k:"basis",v:"Awaiting verified receipts"}]} : s),
+      };
+    }
+    snapLast = snap;
+    setText("h-sol", snap.solUsd ? "$" + Number(snap.solUsd).toFixed(2) : "-");
+    setText("h-331", fmt(snap.balances?.hot331n, "sol"));
+    setText("h-12n", fmt(snap.balances?.cfg12nqk, "sol"));
+    setText("h-cr", fmt(snap.holosol?.credits, "cr"));
+    setText("h-lag", snap.holosol?.tipLag ?? "-");
+    const link = snap.link || {};
+    const net = $("net");
+    if (link.mac2 === 'down' && net.textContent === "LIVE") net.textContent = "LIVE · MAC2 OFF";
+    setText("h-run", snap.infra?.runwayHours != null ? Number(snap.infra.runwayHours).toFixed(1) : "-");
+    const t = snap.target || {}, pct = clamp(Number(t.pct || 0), 0, 100);
+    setAttr("ring-fg", "stroke-dashoffset", String(151 - (151 * pct) / 100));
+    setText("h-ext", fmt(t.realizedUsd, "usd"));
+    const revenueWithheld = snap.revenueIntegrity?.status === "unreconciled";
+    setText("hero-ext", Number.isFinite(t.realizedUsd) ? t.realizedUsd.toFixed(6) : "—");
+    setText("gross-revenue-label", revenueWithheld ? "REVENUE · UNRECONCILED" : "GROSS REVENUE");
+    $("hero-ext").title = revenueWithheld ? snap.revenueIntegrity.reason : "";
+    const rate = snap.rates || {};
+    const tw = rate.twa || {};
+    const rateUsd = (v) => Number.isFinite(v) ? (v < 0 ? "-$" : "$") + Math.abs(v).toFixed(KASH_USD_DECIMALS) : "—";
+    setText("hero-rate", rateUsd(rate.usdPerHour));
+    setText("twa1m", rateUsd(tw.m1));
+    setText("twa5", rateUsd(tw.m5));
+    setText("twa15", rateUsd(tw.m15));
+    setText("twa1h", rateUsd(tw.h1));
+
+    setText("twa24", rateUsd(tw.h24));
+    setText("hero-epm", rateUsd(rate.usdPerMinTwa));
+    const P = snap.pnl || {};
+    const money = (v) => Number.isFinite(v) ? (v < 0 ? "-$" : "$") + Math.abs(v).toFixed(KASH_USD_DECIMALS) : "—";
+    const paint = (id, v) => { const e = document.getElementById(id); if (!e) return; e.textContent = money(v); e.className = (v === null || v === undefined) ? '' : Number(v) >= 0 ? 'pos' : 'neg'; };
+    paint("pnl-rev", P.revenueUsd);
+    paint("pnl-cost", P.costUsd === undefined ? undefined : -Math.abs(Number(P.costUsd)));
+    paint("pnl-pnl", P.pnlUsd);
+    paint("pnl-upnl", P.upnlUsd);
+    paint("pnl-total", P.profitUsd);
+    const uEl = document.getElementById("pnl-upnl");
+    if (uEl) uEl.title = `gross $${Number(P.upnlGrossUsd ?? 0).toFixed(2)} minus impairment $${Number(P.impairmentUsd ?? 0).toFixed(2)}`;
+    const T = snap.pnlTwa || {};
+    const twEl = document.getElementById("pnl-twa");
+    if (twEl) { const v = T.reliable === false ? undefined : T.profitPerHr; twEl.textContent = Number.isFinite(v) ? (v >= 0 ? "+" : "") + money(v) : "—"; twEl.className = (v === undefined) ? "" : Number(v) >= 0 ? "pos" : "neg"; }
+    const pay = snap.payout || {};
+    setText("hero-sent", Number.isFinite(pay.sentSol) ? pay.sentSol.toFixed(6) : "—");
+    setText("hero-sends", Number.isSafeInteger(pay.sends) ? String(pay.sends) : "—");
+    $("hero-sent").style.color = Number(pay.sentSol || 0) > 0 ? "var(--go)" : "var(--dim)";
+    const L = snap.liq || {};
+    const kk = (v) => (Number(v || 0) >= 1000 ? "$" + (Number(v) / 1000).toFixed(1) + "k" : "$" + Math.round(Number(v || 0)));
+    setText("hero-liq", kk(L.passiveSurfaceUsd ?? L.activeControlledUsd));
+    setText("hero-lock", kk(L.ownedLockedUsd ?? L.lockedOwnedUsd));
+    setText("hero-lst", kk(L.lstBackingUsd ?? L.wormholeUsd));
+    setText("hero-unlock", kk(L.otherWalletsUsd ?? L.scanTotalUsd));
+    const walletSol = snap.balances?.hot331n, reserveSol = 0.025;
+    setText("wallet-now", Number.isFinite(walletSol) ? walletSol.toFixed(6) : "—");
+    setText("cash-accounting-note",revenueWithheld ? "Not reconciled" : "See accounting");
+    setText("hero-liquid", Number.isFinite(walletSol) && Number.isFinite(snap.solUsd) ? money(Math.max(0, walletSol - reserveSol) * snap.solUsd) : "—");
+    $("hero-liquid").title = Number.isFinite(walletSol) ? walletSol.toFixed(6) + " SOL in wallet; " + reserveSol.toFixed(6) + " SOL reserved" : "Wallet balance unavailable";
+    setText("hero-gross", kk(L.grossFootprintUsd));
+    setText("hero-unver", kk(L.scanWalletsUsd));
+    const stamp = new Date(KASH_RUN_BASE.t).toISOString().replace("T"," ").slice(0,16)+" UTC";
+    const run = runMetrics(snap);
+    setText("run-scope",showLifetime?"LIFETIME PAYOUTS":"PAYOUTS SINCE RESET · "+stamp);
+    $("pnl-cost").nextElementSibling.textContent=showLifetime?"COST EST.":"VERIFIED EXPENSE";
+    $("pnl-cost").title=showLifetime?"Lifetime estimate includes historical launch repricing":"No verified transaction expense total covers this run yet";
+    $("pnl-pnl").nextElementSibling.textContent=showLifetime?"PNL (EST.)":"RUN P&L";
+    $("pnl-total").nextElementSibling.textContent=showLifetime?"TOTAL (PARTIAL EST)":"RUN TOTAL";
+    $("pnl-twa").nextElementSibling.textContent=showLifetime?"PROFIT / HR TWA (EST.)":"RUN P&L / HR";
+    $("run-cost-estimate").hidden=showLifetime;
+    const estChange = run?.estimatedCostChange;
+    const estEl = $("run-cost-estimate-value");
+    estEl.textContent=Number.isFinite(estChange)?(estChange>0?"+":"")+money(estChange):"—";
+    estEl.title="Change in lifetime estimated costs since the reset; includes repricing and is not verified spending";
+    $("pnl-upnl").nextElementSibling.textContent=showLifetime?"UPNL NET OF IMPAIRMENT":"CHANGE IN NET INVENTORY EST.";
+    if (!showLifetime) {
+      const show = (v,n)=>v==null?"—":Number(v).toFixed(n);
+      setText("hero-ext",show(run?.gross,6));
+      paint("pnl-rev",run?.r);
+      paint("pnl-cost",run?.c==null?null:(run.c===0?0:-run.c));
+      paint("pnl-pnl",run?.p);
+      paint("pnl-upnl",run?.u);
+      paint("pnl-total",run?.total);
+      if (uEl) uEl.title="Change in partial net inventory estimate, not cash";
+      paint("pnl-twa",run?.minutes>=60&&run.p!=null?run.p*60/run.minutes:null);
+      setText("hero-sent",show(run?.sol,6));
+      setText("hero-sends",show(run?.n,0));
+      $("hero-sent").style.color=run?.sol>0?"var(--go)":"var(--dim)";
+      for(const [id,minutes] of [["twa1m",1],["twa5",5],["twa15",15],["twa1h",60],["twa24",1440],["hero-epm",15],["hero-rate",60]]) {
+        if (!(run?.minutes>=minutes)) setText(id,"—");
+      }
+    }
+    for (const s of snap.strategys || []) renderTile(s);
+    renderStrip(snap.matrix);
+    if (scene === 'matrix') renderMatrix();
+    if ($('dive').classList.contains('on')) renderDive();
+    applyTape(snap.events);
+    renderRates(snap.rates);
+    if ((snap.events || []).length) flash();
+    renderFocus();
+    renderAgg();
+    if (!sceneApplied) {
+      sceneApplied = true;
+      applyScene();
+    }
+  }
+
+  // ---------------- zero-choice auto rotation ----------------
+  setInterval(() => {
+    if (soloId) return;
+    const list = [...tiles.values()].filter((t) => scene === "all" || t.scene === scene);
+    list.forEach((t) => t.el.classList.remove("spot"));
+    if (!list.length) return;
+    spotIdx = (spotIdx + 1) % list.length;
+    list[spotIdx].el.classList.add("spot");
+    if (Date.now() < focusHoldUntil) return; // user is pointing at something
+    focusIdx = spotIdx;
+    renderFocus();
+  }, 1800);
+  // no auto navigation: the hash is yours. only the spotlight moves.
+  setInterval(() => {
+    const pct = (performance.now() % 1800) / 18;
+    $("prog").style.width = pct.toFixed(1) + "%";
+  }, 100);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && soloId) location.hash = `#/${scene}`;
+    if (e.key === "1") location.hash = "#/all";
+    if (e.key === "0") location.hash = "#/engines";
+    if (e.key === "2") location.hash = "#/verticals";
+    if (e.key === "3") location.hash = "#/horizontals";
+    if (e.key === "4") location.hash = "#/matrix";
+    if (e.key === "p") { pinned = !pinned; location.hash = `#/${scene}${pinned ? "/pin" : ""}`; }
+  });
+
+  function connect() {
+    const setNet = (on, label) => { const n = $("net"); n.textContent = label; n.className = on ? "on" : ""; };
+    let got = false;
+    // SSE is primary: it always works through the edge, and it costs one frame per snapshot.
+    let sse = null, sseTries = 0;
+    function startSSE() {
+      if (sse) return;
+      sse = new EventSource("/stream");
+      sse.onopen = () => { got = true; setNet(true, "LIVE"); };
+      sse.onmessage = (m) => { got = true; try { render(JSON.parse(m.data)); } catch {} };
+      sse.onerror = () => {
+        setNet(got, got ? "LIVE" : "SSE RETRY");
+        sseTries++;
+        if (sseTries > 2) { try { sse.close(); } catch {} sse = null; setTimeout(startSSE, 1500); }
+      };
+    }
+    startSSE();
+    // WebSocket upgrade in parallel: if it opens first it takes over.
+    try {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      let frames = 0;
+      ws.onmessage = (m) => {
+        frames++;
+        if (frames === 1 && frames > 0) { try { sse && sse.close(); } catch {} sse = null; }
+        try { render(JSON.parse(m.data)); } catch {}
+        setNet(true, "LIVE");
+      };
+      ws.onopen = () => setNet(true, "LIVE");
+      ws.onclose = () => { if (!sse) startSSE(); };
+    } catch {}
+    // last resort: poll the edge cache every 2s
+    setTimeout(() => {
+      if (got) return;
+      setInterval(async () => {
+        try {
+          const r = await fetch("/latest", { cache: "no-store" });
+          render(await r.json());
+          setNet(true, "POLL");
+        } catch {}
+      }, 2000);
+    }, 6000);
+  }
+
+  initBg(); drawBg(); drawEkg();
+  let rsTimer = null;
+  addEventListener("resize", () => {
+    clearTimeout(rsTimer);
+    rsTimer = setTimeout(() => { initBg(); applyScene(); if (snapLast) renderMatrix(); }, 220);
+  });
+  addEventListener("orientationchange", () => setTimeout(() => { initBg(); applyScene(); }, 320));
+  parseHash();
+  connect();
+})();
+</script>
+</body>
+</html>
+
