@@ -1,0 +1,57 @@
+name: Sync upstream
+
+# Merge monad-xyz/monte main into this fork's main.
+# A conflict fails the job and opens an issue. Never force-push.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'staccDOTsol/monte'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge upstream/main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/monad-xyz/monte.git
+          git fetch upstream main
+          if ! git merge --no-ff --no-edit upstream/main; then
+            git merge --abort || true
+            open="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'in:title Upstream sync conflict with monad-xyz/monte' --json number --jq 'length')"
+            if [ "$open" = "0" ]; then
+              gh issue create --repo "$GITHUB_REPOSITORY" \
+                --title "Upstream sync conflict with monad-xyz/monte" \
+                --body "$(cat <<'EOF'
+          The daily sync could not merge https://github.com/monad-xyz/monte `main` into this fork's `main`.
+
+          The merge was aborted. `main` was not force-pushed.
+
+          Resolve the conflict locally with a normal merge commit and push that.
+          EOF
+          )"
+            else
+              echo "conflict issue already open"
+            fi
+            exit 1
+          fi
+          git push origin HEAD:main
