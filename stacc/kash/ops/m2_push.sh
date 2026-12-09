@@ -40,7 +40,7 @@ cat > "${HOME}/Library/LaunchAgents/com.stacc.m2push.plist" <<PL
 <key>StandardErrorPath</key><string>${HOME}/Library/Logs/kash-superearner/m2push.err.log</string>
 </dict></plist>
 PL
-sed -i '' "s|__TOKEN__|${DASH_TOKEN}|" "${HOME}/Library/LaunchAgents/com.stacc.m2push.plist"
+node -e 'const fs=require("fs"); const p=process.argv[1]; fs.writeFileSync(p, fs.readFileSync(p,"utf8").replaceAll("__TOKEN__", process.env.DASH_TOKEN));' "${HOME}/Library/LaunchAgents/com.stacc.m2push.plist"
 launchctl bootout "gui/$(id -u)/com.stacc.m2push" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "${HOME}/Library/LaunchAgents/com.stacc.m2push.plist" || launchctl load -w "${HOME}/Library/LaunchAgents/com.stacc.m2push.plist"
 sleep 2
