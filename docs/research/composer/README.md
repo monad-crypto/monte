@@ -65,6 +65,6 @@ The Mac export and the source tree also contain material this fold does not comm
 - IDE harness files (`.claude-ide`, `.grok` hooks) and `~/the-composer-payer.json`, which the export skipped as a keypair.
 - The uncommitted `~/ftl` diff (22 files). The export redacted 3 lines as possible secrets, so that diff was not applied. `server/src/solana/composer-rpc-compat.mjs` on the committed revision is the source of `support_v1`; its HTTP proxy was not ported.
 - `token-wrap-dev-fee.patch` and `secretsfun/`, which are a separate token-wrap and app tree.
-- No mega/mayhem or pump.fun fee-floor material was in this export, and none is added here.
+- Unpublished third-party vulnerability write-ups were not part of this export, and none are added here.
 
 RPC URLs, API keys, and keypairs are read from the operator's environment in the original scripts. None are stored here.
