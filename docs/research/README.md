@@ -4,8 +4,8 @@ Jarett Dunn's Kingmakers manuscript and the forensic record in `the-book`, kept 
 
 ## Writings
 
-- [Kingmakers](../kingmakers.md). Canonical manuscript, version 2.0.0. It supersedes the 14 October 2026 draft. DOI [10.5281/zenodo.24758966](https://doi.org/10.5281/zenodo.24758966).
-- [The book](../the-book/README.md). Chapter index of the on-chain record: definitions, results, and the numbered record.
+- [Kingmakers](/kingmakers). Canonical manuscript, version 2.0.0. It supersedes the 14 October 2026 draft. DOI [10.5281/zenodo.24758966](https://doi.org/10.5281/zenodo.24758966).
+- [The book](/the-book/). Chapter index of the on-chain record: definitions, results, and the numbered record.
 
 The 14 October draft that readers already have is the gist [Kingmakers.md](https://gist.github.com/staccDOTsol/d188f1d24a0265c2ed533347cbcae47a), linked from [@STACCoverflow](https://x.com/STACCoverflow/status/2130173120703017290). The same account asked whether that paper would be cited by December 2027 ([status](https://x.com/STACCoverflow/status/2130051842990027178)) and posted the side-pool constellation note ([status](https://x.com/STACCoverflow/status/2127136444070445495)).
 
