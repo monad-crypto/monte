@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>NODE_ENV</key>
+		<string>production</string>
+		<key>PATH</key>
+		<string>${KASH_HOME}/.nvm/versions/node/v24.11.1/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.stacc.kash.payout</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>while true; do ${KASH_STACK}/ops/run_with_timeout.sh 120 ${NODE_BIN} ${KASH_STACK}/ops/payout_sweeper.ts --chunk-sol 0.0169 --min-sol-reserve 0.252 --to Fy61NWqRs2NgMH1vPu6tY518PbBKh6JbN9ydav1QPFay --once; sleep 4; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/payout.err.log</string>
+	<key>StandardOutPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/payout.log</string>
+	<key>WorkingDirectory</key>
+	<string>${KASH_STACK}</string>
+</dict>
+</plist>
+

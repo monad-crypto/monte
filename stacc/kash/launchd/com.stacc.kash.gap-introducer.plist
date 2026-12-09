@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>NODE_ENV</key>
+		<string>production</string>
+		<key>PATH</key>
+		<string>${KASH_HOME}/.nvm/versions/node/v24.11.1/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.stacc.kash.gap-introducer</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>while true; do ${KASH_STACK}/ops/run_with_timeout.sh 300 ${NODE_BIN} ${KASH_STACK}/ops/gap_introducer.ts --apply --max-targets 1 --size-sol 0.001 --min-balance-sol 0.15 --hour-budget-sol 0.03; sleep 30; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/gap-introducer.err.log</string>
+	<key>StandardOutPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/gap-introducer.log</string>
+	<key>WorkingDirectory</key>
+	<string>${KASH_STACK}</string>
+</dict>
+</plist>
+

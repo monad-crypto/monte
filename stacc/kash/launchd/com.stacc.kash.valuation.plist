@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>${KASH_HOME}</string>
+		<key>PATH</key>
+		<string>${KASH_HOME}/.nvm/versions/node/v24.11.1/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.stacc.kash.valuation</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-lc</string>
+		<string>while true; do ${NODE_BIN} ${KASH_STACK}/ops/valuation.ts; sleep 600; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/valuation.err.log</string>
+	<key>StandardOutPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/valuation.log</string>
+	<key>WorkingDirectory</key>
+	<string>${KASH_STACK}</string>
+</dict>
+</plist>
+
