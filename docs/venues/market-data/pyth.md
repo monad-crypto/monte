@@ -19,7 +19,9 @@
 - **Backfillable** from Pyth Pro's REST history (`price/range`).
 - **Not simulatable.** Pyth Pro is not a place to trade; the simulation spec
   refuses a simulator on its instruments.
-- **Getting started:** get [an API key](#api-key), then record.
+- **Getting started:** get [an API key](#api-key), then
+  record. Coding agents can follow
+  [`skills/using-pyth-pro-market-data`](../../../skills/using-pyth-pro-market-data/SKILL.md).
 
 ## Contents
 
