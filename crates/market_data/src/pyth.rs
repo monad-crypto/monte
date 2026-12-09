@@ -33,6 +33,7 @@ use stream::{AnyConnection, Connection, Dedupe, ServerMessage};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
+mod backfill;
 mod config;
 mod events;
 mod stream;
@@ -183,6 +184,14 @@ pub async fn run_from_env() -> Result<()> {
     crate::archive_lock::claim(&config.data_dir)?;
     let schema = parse_event_schema()?;
     App::new(config, schema)?.run().await
+}
+
+pub async fn run_backfill_from_env() -> Result<()> {
+    dotenv().ok();
+    let config = config::BackfillConfig::from_env().await?;
+    crate::archive_lock::claim(&config.base.data_dir)?;
+    let schema = parse_event_schema()?;
+    backfill::BackfillApp::new(config, schema)?.run().await
 }
 
 struct App {

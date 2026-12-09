@@ -120,6 +120,48 @@ impl PythTick {
         })
     }
 
+    /// One row of REST `price/range`.
+    pub(crate) fn from_history(row: &HistoryRow) -> Result<Self> {
+        Ok(Self {
+            ts_update_ns: timestamp_us_to_ns("Pyth", row.publish_time)?,
+            ts_feed_ns: row
+                .feed_update_timestamp
+                .map(|us| timestamp_us_to_ns("Pyth", us))
+                .transpose()?,
+            ts_local_recv_ns: None,
+            price_feed_id: row.price_feed_id,
+            exponent: row.exponent.with_context(|| {
+                format!(
+                    "Pyth feed {} history row has no exponent",
+                    row.price_feed_id
+                )
+            })?,
+            price: row
+                .price
+                .as_ref()
+                .map(|value| value.mantissa("price"))
+                .transpose()?,
+            best_bid_price: row
+                .best_bid_price
+                .as_ref()
+                .map(|value| value.mantissa("best_bid_price"))
+                .transpose()?,
+            best_ask_price: row
+                .best_ask_price
+                .as_ref()
+                .map(|value| value.mantissa("best_ask_price"))
+                .transpose()?,
+            confidence: row
+                .confidence
+                .as_ref()
+                .map(|value| value.mantissa("confidence"))
+                .transpose()?,
+            publisher_count: row.publisher_count,
+            market_session: row.market_session.clone(),
+            update_market_session: row.update_market_session.clone(),
+        })
+    }
+
     /// The tick of an archived row.
     pub(crate) fn from_archived(row: ArchivedTick) -> Self {
         Self {
@@ -164,6 +206,49 @@ pub(crate) struct StreamFeed {
     pub(crate) exponent: Option<i32>,
     #[serde(default)]
     pub(crate) confidence: Option<i64>,
+    #[serde(default)]
+    pub(crate) publisher_count: Option<i32>,
+    #[serde(default)]
+    pub(crate) market_session: Option<String>,
+    #[serde(default)]
+    pub(crate) feed_update_timestamp: Option<i64>,
+    #[serde(default)]
+    pub(crate) update_market_session: Option<String>,
+}
+
+/// A number REST history sends as a decimal string or a bare integer.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum IntOrString {
+    Int(i64),
+    String(String),
+}
+
+impl IntOrString {
+    fn mantissa(&self, field: &str) -> Result<i64> {
+        match self {
+            Self::Int(value) => Ok(*value),
+            Self::String(text) => mantissa(Some(text), field).map(|v| v.expect("some")),
+        }
+    }
+}
+
+/// One row of REST `price/range`. Fields Pyth reports as `null` (older
+/// history has no `feed_update_timestamp`) are absent, not zero.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HistoryRow {
+    pub(crate) price_feed_id: u32,
+    pub(crate) publish_time: i64,
+    #[serde(default)]
+    pub(crate) price: Option<IntOrString>,
+    #[serde(default)]
+    pub(crate) best_bid_price: Option<IntOrString>,
+    #[serde(default)]
+    pub(crate) best_ask_price: Option<IntOrString>,
+    #[serde(default)]
+    pub(crate) exponent: Option<i32>,
+    #[serde(default)]
+    pub(crate) confidence: Option<IntOrString>,
     #[serde(default)]
     pub(crate) publisher_count: Option<i32>,
     #[serde(default)]

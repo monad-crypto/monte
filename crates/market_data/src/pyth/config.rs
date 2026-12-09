@@ -60,6 +60,7 @@ pub(super) struct Config {
     pub(super) data_dir: PathBuf,
     pub(super) channel: Channel,
     pub(super) ws_urls: Vec<String>,
+    pub(super) rest_url: String,
     pub(super) api_key: ApiKey,
     pub(super) run_seconds: Option<Duration>,
     pub(super) segment_duration: Option<Duration>,
@@ -71,6 +72,12 @@ impl Config {
     /// The recorder's settings, with the definition of every feed its
     /// recorded instruments file lists, from the catalogue (no key needed).
     pub(super) async fn from_env() -> Result<Self> {
+        Self::load(definitions::resolve).await
+    }
+
+    /// The settings, with each feed's definition from `resolve`: the
+    /// recorder takes only feeds live today, a backfill also those that were.
+    async fn load(resolve: Resolve) -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
         let ids = recorded_feed_ids()?;
         let channel = channel_env()?;
@@ -102,7 +109,7 @@ impl Config {
         let api_key = ApiKey::from_env()?;
         let http = rest_client("the Pyth Pro catalogue client")?;
         let catalogue = fetch_catalogue(&http, &rest_url).await?;
-        let markets = definitions::resolve(&ids, &catalogue, channel)
+        let markets = resolve(&ids, &catalogue, channel)
             .map_err(|error| anyhow!(error))
             .context("failed to resolve the recorded Pyth Pro feeds")?
             .into_iter()
@@ -112,6 +119,7 @@ impl Config {
             data_dir: market_data_root_env().join(definitions::ARCHIVE_DIR),
             channel,
             ws_urls,
+            rest_url,
             api_key,
             run_seconds: run_seconds_env()?,
             segment_duration: parse_segment_duration_env()?,
@@ -197,4 +205,51 @@ impl MarketConfig {
     pub(super) fn id(&self) -> u32 {
         self.definition.pyth_lazer_id
     }
+}
+
+type Resolve = fn(
+    &[u32],
+    &[definitions::CatalogueFeed],
+    Channel,
+) -> std::result::Result<Vec<definitions::MarketDefinition>, String>;
+
+#[derive(Clone, Debug)]
+pub(super) struct BackfillConfig {
+    pub(super) base: Config,
+    /// `{PYTH_PRO_ARCHIVE_ROOT}/pyth`: the archive a staged run will be
+    /// promoted into, whose recorded channel the backfill must match.
+    /// `backfill.py` sets it; a run that writes straight into its archive
+    /// needs none.
+    pub(super) archive_dir: Option<PathBuf>,
+    pub(super) write_start_ns: i64,
+    pub(super) write_end_ns: i64,
+}
+
+impl BackfillConfig {
+    pub(super) async fn from_env() -> Result<Self> {
+        let base = Config::load(definitions::resolve_for_history).await?;
+        let write_start_ns = parse_i64_env("WRITE_START_NS")?;
+        let write_end_ns = parse_i64_env("WRITE_END_NS")?;
+        ensure!(write_start_ns >= 0, "WRITE_START_NS must be non-negative");
+        ensure!(
+            write_start_ns < write_end_ns,
+            "WRITE_START_NS must be less than WRITE_END_NS"
+        );
+        let archive_dir = env::var_os("PYTH_PRO_ARCHIVE_ROOT")
+            .filter(|root| !root.is_empty())
+            .map(|root| PathBuf::from(root).join(definitions::ARCHIVE_DIR));
+        Ok(Self {
+            base,
+            archive_dir,
+            write_start_ns,
+            write_end_ns,
+        })
+    }
+}
+
+fn parse_i64_env(name: &str) -> Result<i64> {
+    env::var(name)
+        .with_context(|| format!("{name} is required"))?
+        .parse()
+        .with_context(|| format!("invalid {name}"))
 }
