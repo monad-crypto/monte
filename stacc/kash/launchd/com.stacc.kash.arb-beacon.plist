@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.stacc.kash.arb-beacon</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>${NODE_BIN}</string>
+    <string>${KASH_STACK}/agents/node_modules/tsx/dist/cli.mjs</string>
+    <string>${KASH_STACK}/agents/bridges/beacon/cli.ts</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
+    <string>--port</string>
+    <string>4030</string>
+    <string>--pulse-ms</string>
+    <string>1000</string>
+    <string>--monolith-program</string>
+    <string>7LHp1cBFPnEMvyLHbbQ9qsXtDby8JdTv1QFrYkcNDPeN</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>${KASH_STACK}/agents</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>${KASH_HOME}/.nvm/versions/node/v24.11.1/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>KASH_PROTOCOL_PROGRAM_ID</key>
+    <string>7LHp1cBFPnEMvyLHbbQ9qsXtDby8JdTv1QFrYkcNDPeN</string>
+    <key>NODE_ENV</key>
+    <string>production</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>StandardOutPath</key>
+  <string>${KASH_HOME}/Library/Logs/kash-superearner/arb-beacon.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>${KASH_HOME}/Library/Logs/kash-superearner/arb-beacon.err.log</string>
+</dict>
+</plist>
+

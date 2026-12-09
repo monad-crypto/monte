@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>KASH_PROTOCOL_PROGRAM_ID</key>
+		<string>7LHp1cBFPnEMvyLHbbQ9qsXtDby8JdTv1QFrYkcNDPeN</string>
+		<key>NODE_ENV</key>
+		<string>production</string>
+		<key>PATH</key>
+		<string>${KASH_HOME}/.nvm/versions/node/v24.11.1/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.stacc.kash.keeper-scanner</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>while true; do ${NODE_BIN} ${KASH_STACK}/ops/live_arb_inducer.ts --activate --key-331n ${KEYPAIR_331N} --key-12nqk ${KEYPAIR_12NQK} --rpc "${HOLOSOL_RPC_URL}" 2&gt;&amp;1 | tail -2; sleep 60; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/keeper-scanner.err.log</string>
+	<key>StandardOutPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/keeper-scanner.log</string>
+	<key>WorkingDirectory</key>
+	<string>${KASH_STACK}/agents</string>
+</dict>
+</plist>
+

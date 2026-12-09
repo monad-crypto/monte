@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>NODE_ENV</key>
+		<string>production</string>
+		<key>PATH</key>
+		<string>${KASH_HOME}/.nvm/versions/node/v24.11.1/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.stacc.kash.fee-wall</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>while true; do ${KASH_STACK}/ops/run_with_timeout.sh 180 ${NODE_BIN} ${KASH_STACK}/ops/fee_wall_engine.ts --apply --scope all --window-sec 120 --hot-bps 100 --cold-bps 35 --min-flow-ratio 0.0001 --max-actions 2; sleep 3; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/fee-wall.err.log</string>
+	<key>StandardOutPath</key>
+	<string>${KASH_HOME}/Library/Logs/kash-superearner/fee-wall.log</string>
+	<key>WorkingDirectory</key>
+	<string>${KASH_STACK}</string>
+</dict>
+</plist>
+
