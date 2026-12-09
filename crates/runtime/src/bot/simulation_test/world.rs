@@ -12,11 +12,11 @@
 //! and starts from it, `Stopped` until an operator resumes it.
 
 use super::feed::{Crashed, SimFeed};
-use super::plan::{Plan, TRADED};
+use super::plan::Plan;
 use super::venue::{Key, SimVenue, Venue};
 use super::*;
-use monte_core::clock::SimulatedClock;
 use crate::build_strategy_engine_starting_at;
+use monte_core::clock::SimulatedClock;
 use monte_venues::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,7 +45,7 @@ const MAX_PROCESSES: usize = 64;
 pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
     let clock = Rc::new(SimulatedClock::install(plan.run.start_ns));
     let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
-    let traded = InstrumentId::from(TRADED);
+    let traded = InstrumentId::from(plan.market.traded_instrument.as_str());
     let market = Rc::new(market::generate(plan));
     let venue = Rc::new(RefCell::new(Venue::new(plan, Rc::clone(&market))));
     let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock));
@@ -61,9 +61,11 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         }
     };
     record.push(format!(
-        "{} run starts: {} over {}ms; {crashes_at}; restarts after {}ms, operator resume {}; \
-         NATS disconnect {}",
+        "{} run starts: traded {} reference {}; {} over {}ms; {crashes_at}; restarts after {}ms, \
+         operator resume {}; NATS disconnect {}",
         plan.run.start_ns,
+        plan.market.traded_instrument,
+        plan.market.reference_instrument,
         count(market.len(), "market event"),
         plan.run.duration_ms,
         plan.restart.delay_ms,

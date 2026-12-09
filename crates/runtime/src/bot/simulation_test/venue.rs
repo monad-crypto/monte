@@ -22,7 +22,7 @@
 //! only of its own.
 
 use super::market::{MarketEvent, MarketEventKind};
-use super::plan::{Plan, TRADED, VenuePlan};
+use super::plan::{Plan, VenuePlan};
 use super::rng::Rng;
 use super::*;
 use monte_core::{Side, TimeInForce};
@@ -51,7 +51,7 @@ struct Resting {
 }
 
 pub(super) struct Venue {
-    traded: &'static str,
+    traded: String,
     plan: VenuePlan,
     latency_rng: Rng,
     report_rng: Rng,
@@ -84,7 +84,7 @@ impl Venue {
     pub(super) fn new(plan: &Plan, market: Rc<Vec<MarketEvent>>) -> Self {
         let rng = |name: &str| Rng::new(plan.seed, &format!("venue:{name}"));
         Self {
-            traded: TRADED,
+            traded: plan.market.traded_instrument.clone(),
             plan: plan.venue.clone(),
             latency_rng: rng("latency"),
             report_rng: rng("report"),
