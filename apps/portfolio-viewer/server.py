@@ -73,7 +73,7 @@ class TelemetryHistory:
         self.rows = deque(maxlen=1800)
         self.lock = Lock()
 
-    def read(self, latest):
+    def read(self, latest, cutoff=None):
         with self.lock:
             prefix = latest.name.removesuffix('.latest.json')
             files = [latest.with_name(prefix + '.jsonl')]
@@ -115,6 +115,8 @@ class TelemetryHistory:
                     self.rows.append(row)
             pnl, exposure = [], []
             for row in self.rows:
+                if cutoff is not None and row['market_time_ns'] > cutoff:
+                    continue
                 assets = {}
                 for market in row.get('markets', []):
                     if not market.get('instrument'):
@@ -151,7 +153,7 @@ class LivePaper:
         state['cached_strategy_mode'] = state.get('strategy_mode')
         if age > 5:
             state['strategy_mode'] = 'Unknown · stale snapshot'
-        pnl, exposure = self.telemetry_history.read(paths[-1])
+        pnl, exposure = self.telemetry_history.read(paths[-1], state['market_time_ns'])
         state['pnl_history'] = pnl
         state['exposure_history'] = exposure
         state['history_retention_samples'] = 1800

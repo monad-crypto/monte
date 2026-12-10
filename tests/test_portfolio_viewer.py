@@ -67,6 +67,7 @@ class PortfolioViewerTests(unittest.TestCase):
             (root/'session-portfolio.0001.jsonl').write_text(json.dumps(invalid)+'\n')
             pnl,exposure=history.read(latest)
             self.assertEqual(len(pnl),3)
+            self.assertEqual(len(history.read(latest, cutoff=2*10**9)[1]),2)
             self.assertEqual(exposure[0]['assets']['HYPERLIQUID.BTCUSDCP'],10)
             for row in exposure[:2]:
                 values=list(row['assets'].values())
