@@ -1,0 +1,139 @@
+// Settings: every preference the console keeps, in one place. Each also has
+// its own control where it is used (a shortcut, a command, a button on the
+// page); here they are together, with what each does.
+
+import { useState, type ReactNode } from "react";
+import { Button, Icon, KeyCombo, type IconName, Segmented, Select, Stepper, Switch, Tabs, useToast } from "../../ds/index.ts";
+import { backendLabel, controlsEnabled } from "../../lib/api.ts";
+import { isDesktop, toggleDrawer, toggleWatch } from "../../lib/desktop.ts";
+import { LEVELS, MARKET_WINDOWS, setPref, state, useTopics } from "../../lib/store.ts";
+import { toggleNotifications } from "../../app/notifications.ts";
+import { RANGES } from "../strategy/PerformanceTab.tsx";
+import { AppearanceSettings } from "./Appearance.tsx";
+import "./settings.css";
+
+type Tab = "general" | "appearance" | "keyboard" | "views" | "desktop" | "connection";
+
+/** One setting: what it is and what it does on the left, its control on the right. */
+function Row({ icon, title, detail, children }: { icon: IconName; title: string; detail?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="settings__row">
+      <span className="settings__icon" aria-hidden><Icon name={icon} size={16} /></span>
+      <div className="settings__text">
+        <span className="settings__name">{title}</span>
+        {detail ? <span className="settings__detail">{detail}</span> : null}
+      </div>
+      <div className="settings__control">{children}</div>
+    </div>
+  );
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return <Switch checked={checked} onChange={onChange}><span className="sr-only">{label}</span></Switch>;
+}
+
+/** A heading inside a tab, when it holds settings for more than one page. */
+function Group({ children }: { children: ReactNode }) {
+  return <div className="settings__group">{children}</div>;
+}
+
+export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
+  useTopics("prefs", "status");
+  const toast = useToast();
+  const [tab, setTab] = useState<Tab>("general");
+  const prefs = state.prefs;
+  const tabs: { value: Tab; label: string }[] = [
+    { value: "general", label: "General" },
+    { value: "appearance", label: "Appearance" },
+    { value: "keyboard", label: "Keyboard" },
+    { value: "views", label: "Views" },
+    ...(isDesktop ? [{ value: "desktop" as const, label: "Desktop" }] : []),
+    { value: "connection", label: "Connection" },
+  ];
+  return (
+    <div className="page settings">
+      <h1 className="settings__heading">Settings</h1>
+      <div className="settings__panel">
+        <div className="settings__tabs"><Tabs label="Settings" items={tabs} value={tab} onChange={setTab} /></div>
+        <div className="settings__rows" role="tabpanel" aria-label={tabs.find(t => t.value === tab)?.label}>
+          {tab === "general" ? (
+            <>
+              <Row icon="sun" title="Theme" detail={<>Light or dark; palettes and colours under Appearance. Also <KeyCombo keys="shift+t" /></>}>
+                <Select label="Theme" value={prefs.themeMode} onChange={value => setPref("themeMode", value)} options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }, { value: "system", label: "System" }]} />
+              </Row>
+              <Row icon="bell" title="Desktop notifications" detail={`New critical alerts and a lost connection, while ${isDesktop ? "monte" : "this tab"} is not in front.`}>
+                <Toggle label="Desktop notifications" checked={prefs.notify} onChange={() => void toggleNotifications(toast)} />
+              </Row>
+              <Row icon="sidebar" title="Folded navigation" detail={<>Only icons and status dots down the left. Also <KeyCombo keys="mod+b" /></>}>
+                <Toggle label="Folded navigation" checked={prefs.navCollapsed} onChange={on => setPref("navCollapsed", on)} />
+              </Row>
+              <Row icon="grip" title="Card order" detail="Cards you dragged into another order, on every page, go back to their own.">
+                <Button size="sm" variant="secondary" disabled={Object.keys(prefs.layouts).length === 0} onClick={() => { setPref("layouts", {}); toast("Cards back in their own order", "ok"); }}>Reset</Button>
+              </Row>
+            </>
+          ) : null}
+          {tab === "appearance" ? <AppearanceSettings /> : null}
+          {tab === "keyboard" ? (
+            <>
+              <Row icon="keyboard" title="Single-key shortcuts" detail="Keys such as j, k and g o. Turn them off for voice input.">
+                <Toggle label="Single-key shortcuts" checked={prefs.characterKeys} onChange={on => setPref("characterKeys", on)} />
+              </Row>
+              <Row icon="log" title="Every shortcut" detail={<>All of them, by page. Also <KeyCombo keys="?" /></>}>
+                <Button size="sm" variant="secondary" onClick={onShortcuts}>Show shortcuts</Button>
+              </Row>
+            </>
+          ) : null}
+          {tab === "views" ? (
+            <>
+              <Group>Overview</Group>
+              <Row icon="book" title="Books under the table" detail="The selected strategy's traded books, open below the strategies.">
+                <Toggle label="Books under the table" checked={prefs.overviewBooks} onChange={on => setPref("overviewBooks", on)} />
+              </Row>
+              <Group>Strategy page</Group>
+              <Row icon="chart" title="Performance range" detail="How much history the performance charts show.">
+                <Segmented label="Performance range" value={prefs.chartRange} onChange={value => setPref("chartRange", value)} options={RANGES} />
+              </Row>
+              <Row icon="layers" title="Book depth" detail="Levels each side in a strategy's books.">
+                <Stepper label="Levels" value={prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />
+              </Row>
+              <Group>Instruments</Group>
+              <Row icon="markets" title="Chart window" detail="Time shown by market charts.">
+                <Segmented label="Chart window" value={prefs.marketWindow} onChange={value => setPref("marketWindow", value)} options={MARKET_WINDOWS.map(w => ({ value: w.value, label: w.label }))} />
+              </Row>
+              <Row icon="orders" title="Our orders on charts" detail="Each order's life and our fills, drawn over the market.">
+                <Toggle label="Our orders on charts" checked={prefs.marketOrders} onChange={on => setPref("marketOrders", on)} />
+              </Row>
+              <Row icon="layers" title="Book depth" detail="Levels each side in the instrument books.">
+                <Stepper label="Levels" value={prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
+              </Row>
+            </>
+          ) : null}
+          {tab === "desktop" ? (
+            <>
+              <Row icon="panelRight" title="Drawer" detail={<>A small monte on a screen edge or in the notch. Also <KeyCombo keys="mod+shift+d" /></>}>
+                <Button size="sm" variant="secondary" onClick={() => toggleDrawer()}>Show or hide</Button>
+              </Row>
+              <Row icon="popout" title="Watch window" detail={<>The fleet in a few lines, kept above other apps. Also <KeyCombo keys="mod+shift+m" /></>}>
+                <Button size="sm" variant="secondary" onClick={() => toggleWatch()}>Show or hide</Button>
+              </Row>
+            </>
+          ) : null}
+          {tab === "connection" ? (
+            <>
+              <Row icon="pulse" title="Backend" detail="Where the console reads the fleet from.">
+                <span className="settings__value">{backendLabel}</span>
+              </Row>
+              <Row icon="bolt" title="Controls" detail={controlsEnabled ? "This console can change strategy modes and limits." : "Read only: modes and limits are changed elsewhere."}>
+                <span className="settings__value">{controlsEnabled ? "On" : "Off"}</span>
+              </Row>
+              <Row icon="info" title="State" detail={state.connection.message || undefined}>
+                <span className="settings__value">{{ live: "Live", degraded: "Degraded", down: "Disconnected", connecting: "Connecting" }[state.connection.state]}</span>
+              </Row>
+            </>
+          ) : null}
+        </div>
+      </div>
+      <p className="settings__note">Kept in this {isDesktop ? "app" : "browser"}. A link to a view still carries that view's own choices.</p>
+    </div>
+  );
+}
