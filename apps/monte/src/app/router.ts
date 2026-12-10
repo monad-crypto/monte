@@ -1,5 +1,5 @@
 // Hash routes, so the console works from any static host and inside a
-// desktop shell: #/overview, #/strategy/<id>, #/markets. What a page shows
+// desktop shell: #/overview, #/strategy/<id>, #/markets, #/settings. What a page shows
 // rides along as query parameters (#/overview?columns=risk&show=all), so a
 // link opens the same view for whoever follows it.
 
@@ -8,7 +8,12 @@ import { useSyncExternalStore } from "react";
 export type Route =
   | { page: "overview" }
   | { page: "markets" }
-  | { page: "strategy"; id: string };
+  | { page: "settings" }
+  | { page: "strategy"; id: string }
+  /** The fleet in a few lines, for a small window kept above the others. */
+  | { page: "watch" }
+  /** A small monte on a screen edge, folded to a tab or opened into a panel. */
+  | { page: "drawer" };
 
 function splitHash(hash: string): { path: string; query: string } {
   const text = hash.replace(/^#\/?/, "");
@@ -19,6 +24,9 @@ function splitHash(hash: string): { path: string; query: string } {
 export function parseRoute(hash: string): Route {
   const parts = splitHash(hash).path.split("/");
   if (parts[0] === "markets") return { page: "markets" };
+  if (parts[0] === "settings") return { page: "settings" };
+  if (parts[0] === "watch") return { page: "watch" };
+  if (parts[0] === "drawer") return { page: "drawer" };
   if (parts[0] === "strategy" && parts[1]) return { page: "strategy", id: decodeURIComponent(parts.slice(1).join("/")) };
   return { page: "overview" };
 }
