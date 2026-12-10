@@ -1146,16 +1146,22 @@ canvas.market-price-canvas {
 .book-table td.price { color: var(--text); }
 .ask-row .qty { color: var(--ask); }
 .bid-row .qty { color: var(--bid); }
+.book-table tr.spacer-row td {
+  border-bottom-color: transparent;
+  user-select: none;
+}
 .mid-row td {
   background: var(--nav-bg);
   color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: 11px;
   height: 28px;
-  text-align: center;
 }
 /* Keep the center label out of intrinsic table column sizing. */
-.mid-label { position: relative; }
+.book-table .mid-row td.mid-label {
+  font: 500 11px/16px var(--font-sans);
+  letter-spacing: 0;
+  position: relative;
+  text-align: left;
+}
 .mid-label-text {
   position: absolute;
   left: 8px;

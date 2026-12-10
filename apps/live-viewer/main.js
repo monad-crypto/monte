@@ -178,8 +178,8 @@ function renderLadder(instrument) {
   const meta = [
     channel && channel.toLowerCase() !== "default" ? channel : null,
     book?.publisher_sequence != null ? `seq ${book.publisher_sequence}` : null,
-    book?.spread_bps != null ? `${formatNumber(book.spread_bps, 2)} bps` : null,
     book?.mid != null ? `mid ${formatPrice(book.mid)}` : null,
+    book?.spread_bps != null ? `${formatNumber(book.spread_bps, 2)} bps` : null,
   ].filter(Boolean).join(" · ");
   const body = book ? renderBookRows(book) : `<div class="waiting">waiting for data</div>`;
   return `<section class="ladder">
@@ -200,12 +200,15 @@ function renderBookRows(book) {
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
   const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
+  const spacerRow = `<tr class="spacer-row" aria-hidden="true"><td colspan="3">&nbsp;</td></tr>`;
+  const upperSpacers = spacerRow.repeat(Math.max(0, depth - asks.length));
+  const lowerSpacers = spacerRow.repeat(Math.max(0, depth - bids.length));
   return `<div class="book-scroll"><table class="book-table">
     <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="depth">Depth</th></tr></thead>
     <tbody>
-      ${asks.map(level => renderLevel(level, maxQty, "ask-row", qtyFractionDigits, priceFractionDigits)).join("")}
+      ${upperSpacers}${asks.map(level => renderLevel(level, maxQty, "ask-row", qtyFractionDigits, priceFractionDigits)).join("")}
       <tr class="mid-row"><td colspan="3">${midLabel(book)}</td></tr>
-      ${bids.map(level => renderLevel(level, maxQty, "bid-row", qtyFractionDigits, priceFractionDigits)).join("")}
+      ${bids.map(level => renderLevel(level, maxQty, "bid-row", qtyFractionDigits, priceFractionDigits)).join("")}${lowerSpacers}
     </tbody>
   </table></div>`;
 }
@@ -221,8 +224,8 @@ function renderLevel(level, maxQty, cls, qtyFractionDigits, priceFractionDigits)
 
 function midLabel(book) {
   const parts = [];
-  if (book.spread_bps != null) parts.push(`${formatNumber(book.spread_bps, 2)} bps`);
   if (book.mid != null) parts.push(`mid ${formatPrice(book.mid)}`);
+  if (book.spread_bps != null) parts.push(`${formatNumber(book.spread_bps, 2)} bps`);
   return escapeHtml(parts.join(" · ") || "spread");
 }
 
