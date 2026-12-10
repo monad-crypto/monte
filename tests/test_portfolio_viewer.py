@@ -48,3 +48,35 @@ class PortfolioViewerTests(unittest.TestCase):
                 self.assertEqual(paper.state()['status'], 'warming up / paused')
             with patch.object(module.time, 'time_ns', return_value=7*10**9):
                 self.assertEqual(paper.state()['status'], 'attention')
+
+    def test_native_history_keeps_sample_marks_across_segments_and_gaps(self):
+        def sample(t, btc, eth, valid=True):
+            return dict(market_time_ns=t*10**9, pnl_after_fees=t, net_exposure=btc+eth,
+                        gross_exposure=abs(btc)+abs(eth), markets=[dict(
+                            instrument='HYPERLIQUID.'+asset+'USDCP', position_usd=value,
+                            valid=valid if asset=='BTC' else True)
+                            for asset,value in [('BTC',btc),('ETH',eth),('SOL',0)]])
+        with TemporaryDirectory() as directory:
+            root=Path(directory);base=root/'session-portfolio.jsonl';latest=root/'session-portfolio.latest.json'
+            first,second,invalid=sample(1,10,-3),sample(2,20,-6),sample(6,40,-12,False)
+            line=json.dumps(second)+'\n'
+            base.write_text(json.dumps(first)+'\n'+line[:20])
+            history=module.TelemetryHistory()
+            self.assertEqual(len(history.read(latest)[1]),1)
+            with base.open('a') as f:f.write(line[20:])
+            (root/'session-portfolio.0001.jsonl').write_text(json.dumps(invalid)+'\n')
+            pnl,exposure=history.read(latest)
+            self.assertEqual(len(pnl),3)
+            self.assertEqual(exposure[0]['assets']['HYPERLIQUID.BTCUSDCP'],10)
+            for row in exposure[:2]:
+                values=list(row['assets'].values())
+                self.assertEqual(row['net'],sum(values))
+                self.assertEqual(row['gross'],sum(abs(v) for v in values))
+            self.assertIsNone(exposure[2]['assets']['HYPERLIQUID.BTCUSDCP'])
+            self.assertIsNone(exposure[2]['net'])
+            other=root/'new-portfolio.latest.json'
+            (root/'new-portfolio.jsonl').write_text(''.join(json.dumps(sample(t,0,0))+'\n' for t in range(1,1803)))
+            pnl,exposure=history.read(other)
+            self.assertEqual(len(exposure),1800)
+            self.assertEqual(exposure[0]['timestamp_ns'],3*10**9)
+            self.assertEqual(exposure[-1]['assets']['HYPERLIQUID.BTCUSDCP'],0)

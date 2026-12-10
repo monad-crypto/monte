@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
+import math
+from threading import Lock
 from bisect import bisect_right
 from datetime import datetime, timezone
 from functools import partial
@@ -62,11 +65,76 @@ class Replay:
         return state
 
 
+class TelemetryHistory:
+    """Last1,800 actual native samples; read append-only segments incrementally."""
+    def __init__(self):
+        self.session = None
+        self.offsets = {}
+        self.rows = deque(maxlen=1800)
+        self.lock = Lock()
+
+    def read(self, latest):
+        with self.lock:
+            prefix = latest.name.removesuffix('.latest.json')
+            files = [latest.with_name(prefix + '.jsonl')]
+            files += sorted(latest.parent.glob(prefix + '.[0-9][0-9][0-9][0-9].jsonl'))
+            files = [p for p in files if p.exists()]
+            if self.session != prefix:
+                self.session = prefix
+                self.rows.clear()
+                self.offsets.clear()
+                budget = 32 * 1024**2
+                for path in reversed(files):
+                    size = path.stat().st_size
+                    start = max(0, size-budget)
+                    self.offsets[path] = start
+                    budget = max(0, budget-size)
+                    if start and start < size:
+                        with path.open('rb') as stream:
+                            stream.seek(start)
+                            stream.readline()
+                            self.offsets[path] = stream.tell()
+            for path in files:
+                with path.open('rb') as stream:
+                    stream.seek(self.offsets.get(path, 0))
+                    while True:
+                        line = stream.readline(1024**2)
+                        if not line.endswith(b'\n'):
+                            break  # Keep a partial append for the next poll.
+                        self.offsets[path] = stream.tell()
+                        try:
+                            row = json.loads(line)
+                            stamp = row['market_time_ns']
+                        except (ValueError, KeyError):
+                            continue
+                        if not self.rows or stamp > self.rows[-1]['market_time_ns']:
+                            self.rows.append(row)
+            if not files:
+                row = json.loads(latest.read_text())
+                if not self.rows or row['market_time_ns'] != self.rows[-1]['market_time_ns']:
+                    self.rows.append(row)
+            pnl, exposure = [], []
+            for row in self.rows:
+                assets = {}
+                for market in row.get('markets', []):
+                    if not market.get('instrument'):
+                        continue
+                    value = market.get('position_usd')
+                    assets[market['instrument']] = value if market.get('valid') and isinstance(value, (float, int)) and math.isfinite(value) else None
+                valid = len(assets) == 3 and all(v is not None for v in assets.values())
+                exposure.append(dict(timestamp_ns=row['market_time_ns'],
+                    net=row.get('net_exposure') if valid else None,
+                    gross=row.get('gross_exposure') if valid else None, assets=assets))
+                pnl.append([row['market_time_ns'], row.get('pnl_after_fees')])
+            return pnl, exposure
+
+
 class LivePaper:
     def __init__(self, directory: Path):
         self.directory=directory.resolve()
         self.manifest=json.loads((self.directory/'manifest.json').read_text())
         self.history=[]
+        self.telemetry_history=TelemetryHistory()
 
     def state(self):
         paths=sorted(self.directory.glob('*-portfolio.latest.json'))
@@ -80,10 +148,13 @@ class LivePaper:
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
             snapshot_time_ns=state['market_time_ns'],run_id=self.manifest['run_id'],
             parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],limitations=self.manifest['limitations'],progress=0)
-        stamp=state['market_time_ns']
-        if not self.history or self.history[-1][0]!=stamp:
-            self.history.append([stamp,state['pnl_after_fees']]);self.history=self.history[-1800:]
-        state['pnl_history']=self.history
+        state['cached_strategy_mode'] = state.get('strategy_mode')
+        if age > 5:
+            state['strategy_mode'] = 'Unknown · stale snapshot'
+        pnl, exposure = self.telemetry_history.read(paths[-1])
+        state['pnl_history'] = pnl
+        state['exposure_history'] = exposure
+        state['history_retention_samples'] = 1800
         events=[]
         for path in sorted(self.directory.glob('*-actions.csv'))+sorted(self.directory.glob('*-responses.csv')):
             import csv,io

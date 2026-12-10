@@ -243,5 +243,6 @@ use local receive time for simulated execution, while source packet timestamps
 remain in the native audit. Invalid feeds pause quoting. Transport failure stops
 safely; automatic reconnect preserving queue state is not implemented. Restart
 creates a new flat session: preserve the old run and choose a new output folder.
-Telemetry stops at64MiB per session; also set a local disk/output guard for a
+Telemetry rotates into64MiB segments without deleting audit data, with a hard
+maximum of16 segments per session (1GiB). Also set a local disk/output guard for a
 long-running session. No profitability or fill-probability claim is made.

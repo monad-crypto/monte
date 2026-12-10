@@ -13,6 +13,10 @@ pub(crate) struct PortfolioOutput {
     next_ns: Timestamp,
     bytes: usize,
     latest_path: std::path::PathBuf,
+    path: std::path::PathBuf,
+    segment: usize,
+    segment_limit: usize,
+    max_segments: usize,
 }
 
 impl PortfolioOutput {
@@ -22,6 +26,10 @@ impl PortfolioOutput {
             next_ns: 0,
             bytes: 0,
             latest_path: path.with_extension("latest.json"),
+            path: path.to_owned(),
+            segment: 0,
+            segment_limit: 64 * 1024 * 1024,
+            max_segments: 16,
         })
     }
     pub(crate) fn write(
@@ -81,17 +89,74 @@ impl PortfolioOutput {
             "risk_reason":policy.last_gate_reason,"strategy_mode":format!("{:?}",engine.strategy.state.mode)});
         let mut bytes = serde_json::to_vec(&row)?;
         bytes.push(b'\n');
-        self.bytes += bytes.len();
-        if self.bytes > 64 * 1024 * 1024 {
-            return Err(io::Error::other("portfolio telemetry exceeds64MiB"));
+        self.write_bytes(&bytes)
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() > self.segment_limit {
+            return Err(io::Error::other(
+                "portfolio telemetry row exceeds segment limit",
+            ));
         }
-        self.writer.write_all(&bytes)?;
+        if self.bytes + bytes.len() > self.segment_limit {
+            let segment = self.segment + 1;
+            if segment >= self.max_segments {
+                return Err(io::Error::other(
+                    "portfolio telemetry reaches bounded session segment cap",
+                ));
+            }
+            self.writer.flush()?;
+            let stem = self.path.file_stem().unwrap().to_string_lossy();
+            let path = self
+                .path
+                .with_file_name(format!("{stem}.{segment:04}.jsonl"));
+            let file = File::options().write(true).create_new(true).open(path)?;
+            self.writer = BufWriter::new(file);
+            self.segment = segment;
+            self.bytes = 0;
+        }
+        self.writer.write_all(bytes)?;
         self.writer.flush()?;
+        self.bytes += bytes.len();
         let temporary = self.latest_path.with_extension("tmp");
-        std::fs::write(&temporary, &bytes)?;
+        std::fs::write(&temporary, bytes)?;
         std::fs::rename(temporary, &self.latest_path)
     }
     pub(crate) fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rotation_preserves_rows_and_latest_and_stops_at_total_cap() {
+        let root =
+            std::env::temp_dir().join(format!("monte-telemetry-rotation-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("session-portfolio.jsonl");
+        let mut output = PortfolioOutput::create(&path).unwrap();
+        output.segment_limit = 4;
+        output.max_segments = 2;
+        for row in [b"1\n", b"2\n", b"3\n", b"4\n"] {
+            output.write_bytes(row).unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"1\n2\n");
+        assert_eq!(
+            std::fs::read(root.join("session-portfolio.0001.jsonl")).unwrap(),
+            b"3\n4\n"
+        );
+        assert_eq!(std::fs::read(&output.latest_path).unwrap(), b"4\n");
+        assert!(
+            output
+                .write_bytes(b"5\n")
+                .unwrap_err()
+                .to_string()
+                .contains("session segment cap")
+        );
+        assert!(!root.join("session-portfolio.0002.jsonl").exists());
+        drop(output);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
