@@ -666,3 +666,192 @@ fn a_new_bid_drops_the_stale_asks_it_crosses() {
     assert_eq!(resting, [OrderKey::new(25, 2), OrderKey::new(26, 3)]);
     assert!(book.expired_orders.contains_key(&OrderKey::new(25, 1)));
 }
+
+/// Caller-chosen `OrderRequest` fields can be `>= 2^63` (clamped to `u64::MAX`
+/// on decode). Avro `long` is signed, so writing them with `as i64` produced
+/// negative values that broke `Option<u64>` readers in replay and recovery.
+#[test]
+fn u64_fields_at_or_above_i64_max_round_trip_through_replay_and_recovery() {
+    let config = mon();
+    let mut venue = PerplVenue::new(
+        [0; 20],
+        vec![config.clone()],
+        None,
+        None,
+        std::time::Duration::from_secs(60),
+    );
+    let mut state = PerplState {
+        markets: vec![PerplMarketState {
+            market_id: config.id,
+            ..Default::default()
+        }],
+    };
+    let events = vec![
+        decoded(
+            1,
+            0,
+            RawPayload::OrderRequest(OrderRequest {
+                perp_id: config.id,
+                account_id: 25,
+                order_desc_id: u64::MAX,
+                order_id: u64::MAX,
+                order_type: OrderType::OpenLong,
+                price_pns: 21_000u64.into(),
+                lot_lns: 100u64.into(),
+                expiry_block: Some(u64::MAX),
+                post_only: true,
+                fill_or_kill: false,
+                immediate_or_cancel: false,
+                max_matches: u64::MAX,
+                leverage_hdths: 1u64 << 63,
+                last_execution_block: Some(u64::MAX),
+                amount_cns: BigInt::zero(),
+                max_neg_pnl_collat_bps: u64::MAX,
+                gas_left: u64::MAX,
+            }),
+        ),
+        decoded(
+            1,
+            1,
+            RawPayload::OrderPlaced(OrderPlaced {
+                order_id: 1,
+                lot_lns: 100u64.into(),
+                locked_balance_cns: BigUint::zero(),
+                amount_cns: BigInt::zero(),
+                balance_cns: BigUint::zero(),
+            }),
+        ),
+        decoded(
+            1,
+            2,
+            RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
+        ),
+    ];
+
+    let mut output = BlockOutput::default();
+    for event in &events {
+        venue
+            .apply_decoded(
+                &mut state,
+                event,
+                &mut output,
+                &crate::onchain::HeldMarkets::default(),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        state.markets[0]
+            .orders
+            .get(&OrderKey::new(25, 1))
+            .and_then(|order| order.expiry_block),
+        Some(u64::MAX)
+    );
+
+    // Every caller-clamped long in the OrderRequest Avro payload must be
+    // clamped to i64::MAX rather than wrapping negative.
+    let Value::Record(top_fields) = &output.rows[0].1 else {
+        panic!("expected order event record");
+    };
+    let Value::Union(0, req_val) = &top_fields
+        .iter()
+        .find(|(name, _)| name == "payload")
+        .unwrap()
+        .1
+    else {
+        panic!("expected OrderRequest union branch");
+    };
+    let Value::Record(req_fields) = req_val.as_ref() else {
+        panic!("expected OrderRequest record");
+    };
+    for field_name in [
+        "orderDescId",
+        "orderId",
+        "maxMatches",
+        "leverageHdths",
+        "maxNegPnlCollatBPS",
+        "gasLeft",
+    ] {
+        let value = &req_fields
+            .iter()
+            .find(|(name, _)| name == field_name)
+            .unwrap()
+            .1;
+        assert_eq!(
+            *value,
+            Value::Long(i64::MAX),
+            "{field_name} must clamp to i64::MAX"
+        );
+    }
+    for field_name in ["expiryBlock", "lastExecutionBlock"] {
+        let value = &req_fields
+            .iter()
+            .find(|(name, _)| name == field_name)
+            .unwrap()
+            .1;
+        assert!(
+            matches!(value, Value::Union(1, inner) if **inner == Value::Long(i64::MAX)),
+            "{field_name} must clamp to Some(i64::MAX), got {value:?}"
+        );
+    }
+
+    let root = std::env::temp_dir().join(format!(
+        "perpl-clamped-u64-roundtrip-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+
+    // Round-trip through replay's order_events reader (ArchivedOrderRequest / ArchivedOrder).
+    let events_path = root.join("order_events.avro");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut writer = apache_avro::Writer::new(order_event_schema(), Vec::new());
+    for (_, row) in &output.rows {
+        writer.append(row.clone()).unwrap();
+    }
+    std::fs::write(&events_path, writer.into_inner().unwrap()).unwrap();
+    let mut replayed_events = Vec::new();
+    read_order_event_rows(
+        Segments::transient().rows(&events_path).unwrap(),
+        0,
+        i64::MAX,
+        &mut replayed_events,
+        &mut None,
+    )
+    .unwrap();
+    assert_eq!(replayed_events.len(), output.rows.len());
+    let placed_expiry = replayed_events
+        .iter()
+        .find_map(|event| match &event.book_event {
+            Some(BookEvent::Place(order)) => Some(order.expiry_block),
+            _ => None,
+        });
+    assert_eq!(placed_expiry, Some(Some(i64::MAX as u64)));
+
+    // Round-trip through recovery's orderbook_snapshots reader (recover::ArchivedOrder).
+    let snap_dir = root
+        .join("perpl/orderbook_snapshots")
+        .join(config.id.to_string())
+        .join("2026")
+        .join("01")
+        .join("01");
+    std::fs::create_dir_all(&snap_dir).unwrap();
+    let snap_path = snap_dir.join("1000000000.avro");
+    let snap_row = build_snapshot_avro(1_000_000_000, 1, &state.markets[0], &config).unwrap();
+    let mut snap_writer = apache_avro::Writer::new(snapshot_schema(), Vec::new());
+    snap_writer.append(snap_row).unwrap();
+    std::fs::write(&snap_path, snap_writer.into_inner().unwrap()).unwrap();
+
+    let (recovered_book, snapshot_block, _) = recover::newest_snapshot(&root, &config, i64::MAX)
+        .unwrap()
+        .expect("snapshot recovered");
+    assert_eq!(snapshot_block, Some(1));
+    assert_eq!(
+        recovered_book
+            .orders
+            .get(&OrderKey::new(25, 1))
+            .and_then(|order| order.expiry_block),
+        Some(i64::MAX as u64)
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+

@@ -29,19 +29,19 @@ pub(super) fn build_order_event_avro(
         ("eventType".to_string(), event_type_avro(payload)),
         (
             "blockNumber".to_string(),
-            Value::Long(event.block_number as i64),
+            avro_long_from_u64(event.block_number),
         ),
         (
             "transactionIndex".to_string(),
-            Value::Long(event.transaction_index as i64),
+            avro_long_from_u64(event.transaction_index),
         ),
-        ("logIndex".to_string(), Value::Long(event.log_index as i64)),
+        ("logIndex".to_string(), avro_long_from_u64(event.log_index)),
         ("timestampNs".to_string(), Value::Long(event.timestamp_ns)),
         (
             "transactionHash".to_string(),
             Value::Fixed(32, event.transaction_hash.to_vec()),
         ),
-        ("marketId".to_string(), Value::Long(config.id as i64)),
+        ("marketId".to_string(), avro_long_from_u64(config.id)),
         ("symbol".to_string(), Value::String(config.symbol.clone())),
         ("payload".to_string(), payload_avro(payload, config)?),
         unreceived_field(),
@@ -94,21 +94,21 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
         } => Ok(Value::Union(
             13,
             Box::new(Value::Record(vec![
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
             ])),
         )),
         NormalizedPayload::OrderRequest(request) => {
             let mut fields = vec![
                 (
                     "accountId".to_string(),
-                    Value::Long(request.account_id as i64),
+                    avro_long_from_u64(request.account_id),
                 ),
                 (
                     "orderDescId".to_string(),
-                    Value::Long(request.order_desc_id as i64),
+                    avro_long_from_u64(request.order_desc_id),
                 ),
-                ("orderId".to_string(), Value::Long(request.order_id as i64)),
+                ("orderId".to_string(), avro_long_from_u64(request.order_id)),
                 (
                     "orderType".to_string(),
                     request.order_type.request_avro_enum(),
@@ -149,11 +149,11 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
                 ),
                 (
                     "maxMatches".to_string(),
-                    Value::Long(request.max_matches as i64),
+                    avro_long_from_u64(request.max_matches),
                 ),
                 (
                     "leverageHdths".to_string(),
-                    Value::Long(request.leverage_hdths as i64),
+                    avro_long_from_u64(request.leverage_hdths),
                 ),
                 optional_u64_field("lastExecutionBlock", request.last_execution_block),
                 (
@@ -162,9 +162,9 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
                 ),
                 (
                     "maxNegPnlCollatBPS".to_string(),
-                    Value::Long(request.max_neg_pnl_collat_bps as i64),
+                    avro_long_from_u64(request.max_neg_pnl_collat_bps),
                 ),
-                ("gasLeft".to_string(), Value::Long(request.gas_left as i64)),
+                ("gasLeft".to_string(), avro_long_from_u64(request.gas_left)),
             ]);
             Ok(Value::Union(0, Box::new(Value::Record(fields))))
         }
@@ -185,8 +185,8 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
         } => Ok(Value::Union(
             3,
             Box::new(Value::Record(vec![
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
                 (
                     "lockedBalanceCNSRaw".to_string(),
                     decimal_value_from_biguint(locked_balance_cns),
@@ -216,8 +216,8 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
                         CancelAuthority::Liquidator => Value::Enum(1, "Liquidator".to_string()),
                     },
                 ),
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
                 (
                     "lockedBalanceCNSRaw".to_string(),
                     decimal_value_from_biguint(locked_balance_cns),
@@ -226,8 +226,8 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
         )),
         NormalizedPayload::MakerOrderFilled(fill) => {
             let mut fields = vec![
-                ("accountId".to_string(), Value::Long(fill.account_id as i64)),
-                ("orderId".to_string(), Value::Long(fill.order_id as i64)),
+                ("accountId".to_string(), avro_long_from_u64(fill.account_id)),
+                ("orderId".to_string(), avro_long_from_u64(fill.order_id)),
             ];
             push_raw_scaled(
                 &mut fields,
@@ -322,8 +322,8 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
                     "reason".to_string(),
                     Value::String(reason.label().to_string()),
                 ),
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
                 ("priceRaw".to_string(), optional_biguint_decimal(price_raw)),
                 (
                     "remainingLotRaw".to_string(),
@@ -355,9 +355,9 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
         } => Ok(Value::Union(
             8,
             Box::new(Value::Record(vec![
-                ("reason".to_string(), Value::Long(*reason as i64)),
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
+                ("reason".to_string(), avro_long_from_u64(*reason)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
             ])),
         )),
         NormalizedPayload::UnableToCancelOrder {
@@ -366,8 +366,8 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
         } => Ok(Value::Union(
             9,
             Box::new(Value::Record(vec![
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
             ])),
         )),
         NormalizedPayload::MakerOrderSettlementFailed {
@@ -380,35 +380,35 @@ fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<V
         } => Ok(Value::Union(
             10,
             Box::new(Value::Record(vec![
-                ("accountId".to_string(), Value::Long(*account_id as i64)),
-                ("orderId".to_string(), Value::Long(*order_id as i64)),
-                ("orderType".to_string(), Value::Long(*order_type as i64)),
+                ("accountId".to_string(), avro_long_from_u64(*account_id)),
+                ("orderId".to_string(), avro_long_from_u64(*order_id)),
+                ("orderType".to_string(), avro_long_from_u64(*order_type)),
                 (
                     "priceRaw".to_string(),
                     decimal_value_from_biguint(price_raw),
                 ),
                 ("lotRaw".to_string(), decimal_value_from_biguint(lot_raw)),
-                ("reason".to_string(), Value::Long(*reason as i64)),
+                ("reason".to_string(), avro_long_from_u64(*reason)),
             ])),
         )),
         NormalizedPayload::OrderBatchCompleted(completed) => Ok(Value::Union(
             11,
             Box::new(Value::Record(vec![(
                 "gasLeft".to_string(),
-                Value::Long(completed.gas_left as i64),
+                avro_long_from_u64(completed.gas_left),
             )])),
         )),
         NormalizedPayload::PositionClosed(position) => Ok(Value::Union(
             12,
             Box::new(Value::Record(vec![
-                ("perpId".to_string(), Value::Long(position.perp_id as i64)),
+                ("perpId".to_string(), avro_long_from_u64(position.perp_id)),
                 (
                     "accountId".to_string(),
-                    Value::Long(position.account_id as i64),
+                    avro_long_from_u64(position.account_id),
                 ),
                 (
                     "positionType".to_string(),
-                    Value::Long(position.position_type as i64),
+                    avro_long_from_u64(position.position_type),
                 ),
                 (
                     "priceRaw".to_string(),
@@ -433,10 +433,10 @@ pub(super) fn order_payload_fields(
     include_amount: bool,
 ) -> Vec<(String, Value)> {
     let mut fields = vec![
-        ("orderId".to_string(), Value::Long(order.order_id as i64)),
+        ("orderId".to_string(), avro_long_from_u64(order.order_id)),
         (
             "accountId".to_string(),
-            Value::Long(order.account_id as i64),
+            avro_long_from_u64(order.account_id),
         ),
         ("side".to_string(), order.side.avro_enum()),
     ];
@@ -525,9 +525,9 @@ pub(super) fn build_snapshot_avro(
         ),
         (
             "snapshotBlockNumber".to_string(),
-            Value::Union(1, Box::new(Value::Long(snapshot_block_number as i64))),
+            Value::Union(1, Box::new(avro_long_from_u64(snapshot_block_number))),
         ),
-        ("marketId".to_string(), Value::Long(config.id as i64)),
+        ("marketId".to_string(), avro_long_from_u64(config.id)),
         ("symbol".to_string(), Value::String(config.symbol.clone())),
         (
             "lastBlockNumber".to_string(),
@@ -535,7 +535,7 @@ pub(super) fn build_snapshot_avro(
                 .last_position
                 .as_ref()
                 .map(|position| {
-                    Value::Union(1, Box::new(Value::Long(position.block_number as i64)))
+                    Value::Union(1, Box::new(avro_long_from_u64(position.block_number)))
                 })
                 .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null))),
         ),
@@ -560,7 +560,7 @@ pub(super) fn build_snapshot_avro(
             market
                 .last_position
                 .as_ref()
-                .map(|position| Value::Union(1, Box::new(Value::Long(position.log_index as i64))))
+                .map(|position| Value::Union(1, Box::new(avro_long_from_u64(position.log_index))))
                 .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null))),
         ),
         (
@@ -584,10 +584,10 @@ pub(super) fn build_snapshot_avro(
 
 pub(super) fn snapshot_order_value(order: &ActiveOrder, market: &MarketConfig) -> Result<Value> {
     let mut fields = vec![
-        ("orderId".to_string(), Value::Long(order.order_id as i64)),
+        ("orderId".to_string(), avro_long_from_u64(order.order_id)),
         (
             "accountId".to_string(),
-            Value::Long(order.account_id as i64),
+            avro_long_from_u64(order.account_id),
         ),
         (
             "orderType".to_string(),
@@ -612,15 +612,15 @@ pub(super) fn snapshot_order_value(order: &ActiveOrder, market: &MarketConfig) -
         optional_u64_field("expiryBlock", order.expiry_block),
         (
             "queueSequence".to_string(),
-            Value::Long(order.queue_sequence as i64),
+            avro_long_from_u64(order.queue_sequence),
         ),
         (
             "lastBlockNumber".to_string(),
-            Value::Long(order.last_block_number as i64),
+            avro_long_from_u64(order.last_block_number),
         ),
         (
             "lastLogIndex".to_string(),
-            Value::Long(order.last_log_index as i64),
+            avro_long_from_u64(order.last_log_index),
         ),
     ]);
     Ok(Value::Record(fields))
@@ -657,11 +657,18 @@ pub(super) fn optional_bigint_decimal(value: &Option<BigInt>) -> Value {
         .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null)))
 }
 
+/// Avro `long` is signed (`i64`). Clamp `u64` values at or above `2^63` to
+/// `i64::MAX` instead of wrapping to negative values with `as i64`, which
+/// `Option<u64>` readers in replay and recovery reject.
+pub(super) fn avro_long_from_u64(value: u64) -> Value {
+    Value::Long(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
 pub(super) fn optional_u64_field(name: &str, value: Option<u64>) -> (String, Value) {
     (
         name.to_string(),
         value
-            .map(|value| Value::Union(1, Box::new(Value::Long(value as i64))))
+            .map(|value| Value::Union(1, Box::new(avro_long_from_u64(value))))
             .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null))),
     )
 }
