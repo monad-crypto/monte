@@ -1,6 +1,7 @@
 // Logos for the assets and venues we trade, and the one way a market is
 // named on screen: base logo with its venue in the corner, pair, venue, kind.
-// Logos come from @web3icons; anything without one gets a monogram.
+// Logos come from @web3icons, each a plain glyph on its brand's colour;
+// anything without one gets a monogram.
 
 import type { ComponentType } from "react";
 import {
@@ -29,7 +30,7 @@ const VENUES: Record<string, Logo> = {
 
 export function TokenLogo({ symbol, size = 20 }: { symbol: string; size?: number }) {
   const Logo = TOKENS[symbol.toUpperCase()];
-  return <Avatar name={symbol} size={size} logo={Logo ? <Logo size={size} variant="branded" /> : undefined} />;
+  return <Avatar name={symbol} size={size} logo={Logo ? <Logo size={size} variant="background" /> : undefined} />;
 }
 
 export function VenueLogo({ venue, size = 16 }: { venue: string; size?: number }) {
