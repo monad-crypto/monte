@@ -76,13 +76,13 @@ test('trades inside the spread share one row with no price, from the server tota
   const levelsOnly = book([trade({price: 10.25}), trade({price: 10.75, side: 'buy'})]);
   let html = context.renderBookRows(levelsOnly, new Map());
   assert.equal(rows(html).length, 4);
-  // The spread row shows even empty, so the ladder does not shift.
-  assert.match(html, /<tr class="spread-row mid-row"[^>]*>\s*<td colspan="2"[^>]*>[\s\S]*?<\/td>\s*<td class="trades"><\/td>/);
+  // The spread row shows even empty, spanning all columns so the mid price is not truncated.
+  assert.match(html, /<tr class="spread-row mid-row"[^>]*>\s*<td colspan="4" class="mid-label"[^>]*>[\s\S]*?<\/td>\s*<\/tr>/);
   assert.doesNotMatch(html, /trade-qty/);
   assert.match(context.renderBookRows({asks: [], bids: []}, new Map()), /spread-row[\s\S]*mid-row/);
   html = context.renderBookRows({...levelsOnly, spread_trades: spread()}, new Map());
   const row = html.match(/<tr class="spread-row mid-row"[\s\S]*?<\/tr>/)[0];
-  assert.match(row, /<td colspan="2"[^>]*>/);
+  assert.match(row, /<td colspan="2" class="mid-label"[^>]*>/);
   assert.match(row, /trade-qty trade-buy" style="animation-delay:-500ms" title="3 buys">7</);
   assert.doesNotMatch(row, /trade-sell/);
   // Between the asks and the mid row.
@@ -102,7 +102,7 @@ test('our full fill inside the spread shows on the spread row', () => {
   const orders = new Map([['buy|10.5', {...context.emptyOrderLevel(), side: 'buy', price: 10.5, fills: [{quantity: 4, age: 100}]}]]);
   const html = context.renderBookRows(book([]), orders);
   assert.equal(rows(html).length, 4);
-  assert.match(html, /spread-row[\s\S]*<td class="orders">.*order-full-fill.*4/);
+  assert.match(html, /spread-row[\s\S]*<td colspan="3" class="mid-label"[^>]*>[\s\S]*<td class="orders">.*order-full-fill.*4[\s\S]*<td class="depth"><\/td>/);
 });
 
 test('an empty row counts toward the levels shown, pushing out the worst level', () => {
@@ -136,9 +136,9 @@ test('the trades column sits before orders, so it stays put when orders come and
     states: {...context.emptyOrderLevel().states, resting: {quantity: 5, filledQuantity: 0, count: 1}}}]]);
   const html = context.renderBookRows(book([trade()]), orders);
   assert.match(html, /<th class="trades"[^>]*>Trades<\/th><th class="orders">Orders<\/th>/);
-  assert.match(html, /colspan="2"/);
+  assert.match(html, /<td colspan="5" class="mid-label"/);
   assert.match(rows(html)[2], /class="trades">.*250.*<\/td>\s*<td class="orders">.*5/s);
-  assert.match(context.renderBookRows(book([]), new Map()), /colspan="2"/);
+  assert.match(context.renderBookRows(book([]), new Map()), /<td colspan="4" class="mid-label"/);
 });
 
 test('missing, stale, or invalid trades are ignored', () => {
@@ -166,4 +166,35 @@ test('eight levels use at most seventeen body rows, including spread trades and 
   assert.equal((body.match(/<tr /g) || []).length, 17);
   assert.match(body, /spread-row mid-row/);
   assert.match(body, /trade-buy/);
+});
+
+test('fewer than depth levels pad with spacer rows so the mid row stays fixed', () => {
+  const context = page();
+  context.maxLevels = 8;
+  const thinBook = {
+    asks: [{price: 11, quantity: 10}, {price: 12, quantity: 20}],
+    bids: [{price: 10, quantity: 15}, {price: 9, quantity: 25}, {price: 8, quantity: 30}],
+    trades: [],
+  };
+  const html = context.renderBookRows(thinBook, new Map());
+  const body = html.match(/<tbody>([\s\S]*?)<\/tbody>/)[1];
+  const allRows = body.match(/<tr [^>]*>/g);
+  assert.equal(allRows.length, 17);
+  // 6 spacer rows above 2 asks keep the mid row at index 8 (9th row).
+  const midIndex = allRows.findIndex(tag => tag.includes('spread-row mid-row'));
+  assert.equal(midIndex, 8);
+  assert.deepEqual(
+    allRows.slice(0, 8).map(tag => tag.match(/class="([^"]+)"/)[1]),
+    ['spacer-row', 'spacer-row', 'spacer-row', 'spacer-row', 'spacer-row', 'spacer-row', 'ask-row', 'ask-row'],
+  );
+  assert.deepEqual(
+    allRows.slice(9).map(tag => tag.match(/class="([^"]+)"/)[1]),
+    ['bid-row', 'bid-row', 'bid-row', 'spacer-row', 'spacer-row', 'spacer-row', 'spacer-row', 'spacer-row'],
+  );
+  // With 0 asks and 0 bids, mid row still stays at index 8.
+  const emptyBody = context.renderBookRows({asks: [], bids: []}, new Map()).match(/<tbody>([\s\S]*?)<\/tbody>/)[1];
+  const emptyRows = emptyBody.match(/<tr [^>]*>/g);
+  assert.equal(emptyRows.length, 17);
+  assert.equal(emptyRows.findIndex(tag => tag.includes('spread-row mid-row')), 8);
+  assert.equal(context.midLabel({mid: 48185.85, spread_bps: 0.02}), 'mid 48185.85 · 0.02 bps');
 });

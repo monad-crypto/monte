@@ -329,6 +329,10 @@ main { padding: 12px; }
 .ask-row .price { color: var(--ask); }
 .bid-row .price { color: var(--bid); }
 
+.book-table tr.spacer-row td {
+  border-bottom-color: transparent;
+  user-select: none;
+}
 .mid-row td {
   background: var(--nav-bg);
   color: var(--muted);

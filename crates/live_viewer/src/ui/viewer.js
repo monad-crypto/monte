@@ -1837,8 +1837,8 @@ function renderLadder(instrument) {
   const meta = [
     channel && channel.toLowerCase() !== "default" ? channel : null,
     book?.publisher_sequence != null ? `seq ${book.publisher_sequence}` : null,
-    book?.spread_bps != null ? `${formatNumber(book.spread_bps, 2)} bps` : null,
     book?.mid != null ? `mid ${formatPrice(book.mid)}` : null,
+    book?.spread_bps != null ? `${formatNumber(book.spread_bps, 2)} bps` : null,
   ].filter(Boolean).join(" · ");
   // Until a snapshot arrives the ladder holds only what was published since
   // this viewer connected, so it reads as a thin book rather than the market.
@@ -2012,20 +2012,28 @@ function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks 
       orderFractionDigits, orderLevels, hasOrders, tradeLevels);
   };
   // Share one center row so trades in the spread do not increase ladder height.
+  // Span the mid label across unused trailing columns so the mid price is not
+  // clipped to the price/qty columns when there are no spread trades or fills.
+  const hasSpreadFills = hasOrders && spreadFills.length > 0;
+  const totalCols = hasOrders ? 5 : 4;
+  const midLabelColspan = spreadTrades ? 2 : hasSpreadFills ? 3 : totalCols;
   const spreadRow = omitSpreadRow
     ? spreadTicks.map(row).join("")
     : `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
-    <td colspan="2" class="mid-label" title="${escapeHtml(midLabel(book) + rangeNote)}"><span class="mid-label-text">${midLabel(book)}${escapeHtml(rangeNote)}</span></td>
-    <td class="trades">${spreadTrades ? renderTradeLevel(spreadTrades) : ""}</td>
-    ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
-    <td class="depth"></td>
+    <td colspan="${midLabelColspan}" class="mid-label" title="${escapeHtml(midLabel(book) + rangeNote)}"><span class="mid-label-text">${midLabel(book)}${escapeHtml(rangeNote)}</span></td>
+    ${spreadTrades ? `<td class="trades">${renderTradeLevel(spreadTrades)}</td>` : ""}
+    ${hasOrders && (spreadTrades || hasSpreadFills) ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
+    ${spreadTrades || hasSpreadFills ? `<td class="depth"></td>` : ""}
   </tr>`;
+  const spacerRow = `<tr class="spacer-row" aria-hidden="true"><td colspan="${totalCols}">&nbsp;</td></tr>`;
+  const upperSpacers = spacerRow.repeat(Math.max(0, depth - upper.length));
+  const lowerSpacers = spacerRow.repeat(Math.max(0, depth - lower.length));
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}" style="--price-stack-width:${priceCharacters}ch">
     <thead><tr><th class="price">Price</th><th class="qty">Qty</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its side's total and restarts its fade, and a trade on the other side replaces it. Trades inside the spread share the midpoint row.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
-      ${upper.map(row).join("")}
+      ${upperSpacers}${upper.map(row).join("")}
       ${spreadRow}
-      ${lower.map(row).join("")}
+      ${lower.map(row).join("")}${lowerSpacers}
     </tbody>
   </table></div>`;
 }
@@ -2253,8 +2261,8 @@ function orderKey(side, price) {
 
 function midLabel(book) {
   const parts = [];
-  if (book.spread_bps != null) parts.push(`${formatNumber(book.spread_bps, 2)} bps`);
   if (book.mid != null) parts.push(`mid ${formatPrice(book.mid)}`);
+  if (book.spread_bps != null) parts.push(`${formatNumber(book.spread_bps, 2)} bps`);
   return escapeHtml(parts.join(" · ") || "spread");
 }
 
