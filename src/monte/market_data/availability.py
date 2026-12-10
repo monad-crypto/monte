@@ -6,6 +6,7 @@ import json
 import posixpath
 from pathlib import Path
 import shlex
+import shutil
 import tarfile
 from typing import Any, Sequence
 
@@ -225,7 +226,7 @@ def copy_remote_manifests_to_local_catalog(
         _remote_scp_from_argv(remote_config, remote_archive_path, local_archive_path),
         label="copy availability manifests",
     )
-    _extract_manifest_archive(local_archive_path, local_catalog_root)
+    _extract_manifest_archive(local_archive_path, local_catalog_root, rel_paths)
     return local_catalog_root
 
 
@@ -319,14 +320,31 @@ def _remote_scp_from_argv(
     )
 
 
-def _extract_manifest_archive(archive_path: Path, destination: Path) -> None:
+def _extract_manifest_archive(
+    archive_path: Path,
+    destination: Path,
+    rel_paths: Sequence[str],
+) -> None:
     destination = destination.resolve()
     with tarfile.open(archive_path, "r:gz") as archive:
-        for member in archive.getmembers():
-            target = (destination / member.name).resolve()
-            if target != destination and destination not in target.parents:
-                raise ValueError(f"archive member escapes destination: {member.name}")
-        archive.extractall(destination)
+        for rel in rel_paths:
+            target = (destination / rel).resolve()
+            if target == destination or destination not in target.parents:
+                raise ValueError(f"manifest path escapes destination: {rel}")
+            try:
+                member = archive.getmember(rel)
+            except KeyError:
+                continue
+            if not member.isreg() or member.name != rel:
+                raise ValueError(
+                    f"archive member is not a regular file matching {rel}: {member.name}"
+                )
+            source = archive.extractfile(member)
+            if source is None:
+                raise ValueError(f"archive member has no readable file data: {rel}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
 
 
 def _instrument_intervals(
