@@ -1,0 +1,656 @@
+//! The window's only origin: serves the built console and forwards the API
+//! paths to the backend through the tunnel, the same way the Vite proxy does
+//! in development. Because the page and the API share this origin, the
+//! backend's same-origin check lets the controls through without any change
+//! on the server.
+//!
+//! The page also asks the app for what a browser cannot do (system
+//! notifications, the menu bar item, more windows) with plain POSTs here,
+//! accepted only from the app's own pages.
+
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::settings::{Settings, valid_host};
+use crate::tunnel::Tunnel;
+
+/// Paths that belong to the backend. Must match `API_PATHS` in `vite.config.ts`.
+const API_PATHS: [&str; 6] = [
+    "/events",
+    "/state.json",
+    "/strategy-log",
+    "/strategy-history",
+    "/strategy-control",
+    "/healthz",
+];
+pub const CONNECTION_PAGE: &str = "/__desktop/connection";
+const STATUS_PATH: &str = "/__desktop/status";
+const NATIVE_PATHS: [&str; 7] = [
+    "/__desktop/notify",
+    "/__desktop/signal",
+    "/__desktop/drawer",
+    "/__desktop/drawer/toggle",
+    "/__desktop/window",
+    "/__desktop/focus",
+    "/__desktop/watch",
+];
+const MAX_HEAD: usize = 64 * 1024;
+const MAX_FORM: usize = 4 * 1024;
+const MAX_CALL: usize = 64 * 1024;
+/// Marks the page as running in the app; `src/lib/desktop.ts` looks for it.
+const DESKTOP_META: &str = "<meta name=\"monte-desktop\" content=\"1\">";
+
+/// Looks up a built file of the console: its bytes and MIME type.
+pub type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+
+/// Carries out what the page asks of the system (or logs it, headless).
+/// Most calls answer nothing; a question (the drawer's geometry) answers JSON.
+pub type Native = Arc<dyn Fn(NativeCall) -> Option<serde_json::Value> + Send + Sync>;
+
+/// A box on screen, in points, from the top left of the main screen.
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Place {
+    #[serde(flatten)]
+    pub frame: Frame,
+    /// Let the system animate the change (opening and folding).
+    #[serde(default)]
+    pub animate: bool,
+    /// Show the window once placed (its first placement).
+    #[serde(default)]
+    pub show: bool,
+    /// Cast the window's shadow (off in the notch, which casts none).
+    #[serde(default)]
+    pub shadow: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrategyLine {
+    pub id: String,
+    pub name: String,
+    /// "critical", "warning" or "ok".
+    pub severity: String,
+    pub pnl: String,
+}
+
+/// The fleet as the menu bar item and the Dock badge show it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signal {
+    pub headline: String,
+    /// "critical", "warning", "frozen" or none.
+    pub dot: Option<String>,
+    pub open: u32,
+    pub strategies: Vec<StrategyLine>,
+}
+
+#[derive(Debug)]
+pub enum NativeCall {
+    Notify {
+        title: String,
+        body: String,
+    },
+    Signal(Signal),
+    Window {
+        hash: String,
+        title: String,
+    },
+    /// The main window, brought forward on a route.
+    Focus {
+        hash: String,
+    },
+    /// Opens the watch window, or closes it.
+    Watch,
+    /// Opens the drawer, or closes it.
+    Drawer,
+    /// The screens' usable areas and the drawer's frame.
+    DrawerGeometry,
+    /// Moves and sizes the drawer in one step.
+    DrawerPlace(Place),
+}
+
+#[derive(Deserialize)]
+struct FocusBody {
+    hash: String,
+}
+
+#[derive(Deserialize)]
+struct NotifyBody {
+    title: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+struct WindowBody {
+    hash: String,
+    title: String,
+}
+
+#[derive(Clone)]
+pub struct Server {
+    pub port: u16,
+    pub tunnel: Tunnel,
+    pub assets: Assets,
+    pub settings_path: PathBuf,
+    pub native: Native,
+}
+
+impl Server {
+    pub fn run(self, listener: TcpListener) {
+        for stream in listener.incoming().flatten() {
+            let server = self.clone();
+            thread::spawn(move || {
+                let _ = server.handle(stream);
+            });
+        }
+    }
+
+    fn handle(&self, mut client: TcpStream) -> io::Result<()> {
+        client.set_read_timeout(Some(Duration::from_secs(30)))?;
+        let Some((head, rest)) = read_head(&mut client)? else {
+            return Ok(());
+        };
+        let Some(request) = Request::parse(&head) else {
+            return respond(
+                &mut client,
+                "400 Bad Request",
+                "text/plain",
+                b"bad request",
+                "",
+            );
+        };
+        // Only this app's own address: a page elsewhere that points a name at
+        // 127.0.0.1 (DNS rebinding) is turned away here.
+        if !self.own_host(request.header("host")) {
+            return respond(
+                &mut client,
+                "421 Misdirected Request",
+                "text/plain",
+                b"wrong host",
+                "",
+            );
+        }
+        let path = request.path();
+
+        if API_PATHS
+            .iter()
+            .any(|api| path == *api || path.starts_with(&format!("{api}/")))
+        {
+            client.set_read_timeout(None)?;
+            return self.forward(client, &head, &rest);
+        }
+        match (request.method.as_str(), path) {
+            ("GET", "/__desktop/drawer") => {
+                let answer =
+                    (self.native)(NativeCall::DrawerGeometry).unwrap_or(serde_json::Value::Null);
+                respond(
+                    &mut client,
+                    "200 OK",
+                    "application/json",
+                    answer.to_string().as_bytes(),
+                    "",
+                )
+            }
+            ("GET", STATUS_PATH) => {
+                let body = json!({ "status": self.tunnel.status(), "settings": self.tunnel.settings(), "direct": self.tunnel.is_direct() });
+                respond(
+                    &mut client,
+                    "200 OK",
+                    "application/json",
+                    body.to_string().as_bytes(),
+                    "",
+                )
+            }
+            ("GET", CONNECTION_PAGE) => respond(
+                &mut client,
+                "200 OK",
+                "text/html; charset=utf-8",
+                include_str!("connection.html").as_bytes(),
+                "",
+            ),
+            ("POST", CONNECTION_PAGE) => self.save_connection(&mut client, &request, rest),
+            ("POST", _) if NATIVE_PATHS.contains(&path) => {
+                self.native_call(&mut client, &request, path, rest)
+            }
+            ("GET", "/") if self.needs_connection() => respond(
+                &mut client,
+                "303 See Other",
+                "text/plain",
+                b"",
+                &format!("Location: {CONNECTION_PAGE}\r\n"),
+            ),
+            ("GET", _) => self.asset(&mut client, path),
+            _ => respond(
+                &mut client,
+                "405 Method Not Allowed",
+                "text/plain",
+                b"method not allowed",
+                "",
+            ),
+        }
+    }
+
+    fn own_host(&self, host: Option<&str>) -> bool {
+        host.is_some_and(|host| {
+            let host = host.trim();
+            host.eq_ignore_ascii_case(&format!("127.0.0.1:{}", self.port))
+                || host.eq_ignore_ascii_case(&format!("localhost:{}", self.port))
+        })
+    }
+
+    fn own_origin(&self, request: &Request) -> bool {
+        request.header("origin").is_some_and(|origin| {
+            origin == format!("http://127.0.0.1:{}", self.port)
+                || origin == format!("http://localhost:{}", self.port)
+        })
+    }
+
+    fn needs_connection(&self) -> bool {
+        !self.tunnel.is_direct() && self.tunnel.settings().ssh_host.is_empty()
+    }
+
+    /// Passes the request through unchanged, Host and Origin included, and
+    /// streams the answer back, so the event stream flows as it arrives.
+    fn forward(&self, mut client: TcpStream, head: &[u8], rest: &[u8]) -> io::Result<()> {
+        let backend = self
+            .tunnel
+            .backend()
+            .and_then(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok());
+        let Some(mut backend) = backend else {
+            return respond(
+                &mut client,
+                "502 Bad Gateway",
+                "text/plain",
+                b"the tunnel to the backend is not open",
+                "",
+            );
+        };
+        backend.write_all(head)?;
+        backend.write_all(rest)?;
+        let mut upstream = backend.try_clone()?;
+        let mut downstream = client.try_clone()?;
+        let uploader = thread::spawn(move || {
+            let _ = io::copy(&mut downstream, &mut upstream);
+            let _ = upstream.shutdown(Shutdown::Write);
+        });
+        let _ = io::copy(&mut backend, &mut client);
+        let _ = client.shutdown(Shutdown::Both);
+        let _ = backend.shutdown(Shutdown::Both);
+        let _ = uploader.join();
+        Ok(())
+    }
+
+    /// The body of a POST from this app's own pages, or `None` once the
+    /// refusal is sent. A form or script on any other site posting here, to
+    /// change where the app connects or to speak for it, is refused.
+    fn own_body(
+        &self,
+        client: &mut TcpStream,
+        request: &Request,
+        mut body: Vec<u8>,
+        limit: usize,
+    ) -> io::Result<Option<Vec<u8>>> {
+        if !self.own_origin(request) {
+            respond(client, "403 Forbidden", "text/plain", b"forbidden", "")?;
+            return Ok(None);
+        }
+        let length: usize = request
+            .header("content-length")
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or(0);
+        if length > limit {
+            respond(
+                client,
+                "413 Content Too Large",
+                "text/plain",
+                b"too large",
+                "",
+            )?;
+            return Ok(None);
+        }
+        while body.len() < length {
+            let mut chunk = [0u8; 4096];
+            let read = client.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..read]);
+        }
+        body.truncate(length);
+        Ok(Some(body))
+    }
+
+    fn native_call(
+        &self,
+        client: &mut TcpStream,
+        request: &Request,
+        path: &str,
+        body: Vec<u8>,
+    ) -> io::Result<()> {
+        let Some(body) = self.own_body(client, request, body, MAX_CALL)? else {
+            return Ok(());
+        };
+        let call = match path {
+            "/__desktop/notify" => {
+                serde_json::from_slice::<NotifyBody>(&body)
+                    .ok()
+                    .map(|b| NativeCall::Notify {
+                        title: clip(&b.title, 120),
+                        body: clip(&b.body, 400),
+                    })
+            }
+            "/__desktop/signal" => serde_json::from_slice::<Signal>(&body)
+                .ok()
+                .map(NativeCall::Signal),
+            "/__desktop/focus" => serde_json::from_slice::<FocusBody>(&body)
+                .ok()
+                .filter(|b| valid_hash(&b.hash))
+                .map(|b| NativeCall::Focus { hash: b.hash }),
+            "/__desktop/watch" => Some(NativeCall::Watch),
+            "/__desktop/drawer/toggle" => Some(NativeCall::Drawer),
+            "/__desktop/drawer" => serde_json::from_slice::<Place>(&body)
+                .ok()
+                .filter(|p| sane_frame(&p.frame))
+                .map(NativeCall::DrawerPlace),
+            _ => serde_json::from_slice::<WindowBody>(&body)
+                .ok()
+                .filter(|b| valid_hash(&b.hash))
+                .map(|b| NativeCall::Window {
+                    hash: b.hash,
+                    title: clip(&b.title, 80),
+                }),
+        };
+        match call {
+            Some(call) => match (self.native)(call) {
+                Some(answer) => respond(
+                    client,
+                    "200 OK",
+                    "application/json",
+                    answer.to_string().as_bytes(),
+                    "",
+                ),
+                None => respond(client, "204 No Content", "text/plain", b"", ""),
+            },
+            None => respond(
+                client,
+                "422 Unprocessable Content",
+                "text/plain",
+                b"bad request",
+                "",
+            ),
+        }
+    }
+
+    fn save_connection(
+        &self,
+        client: &mut TcpStream,
+        request: &Request,
+        body: Vec<u8>,
+    ) -> io::Result<()> {
+        let Some(body) = self.own_body(client, request, body, MAX_FORM)? else {
+            return Ok(());
+        };
+        let form = parse_form(&String::from_utf8_lossy(&body));
+        let host = form
+            .get("host")
+            .map(|h| h.trim().to_string())
+            .unwrap_or_default();
+        let port = form
+            .get("port")
+            .and_then(|p| p.trim().parse::<u16>().ok())
+            .filter(|p| *p > 0);
+        let (Some(port), true) = (port, valid_host(&host)) else {
+            return respond(
+                client,
+                "422 Unprocessable Content",
+                "text/plain",
+                b"a host from ~/.ssh/config and a port are needed",
+                "",
+            );
+        };
+        let settings = Settings {
+            ssh_host: host,
+            remote_port: port,
+        };
+        if let Err(error) = settings.save(&self.settings_path) {
+            return respond(
+                client,
+                "500 Internal Server Error",
+                "text/plain",
+                error.to_string().as_bytes(),
+                "",
+            );
+        }
+        self.tunnel.update(settings);
+        respond(client, "204 No Content", "text/plain", b"", "")
+    }
+
+    fn asset(&self, client: &mut TcpStream, path: &str) -> io::Result<()> {
+        let name = if path == "/" {
+            "index.html"
+        } else {
+            path.trim_start_matches('/')
+        };
+        if name.split('/').any(|part| part == "..") {
+            return respond(client, "404 Not Found", "text/plain", b"not found", "");
+        }
+        match (self.assets)(name) {
+            Some((bytes, mime)) if name == "index.html" => {
+                respond(client, "200 OK", &mime, &mark_desktop(&bytes), "")
+            }
+            Some((bytes, mime)) => respond(client, "200 OK", &mime, &bytes, ""),
+            None => respond(client, "404 Not Found", "text/plain", b"not found", ""),
+        }
+    }
+}
+
+/// Adds the meta tag that tells the console it runs in the app.
+fn mark_desktop(html: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(html);
+    match text.find("<head>") {
+        Some(at) => format!("{}{DESKTOP_META}{}", &text[..at + 6], &text[at + 6..]).into_bytes(),
+        None => html.to_vec(),
+    }
+}
+
+/// A console route: `#/` and then nothing that could leave the page's origin
+/// or break out of the URL it is put in.
+pub fn valid_hash(hash: &str) -> bool {
+    hash.starts_with("#/")
+        && hash.len() <= 2048
+        && hash
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\' | '<' | '>' | '`'))
+}
+
+/// A frame a window can take: finite, not absurdly large, not inside out.
+fn sane_frame(frame: &Frame) -> bool {
+    [frame.x, frame.y, frame.w, frame.h]
+        .iter()
+        .all(|v| v.is_finite() && v.abs() < 100_000.0)
+        && frame.w >= 16.0
+        && frame.h >= 16.0
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+struct Request {
+    method: String,
+    target: String,
+    headers: HashMap<String, String>,
+}
+
+impl Request {
+    fn parse(head: &[u8]) -> Option<Request> {
+        let text = std::str::from_utf8(head).ok()?;
+        let mut lines = text.split("\r\n");
+        let mut first = lines.next()?.split(' ');
+        let method = first.next()?.to_string();
+        let target = first.next()?.to_string();
+        if !target.starts_with('/') {
+            return None;
+        }
+        let headers = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+            .collect();
+        Some(Request {
+            method,
+            target,
+            headers,
+        })
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+
+    fn path(&self) -> &str {
+        self.target.split(['?', '#']).next().unwrap_or("/")
+    }
+}
+
+/// Reads up to the blank line that ends the request head. Returns the head
+/// (with that blank line) and whatever of the body arrived with it.
+fn read_head(stream: &mut TcpStream) -> io::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    let mut buffer = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(None);
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            let rest = buffer.split_off(end + 4);
+            return Ok(Some((buffer, rest)));
+        }
+        if buffer.len() > MAX_HEAD {
+            return Ok(None);
+        }
+    }
+}
+
+fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    extra: &str,
+) -> io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n{extra}Connection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn parse_form(body: &str) -> HashMap<String, String> {
+    body.split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(key, value)| (percent_decode(key), percent_decode(value)))
+        .collect()
+}
+
+fn percent_decode(value: &str) -> String {
+    let hex = |byte: u8| (byte as char).to_digit(16).map(|digit| digit as u8);
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            b'%' if index + 2 < bytes.len() => match (hex(bytes[index + 1]), hex(bytes[index + 2]))
+            {
+                (Some(high), Some(low)) => {
+                    out.push(high << 4 | low);
+                    index += 3;
+                }
+                _ => {
+                    out.push(b'%');
+                    index += 1;
+                }
+            },
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form_values_are_decoded() {
+        let form = parse_form("host=ops%40viewer-1&port=8787&x=a+b");
+        assert_eq!(form["host"], "ops@viewer-1");
+        assert_eq!(form["port"], "8787");
+        assert_eq!(form["x"], "a b");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%4"), "%4");
+    }
+
+    #[test]
+    fn only_console_routes_open_windows() {
+        assert!(valid_hash("#/strategy/Strategy%3Aa?tab=log"));
+        assert!(valid_hash("#/markets?markets=KURU2.MONUSDC"));
+        assert!(!valid_hash("http://elsewhere/"));
+        assert!(!valid_hash("#/x\"><script>"));
+        assert!(!valid_hash("#/x');alert(1)//"));
+        assert!(!valid_hash("#/a b"));
+    }
+
+    #[test]
+    fn the_page_is_marked_as_running_in_the_app() {
+        let html = mark_desktop(b"<!doctype html><html><head><title>x</title></head></html>");
+        assert!(
+            String::from_utf8(html)
+                .unwrap()
+                .contains("<head><meta name=\"monte-desktop\"")
+        );
+        assert_eq!(clip("abcdef", 3), "abc…");
+    }
+
+    #[test]
+    fn the_request_line_and_headers_are_read() {
+        let request = Request::parse(
+            b"GET /events?instruments=a HTTP/1.1\r\nHost: 127.0.0.1:1\r\nOrigin: x\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path(), "/events");
+        assert_eq!(request.header("host"), Some("127.0.0.1:1"));
+        assert!(Request::parse(b"GET http://elsewhere/ HTTP/1.1\r\n\r\n").is_none());
+    }
+}
