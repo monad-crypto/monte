@@ -1,0 +1,204 @@
+// Health at a glance: the last hour of each strategy and of the connection,
+// minute by minute, and every market data feed the strategies read.
+
+import { useState } from "react";
+import { Button, Icon, Popover, StatusDot, Tag, UptimeBar, cx, type UptimeSegment } from "../../ds/index.ts";
+import * as f from "../../lib/format.ts";
+import { backendLabel } from "../../lib/api.ts";
+import { BACKEND_KEY, HEALTH_MINUTES, MINUTE_MS, healthStrip, healthyShare, minuteOf, type Mark } from "../../lib/healthHistory.ts";
+import { feedProblems, feedUnseeded } from "../../lib/health.ts";
+import { parseMarket, venueName } from "../../lib/market.ts";
+import { botAgeMs, severityOf, state, useTopics } from "../../lib/store.ts";
+import type { Feed, Severity } from "../../lib/types.ts";
+import { navigate } from "../../app/router.ts";
+import { sortedStrategies } from "../strategies/model.tsx";
+import { SEVERITY_LABEL } from "../strategies/bits.tsx";
+import { MarketLogo } from "../assets/MarketIdentity.tsx";
+import { addPanels } from "../markets/MarketsPage.tsx";
+import "./health.css";
+
+const MARK_LABEL: Record<Mark, string> = { ok: "Healthy", warning: "Warning", critical: "Critical", none: "No data" };
+
+function segments(marks: Mark[], nowMs: number): UptimeSegment[] {
+  const first = minuteOf(nowMs) - marks.length + 1;
+  return marks.map((tone, i) => ({ tone, tip: `${f.clock((first + i) * MINUTE_MS, false)} · ${MARK_LABEL[tone]}` }));
+}
+
+function summary(marks: Mark[]): string {
+  const share = healthyShare(marks);
+  return share == null ? "Nothing recorded yet" : `${Math.round(share * 100)} % healthy`;
+}
+
+/** One row's last hour: a strategy's, or with `key` BACKEND_KEY the connection's. */
+export function HealthStrip({ id, title, compact }: { id: string; title?: string; compact?: boolean }) {
+  useTopics("tick");
+  const nowMs = Date.now();
+  const marks = healthStrip(id, nowMs);
+  const current: Severity | null = id === BACKEND_KEY
+    ? ({ live: "ok", degraded: "warning", down: "critical" } as const)[state.connection.state as "live"] ?? null
+    : severityOf(id);
+  return (
+    <UptimeBar
+      compact={compact}
+      title={title}
+      status={current ? <><StatusDot tone={current === "ok" ? "neutral" : current} />{SEVERITY_LABEL[current] ?? MARK_LABEL[current]}</> : null}
+      segments={segments(marks, nowMs)}
+      start={`${HEALTH_MINUTES} min ago`}
+      summary={summary(marks)}
+      end="Now"
+      label={`${title ?? "Health"}, last ${HEALTH_MINUTES} minutes: ${summary(marks)}`}
+    />
+  );
+}
+
+interface FeedEntry { key: string; feed: Feed; problems: string[]; unseeded: boolean; ageMs: number | null; users: string[] }
+
+/** Every feed the strategies read, once each: problems first. */
+function feeds(): FeedEntry[] {
+  const out = new Map<string, FeedEntry>();
+  for (const strategy of state.strategies.values()) {
+    for (const feed of strategy.feeds ?? []) {
+      const key = `${feed.instrument}|${feed.channel ?? ""}`;
+      const ageMs = botAgeMs(strategy, feed.received_ts_ns);
+      const entry = out.get(key);
+      const name = f.strategyName(strategy.strategy_id);
+      if (!entry) {
+        out.set(key, { key, feed, problems: feedProblems(feed), unseeded: feedUnseeded(feed), ageMs, users: [name] });
+        continue;
+      }
+      entry.users.push(name);
+      for (const problem of feedProblems(feed)) if (!entry.problems.includes(problem)) entry.problems.push(problem);
+      if (ageMs != null && (entry.ageMs == null || ageMs < entry.ageMs)) entry.ageMs = ageMs;
+    }
+  }
+  return Array.from(out.values()).sort((a, b) =>
+    Number(b.problems.length > 0) - Number(a.problems.length > 0) || a.feed.instrument.localeCompare(b.feed.instrument));
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** A row in the list: a tile, a title with its tags, a detail line, a status line and an action. */
+function Item({ tile, title, tags, detail, status, action }: {
+  tile: React.ReactNode;
+  title: React.ReactNode;
+  tags?: React.ReactNode;
+  detail: React.ReactNode;
+  status: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <li className="health-item">
+      <span className="health-item__tile" aria-hidden>{tile}</span>
+      <span className="health-item__body">
+        <span className="health-item__title">{title}{tags}</span>
+        <span className="health-item__detail">{detail}</span>
+        <span className="health-item__status">{status}</span>
+      </span>
+      {action ? <span className="health-item__action">{action}</span> : null}
+    </li>
+  );
+}
+
+function Connections({ onLeave }: { onLeave: () => void }) {
+  useTopics("strategies", "status", "tick");
+  const { connection } = state;
+  const list = feeds();
+  const since = connection.lastEventMs ? Date.now() - connection.lastEventMs : null;
+  const tone = connection.state === "live" ? "ok" : connection.state === "degraded" ? "warning" : connection.state === "connecting" ? "accent" : "critical";
+  return (
+    <ul className="health-list" aria-label="Connections">
+      <Item
+        tile={<Icon name="pulse" size={16} />}
+        title="Backend"
+        tags={<Tag className="health-item__tag">This console</Tag>}
+        detail={<span className="health-item__mono">{backendLabel}</span>}
+        status={<><StatusDot tone={tone} /><span className={cx(tone !== "ok" && "health-item__problem")}>{connection.state === "live" ? `Live · updated ${f.age(since)}` : connection.message || capital(connection.state)}</span></>}
+      />
+      {list.map(entry => {
+        const market = parseMarket(entry.feed.instrument);
+        const bad = entry.problems.length > 0 && !entry.unseeded;
+        return (
+          <Item
+            key={entry.key}
+            tile={<MarketLogo instrument={entry.feed.instrument} size={22} />}
+            title={market.pair || entry.feed.instrument}
+            tags={entry.problems.map(problem => (
+              <Tag key={problem} tone={entry.unseeded ? "neutral" : "warning"} className="health-item__tag">{capital(problem)}</Tag>
+            ))}
+            detail={<>
+              {market.venue ? venueName(market.venue) : "Feed"}
+              {entry.feed.channel && entry.feed.channel !== "default" ? <> · {entry.feed.channel}</> : null}
+              {entry.feed.feed_id ? <> · <span className="health-item__mono">{entry.feed.feed_id}</span></> : null}
+            </>}
+            status={<>
+              <StatusDot tone={bad ? "critical" : entry.unseeded ? "neutral" : "ok"} />
+              <span className={cx(bad && "health-item__problem")}>
+                {entry.unseeded ? "Waiting for its first snapshot" : entry.ageMs == null ? "No tick yet" : `Last tick ${f.age(entry.ageMs)}`}
+              </span>
+              <span className="health-item__users" data-tip={entry.users.join("\n")}>· {entry.users.length === 1 ? entry.users[0] : `${entry.users.length} strategies`}</span>
+            </>}
+            action={<Button size="sm" variant="ghost" onClick={() => { addPanels([entry.feed.instrument]); navigate({ page: "markets" }); onLeave(); }}>Open book</Button>}
+          />
+        );
+      })}
+      {list.length === 0 ? <li className="health-list__none">No feeds reported yet</li> : null}
+    </ul>
+  );
+}
+
+export function HealthPanel({ onLeave = () => {} }: { onLeave?: () => void }) {
+  useTopics("strategies", "alerts");
+  return (
+    <div className="health">
+      <section className="health__section" aria-label="Last hour">
+        <h2 className="health__heading">Last hour</h2>
+        <div className="health__strips">
+          <HealthStrip id={BACKEND_KEY} title="Backend" compact />
+          {sortedStrategies(null).map(s => <HealthStrip key={s.strategy_id} id={s.strategy_id} title={f.strategyName(s.strategy_id)} compact />)}
+        </div>
+      </section>
+      <section className="health__section" aria-label="Connections and feeds">
+        <h2 className="health__heading">Connections and feeds</h2>
+        <Connections onLeave={onLeave} />
+      </section>
+    </div>
+  );
+}
+
+/**
+ * The connection's pill in the top bar, always there: a quiet dot while live,
+ * its state when not. It opens the health panel.
+ */
+export function HealthButton() {
+  useTopics("status", "tick", "strategies");
+  const [open, setOpen] = useState(false);
+  const { connection } = state;
+  const live = connection.state === "live";
+  const badFeeds = feeds().filter(e => e.problems.length > 0 && !e.unseeded).length;
+  const states: Record<string, string> = { degraded: "Degraded", down: "Disconnected", connecting: "Connecting" };
+  const label = live ? (badFeeds ? `${badFeeds} feed${badFeeds === 1 ? "" : "s"}` : "Live") : states[connection.state] ?? connection.state;
+  const tone = live ? (badFeeds ? "warning" : "ok") : connection.state === "connecting" ? "accent" : connection.state === "degraded" ? "warning" : "critical";
+  return (
+    <Popover
+      open={open}
+      onClose={() => setOpen(false)}
+      label="Health"
+      trigger={
+        <button
+          type="button"
+          className={cx("status-pill", "health-button", `status-pill--${connection.state}`, live && !badFeeds && "health-button--quiet")}
+          onClick={() => setOpen(o => !o)}
+          data-tip={open ? undefined : `${connection.message || label}\nBackend: ${backendLabel}`}
+          aria-label={`Health: ${label}`}
+        >
+          <span role="status" aria-live="polite" className="health-button__state">
+            <StatusDot tone={tone} pulse={connection.state === "connecting"} />
+            <span className="status-pill__text">{label}</span>
+          </span>
+        </button>
+      }
+    >
+      <HealthPanel onLeave={() => setOpen(false)} />
+    </Popover>
+  );
+}
