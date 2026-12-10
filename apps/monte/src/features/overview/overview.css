@@ -43,7 +43,21 @@
 .alert-row__go { color: var(--color-text-subtle); }
 
 
-.strategies-table { max-height: none; }
+.strategies-table { max-height: none; container: strategies / inline-size; }
+/*
+ * The table fits its card before it scrolls sideways: tighter cells first,
+ * then the markets line shorter, then the trend column (the PnL beside it
+ * says the same in a number).
+ */
+@container strategies (max-width: 1180px) {
+  .strategies-table .ds-table th, .strategies-table .ds-table td { padding-left: var(--space-2); padding-right: var(--space-2); }
+  .strategies-table .ds-table th:first-child, .strategies-table .ds-table td:first-child { padding-left: var(--space-5); }
+  .strategies-table .ds-table th:last-child, .strategies-table .ds-table td:last-child { padding-right: var(--space-5); }
+  .strategies-table .strategy-title__markets { max-width: 22ch; }
+}
+@container strategies (max-width: 1040px) {
+  .strategies-table [data-col="trend"] { display: none; }
+}
 
 @container main (max-width: 900px) {
   /* Narrow: which strategy stays; the detail and the arrow go. */

@@ -26,6 +26,15 @@ function drawdownShare(s: Strategy): number | null {
   return Math.max(0, drawdown) / shutdown;
 }
 
+/** Drawdown as a share of the shutdown limit, the reduce limit's mark on that scale, and how worrying it is. */
+export function drawdownGauge(s: Strategy): { share: number; reduce: number | null; tone: "critical" | "warning" | ""; label: string } | null {
+  const share = drawdownShare(s);
+  if (share == null) return null;
+  const reduce = Number(s.drawdown_reduce) > 0 ? Number(s.drawdown_reduce) / Number(s.drawdown_shutdown) : NaN;
+  const tone = share >= DRAWDOWN_WARN_SHARE ? "critical" : Number.isFinite(reduce) && share >= reduce * DRAWDOWN_WARN_SHARE ? "warning" : "";
+  return { share, reduce: Number.isFinite(reduce) ? reduce : null, tone, label: `Drawdown ${f.fixed(s.drawdown, 2)} of ${f.fixed(s.drawdown_shutdown, 0)} shutdown` };
+}
+
 /** For sorting: the offset furthest from the mid among the strategy's actors. */
 function midOffsetBps(s: Strategy): number | null {
   const values = midOffsets(s.strategy_id).map(group => group.value);
