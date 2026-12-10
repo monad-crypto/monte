@@ -3,7 +3,7 @@
 // at its price, and how long it has rested. Shown under a traded book opened
 // to its full width, for working out why an order is not filling.
 
-import { DataTable, type Column } from "../../ds/index.ts";
+import { DataTable, type Column, EmptyState } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { fairValuesFor, now, state } from "../../lib/store.ts";
 import type { Book, Order } from "../../lib/types.ts";
@@ -88,7 +88,7 @@ export function BookOrders({ instrument, strategyId, decimals }: { instrument: s
         rows={rows}
         rowKey={row => row.key}
         dense
-        empty={<p className="book-orders__empty muted">No open orders on this book</p>}
+        empty={<EmptyState size="inline" title="No open orders on this book" />}
       />
     </section>
   );

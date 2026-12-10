@@ -1,5 +1,5 @@
 /* ---- Segmented control: plain text options, the active one bright ---- */
-.ds-segmented { position: relative; display: inline-flex; align-items: center; gap: 2px; isolation: isolate; }
+.ds-segmented { position: relative; display: inline-flex; align-items: center; gap: var(--space-0-5); isolation: isolate; }
 /* The chosen option's background is one pill that slides between options. */
 .ds-segmented__indicator {
   position: absolute;
@@ -53,7 +53,7 @@
   white-space: nowrap;
   transition: background var(--duration-fast), color var(--duration-fast);
 }
-.ds-filter:hover { color: var(--color-text); background: var(--color-surface-active); }
+@media (hover: hover) { .ds-filter:hover { color: var(--color-text); background: var(--color-surface-active); } }
 .ds-filter[aria-pressed="true"] { color: var(--color-text); border-color: var(--color-border-strong); background: var(--color-surface-active); }
 .ds-filter__count { color: var(--color-text); font-variant-numeric: tabular-nums; }
 .ds-filter--sm { height: var(--control-height-sm); padding: 0 var(--space-3); font-size: var(--text-sm); }
@@ -67,7 +67,7 @@
   left: 0;
   width: var(--indicator-w, 0);
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-2xs);
   background: var(--color-text);
   opacity: var(--indicator-opacity, 0);
   transform: translateX(var(--indicator-x, 0));
@@ -116,9 +116,9 @@
 .ds-stepper {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   height: var(--control-height-sm);
-  padding: 0 2px;
+  padding: 0 var(--space-0-5);
   border-radius: var(--radius-pill);
   background: var(--color-surface-raised);
   border: 1px solid var(--color-border);
@@ -130,14 +130,14 @@
   width: 22px; height: 22px; border: 0; border-radius: 50%;
   background: transparent; color: var(--color-text-muted);
 }
-.ds-stepper button:hover:not(:disabled) { background: var(--color-surface-active); color: var(--color-text); }
+@media (hover: hover) { .ds-stepper button:hover:not(:disabled) { background: var(--color-surface-active); color: var(--color-text); } }
 .ds-stepper button:disabled { opacity: 0.35; }
 .ds-stepper input {
   width: auto; min-width: 18px; padding: 0; border: 0; border-radius: var(--radius-xs);
   background: transparent; color: inherit; font: inherit; text-align: center;
   font-variant-numeric: tabular-nums; font-weight: var(--weight-medium);
 }
-.ds-stepper input:focus-visible { outline: 2px solid var(--color-focus, var(--color-accent)); outline-offset: 1px; }
+.ds-stepper input:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
 /* ---- Switch ---- */
 .ds-switch { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-md); cursor: pointer; }
@@ -162,7 +162,7 @@
 .ds-meter--critical { --meter-fill: var(--color-critical); }
 
 /* ---- Text field ---- */
-.ds-field { display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); color: var(--color-text-muted); }
+.ds-field { display: flex; flex-direction: column; gap: var(--space-1-5); font-size: var(--text-sm); color: var(--color-text-muted); }
 .ds-field input {
   height: var(--control-height-lg);
   padding: 0 var(--space-4);
@@ -173,7 +173,7 @@
   font-size: var(--text-base);
   font-variant-numeric: tabular-nums;
 }
-.ds-field input:focus { outline: 0; border-color: var(--color-accent); }
+.ds-field input:focus { border-color: var(--color-accent); }
 .ds-field input:disabled { opacity: 0.55; }
 .ds-field--invalid input { border-color: var(--color-critical); }
 .ds-field__error { color: var(--color-critical); font-size: var(--text-xs); }
@@ -189,7 +189,7 @@
   color: var(--color-text);
   font-size: var(--text-md);
 }
-.ds-notice > svg { flex: none; margin-top: 2px; color: var(--color-accent); }
+.ds-notice > svg { flex: none; margin-top: var(--space-0-5); color: var(--color-accent); }
 .ds-notice--warning { background: var(--color-warning-soft); }
 .ds-notice--warning > svg { color: var(--color-warning); }
 .ds-notice--critical { background: var(--color-critical-soft); }
@@ -202,4 +202,35 @@
 .ds-empty__title { color: var(--color-text); font-weight: var(--weight-semibold); font-size: var(--text-base); }
 .ds-empty__text { max-width: 44ch; font-size: var(--text-md); }
 .ds-empty__action { margin-top: var(--space-3); }
-.ds-search:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.ds-empty--ok .ds-empty__icon { color: var(--color-ok); }
+.ds-empty--unknown .ds-empty__icon { color: var(--color-text-subtle); }
+/* Small: inside a panel, a menu or a short card. */
+.ds-empty--sm { gap: var(--space-1); padding: var(--space-6) var(--space-4); }
+.ds-empty--sm .ds-empty__icon { width: auto; height: auto; margin: 0 0 var(--space-1); background: none; }
+.ds-empty--sm .ds-empty__title { font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--color-text-muted); }
+.ds-empty--sm .ds-empty__text { font-size: var(--text-sm); color: var(--color-text-subtle); }
+/* Inline: one quiet line where a list would be. */
+.ds-empty--inline { flex-direction: row; justify-content: flex-start; gap: var(--space-2); padding: var(--space-2) 0; text-align: left; color: var(--color-text-subtle); }
+.ds-empty--inline .ds-empty__icon { width: auto; height: auto; margin: 0; background: none; }
+.ds-empty--inline .ds-empty__title { color: inherit; font-size: var(--text-md); font-weight: var(--weight-regular); }
+.ds-empty--inline .ds-empty__text { font-size: var(--text-sm); }
+.ds-search:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+
+/* NativeSelect: a small pill with a chevron, the system's own menu. */
+.ds-native-select {
+  appearance: none;
+  height: var(--control-height-sm);
+  max-width: 160px;
+  padding: 0 var(--space-6) 0 var(--space-2-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 4l3 3 3-3' fill='none' stroke='%238b8d98' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right var(--space-2) center;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+@media (hover: hover) { .ds-native-select:hover:not(:disabled) { border-color: var(--color-border-strong); } }
+.ds-native-select:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.ds-native-select:disabled { cursor: not-allowed; opacity: 0.55; }

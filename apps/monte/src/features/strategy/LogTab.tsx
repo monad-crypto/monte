@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useArrivals, Card, CardHeader, Icon, SearchField, Segmented, Switch, cx, useToast } from "../../ds/index.ts";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useArrivals, Card, CardHeader, EmptyState, Icon, SearchField, Segmented, Switch, cx, useToast } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { countsAsError } from "../../lib/health.ts";
 import { setReadingLog, state, useTopics } from "../../lib/store.ts";
@@ -25,7 +25,13 @@ function visible(line: LogLine, filter: Filter, query: string) {
   return true;
 }
 
-export function LogTab({ strategyId }: { strategyId: string }) {
+/** A line's identity: its id, or when and what it said for a line without one. */
+const lineKey = (line: LogLine) => String(line.id ?? `${line.timestamp_ns}|${line.text}`);
+
+const LEVEL_WORD: Record<string, string> = { error: "Error", race: "Race", warn: "Warning" };
+
+/** Re-renders when the log or its filters change, not on every tick of the page. */
+export const LogTab = memo(function LogTab({ strategyId }: { strategyId: string }) {
   useTopics("log");
   const toast = useToast();
   const [filter, setFilter] = useState<Filter>("all");
@@ -52,13 +58,17 @@ export function LogTab({ strategyId }: { strategyId: string }) {
     };
   }, [strategyId]);
 
-  const lines = (state.logs.get(strategyId) ?? []).filter(line => visible(line, filter, query)).slice(-600);
+  const log = state.logs.get(strategyId);
+  const lines = useMemo(() => (log ?? []).filter(line => visible(line, filter, query)).slice(-600), [log, filter, query]);
+  const keys = useMemo(() => lines.map(lineKey), [lines]);
   // New lines tint briefly; changing strategy or filter is a new list, not news.
-  const fresh = useArrivals(lines.map((line, i) => String(line.id ?? i)), `${strategyId}|${filter}|${query}`);
+  const fresh = useArrivals(keys, `${strategyId}|${filter}|${query}`);
 
+  // Follow the newest line, scrolling only when the lines changed.
+  const newest = keys[keys.length - 1];
   useLayoutEffect(() => {
     if (follow && list.current) list.current.scrollTop = list.current.scrollHeight;
-  });
+  }, [newest, keys.length, follow]);
 
   const onScroll = () => {
     const el = list.current;
@@ -70,7 +80,7 @@ export function LogTab({ strategyId }: { strategyId: string }) {
   const copy = (hash: string) => {
     navigator.clipboard?.writeText(hash).then(
       () => toast("Transaction hash copied", "ok", 1800),
-      () => toast("Could not copy", "error"),
+      () => toast("Could not copy", "error", 4000),
     );
   };
 
@@ -78,7 +88,7 @@ export function LogTab({ strategyId }: { strategyId: string }) {
     <Card flush>
       <CardHeader
         title="Log"
-        subtitle={`${lines.length} line${lines.length === 1 ? "" : "s"}`}
+        subtitle={`${lines.length} ${f.plural(lines.length, "line")}`}
         actions={
           <>
             <Segmented label="Log filter" value={filter} onChange={setFilter} options={FILTERS} />
@@ -87,8 +97,9 @@ export function LogTab({ strategyId }: { strategyId: string }) {
           </>
         }
       />
-      <div className="log" ref={list} onScroll={onScroll} role="log" aria-label="Strategy log">
-        {lines.length === 0 ? <div className="log__empty">No matching lines</div> : null}
+      {/* A busy strategy writes several lines a second: not read out as they arrive. */}
+      <div className="log" ref={list} onScroll={onScroll} role="log" aria-live="off" aria-label="Strategy log">
+        {lines.length === 0 ? <EmptyState size="inline" title="No matching lines" /> : null}
         {lines.map((line, index) => {
           const level = line.level === "error" ? (countsAsError(line) ? "error" : "race") : line.level ?? "info";
           // Order actions take the book's side colours; fills keep their own.
@@ -96,14 +107,16 @@ export function LogTab({ strategyId }: { strategyId: string }) {
           const tint = level !== "info" || !line.side ? null
             : kind === "fill" ? "fill" : /^(submit|cancel|modify|ack|cancel_ack|modify_ack)$/.test(kind) ? (line.side === "buy" ? "bid" : "ask") : null;
           const hash = line.transaction_hash && /^0x[0-9a-fA-F]{64}$/.test(line.transaction_hash) ? line.transaction_hash : null;
+          const key = keys[index];
           return (
             <div
-              key={line.id ?? index}
-              className={cx("log__line", `log__line--${level}`, tint && `log__line--${tint}`, fresh.has(String(line.id ?? index)) && "is-new")}
-              title={line.internal_order_id ? `order ${line.internal_order_id}` : undefined}
+              key={key}
+              className={cx("log__line", `log__line--${level}`, tint && `log__line--${tint}`, fresh.has(key) && "is-new")}
+              data-tip={line.internal_order_id ? `Order ${line.internal_order_id}` : undefined}
             >
               <span className="log__time">{f.clockMs(Number(line.timestamp_ns) / 1e6)}</span>
               <span className="log__text">
+                {LEVEL_WORD[level] ? <span className="sr-only">{LEVEL_WORD[level]}: </span> : null}
                 {line.text}
                 {line.reject_reason ? <em> {line.reject_reason}</em> : null}
               </span>
@@ -125,4 +138,4 @@ export function LogTab({ strategyId }: { strategyId: string }) {
       </div>
     </Card>
   );
-}
+});

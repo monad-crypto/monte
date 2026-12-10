@@ -19,7 +19,7 @@ export interface Column<Row> {
 
 export interface DataTableProps<Row> {
   columns: Column<Row>[];
-  rows: Row[];
+  rows: readonly Row[];
   rowKey: (row: Row) => string;
   label: string;
   sort?: { key: string; dir: 1 | -1 };

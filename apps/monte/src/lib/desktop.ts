@@ -46,14 +46,37 @@ export interface Signal {
 }
 
 let lastSignal = "";
+let lastUrgent = "";
+let latest: Signal | null = null;
+let pending: ReturnType<typeof setTimeout> | null = null;
+const SIGNAL_EVERY_MS = 1000;
 
-/** Updates the menu bar item and the Dock badge; sends only what changed. */
-export function signal(next: Signal) {
-  if (!isDesktop || isSecondaryWindow) return;
-  const text = JSON.stringify(next);
+function sendLatest() {
+  pending = null;
+  if (!latest) return;
+  const text = JSON.stringify(latest);
+  lastUrgent = urgency(latest);
   if (text === lastSignal) return;
   lastSignal = text;
-  post("signal", next);
+  post("signal", latest);
+}
+
+const urgency = (signal: Signal) => `${signal.headline}|${signal.dot}|${signal.open}`;
+
+/**
+ * Updates the menu bar item and the Dock badge; sends only what changed. A
+ * new headline, dot or count goes at once; figures in the menu that move
+ * every tick go at most once a second, as each send rebuilds the native menu.
+ */
+export function signal(next: Signal) {
+  if (!isDesktop || isSecondaryWindow) return;
+  latest = next;
+  if (urgency(next) !== lastUrgent) {
+    if (pending) clearTimeout(pending);
+    sendLatest();
+  } else {
+    pending ??= setTimeout(sendLatest, SIGNAL_EVERY_MS);
+  }
 }
 
 /** Brings the main window forward on `hash`, from another window. */

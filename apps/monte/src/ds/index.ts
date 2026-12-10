@@ -9,14 +9,14 @@ export { Card, CardHeader, CardBody, type Reorderable } from "./Card.tsx";
 export { StatusDot, Tag, Badge, Kbd, KeyCombo, keyName, keysForAria, type StatusTone } from "./Status.tsx";
 export { StatGroup, Stat } from "./Stat.tsx";
 export {
-  Segmented, FilterPill, Tabs, SearchField, Stepper, Switch, Meter, TextField, Notice, EmptyState,
+  Segmented, FilterPill, Tabs, SearchField, Stepper, Switch, Meter, TextField, Notice, EmptyState, NativeSelect,
   type Option, type TabItem,
 } from "./Controls.tsx";
-export { Popover, Select, useDismiss, type SelectOption } from "./Popover.tsx";
+export { MenuItem, MenuLabel, Popover, Select, useDismiss, type SelectOption } from "./Popover.tsx";
 export { DataTable, type Column } from "./DataTable.tsx";
 export { TimeChart, Legend, Sparkline, axisNumber, niceTicks, type Series, type Band, type Point, type Marker } from "./Chart.tsx";
 export {
-  Modal, ConfirmProvider, useConfirm, ToastProvider, useToast, CommandMenu,
+  Modal, ModalNote, CompareTable, ConfirmProvider, useConfirm, ToastProvider, useToast, CommandMenu,
   type Command, type ConfirmOptions, type ToastFn, type ToastKind,
 } from "./Overlay.tsx";
 export { ResizeHandle } from "./ResizeHandle.tsx";
@@ -27,7 +27,9 @@ export { TooltipLayer } from "./Tooltip.tsx";
 export { useReorder } from "./useReorder.ts";
 export { useArrivals, FeedList } from "./arrivals.tsx";
 export { PageHeader, SectionLabel, Stack } from "./Page.tsx";
+export { List, ListItem } from "./List.tsx";
+export { RadioCards, moveRadioFocus, type RadioCard } from "./RadioCards.tsx";
 export { useGlide } from "./glide.ts";
-export { animateLayout, animateCards, useAutoHeight, useIndicator, reducedMotion, holdHeight } from "./motion.ts";
+export { animateLayout, animateCards, useAutoHeight, useIndicator, reducedMotion, prefersReducedMotion, holdHeight } from "./motion.ts";
 export { RollingNumber, RollingText } from "./Rolling.tsx";
 export { UptimeBar, type UptimeSegment, type UptimeTone } from "./UptimeBar.tsx";

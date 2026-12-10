@@ -5,7 +5,7 @@
 
 import { DataTable, EmptyState, Tag } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { gasBalance, gasRunwayMs, walletState, wallets, GAS_CRITICAL_MS, GAS_WARN_MS, type WalletState } from "../../lib/health.ts";
+import { gasBalance, gasLevel, gasRunwayMs, walletState, wallets, type WalletState } from "../../lib/health.ts";
 import { dataNow, gasRate } from "../../lib/store.ts";
 import type { Strategy, Wallet } from "../../lib/types.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
@@ -30,7 +30,8 @@ export function GasLine({ strategy }: { strategy: Strategy }) {
   const balance = gasBalance(strategy, dataNow());
   if (balance == null) return null;
   const runway = gasRunwayMs(balance, gasRate(strategy.strategy_id));
-  const tone = runway == null ? "" : runway <= GAS_CRITICAL_MS ? "critical-text" : runway <= GAS_WARN_MS ? "warning-text" : "";
+  const level = gasLevel(runway);
+  const tone = level === "critical" || level === "warning" ? `${level}-text` : "";
   return (
     <span className="funds__gas">
       <b className={tone}>{f.fixed(balance, 2)} MON</b>
@@ -107,7 +108,7 @@ export function FundsCard({ strategy }: { strategy: Strategy }) {
 export function FundsSummary({ strategy }: { strategy: Strategy }) {
   const list = wallets(strategy);
   const t = dataNow();
-  if (!list.length) return <p className="rail__none">No wallet reported</p>;
+  if (!list.length) return <EmptyState size="inline" title="No wallet reported" />;
   return (
     <div className="funds-summary">
       {list.map(wallet => {

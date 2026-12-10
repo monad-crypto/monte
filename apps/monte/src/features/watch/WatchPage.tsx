@@ -3,7 +3,7 @@
 // a row grows a second line only when it has an open alert, and the mode
 // shows only when it is not Normal.
 
-import { Meter, cx } from "../../ds/index.ts";
+import { Meter, cx, EmptyState } from "../../ds/index.ts";
 import { focusMain, isDesktop } from "../../lib/desktop.ts";
 import * as f from "../../lib/format.ts";
 import { SEVERITY_RANK } from "../../lib/health.ts";
@@ -41,7 +41,7 @@ function Status() {
       {link ? <span className="watch__status-text">{link}</span> : (
         <span className="watch__status-text">
           {critical ? <span className="watch__count watch__count--critical">{critical} critical</span> : null}
-          {warnings ? <span className="watch__count watch__count--warning">{warnings} warning{warnings === 1 ? "" : "s"}</span> : null}
+          {warnings ? <span className="watch__count watch__count--warning">{warnings} {f.plural(warnings, "warning")}</span> : null}
           {!critical && !warnings ? "All clear" : null}
         </span>
       )}
@@ -90,7 +90,7 @@ export function WatchPage() {
           {strategies.map(strategy => <Row key={strategy.strategy_id} strategy={strategy} />)}
         </ul>
       ) : (
-        <p className="watch__empty">No strategy reporting yet</p>
+        <EmptyState size="sm" title="No strategy reporting yet" />
       )}
     </div>
   );

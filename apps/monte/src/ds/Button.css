@@ -18,7 +18,7 @@
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
   white-space: nowrap;
-  transition: transform 160ms var(--ease-press), opacity var(--duration-fast);
+  transition: transform var(--duration-press) var(--ease-press), opacity var(--duration-fast);
   -webkit-tap-highlight-color: transparent;
 }
 /* Hover is instant and only for real pointers; press gives a little. */
@@ -40,11 +40,11 @@
   --button-fg: var(--color-text-muted);
   --button-hover: var(--color-surface-hover);
 }
-.ds-button--ghost:hover:not(:disabled) { color: var(--color-text); }
+@media (hover: hover) { .ds-button--ghost:hover:not(:disabled) { color: var(--color-text); } }
 .ds-button--danger {
   --button-bg: var(--color-critical-fill);
-  --button-fg: #fff;
-  --button-hover: var(--red-600);
+  --button-fg: var(--color-on-critical);
+  --button-hover: var(--color-critical-fill-hover);
   --button-border: transparent;
 }
 .ds-button--sm { --button-height: var(--control-height-sm); --button-pad: 0 15px; font-size: var(--text-md); }
@@ -57,7 +57,7 @@
 .ds-icon__stem { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
 .ds-button--morph .ds-icon__head,
 .ds-button--morph .ds-icon__stem {
-  transition: transform 190ms var(--ease-out), stroke-dashoffset 190ms var(--ease-out), opacity 120ms var(--ease-out);
+  transition: transform 190ms var(--ease-out), stroke-dashoffset 190ms var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .ds-button--morph:hover:not(:disabled) .ds-icon__stem { stroke-dashoffset: 0; opacity: 1; }
@@ -67,5 +67,5 @@
   .ds-button--morph:hover:not(:disabled) [data-icon="chevronRight"] .ds-icon__head { transform: translateX(2px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ds-button--morph .ds-icon__head, .ds-button--morph .ds-icon__stem { transition: opacity 120ms; }
+  .ds-button--morph .ds-icon__head, .ds-button--morph .ds-icon__stem { transition: opacity var(--duration-fast); }
 }

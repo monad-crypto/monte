@@ -2,14 +2,14 @@
 // Triage happens here; operating one strategy happens on its own page.
 
 import { useState, type ReactNode } from "react";
-import { useArrivals,
-  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx, useAutoHeight,
+import {
+  useArrivals, Button, Card, CardHeader, DataTable, NativeSelect, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx, useAutoHeight, SectionLabel, moveRadioFocus,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { feedProblems, telemetry } from "../../lib/health.ts";
 import {
-  dataFrozen, dataNow, notConnected, now, setAcked, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
+  countBySeverity, dataFrozen, dataNow, notConnected, now, setAcked, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
   STRATEGY_VIEWS, type StrategyView, type TableView,
 } from "../../lib/store.ts";
 import { parseMarket, quoteOf, sumByCurrency, venueName } from "../../lib/market.ts";
@@ -19,7 +19,7 @@ import { navigate, routeHref } from "../../app/router.ts";
 import { LadderCard } from "../books/Ladder.tsx";
 import { COLUMNS, VIEWS, VIEW_KEYS, VIEW_LABEL, firstDirection, inView, onChosenMarkets, sortedStrategies } from "../strategies/model.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
-import { ModeState, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
+import { ModeState, SEVERITY_ICON, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
 import { MODE_CHOICES, controlState, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { addPanels } from "../markets/MarketsPage.tsx";
 import "./overview.css";
@@ -123,20 +123,15 @@ function ModeCell({ strategy }: { strategy: Strategy }) {
   return (
     <span className="mode-cell" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
       <ModeState strategy={strategy} />
-      <select
+      <NativeSelect
         className="mode-cell__select"
-        aria-label={`Change mode of ${name}`}
-        title={gate.reason || `Change mode of ${name}`}
+        label={`Change mode of ${name}`}
+        tip={gate.reason || undefined}
         value={current}
         disabled={gate.busy}
-        onChange={event => { void control.setMode(strategy, event.target.value); }}
-      >
-        {MODE_CHOICES.map(choice => (
-          <option key={choice.mode} value={choice.mode} disabled={choice.mode !== current && !gate.allows(choice.mode)}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
+        onChange={mode => { void control.setMode(strategy, mode); }}
+        options={MODE_CHOICES.map(choice => ({ value: choice.mode, label: choice.label, disabled: choice.mode !== current && !gate.allows(choice.mode) }))}
+      />
     </span>
   );
 }
@@ -153,7 +148,7 @@ function LadderButton({ strategy }: { strategy: Strategy }) {
       size="sm"
       variant="ghost"
       className={cx("ladder-button", open && "is-open")}
-      label={open ? `Show the instruments of ${name}` : `Open the ${instruments.length} instrument${instruments.length === 1 ? "" : "s"} of ${name}`}
+      label={open ? `Show the instruments of ${name}` : `Open the ${instruments.length} ${f.plural(instruments.length, "instrument")} of ${name}`}
       onClick={event => {
         event.stopPropagation();
         addPanels(instruments);
@@ -167,10 +162,10 @@ function AlertRow({ alert, fresh }: { alert: Alert; fresh: boolean }) {
   return (
     <li className={cx("alert-item", fresh && "is-new", alert.acked && "alert-item--acked")}>
       <button type="button" className={`alert-row alert-row--${alert.severity}`} onClick={() => navigate({ page: "strategy", id: alert.strategyId })}>
-        <span className="alert-row__icon"><Icon name={alert.acked ? "check" : alert.severity === "critical" ? "critical" : "alert"} size={16} /></span>
+        <span className="alert-row__icon"><Icon name={alert.acked ? "check" : SEVERITY_ICON[alert.severity]} size={16} /></span>
         <span className="alert-row__title">{alert.title}</span>
         <span className="alert-row__source">{f.strategyName(alert.strategyId)}</span>
-        <span className="alert-row__detail" title={alert.detail}>{alert.detail}</span>
+        <span className="alert-row__detail" data-tip={alert.detail}>{alert.detail}</span>
         <span className="alert-row__age">{alert.since ? `for ${f.duration(now() - alert.since)}` : ""}</span>
         <Icon name="chevronRight" size={14} className="alert-row__go" />
       </button>
@@ -202,7 +197,7 @@ function AlertsCard() {
   const frozen = dataFrozen();
   const critical = open.filter(a => a.severity === "critical").length;
   const summary: ReactNode[] = [];
-  if (open.length) summary.push(`${open.length} alert${open.length === 1 ? "" : "s"}${critical ? `, ${critical} critical` : ""}`);
+  if (open.length) summary.push(`${open.length} ${f.plural(open.length, "alert")}${critical ? `, ${critical} critical` : ""}`);
   if (acked) summary.push(`${acked} acknowledged`);
   return (
     <Card flush className="alerts-card" aria-labelledby="alerts-title">
@@ -215,13 +210,16 @@ function AlertsCard() {
       <ul className="alert-list">
         {open.length === 0 ? (
           noData ? (
-            <li className="alert-list__clear alert-list__clear--unknown">
-              <Icon name="info" size={16} /> No data yet: alerts are worked out once the backend answers
-            </li>
+            <EmptyState as="li" size="inline" tone="unknown" icon="info" className="alert-list__clear" title="No data yet: alerts are worked out once the backend answers" />
           ) : (
-            <li className={cx("alert-list__clear", acked > 0 && "alert-list__clear--short", frozen && "alert-list__clear--unknown")}>
-              <Icon name={frozen ? "info" : "check"} size={16} /> {frozen ? "Nothing needed attention when the data froze" : "Nothing needs attention"}
-            </li>
+            <EmptyState
+              as="li"
+              size="inline"
+              tone={frozen ? "unknown" : "ok"}
+              icon={frozen ? "info" : "check"}
+              className={cx("alert-list__clear", acked > 0 && "alert-list__clear--short")}
+              title={frozen ? "Nothing needed attention when the data froze" : "Nothing needs attention"}
+            />
           )
         ) : null}
         {listed.map(alert => <AlertRow key={alert.key} alert={alert} fresh={fresh.has(alert.key)} />)}
@@ -281,15 +279,17 @@ function StrategyFilter({ shown, counts, total }: { shown: StrategyView; counts:
   return (
     <Popover open={open} onClose={() => { setOpen(false); setQuery(""); }} label="Filter strategies" trigger={trigger} align="end">
       <div className="instrument-filter strategy-filter">
-        <div className="strategy-filter__section" role="group" aria-label="Health">
-          <span className="ds-section-label">Health</span>
-          <div className="strategy-filter__health">
+        <div className="strategy-filter__section">
+          <SectionLabel>Health</SectionLabel>
+          <div className="strategy-filter__health" role="radiogroup" aria-label="Health" onKeyDown={event => { const radio = moveRadioFocus(event); radio?.click(); }}>
             {healths.map(key => (
               <button
                 key={key ?? "all"}
                 type="button"
                 className="strategy-filter__choice"
-                aria-pressed={health === key}
+                role="radio"
+                aria-checked={health === key}
+                tabIndex={health === key ? 0 : -1}
                 onClick={() => setHealthFilter(key)}
               >
                 {key ? <StatusDot tone={key} /> : null}
@@ -300,14 +300,14 @@ function StrategyFilter({ shown, counts, total }: { shown: StrategyView; counts:
           </div>
         </div>
         <div className="strategy-filter__section" role="group" aria-label="Instruments">
-          <span className="ds-section-label">Instruments</span>
+          <SectionLabel>Instruments</SectionLabel>
           <SearchField value={query} onChange={setQuery} placeholder="Search instruments" aria-label="Search instruments" />
           <div className="instrument-filter__bulk">
             <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(new Set())}>Deselect all</Button>
             <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(null)}>Select all</Button>
           </div>
           <div className="instrument-filter__list">
-            {options.length === 0 ? <p className="instrument-filter__none">No instruments match</p> : null}
+            {options.length === 0 ? <EmptyState size="inline" title="No instruments match" /> : null}
             {options.map(instrument => {
               const count = strategies.filter(s => tradedInstruments(s).includes(instrument)).length;
               return (
@@ -338,9 +338,8 @@ function StrategiesCard() {
   const shown = prefs.strategyView;
   const rows = sortedStrategies(filter, shown);
   const mixedQuotes = new Set(Array.from(state.strategies.values()).map(s => quoteOf(tradedInstruments(s)))).size > 1;
-  const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
   const listed = Array.from(state.strategies.values()).filter(s => inView(s, shown) && onChosenMarkets(s));
-  for (const s of listed) counts[severityOf(s.strategy_id)] += 1;
+  const counts = countBySeverity(listed);
   const viewCounts = Object.fromEntries(STRATEGY_VIEWS.map(v => [v, Array.from(state.strategies.values()).filter(s => inView(s, v) && onChosenMarkets(s)).length])) as Record<StrategyView, number>;
   const hidden = state.strategies.size - listed.length;
 
@@ -492,7 +491,7 @@ export function OverviewPage() {
           <>
             <span>{state.strategies.size} strateg{state.strategies.size === 1 ? "y" : "ies"}</span>
             <span className="dot-sep" />
-            <span>{instruments.size} feed{instruments.size === 1 ? "" : "s"}</span>
+            <span>{instruments.size} {f.plural(instruments.size, "feed")}</span>
             <span className="dot-sep" />
             <Tag outline>{backendLabel}</Tag>
           </>

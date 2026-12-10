@@ -47,7 +47,7 @@ export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder
       <CardHeader
         reorder={reorder}
         title="Price chart"
-        subtitle={`${market.pair} · ${venueName(market.venue)} · ${markers.length} fill${markers.length === 1 ? "" : "s"} shown`}
+        subtitle={`${market.pair} · ${venueName(market.venue)} · ${markers.length} ${f.plural(markers.length, "fill")} shown`}
         actions={
           <>
             {markets.length > 1 ? (

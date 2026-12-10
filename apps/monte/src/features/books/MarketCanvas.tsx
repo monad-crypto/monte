@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as f from "../../lib/format.ts";
 import { timeTicks } from "../../lib/timeTicks.ts";
 import type { InstrumentHistory, MarketSample } from "../../lib/marketHistory.ts";
+import { lowerBound } from "../../lib/search.ts";
 
 export type ChartLayout =
   | { kind: "aligned"; yOf: (price: number) => number; top: number; bottom: number }
@@ -54,6 +55,38 @@ function priceTicks(min: number, max: number, tick: number | null, height: numbe
   return out;
 }
 
+// Reading custom properties forces a style pass, so the colours are read
+// once per theme, not on every frame: any change to the root's attributes
+// (theme, palette, density, the appearance's inline variables) drops them.
+let themeVersion = 0;
+if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+  new MutationObserver(() => { themeVersion += 1; }).observe(document.documentElement, { attributes: true });
+}
+let cached: { version: number; colors: Record<string, string>; color: (name: string, fallback: string) => string } | null = null;
+
+function themeColors(canvas: HTMLCanvasElement) {
+  if (cached && cached.version === themeVersion) return cached;
+  const css = getComputedStyle(canvas);
+  const memo = new Map<string, string>();
+  const color = (name: string, fallback: string) => {
+    let value = memo.get(name);
+    if (value == null) { value = css.getPropertyValue(name).trim() || fallback; memo.set(name, value); }
+    return value;
+  };
+  const colors = {
+    bid: color("--color-bid", "#79aaff"),
+    ask: color("--color-ask", "#ffa86b"),
+    grid: color("--color-divider", "rgba(255,255,255,0.07)"),
+    muted: color("--color-text-subtle", "#888"),
+    panel: color("--color-surface-sunken", "#111"),
+    surface: color("--color-surface", "#1a1a1a"),
+    text: color("--color-text", "#eee"),
+    font: color("--font-sans", "system-ui, sans-serif"),
+  };
+  cached = { version: themeVersion, colors, color };
+  return cached;
+}
+
 /** Draws the chart; returns what the hovered moment shows, as lines of text. */
 function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawOptions): string[] | null {
   const ratio = window.devicePixelRatio || 1;
@@ -65,18 +98,7 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
   if (!ctx) return null;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  const css = getComputedStyle(canvas);
-  const color = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-  const colors = {
-    bid: color("--color-bid", "#79aaff"),
-    ask: color("--color-ask", "#ffa86b"),
-    grid: color("--color-divider", "rgba(255,255,255,0.07)"),
-    muted: color("--color-text-subtle", "#888"),
-    panel: color("--color-surface-sunken", "#111"),
-    surface: color("--color-surface", "#1a1a1a"),
-    text: color("--color-text", "#eee"),
-    font: color("--font-sans", "system-ui, sans-serif"),
-  };
+  const { colors, color } = themeColors(canvas);
   // The app's own face at 11px, like every other small label; not a code font.
   ctx.font = `11px ${colors.font}`;
 
@@ -94,8 +116,7 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
   const wanted = (strategy: string) => o.strategies == null || o.strategies.includes(strategy);
 
   const samples = entry?.samples ?? [];
-  let start = 0;
-  while (start < samples.length && samples[start].t < t0) start++;
+  const start = lowerBound(samples, t0);
   const from = Math.max(0, start - 1);
   const spans = o.showOrders ? (entry?.spans ?? []).filter(s => wanted(s.strategy) && (s.end ?? t1) >= t0) : [];
   const fills = (entry?.fills ?? []).filter(fill => wanted(fill.strategy) && fill.t >= t0 && fill.t <= t1);

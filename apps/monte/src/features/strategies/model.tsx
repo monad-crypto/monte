@@ -4,8 +4,8 @@
 import type { ReactNode } from "react";
 import { Meter, Sparkline } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { netMarkouts, telemetry, SEVERITY_RANK, DRAWDOWN_WARN_SHARE } from "../../lib/health.ts";
-import { dataNow, midOffsets, severityOf, state, onlyPosition, tradedInstruments, ui, type StrategyView, type TableView } from "../../lib/store.ts";
+import { netMarkouts, telemetry, SEVERITY_RANK, DRAWDOWN_WARN_SHARE, isStopped } from "../../lib/health.ts";
+import { changeKey, dataNow, midOffsets, severityOf, state, onlyPosition, tradedInstruments, ui, type StrategyView, type TableView } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { parseMarket, quoteOf } from "../../lib/market.ts";
 
@@ -193,7 +193,7 @@ export function inView(s: Strategy, view: StrategyView): boolean {
   // A strategy with an open alert is never hidden: the view trims the quiet ones.
   if (severityOf(s.strategy_id) !== "ok") return true;
   if (telemetry(s, dataNow()).state === "offline") return false;
-  return view === "online" || s.mode !== "Stopped";
+  return view === "online" || !isStopped(s.mode);
 }
 
 /** Whether a strategy trades one of the markets the table is narrowed to (any, with no filter). */
@@ -201,24 +201,39 @@ export function onChosenMarkets(s: Strategy, chosen: Set<string> | null = ui.ins
   return chosen == null || tradedInstruments(s).some(instrument => chosen.has(instrument));
 }
 
+function missing(value: number | string | null): boolean {
+  return value == null || (typeof value === "number" && Number.isNaN(value));
+}
+
+const sortCache = new Map<string, { key: string; filter: Set<string> | null; list: Strategy[] }>();
+
 /**
  * Strategies in table order: optionally only those of one severity, and only
- * those in one view (every one by default) on the markets chosen.
+ * those in one view (every one by default) on the markets chosen. Several
+ * parts of a page ask for the same list on one render: it is worked out once
+ * per change of the strategies, alerts, preferences or second, and must not
+ * be changed by the caller.
  */
-export function sortedStrategies(filter: string | null, view: StrategyView = "all"): Strategy[] {
-  const { key, dir } = state.prefs.sort;
-  let list = Array.from(state.strategies.values()).filter(s => inView(s, view) && onChosenMarkets(s));
-  if (filter) list = list.filter(s => severityOf(s.strategy_id) === filter);
-  return list.sort((a, b) => {
-    const va = sortValue(a, key);
-    const vb = sortValue(b, key);
-    const missingA = va == null || (typeof va === "number" && Number.isNaN(va));
-    const missingB = vb == null || (typeof vb === "number" && Number.isNaN(vb));
+export function sortedStrategies(filter: string | null, view: StrategyView = "all"): readonly Strategy[] {
+  const cacheKey = `${filter ?? ""}|${view}`;
+  const key = changeKey("strategies", "alerts", "prefs", "tick");
+  const cached = sortCache.get(cacheKey);
+  if (cached && cached.key === key && cached.filter === ui.instrumentFilter) return cached.list;
+  const { key: sortKey, dir } = state.prefs.sort;
+  const rows = Array.from(state.strategies.values())
+    .filter(s => inView(s, view) && onChosenMarkets(s) && (!filter || severityOf(s.strategy_id) === filter))
+    // Each value is worked out once, not once per comparison.
+    .map(s => ({ s, value: sortValue(s, sortKey), name: f.strategyName(s.strategy_id) }));
+  rows.sort((a, b) => {
+    const missingA = missing(a.value);
+    const missingB = missing(b.value);
     if (missingA !== missingB) return missingA ? 1 : -1;
-    const cmp = typeof va === "string" ? va.localeCompare(String(vb)) : Number(va) - Number(vb);
-    const byName = f.strategyName(a.strategy_id).localeCompare(f.strategyName(b.strategy_id));
-    return cmp ? cmp * dir : byName;
+    const cmp = typeof a.value === "string" ? a.value.localeCompare(String(b.value)) : Number(a.value) - Number(b.value);
+    return cmp ? cmp * dir : a.name.localeCompare(b.name);
   });
+  const list = rows.map(row => row.s);
+  sortCache.set(cacheKey, { key, filter: ui.instrumentFilter, list });
+  return list;
 }
 
 /** The direction a column sorts in when first chosen: names A→Z, figures high→low. */

@@ -3,13 +3,14 @@
 
 import { useState } from "react";
 import type React from "react";
+import { isStopped } from "../../lib/health.ts";
+import { parseMarket } from "../../lib/market.ts";
 import {
-  Button, EmptyState, Grip, IconButton, cx, PageHeader, Popover, ScrollRow, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast, type Reorderable,
+  Button, EmptyState, MenuItem, MenuLabel, Grip, IconButton, cx, PageHeader, Popover, ScrollRow, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast, type Reorderable,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import {
-  LEVELS, MARKET_WINDOWS, now, setPref, state, strategiesOn, strategyInstruments, useTopics, type MarketView,
-} from "../../lib/store.ts";
+import { LEVELS, MARKET_WINDOWS, now, setPref, state, strategyInstruments, useTopics, type MarketView } from "../../lib/store.ts";
+import { strategiesOn } from "../../lib/ownOrders.ts";
 import { LadderCard, bookDecimals, cardStrategy, toggleExpanded } from "../books/Ladder.tsx";
 import { midText } from "../books/marks.tsx";
 import { MarketCanvas } from "../books/MarketCanvas.tsx";
@@ -25,7 +26,7 @@ const VIEWS: { value: MarketView; label: string; title: string }[] = [
 
 /** Markets with a running strategy first, keeping their order otherwise. */
 function tradedFirst(panels: { instrument: string }[]) {
-  const live = (instrument: string) => strategiesOn(instrument).some(s => String(s.mode ?? "").toLowerCase() !== "stopped");
+  const live = (instrument: string) => strategiesOn(instrument).some(s => !isStopped(s.mode));
   return [...panels.filter(p => live(p.instrument)), ...panels.filter(p => !live(p.instrument))];
 }
 
@@ -83,7 +84,7 @@ function Catalog({ onDone }: { onDone: () => void }) {
   const groups = new Map<string, string[]>();
   for (const instrument of Array.from(state.instruments).sort()) {
     if (query && !instrument.toLowerCase().includes(query.trim().toLowerCase())) continue;
-    const { venue } = f.splitInstrument(instrument);
+    const { venue } = parseMarket(instrument);
     groups.set(venue, (groups.get(venue) ?? []).concat(instrument));
   }
   const selected = state.prefs.selected ? state.strategies.get(state.prefs.selected) : null;
@@ -96,7 +97,7 @@ function Catalog({ onDone }: { onDone: () => void }) {
           className="catalog__preset"
           onClick={() => {
             const count = addPanels(strategyInstruments(selected));
-            toast(count ? `Added ${count} instrument${count === 1 ? "" : "s"}` : "Those instruments are already open", "ok", 2000);
+            toast(count ? `Added ${count} ${f.plural(count, "instrument")}` : "Those instruments are already open", "ok", 2000);
             onDone();
           }}
         >
@@ -105,18 +106,17 @@ function Catalog({ onDone }: { onDone: () => void }) {
         </button>
       ) : null}
       <div className="catalog__list">
-        {groups.size === 0 ? <p className="catalog__none">No instruments match</p> : null}
+        {groups.size === 0 ? <EmptyState size="inline" className="catalog__none" title="No instruments match" /> : null}
         {Array.from(groups).map(([venue, instruments]) => (
           <div key={venue} role="group" aria-label={venue}>
-            <div className="ds-menu__label catalog__venue"><VenueLogo venue={venue} size={14} />{venueName(venue)}</div>
+            <MenuLabel className="catalog__venue" icon={<VenueLogo venue={venue} size={14} />}>{venueName(venue)}</MenuLabel>
             {instruments.map(instrument => {
               const added = inWorkspace.has(instrument);
               const book = state.books.get(instrument);
               return (
-                <button key={instrument} type="button" className="ds-menu__item" disabled={added} onClick={() => addPanels([instrument])}>
-                  <span className="ds-menu__item-text"><MarketName instrument={instrument} size="sm" /></span>
-                  <span className="muted">{added ? "Added" : book ? midText(book.mid, bookDecimals(book, state.market.get(instrument)?.tick)) : ""}</span>
-                </button>
+                <MenuItem key={instrument} disabled={added} onClick={() => addPanels([instrument])} aside={added ? "Added" : book ? midText(book.mid, bookDecimals(book, state.market.get(instrument)?.tick)) : ""}>
+                  <MarketName instrument={instrument} size="sm" />
+                </MenuItem>
               );
             })}
           </div>
@@ -159,7 +159,7 @@ export function MarketsPage() {
     <div className="page">
       <PageHeader
         title="Instruments"
-        subtitle={`${panels.length} instrument${panels.length === 1 ? "" : "s"}`}
+        subtitle={`${panels.length} ${f.plural(panels.length, "instrument")}`}
         actions={
           <>
             <Stepper label="Levels" value={state.prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
@@ -169,13 +169,13 @@ export function MarketsPage() {
                 onClick={async () => {
                   // The workspace took a while to arrange and there is no undo.
                   const ok = await confirm({
-                    title: `Remove all ${panels.length} instrument${panels.length === 1 ? "" : "s"}?`,
+                    title: `Remove all ${panels.length} ${f.plural(panels.length, "instrument")}?`,
                     body: "The workspace is emptied, with its order. Instruments can be added again from Add instrument.",
                     confirmLabel: "Remove all",
                   });
                   if (!ok) return;
                   setPref("workspace", []);
-                  toast(`Cleared ${panels.length} book${panels.length === 1 ? "" : "s"}`, "info", 2500);
+                  toast(`Cleared ${panels.length} ${f.plural(panels.length, "book")}`, "info", 2500);
                 }}
               >
                 Clear

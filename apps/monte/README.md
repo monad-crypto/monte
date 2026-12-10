@@ -187,9 +187,10 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   going ("Reduce → Normal…") and the controls wait until the strategy's
   status shows the change. If it has not after five seconds, the console
   says so instead of assuming it worked.
-- **The tab is in the background**: its title and icon carry the worst open
-  alert ("2 critical · monte"), or the connection when that matters more
-  ("Not connected", "Disconnected", "Backend degraded"). Desktop
+- **The tab is in the background**: its title names the page and carries
+  the worst open alert ("2 critical alerts · Overview · monte"), or the
+  connection when that matters more ("Not connected", "Disconnected",
+  "Backend degraded"); its icon shows the same. Desktop
   notifications for new critical alerts, a strategy changing mode by itself
   and a lost connection can be turned on from the command menu; they are only
   sent while the tab is not in front.
@@ -408,7 +409,10 @@ act on that control, not on the page.
 | --- | --- |
 | `src/ds/` | Design system: `tokens.css` and the components built on it |
 | `src/lib/api.ts` | The only module that talks to the backend |
-| `src/lib/store.ts` | State, preferences, derived values and redraw scheduling |
+| `src/lib/store.ts` | State, derived values and redraw scheduling (`useTopics`, `useStore`) |
+| `src/lib/prefs.ts` | Preferences: their vocabulary, defaults and the check on stored ones (pure, tested) |
+| `src/lib/ownOrders.ts` | Our orders at each price of a book, and who trades an instrument |
+| `src/lib/search.ts` | Binary search over time-sorted points, for the charts (pure, tested) |
 | `src/lib/health.ts` | Alert rules and telemetry ages (pure, tested) |
 | `src/lib/format.ts` | Number, time and label formatting (pure, tested) |
 | `src/features/` | One folder per screen area: overview, strategy, books, markets, assets |
@@ -481,7 +485,25 @@ where it went, that a press registered. The rules, all in `src/ds/`:
 
 Feature code composes components from `src/ds/index.ts` and does not style
 raw elements itself. A new pattern used in more than one place becomes a
-component there first.
+component there first. The ones most often reached for:
+
+- `ListItem` in a `List`: a tile, a title with tags, a line or two and an
+  action on the right. `size="lg"` is a setting row.
+- `RadioCards`: one choice of a few, each with a description, an icon or a
+  swatch; one tab stop, arrows between cards, `onPreview` to try a choice
+  on. `moveRadioFocus` gives any other radio group the same keys.
+- `EmptyState`: what a place shows when it has nothing (`lg`, `sm`,
+  `inline`; `tone` ok or unknown).
+- `NativeSelect` for a choice inside a dense row (a table cell, a card
+  header); `Select` for one that stands on its own.
+- `MenuItem` and `MenuLabel` for lists that look like a menu; `ModalNote`
+  and `CompareTable` in a confirmation; `SectionLabel` over a group;
+  `Notice` (`live` when it appears while the operator is there).
+- Toasts go after four seconds; an error stays until it is closed.
+
+Layering: `ds` imports nothing from `app` or `features`, and `lib` nothing
+from `ds`; the store announces a change that moves cards
+(`onLayoutChange`) and the app animates it.
 
 The mock repeats the backend's JSON shapes by hand. When `crates/live_viewer`
 changes what it sends, update the mock and `src/lib/types.ts` too.
@@ -489,7 +511,7 @@ changes what it sends, update the mock and `src/lib/types.ts` too.
 ## Test
 
 ```sh
-npm test            # unit tests: alert rules, formatting, markets, price grid, market history
+npm test            # unit tests: alert rules, formatting, markets, price grid, market history, preferences, search, api replies
 npm run typecheck
 npm run desktop:test  # desktop shell: settings, ssh arguments, requests, routes
 ```

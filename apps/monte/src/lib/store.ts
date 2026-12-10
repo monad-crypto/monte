@@ -4,25 +4,23 @@
 // Updates are grouped by topic and flushed once per animation frame; a
 // component re-renders only when a topic it reads has changed (`useTopics`).
 
-import { DEFAULT_CUSTOM, resolveMode, type Density, type MarketColors, type PaletteId, type PnlColors, type ThemeMode } from "./appearance.ts";
+import { resolveMode, type ThemeMode } from "./appearance.ts";
+import { LEVELS, MARKET_VIEWS, MARKET_WINDOWS, PREFS_KEY, RAIL_WIDTH, STRATEGY_TABS, STRATEGY_VIEWS, TABLE_VIEWS, loadPrefs, validPrefs, type MarketView, type Prefs, type StrategyTab, type StrategyView, type TableView } from "./prefs.ts";
 import { BACKEND_KEY, recordHealth } from "./healthHistory.ts";
 import { useSyncExternalStore } from "react";
-import {
-  AlertClock, ackId, countsAsError, emaStep, gasBalance, gasRunwayMs, parseModeChange, strategyAlerts, telemetry, worstSeverity,
-  type ModeChange,
-  SEVERITY_RANK, ERROR_WINDOW_MS, MID_OFFSET_HALF_LIFE_MS,
-  netMarkouts,
-} from "./health.ts";
+import { AlertClock, ackId, countsAsError, emaStep, gasBalance, gasRunwayMs, parseModeChange, strategyAlerts, telemetry, worstSeverity, type ModeChange, SEVERITY_RANK, ERROR_WINDOW_MS, MID_OFFSET_HALF_LIFE_MS, netMarkouts, sameMode } from "./health.ts";
 import * as f from "./format.ts";
 import type { Alert, Book, ControlPayload, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
 import { MarketHistory } from "./marketHistory.ts";
-import { animateCards, animateLayout } from "../ds/motion.ts";
-import { isDesktop, isSecondaryWindow } from "./desktop.ts";
+import { isSecondaryWindow } from "./desktop.ts";
+
+// The preferences' vocabulary, for the modules that read them through the store.
+export { LEVELS, MARKET_VIEWS, MARKET_WINDOWS, RAIL_WIDTH, STRATEGY_TABS, STRATEGY_VIEWS, TABLE_VIEWS };
+export type { MarketView, Prefs, StrategyTab, StrategyView, TableView };
 
 export type Topic =
   | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
 
-const PREFS_KEY = "monte.prefs.v2";
 const ACKS_KEY = "monte.acks.v1";
 
 // The console was first stored under another name: carry what was kept there
@@ -41,116 +39,6 @@ const LOG_LIMIT = 2000; // as many as the backend keeps per strategy
 const SAMPLE_LIMIT = 300; // one per second: five minutes of trend
 const MID_LIMIT = 1800; // one per second: thirty minutes of price
 
-export type TableView = "overview" | "risk" | "execution" | "markouts";
-export type StrategyTab = "performance" | "orders" | "log" | "controls";
-/** Which strategies the table lists: reporting, reporting and not stopped, or every one seen. */
-export type StrategyView = "online" | "running" | "all";
-export const STRATEGY_VIEWS: StrategyView[] = ["online", "running", "all"];
-
-export interface Prefs {
-  /** The mode in use: the one chosen, or the system's when `themeMode` follows it. */
-  theme: "dark" | "light";
-  themeMode: ThemeMode;
-  palette: PaletteId;
-  /** The custom palette's two choices, as hex. */
-  customAccent: string;
-  customChrome: string;
-  marketColors: MarketColors;
-  pnlColors: PnlColors;
-  density: Density;
-  selected: string | null;
-  tableView: TableView;
-  sort: { key: string; dir: 1 | -1 };
-  strategyTab: StrategyTab;
-  chartRange: number;
-  workspace: { instrument: string }[];
-  levels: number;
-  bookLevels: number;
-  /**
-   * The order cards were dragged into, by section (strategy sections, a
-   * strategy's books, performance, orders, controls). Cards a section has
-   * that are not listed go after those that are, in their own order.
-   */
-  layouts: Record<string, string[]>;
-  /** The strategy side panel folded to a strip of icons. */
-  railCollapsed: boolean;
-  /** The navigation down the left folded to its icons and dots. */
-  navCollapsed: boolean;
-  /** Width of the open side panel, in CSS pixels. */
-  railWidth: number;
-  strategyView: StrategyView;
-  /** Markets page: ladders, price charts, or ladders with their charts. */
-  marketView: MarketView;
-  /** Time shown by market charts, in ms. */
-  marketWindow: number;
-  /** Market charts draw our orders' lifetimes and fills. */
-  marketOrders: boolean;
-  /** Ladders shown with their chart, by instrument, outside the "both" view. */
-  expanded: string[];
-  /** Desktop notifications for new critical alerts while the tab is in the background. */
-  notify: boolean;
-  /** Shortcuts of a single character ("j", "g o"); off for speech input and the like. */
-  characterKeys: boolean;
-  /** Overview: the selected strategy's traded books open under the table. */
-  overviewBooks: boolean;
-}
-
-export type MarketView = "ladders" | "price" | "both";
-export const MARKET_VIEWS: MarketView[] = ["ladders", "price", "both"];
-export const MARKET_WINDOWS = [
-  { value: 60_000, label: "1m" },
-  { value: 5 * 60_000, label: "5m" },
-  { value: 15 * 60_000, label: "15m" },
-  { value: 30 * 60_000, label: "30m" },
-] as const;
-export const LEVELS = { min: 1, max: 200 } as const;
-
-export const RAIL_WIDTH = { min: 280, max: 520, initial: 340 } as const;
-
-const DEFAULT_PREFS: Prefs = {
-  theme: "dark",
-  themeMode: "dark",
-  palette: "monte",
-  customAccent: DEFAULT_CUSTOM.accent,
-  customChrome: DEFAULT_CUSTOM.chrome,
-  marketColors: "blue-orange",
-  pnlColors: "green-red",
-  density: "comfortable",
-  selected: null,
-  tableView: "overview",
-  sort: { key: "severity", dir: 1 },
-  strategyTab: "performance",
-  chartRange: 60 * 60 * 1000,
-  workspace: [],
-  levels: 12,
-  bookLevels: 8,
-  layouts: {},
-  railCollapsed: true,
-  navCollapsed: false,
-  railWidth: RAIL_WIDTH.initial,
-  strategyView: "online",
-  marketView: "ladders",
-  marketWindow: 5 * 60_000,
-  marketOrders: true,
-  expanded: [],
-  // The desktop app notifies from the start; macOS asks for permission once.
-  notify: isDesktop,
-  characterKeys: true,
-  overviewBooks: true,
-};
-
-function loadPrefs(): Prefs {
-  try {
-    const stored = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
-    // Saved before there was a mode to follow: the mode is the theme chosen then.
-    if (stored.theme && !stored.themeMode) stored.themeMode = stored.theme;
-    return { ...DEFAULT_PREFS, ...stored };
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
-}
-
-/** Drops stored values this version no longer understands. */
 /**
  * On a narrow window the side panel floats over the books, so it starts
  * folded there. Not saved: the same browser on a wide screen keeps its choice.
@@ -160,32 +48,6 @@ function foldRailWhenNarrow(prefs: Prefs): Prefs {
   if (typeof window === "undefined" || window.innerWidth >= 1100) return prefs;
   savedRailCollapsed = prefs.railCollapsed;
   return { ...prefs, railCollapsed: true };
-}
-
-function validPrefs(prefs: Prefs): Prefs {
-  const out = { ...prefs };
-  if (!["performance", "orders", "log", "controls"].includes(out.strategyTab)) out.strategyTab = DEFAULT_PREFS.strategyTab;
-  if (!["overview", "risk", "execution", "markouts"].includes(out.tableView)) out.tableView = DEFAULT_PREFS.tableView;
-  if (!Array.isArray(out.workspace)) out.workspace = [];
-  if (!out.layouts || typeof out.layouts !== "object" || Array.isArray(out.layouts)) out.layouts = {};
-  out.layouts = Object.fromEntries(Object.entries(out.layouts).filter(([, ids]) => Array.isArray(ids) && ids.every(id => typeof id === "string")));
-  delete (out as Partial<Prefs> & { booksLayout?: unknown }).booksLayout;
-  if (!STRATEGY_VIEWS.includes(out.strategyView)) out.strategyView = DEFAULT_PREFS.strategyView;
-  if (!MARKET_VIEWS.includes(out.marketView)) out.marketView = DEFAULT_PREFS.marketView;
-  if (!MARKET_WINDOWS.some(w => w.value === out.marketWindow)) out.marketWindow = DEFAULT_PREFS.marketWindow;
-  out.marketOrders = out.marketOrders !== false;
-  if (!Array.isArray(out.expanded)) out.expanded = [];
-  out.workspace = out.workspace.filter(panel => panel && typeof panel.instrument === "string");
-  for (const key of ["levels", "bookLevels"] as const) {
-    const value = Math.round(Number(out[key]));
-    out[key] = Number.isFinite(value) ? Math.min(LEVELS.max, Math.max(LEVELS.min, value)) : DEFAULT_PREFS[key];
-  }
-  out.notify = out.notify === true;
-  out.characterKeys = out.characterKeys !== false;
-  out.overviewBooks = out.overviewBooks !== false;
-  const width = Number(out.railWidth);
-  out.railWidth = Number.isFinite(width) ? Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, width)) : RAIL_WIDTH.initial;
-  return out;
 }
 
 export interface Sample {
@@ -277,7 +139,6 @@ export const state = {
   sessions: new Map<string, string>(),
   /** When a restart of each strategy was noticed. */
   restarts: new Map<string, number>(),
-  /** Strategies with a control request on its way. */
   /** Controls on their way, by strategy: what was sent, so a Stop can overtake anything else. */
   inflight: new Map<string, ControlPayload>(),
   /** The backend refuses all controls (read-only); set from its answer. */
@@ -292,6 +153,16 @@ export const state = {
 const versions = new Map<Topic, number>();
 const listeners = new Set<() => void>();
 const dirty = new Set<Topic>();
+/** Changes counted as they are made, not at the next frame: for caches. */
+const changes = new Map<Topic, number>();
+
+/**
+ * A key that changes whenever any of `topics` is marked changed, at once:
+ * what a derived value computed from those topics can be cached under.
+ */
+export function changeKey(...topics: Topic[]): string {
+  return topics.map(topic => changes.get(topic) ?? 0).join(".");
+}
 let scheduled = false;
 
 function flush() {
@@ -303,7 +174,10 @@ function flush() {
 
 /** Marks topics as changed; components reading them redraw on the next frame. */
 export function invalidate(...topics: Topic[]) {
-  for (const topic of topics) dirty.add(topic);
+  for (const topic of topics) {
+    dirty.add(topic);
+    changes.set(topic, (changes.get(topic) ?? 0) + 1);
+  }
   if (scheduled) return;
   scheduled = true;
   requestAnimationFrame(flush);
@@ -314,6 +188,15 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener);
   };
+}
+
+/**
+ * A value read from the store, re-read whenever anything changes; the
+ * component re-renders only when the value itself changes. `select` must
+ * return a primitive (or a stable object), not a fresh one each call.
+ */
+export function useStore<T>(select: () => T): T {
+  return useSyncExternalStore(subscribe, select);
 }
 
 /** Re-renders the calling component when any of `topics` changes. */
@@ -391,11 +274,22 @@ export function dataNow(): number {
   return Math.min(now(), last - state.serverOffsetMs);
 }
 
+/**
+ * A change about to move things on screen: preferences that rearrange cards,
+ * an alert leaving the open list. The view registers how to animate it (the
+ * store knows nothing of the page), and it runs before the change lands.
+ */
+export type LayoutChange = { kind: "cards"; exits: boolean } | { kind: "alerts" };
+let beforeLayout: ((change: LayoutChange) => void) | null = null;
+export function onLayoutChange(hook: ((change: LayoutChange) => void) | null) {
+  beforeLayout = hook;
+}
+
 /** Preferences that rearrange cards: the cards travel to their new places. */
 const LAYOUT_PREFS = new Set<keyof Prefs>(["workspace", "levels", "bookLevels", "layouts", "marketView", "expanded"]);
 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
-  if (LAYOUT_PREFS.has(key) && value !== state.prefs[key]) animateCards({ exits: key === "workspace" });
+  if (LAYOUT_PREFS.has(key) && value !== state.prefs[key]) beforeLayout?.({ kind: "cards", exits: key === "workspace" });
   state.prefs = { ...state.prefs, [key]: value };
   // Choosing light or dark (the toggle, Shift+T) stops following the system.
   if (key === "theme") state.prefs.themeMode = value as Prefs["theme"];
@@ -749,7 +643,7 @@ export function sample() {
       volume: Number(strategy.fill_volume_quote) || 0,
       rejects: Number(strategy.rejects) || 0,
       orders: (strategy.active_orders ?? []).length,
-      gas: num(strategy.gas_spent_mon),
+      gas: f.finite(strategy.gas_spent_mon),
     });
     if (series.length > SAMPLE_LIMIT) series.splice(0, series.length - SAMPLE_LIMIT);
     state.samples.set(id, series);
@@ -775,11 +669,6 @@ function backendHealth(): [string, Severity][] {
   const level = ({ live: "ok", degraded: "warning", down: "critical" } as const)[state.connection.state as "live" | "degraded" | "down"];
   return level ? [[BACKEND_KEY, level]] : [];
 }
-
-const num = (value: unknown) => {
-  const number = Number(value);
-  return value != null && value !== "" && Number.isFinite(number) ? number : null;
-};
 
 export function setDisconnected(message: string, retryAt: number | null) {
   setConnection("down", message, { retryAt });
@@ -895,7 +784,7 @@ if (typeof window !== "undefined") {
 /** Marks an alert as seen, or takes that back. */
 export function setAcked(alert: Alert, acked: boolean) {
   // The row leaves the open list: the rest close up over it.
-  if (typeof document !== "undefined") animateLayout(document.querySelectorAll(".alert-list"), { exits: true });
+  beforeLayout?.({ kind: "alerts" });
   const id = ackId(alert);
   if (acked) state.acks.add(id);
   else state.acks.delete(id);
@@ -908,9 +797,6 @@ export function setAcked(alert: Alert, acked: boolean) {
 export function openAlerts(): Alert[] {
   return state.alerts.filter(alert => !alert.acked);
 }
-
-/** Order states the bot reports while a submit, cancel or fill is on its way (`order_status_text`). */
-export const PENDING_STATUSES = new Set(["pending_submit", "pending_cancel", "pending_submit_and_cancel", "pending_fill"]);
 
 // ---------- controls sent from this console ----------
 
@@ -953,7 +839,7 @@ export function setPending(strategyId: string, pending: Pending | null) {
 export function pendingDone(strategy: Strategy, pending: Pending): boolean {
   if (pending.kind === "mode") {
     const mode = String(strategy.mode ?? "");
-    return pending.mode === "ReducePosition" ? mode.startsWith("ReducePosition") : mode === pending.mode;
+    return sameMode(mode, pending.mode);
   }
   return Number(strategy.drawdown_reduce) === pending.reduce && Number(strategy.drawdown_shutdown) === pending.shutdown;
 }
@@ -964,10 +850,13 @@ export function severityOf(strategyId: string): Severity {
   return worstSeverity(state.alertsByStrategy.get(strategyId) ?? []);
 }
 
-/**
- * Net position across the strategy's markets, when they share a base asset.
- * Positions in different assets do not add up, so then there is none.
- */
+/** How many of `strategies` are at each severity. */
+export function countBySeverity(strategies: Iterable<Strategy>): Record<Severity, number> {
+  const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
+  for (const s of strategies) counts[severityOf(s.strategy_id)] += 1;
+  return counts;
+}
+
 /**
  * The strategy's position when it holds one instrument; null with none or
  * several. Positions are per instrument and never summed across them (see
@@ -1012,91 +901,12 @@ export function wantedInstruments(focusedStrategy: string | null, everyTraded = 
   return wanted;
 }
 
-const FILL_FADE_MS = 3000;
-
-/** Where an order stands, as a ladder tells them apart. */
-export type OwnState = "submitted" | "resting" | "canceling";
-export const OWN_STATES: OwnState[] = ["submitted", "resting", "canceling"];
-
-export function ownState(status: unknown): OwnState {
-  const value = String(status ?? "").toLowerCase();
-  if (value === "pending_submit" || value === "submitted") return "submitted";
-  // An order whose cancel was refused for a fill on its way is leaving the book too.
-  if (value === "pending_cancel" || value === "pending_submit_and_cancel" || value === "pending_fill") return "canceling";
-  return "resting";
-}
-
-export interface OwnBucket { remaining: number; filled: number; count: number }
-
-export interface OwnLevel {
-  side: "buy" | "sell";
-  price: number;
-  /** Open orders at the price by state: remaining and already filled. */
-  states: Record<OwnState, OwnBucket>;
-  remaining: number;
-  count: number;
-  /** Orders that filled completely in the last few seconds, fading from 1 to 0. */
-  fills: { quantity: number; fade: number }[];
-}
-
-export const ownKey = (side: "buy" | "sell", price: unknown) => `${side}|${Number(price)}`;
-
-/**
- * Our orders at each price of an instrument: one strategy's, or every
- * reporting one's. A fully filled order stays a few seconds where it filled.
- */
-export function ownOrdersAt(instrument: string, strategyId?: string): Map<string, OwnLevel> {
-  const levels = new Map<string, OwnLevel>();
-  const level = (side: "buy" | "sell", price: unknown) => {
-    const key = ownKey(side, price);
-    let entry = levels.get(key);
-    if (!entry) {
-      const bucket = () => ({ remaining: 0, filled: 0, count: 0 });
-      entry = { side, price: Number(price), states: { submitted: bucket(), resting: bucket(), canceling: bucket() }, remaining: 0, count: 0, fills: [] };
-      levels.set(key, entry);
-    }
-    return entry;
-  };
-  for (const strategy of contributing(strategyId)) {
-    for (const order of strategy.active_orders ?? []) {
-      if (order.instrument !== instrument) continue;
-      const remaining = Number(order.remaining_quantity ?? order.quantity) || 0;
-      if (remaining <= 0) continue;
-      const entry = level(order.side, order.price);
-      const bucket = entry.states[ownState(order.status)];
-      bucket.remaining += remaining;
-      bucket.filled += Number(order.filled_quantity) || 0;
-      bucket.count += 1;
-      entry.remaining += remaining;
-      entry.count += 1;
-    }
-    for (const order of strategy.recently_filled_orders ?? []) {
-      if (order.instrument !== instrument) continue;
-      const ageMs = botAgeMs(strategy, order.updated_timestamp) ?? Infinity;
-      const quantity = Number(order.filled_quantity) || 0;
-      if (!(ageMs >= 0 && ageMs < FILL_FADE_MS) || quantity <= 0) continue;
-      level(order.side, order.price).fills.push({ quantity, fade: 1 - ageMs / FILL_FADE_MS });
-    }
-  }
-  return levels;
-}
-
-const stopped = (strategy: Strategy) => String(strategy.mode ?? "").toLowerCase() === "stopped";
-
-/** The online strategies trading `instrument` (not only reading it), running ones first, by name. */
-export function strategiesOn(instrument: string): Strategy[] {
-  const t = dataNow();
-  return Array.from(state.strategies.values())
-    .filter(s => telemetry(s, t).state === "online" && tradedInstruments(s).includes(instrument))
-    .sort((a, b) => Number(stopped(a)) - Number(stopped(b)) || f.strategyName(a.strategy_id).localeCompare(f.strategyName(b.strategy_id)));
-}
-
 /**
  * The strategies whose orders and fair values a ladder shows: one, on its own
  * page, or every one still reporting (a silent strategy's last orders may be
  * long gone from the book).
  */
-function contributing(strategyId?: string): Strategy[] {
+export function contributing(strategyId?: string): Strategy[] {
   if (strategyId) {
     const one = state.strategies.get(strategyId);
     return one ? [one] : [];

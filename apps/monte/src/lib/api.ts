@@ -176,10 +176,32 @@ export function createStream(handlers: StreamHandlers) {
   };
 }
 
+/** How long a history or log request may take before it is given up. */
+const FETCH_TIMEOUT_MS = 15_000;
+
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(url(path));
-  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
-  return response.json() as Promise<T>;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url(path), { signal: abort.signal });
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type ControlBody = { accepted?: boolean; message?: string; status?: Strategy };
+
+/** A control's reply: JSON when it is an object, its text as the message otherwise. */
+export function parseControlBody(text: string): ControlBody {
+  if (!text.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ControlBody) : { message: text.trim() };
+  } catch {
+    return { message: text.trim() };
+  }
 }
 
 export function fetchHistory(strategyId: string): Promise<History> {
@@ -231,13 +253,8 @@ export async function sendControl(strategyId: string, payload: ControlPayload): 
   } finally {
     window.clearTimeout(timer);
   }
-  let body: { accepted?: boolean; message?: string; status?: Strategy } = {};
-  try {
-    body = text.trim() ? JSON.parse(text) : {};
-  } catch {
-    body = { message: text.trim() };
-  }
-  const message = body.message || (response.ok ? "" : `HTTP ${response.status}`);
+  const body = parseControlBody(text);
+  const message = (typeof body.message === "string" ? body.message : "") || (response.ok ? "" : `HTTP ${response.status}`);
   return {
     accepted: response.ok && body.accepted !== false,
     message,

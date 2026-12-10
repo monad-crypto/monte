@@ -2,7 +2,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "./cx.ts";
-import { Button } from "./Button.tsx";
+import { Button, IconButton } from "./Button.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Kbd, KeyCombo } from "./Status.tsx";
 import "./Overlay.css";
@@ -54,6 +54,29 @@ export function Modal({ onClose, children, label, wide, className }: {
 }
 
 // ---------- Confirmation ----------
+
+/**
+ * A line in a dialog's body. note: context, set off from what comes before;
+ * age: how old the data it is based on is; danger: what the action will do
+ * that the operator may not expect.
+ */
+export function ModalNote({ tone = "note", children }: { tone?: "note" | "age" | "danger"; children: ReactNode }) {
+  return <p className={`ds-modal__${tone}`}>{children}</p>;
+}
+
+/** Values now and after a change, a row for each: the new value in bold. */
+export function CompareTable({ rows, before = "Now", after = "New" }: { rows: { label: ReactNode; before: ReactNode; after: ReactNode }[]; before?: string; after?: string }) {
+  return (
+    <table className="ds-compare">
+      <thead><tr><td /><th scope="col">{before}</th><th scope="col">{after}</th></tr></thead>
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}><th scope="row">{row.label}</th><td>{row.before}</td><td><b>{row.after}</b></td></tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 export interface ConfirmOptions {
   title: string;
@@ -111,23 +134,38 @@ export function useToast(): ToastFn {
 
 const TOAST_ICONS: Record<ToastKind, IconName> = { ok: "check", error: "critical", info: "info" };
 
+/**
+ * Short messages in a corner. Confirmations and notes go after a few
+ * seconds; an error stays until it is closed, so a refused control is never
+ * missed by an operator looking elsewhere. Copy failures and the like can
+ * pass `ms` to go on their own.
+ */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<{ id: number; message: string; kind: ToastKind }[]>([]);
   const nextId = useRef(0);
-  const toast = useCallback<ToastFn>((message, kind = "info", ms = 4000) => {
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const dismiss = useCallback((id: number) => {
+    clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
+    setToasts(list => list.filter(item => item.id !== id));
+  }, []);
+  const toast = useCallback<ToastFn>((message, kind = "info", ms) => {
     const id = (nextId.current += 1);
     setToasts(list => list.concat({ id, message, kind }).slice(-4));
-    setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), ms);
-  }, []);
+    const stay = ms ?? (kind === "error" ? null : 4000);
+    if (stay != null) timers.current.set(id, setTimeout(() => dismiss(id), stay));
+  }, [dismiss]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
   return (
     <ToastContext.Provider value={toast}>
       {children}
       {createPortal(
-        <div className="ds-toasts" aria-live="polite">
+        <div className="ds-toasts">
           {toasts.map(item => (
             <div key={item.id} className={cx("ds-toast", `ds-toast--${item.kind}`)} role={item.kind === "error" ? "alert" : "status"}>
               <Icon name={TOAST_ICONS[item.kind]} size={16} />
-              {item.message}
+              <span className="ds-toast__message">{item.message}</span>
+              {item.kind === "error" ? <IconButton icon="close" size="sm" variant="ghost" label="Dismiss" onClick={() => dismiss(item.id)} /> : null}
             </div>
           ))}
         </div>,

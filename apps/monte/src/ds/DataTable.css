@@ -9,7 +9,7 @@
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-divider);
   color: var(--color-text-muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-caps);
   text-align: left;
@@ -19,7 +19,7 @@
 .ds-table th:last-child, .ds-table td:last-child { padding-right: var(--space-6); }
 .ds-table th.ds-table__right, .ds-table td.ds-table__right { text-align: right; }
 .ds-table__sort {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: var(--space-1);
   /* As tall as the header cell, so sortable and plain headers share one centre line. */
   height: 46px; vertical-align: middle;
   padding: 0; border: 0; background: transparent;
@@ -36,7 +36,7 @@
 .ds-table tbody tr:last-child td { border-bottom: 0; }
 .ds-table--dense td { --row-height: 46px; }
 .ds-table--interactive tbody tr { cursor: pointer; transition: background var(--duration-fast); }
-.ds-table--interactive tbody tr:hover { background: var(--color-surface-hover); }
+@media (hover: hover) { .ds-table--interactive tbody tr:hover { background: var(--color-surface-hover); } }
 .ds-table tbody tr[aria-selected="true"] { background: var(--color-surface-active); }
 .ds-table tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 0 var(--color-accent); }
 .ds-table-scroll--fixed { position: relative; overscroll-behavior: contain; }

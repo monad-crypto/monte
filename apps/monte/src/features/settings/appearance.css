@@ -2,44 +2,19 @@
 .look { display: flex; flex-direction: column; }
 .look__section { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); }
 .look__section + .look__section { border-top: 1px solid var(--color-divider); }
-.look__head { display: flex; flex-direction: column; gap: 4px; }
+.look__head { display: flex; flex-direction: column; gap: var(--space-1); }
 .look__title { margin: 0; font-size: var(--text-base); font-weight: var(--weight-semibold); }
 .look__detail { margin: 0; color: var(--color-text-subtle); font-size: var(--text-md); }
 
-/* Mode: three bordered choices with an icon each. */
-.look__modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); max-width: 560px; }
-.look__mode,
-.look__theme {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  box-shadow: inset 0 0 0 1px var(--color-border-strong);
-  transition: box-shadow 120ms ease, background 120ms ease;
-}
-.look__mode { justify-content: center; height: 44px; }
-.look__mode .ds-icon { color: var(--color-text-muted); }
-@media (hover: hover) { .look__mode:hover, .look__theme:hover { background: var(--color-surface-hover); } }
-.look__mode:focus-visible, .look__theme:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.look__mode--on, .look__theme--on { box-shadow: inset 0 0 0 2px var(--color-accent); background: var(--color-accent-soft); }
-.look__mode--on .ds-icon { color: var(--color-accent); }
+/* Mode: three cards (ds RadioCards), no wider than they need. */
+.look__modes { max-width: 560px; }
 
 .look__tabs { border-bottom: 1px solid var(--color-divider); }
 
-/* Themes: a swatch and a name, in groups. */
+/* Themes, in groups. */
 .look__group { display: flex; flex-direction: column; gap: var(--space-3); }
-.look__group-name { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: var(--weight-medium); }
-.look__themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-3); }
-.look__theme { height: 60px; padding: 0 var(--space-4) 0 var(--space-3); text-align: left; }
-.look__theme-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.look__theme > .ds-icon { color: var(--color-accent); }
+/* Themes (ds RadioCards): a swatch and a name. */
+.look__themes .ds-radio-card { height: 60px; padding-block: 0; padding-left: var(--space-3); }
 /* The frame's colour, with the accent coming in from a corner. */
 .look__orb {
   flex: none;
@@ -61,7 +36,7 @@
 .look__swatch { position: relative; flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-text) 16%, transparent); overflow: hidden; cursor: pointer; }
 /* The system picker sits invisibly over the swatch. */
 .look__swatch input { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); opacity: 0; cursor: pointer; }
-.look__swatch:focus-within { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.look__swatch:focus-within { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .look__hex {
   width: 108px;
   height: 36px;
@@ -75,28 +50,25 @@
   font-size: var(--text-md);
   text-transform: uppercase;
 }
-.look__hex:focus { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.look__hex:focus { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .look__suggest { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.look__chip { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2); }
+.look__chip { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2); }
 .look__chip--on { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-text); }
-.look__chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+.look__chip:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .look__notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); }
 .look__notes li { display: flex; gap: var(--space-2); align-items: flex-start; line-height: 1.4; }
-.look__notes .ds-icon { flex: none; margin-top: 2px; color: var(--color-text-subtle); }
-.look__note--warn, .look__note--warn .ds-icon { color: var(--color-warning) !important; }
+.look__notes .ds-icon { flex: none; margin-top: var(--space-0-5); color: var(--color-text-subtle); }
+.look__notes .look__note--warn, .look__notes .look__note--warn .ds-icon { color: var(--color-warning); }
 
 .look__pairs { display: flex; flex-wrap: wrap; gap: var(--space-6); }
 .look__pair { display: flex; flex-direction: column; gap: var(--space-2); }
 .look__pair-label { color: var(--color-text-muted); font-size: var(--text-sm); }
-.look__swatches { display: inline-flex; align-items: center; gap: 4px; }
+.look__swatches { display: inline-flex; align-items: center; gap: var(--space-1); }
 .look__swatches i { width: 8px; height: 8px; border-radius: 50%; }
-.look__swatches i + i { margin-right: 4px; }
+.look__swatches i + i { margin-right: var(--space-1); }
 
 @container main (max-width: 860px) {
   .look__custom { grid-template-columns: minmax(0, 1fr); }
-}
-@container main (max-width: 520px) {
-  .look__modes { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---- The miniature console ----
@@ -115,7 +87,7 @@
   color: var(--color-text);
   box-shadow: 0 0 0 1px var(--color-border-strong), 0 18px 40px rgba(0, 0, 0, 0.28);
 }
-.mock, .mock * { transition: background-color 200ms ease, color 200ms ease, stroke 200ms ease, fill 200ms ease; }
+.mock, .mock * { transition: background-color var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out), stroke var(--duration-base) var(--ease-out), fill var(--duration-base) var(--ease-out); }
 .mock i, .mock b { display: block; flex: none; }
 .mock__bar { width: var(--w, 50%); height: 1.1cqw; border-radius: 1cqw; background: color-mix(in oklab, var(--color-text) 24%, transparent); }
 .mock__bar--title { height: 1.8cqw; background: color-mix(in oklab, var(--color-text) 70%, transparent); }
@@ -153,7 +125,7 @@
 }
 .mock__head { display: flex; align-items: center; gap: 1.4cqw; }
 .mock__tag { width: 6cqw; height: 2.4cqw; border-radius: 1.2cqw; background: var(--color-accent-soft); }
-.mock__button { margin-left: auto; width: 11cqw; height: 3.6cqw; border-radius: 99px; background: var(--color-accent); }
+.mock__button { margin-left: auto; width: 11cqw; height: 3.6cqw; border-radius: var(--radius-pill); background: var(--color-accent); }
 .mock__figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.6cqw; }
 .mock__figure { display: flex; flex-direction: column; gap: 1.2cqw; padding: 1.8cqw; border-radius: 1.2cqw; background: var(--color-surface); }
 .mock__value { width: 70%; height: 2.4cqw; border-radius: 0.6cqw; background: color-mix(in oklab, var(--color-text) 80%, transparent); }

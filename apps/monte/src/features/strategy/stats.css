@@ -1,4 +1,3 @@
-.strategy-stats { padding: var(--space-6); }
 
 .stats-strip {
   display: grid;
@@ -9,21 +8,15 @@
   border-top: 1px solid var(--color-divider);
   border-bottom: 1px solid var(--color-divider);
 }
-.stats-strip__item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0 var(--space-5); border-left: 1px solid var(--color-divider); }
+.stats-strip__item { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: 0 var(--space-5); border-left: 1px solid var(--color-divider); }
 .stats-strip__item:first-child { padding-left: 0; border-left: 0; }
 .stats-strip dt { color: var(--color-text-subtle); font-size: var(--text-sm); font-weight: var(--weight-medium); letter-spacing: var(--tracking-caps); }
-.stats-strip dd { margin: 0; font-size: 30px; line-height: 1.15; font-weight: var(--weight-medium); letter-spacing: -0.025em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stats-strip dd { margin: 0; font-size: var(--text-stat); line-height: 1.15; font-weight: var(--weight-medium); letter-spacing: -0.025em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stats-strip__sub { color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stats-strip__meter { padding-top: 6px; }
+.stats-strip__meter { padding-top: var(--space-1-5); }
 @container main (max-width: 760px) {
   .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--space-5); }
   .stats-strip__item:nth-child(2n + 1) { padding-left: 0; border-left: 0; }
   .stats-strip dd { font-size: 24px; }
 }
 
-.stats-list { margin: 0; display: flex; flex-direction: column; }
-.stats-list__row { display: grid; grid-template-columns: 1fr auto; column-gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--color-divider); }
-.stats-list__row:first-child { border-top: 0; }
-.stats-list dt { color: var(--color-text-muted); font-size: var(--text-md); }
-.stats-list dd { margin: 0; font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; text-align: right; }
-.stats-list__sub { grid-column: 1 / -1; color: var(--color-text-subtle); font-size: var(--text-xs); }

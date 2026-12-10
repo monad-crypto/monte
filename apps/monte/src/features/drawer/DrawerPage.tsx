@@ -4,11 +4,11 @@
 // limits stays in the main window, with its confirmations.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button, Icon, IconButton, RollingNumber, RollingText, Sparkline, cx, reducedMotion, useGlide } from "../../ds/index.ts";
+import { Button, Icon, IconButton, RollingNumber, RollingText, Sparkline, cx, reducedMotion, useGlide, prefersReducedMotion, EmptyState } from "../../ds/index.ts";
 import { clamp01, riskInk } from "../strategies/riskInk.ts";
 import { focusMain, toggleDrawer } from "../../lib/desktop.ts";
 import * as f from "../../lib/format.ts";
-import { SEVERITY_RANK, telemetry } from "../../lib/health.ts";
+import { SEVERITY_RANK, telemetry, isStopped } from "../../lib/health.ts";
 import { quoteOf, sumByCurrency } from "../../lib/market.ts";
 import {
   dataFrozen, dataNow, notConnected, openAlerts, setAcked, severityOf, state, tradedInstruments, useTopics,
@@ -101,7 +101,7 @@ function Tab({ edge, tone, open, pnl, island, dragging, handlers }: {
       )}
       role="button"
       tabIndex={0}
-      aria-label={open ? `${open} open alert${open === 1 ? "" : "s"}; open the drawer` : "Open the drawer"}
+      aria-label={open ? `${open} open ${f.plural(open, "alert")}; open the drawer` : "Open the drawer"}
       {...handlers}
     >
       {/* Placed along a line that turns with the tab: a column standing, a row lying. */}
@@ -181,7 +181,7 @@ function Header({ pinned, onPin, onFold, notched }: { pinned: boolean; onPin: ()
 
 function headline(critical: number, warnings: number): string {
   if (!critical && !warnings) return "All clear";
-  const parts = [critical ? `${critical} critical` : "", warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : ""];
+  const parts = [critical ? `${critical} critical` : "", warnings ? `${warnings} ${f.plural(warnings, "warning")}` : ""];
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -228,7 +228,7 @@ function useLinger(wanted: boolean, ms: number): boolean {
       return;
     }
     // The fold is a CSS transition: only the person's setting turns it off.
-    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still = prefersReducedMotion();
     const timer = window.setTimeout(() => setShown(false), still ? 0 : ms);
     return () => window.clearTimeout(timer);
   }, [wanted, ms]);
@@ -312,7 +312,7 @@ function Row({ strategy, open, index, onToggle }: { strategy: Strategy; open: bo
           <span className="drawer-row__title">{f.strategyName(id)}</span>
           {mode || alert ? (
             <span className="drawer-row__sub">
-              {mode ? <RollingText className={cx("drawer-row__mode", mode === "Stopped" && "is-stopped")}>{f.modeLabel(mode)}</RollingText> : null}
+              {mode ? <RollingText className={cx("drawer-row__mode", isStopped(mode) && "is-stopped")}>{f.modeLabel(mode)}</RollingText> : null}
               {alert ? <span className="drawer-row__alert">{alert.title}</span> : null}
             </span>
           ) : null}
@@ -392,7 +392,7 @@ function Panel({ pinned, onPin, onFold, onFit, notched }: { pinned: boolean; onP
             onToggle={() => setChosen(current => (current === strategy.strategy_id ? null : strategy.strategy_id))}
           />
         ))}
-        {strategies.length === 0 ? <li className="drawer__empty">No strategy reporting yet</li> : null}
+        {strategies.length === 0 ? <EmptyState as="li" size="sm" title="No strategy reporting yet" /> : null}
       </ul>
     </div>
   );

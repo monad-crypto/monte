@@ -23,7 +23,6 @@
   .shell, .frame, .shell--rail-open .right-panel, .brand__word, .brand__rest { transition: none; }
 }
 
-.sidebar__none { padding: var(--space-2) var(--space-3); color: var(--color-text-subtle); font-size: var(--text-md); }
 
 /* ---- Main column ---- */
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -61,7 +60,6 @@
   height: var(--topbar-height);
   padding: 0 var(--page-gutter);
 }
-.topbar__spacer { flex: 1; }
 .search-pill {
   display: flex;
   align-items: center;
@@ -79,7 +77,7 @@
 /* The label takes the room, so the shortcut sits at the pill's right end. */
 .search-pill__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-pill > .ds-keycombo { margin-left: auto; }
-.search-pill:hover { background: var(--color-surface-raised); color: var(--color-text-muted); }
+@media (hover: hover) { .search-pill:hover { background: var(--color-surface-raised); color: var(--color-text-muted); } }
 
 /* ---- Top bar: search on the left, fleet health and connection on the right ---- */
 /* Three columns, the middle one centred: arrows | search | health. */
@@ -97,7 +95,7 @@
 .topbar__side--end { justify-content: flex-end; }
 .topbar__side > * { flex: none; }
 .topbar--nav > .search-pill { width: 100%; justify-self: center; font-size: var(--text-md); }
-.history-arrows { display: inline-flex; gap: 2px; }
+.history-arrows { display: inline-flex; gap: var(--space-0-5); }
 .history-arrows .ds-button:disabled { opacity: 0.35; }
 
 /* ---- Side navigation ----
@@ -117,14 +115,14 @@
   display: flex;
   align-items: center;
   height: var(--topbar-height);
-  padding-left: calc(var(--space-4) + 2px);
+  padding-left: calc(var(--space-4) + var(--space-0-5));
 }
 .sidenav__card {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   padding: var(--space-3);
   border-radius: var(--radius-xl);
   background: color-mix(in oklab, var(--color-surface), var(--color-bg) 35%);
@@ -135,7 +133,7 @@
   align-items: center;
   gap: var(--space-3);
   min-height: 46px;
-  padding: 0 var(--space-3) 0 14px;
+  padding: 0 var(--space-3) 0 var(--space-3-5);
   border-radius: var(--radius-md);
   color: var(--color-text-muted);
   font-size: var(--text-base);
@@ -145,9 +143,9 @@
   flex: none;
 }
 .sidenav__link > .ds-icon { flex: none; }
-.sidenav__link:hover { color: var(--color-text); background: var(--color-surface-hover); }
+@media (hover: hover) { .sidenav__link:hover { color: var(--color-text); background: var(--color-surface-hover); } }
 .sidenav__link--active { color: var(--color-text); background: var(--color-surface-active); }
-.sidenav__link:focus-visible, .sidenav__fold:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.sidenav__link:focus-visible, .sidenav__fold:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
 .sidenav__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: opacity var(--duration-base) var(--ease-out); }
 .sidenav__count { color: var(--color-text-subtle); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
 
@@ -157,16 +155,18 @@
   justify-content: space-between;
   gap: var(--space-2);
   margin: var(--space-4) 0 var(--space-1);
-  padding: 0 var(--space-3) 0 14px;
+  padding: 0 var(--space-3) 0 var(--space-3-5);
   white-space: nowrap;
 }
 .sidenav__heading { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-subtle); }
-.sidenav__strategies { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 2px; margin: 0 calc(-1 * var(--space-3)); padding: 0 var(--space-3); scrollbar-width: none; }
+.sidenav__strategies { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: var(--space-0-5); margin: 0 calc(-1 * var(--space-3)); padding: 0 var(--space-3); scrollbar-width: none; }
+/* The list item only carries the role; the link inside lays out as if it were the child. */
+.sidenav__item { display: contents; }
 .sidenav__strategy { min-height: 40px; font-size: var(--text-md); }
 /* The dot sits in the icons' column, so the names line up with the pages'. */
 .sidenav__dot { flex: none; display: inline-flex; justify-content: center; width: 18px; }
 
-.sidenav__foot { flex: none; display: flex; align-items: center; gap: 2px; padding-top: var(--space-2); }
+.sidenav__foot { flex: none; display: flex; align-items: center; gap: var(--space-0-5); padding-top: var(--space-2); }
 .sidenav__foot > .sidenav__link { flex: 1; min-width: 0; }
 .sidenav__fold {
   flex: none;
@@ -181,7 +181,7 @@
   color: var(--color-text-subtle);
   cursor: pointer;
 }
-.sidenav__fold:hover { color: var(--color-text); background: var(--color-surface-hover); }
+@media (hover: hover) { .sidenav__fold:hover { color: var(--color-text); background: var(--color-surface-hover); } }
 
 /*
  * In the desktop app the bar is the window's title bar, a little shorter:
@@ -191,7 +191,7 @@
 /* As thin as a title bar: its centre line is the window buttons' (native.rs TRAFFIC_LIGHTS). */
 .shell--titlebar { --topbar-height: 46px; --topbar-control: 30px; }
 .sidenav__titlebar { flex: none; height: var(--topbar-height); }
-.shell--titlebar .sidenav__card .sidenav__brand { height: auto; padding: var(--space-3) 14px var(--space-5); }
+.shell--titlebar .sidenav__card .sidenav__brand { height: auto; padding: var(--space-3) var(--space-3-5) var(--space-5); }
 .shell--titlebar.shell--nav-folded .sidenav__card .sidenav__brand { padding-left: 0; padding-right: 0; }
 @media (max-width: 900px) { .shell--titlebar .sidenav__card .sidenav__brand { padding-left: 0; padding-right: 0; } }
 .shell--titlebar .topbar { gap: var(--space-2); }
@@ -222,8 +222,8 @@
 .shell--nav-folded .sidenav__foot > .sidenav__link { flex: none; width: 46px; }
 
 .pulse { display: inline-flex; align-items: center; height: 42px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--color-surface); }
-.pulse__item { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--color-text); font-size: var(--text-md); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
-.pulse__item:hover { background: var(--color-surface-active); }
+.pulse__item { display: inline-flex; align-items: center; gap: var(--space-1-5); height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--color-text); font-size: var(--text-md); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .pulse__item:hover { background: var(--color-surface-active); } }
 .pulse__item--zero { color: var(--color-text-subtle); }
 .pulse__icon--critical { color: var(--color-critical); }
 .pulse__icon--warning { color: var(--color-warning); }
@@ -330,7 +330,7 @@
   transform: translateX(-50%);
   animation: connection-banner-in var(--duration-move) var(--ease-out);
 }
-.connection-banner__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--color-text); font-size: var(--text-md); }
+.connection-banner__text { display: flex; flex-direction: column; gap: var(--space-0-5); min-width: 0; color: var(--color-text); font-size: var(--text-md); }
 .connection-banner__text span { color: var(--color-text-muted); }
 @keyframes connection-banner-in { from { opacity: 0; transform: translate(-50%, -6px); } }
 @media (prefers-reduced-motion: reduce) {
@@ -346,6 +346,7 @@
  */
 @media (min-width: 1101px) {
   .shell--rail-folded .topbar {
-    padding-right: calc(var(--frame-inset) + 2px + (var(--rail-width-folded) - var(--space-3) - 2px) / 2 - var(--topbar-control, var(--control-height-sm)) / 2);
+    padding-right: calc(var(--frame-inset) + var(--space-0-5) + (var(--rail-width-folded) - var(--space-3) - var(--space-0-5)) / 2 - var(--topbar-control, var(--control-height-sm)) / 2);
   }
 }
+.sidenav__none { padding-inline: var(--space-3); }

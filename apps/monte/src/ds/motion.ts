@@ -27,10 +27,16 @@ const ENTER_MS = 240;
 const EXIT_MS = 160;
 const FLIP_ID = "layout-flip";
 
+/** The person asked for less motion in their system settings. */
+export function prefersReducedMotion(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Whether to skip an animation: less motion asked for, or nothing to animate with. */
 export function reducedMotion(): boolean {
   // No document (tests) or no Web Animations: nothing to animate with.
   if (typeof document === "undefined" || typeof Element.prototype.animate !== "function") return true;
-  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return prefersReducedMotion();
 }
 
 /**

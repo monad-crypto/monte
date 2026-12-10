@@ -2,14 +2,14 @@
 // with search, fleet health and connection.
 
 import type { ReactNode } from "react";
-import { Button, cx, Icon, IconButton, KeyCombo, StatusDot, type IconName } from "../ds/index.ts";
+import { Button, cx, Icon, IconButton, KeyCombo, StatusDot, type IconName, EmptyState } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
 import { controlsEnabled } from "../lib/api.ts";
 import { isDesktop } from "../lib/desktop.ts";
-import { dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, useTopics } from "../lib/store.ts";
+import { countBySeverity, dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, useTopics } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
 import { sortedStrategies } from "../features/strategies/model.tsx";
-import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
+import { SEVERITY_ICON, SEVERITY_LABEL } from "../features/strategies/bits.tsx";
 import { navigate, routeHref, type Route } from "./router.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { goBack, goForward, useHistoryReach } from "./history.ts";
@@ -93,21 +93,24 @@ export function SideNav({ route }: { route: Route }) {
         <div className="sidenav__strategies" role="list" aria-labelledby="sidenav-strategies">
           {strategies.map(s => {
             const active = route.page === "strategy" && route.id === s.strategy_id;
+            const severity = severityOf(s.strategy_id);
             return (
-              <a
-                key={s.strategy_id}
-                role="listitem"
-                href={routeHref({ page: "strategy", id: s.strategy_id })}
-                className={cx("sidenav__link", "sidenav__strategy", active && "sidenav__link--active")}
-                aria-current={active ? "page" : undefined}
-                data-tip={folded ? `${f.strategyName(s.strategy_id)} · ${f.signed(s.pnl, 2)}` : undefined}
-              >
-                <span className="sidenav__dot"><StatusDot tone={severityOf(s.strategy_id)} /></span>
-                <span className="sidenav__label">{f.strategyName(s.strategy_id)}</span>
-              </a>
+              <div key={s.strategy_id} role="listitem" className="sidenav__item">
+                <a
+                  href={routeHref({ page: "strategy", id: s.strategy_id })}
+                  className={cx("sidenav__link", "sidenav__strategy", active && "sidenav__link--active")}
+                  aria-current={active ? "page" : undefined}
+                  data-tip={folded ? `${f.strategyName(s.strategy_id)} · ${f.signed(s.pnl, 2)}` : undefined}
+                >
+                  <span className="sidenav__dot"><StatusDot tone={severity} /></span>
+                  <span className="sidenav__label">{f.strategyName(s.strategy_id)}</span>
+                  {/* The dot's colour, in words, for a screen reader. */}
+                  {severity === "critical" || severity === "warning" ? <span className="sr-only">, {SEVERITY_LABEL[severity]}</span> : null}
+                </a>
+              </div>
             );
           })}
-          {strategies.length === 0 ? <div className="sidebar__none">None reporting yet</div> : null}
+          {strategies.length === 0 ? <div role="listitem"><EmptyState size="inline" className="sidenav__none" title="None reporting yet" /></div> : null}
         </div>
         <div className="sidenav__foot">
           <NavLink route={route} to={{ page: "settings" }} icon="sliders" label="Settings" kbd="g ," />
@@ -129,12 +132,9 @@ export function SideNav({ route }: { route: Route }) {
 }
 
 /** Strategies by worst alert. Always in view, so trouble elsewhere is never missed. */
-const PULSE_LABEL: Record<Severity, string> = { critical: "critical", warning: "warning", ok: "ok" };
-const PULSE_ICON = { critical: "critical", warning: "alert", ok: "check" } as const;
 
 function FleetPulse() {
-  const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
-  for (const s of state.strategies.values()) counts[severityOf(s.strategy_id)] += 1;
+  const counts = countBySeverity(state.strategies.values());
   // The counts are the whole fleet, so the table they open must be too: no
   // market filter, and every strategy (an ok one may be offline).
   const go = (severity: Severity) => {
@@ -151,11 +151,11 @@ function FleetPulse() {
           type="button"
           className={cx("pulse__item", `pulse__item--${severity}`, counts[severity] === 0 && "pulse__item--zero")}
           data-tip={`${counts[severity]} ${SEVERITY_LABEL[severity].toLowerCase()}: show them`}
-          aria-label={`${counts[severity]} ${PULSE_LABEL[severity]}: show them`}
+          aria-label={`${counts[severity]} ${SEVERITY_LABEL[severity].toLowerCase()}: show them`}
           onClick={() => go(severity)}
         >
           {/* A shape as well as a colour, so the three read apart without colour. */}
-          <Icon name={PULSE_ICON[severity]} size={13} className={`pulse__icon pulse__icon--${severity}`} />
+          <Icon name={SEVERITY_ICON[severity]} size={13} className={`pulse__icon pulse__icon--${severity}`} />
           <span>{counts[severity]}</span>
           
         </button>

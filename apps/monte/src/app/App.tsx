@@ -1,36 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, cx, useToast, type Command, type ToastFn } from "../ds/index.ts";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, animateCards, animateLayout, cx, useToast, type Command, type ToastFn } from "../ds/index.ts";
 import * as api from "../lib/api.ts";
 import { applyAppearance, resolveMode } from "../lib/appearance.ts";
 import { isDesktop } from "../lib/desktop.ts";
 import * as f from "../lib/format.ts";
 import * as store from "../lib/store.ts";
-import { dataFrozen, onAlerts, setPref, state, strategyInstruments, useTopics } from "../lib/store.ts";
+import { dataFrozen, onAlerts, onLayoutChange, setPref, state, strategyInstruments, useStore, useTopics } from "../lib/store.ts";
 import { OverviewPage } from "../features/overview/OverviewPage.tsx";
 import { StrategyPage, STRATEGY_TABS } from "../features/strategy/StrategyPage.tsx";
 import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
-import { WatchPage } from "../features/watch/WatchPage.tsx";
-import { DrawerPage } from "../features/drawer/DrawerPage.tsx";
 import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
 import { ConnectionBanner, SideNav, TopBar } from "./Shell.tsx";
-import { SettingsPage } from "../features/settings/SettingsPage.tsx";
 import { toggleNotifications } from "./notifications.ts";
 import { RightPanel } from "../features/strategy/StrategyRail.tsx";
-import "./layout.css";
 import { navigate, useRoute, type Route } from "./router.ts";
 import { PendingWatcher } from "./controls.tsx";
 import { connectionActions } from "./connection.ts";
-import { updateTabSignal } from "./tabSignal.ts";
+import { setPageName, updateTabSignal } from "./tabSignal.ts";
 import { useUrlState } from "./urlState.ts";
 import { buildShortcuts, NARROW_RAIL } from "./shortcuts.ts";
 import { available, cancelPending, dispatch, type Scope, type Shortcut } from "./keys.ts";
 import { SequenceHint, ShortcutSheet } from "./ShortcutSheet.tsx";
 
+// Pages that are not on screen when the console opens load when first shown:
+// the drawer and the watch window are windows of their own, Settings is rare.
+const DrawerPage = lazy(() => import("../features/drawer/DrawerPage.tsx").then(m => ({ default: m.DrawerPage })));
+const WatchPage = lazy(() => import("../features/watch/WatchPage.tsx").then(m => ({ default: m.WatchPage })));
+const loadSettings = () => import("../features/settings/SettingsPage.tsx");
+const SettingsPage = lazy(() => loadSettings().then(m => ({ default: m.SettingsPage })));
+// Fetched once the console is idle, so Settings still opens at once.
+if (typeof window !== "undefined" && !/^#\/?(drawer|watch)\b/.test(window.location.hash)) setTimeout(() => void loadSettings(), 3000);
+
+// Cards travel to their new places when a preference rearranges them, and
+// the open alerts close up over one that was acknowledged.
+onLayoutChange(change => {
+  if (change.kind === "cards") animateCards({ exits: change.exits });
+  else animateLayout(document.querySelectorAll(".alert-list"), { exits: true });
+});
+
 
 
 /** Keeps the event stream, history and log in step with what is on screen. */
 function useBackend(route: Route) {
-  const focused = route.page === "strategy" ? route.id : state.prefs.selected;
+  const focused = route.page === "strategy" ? route.id : route.page === "drawer" || route.page === "watch" ? null : state.prefs.selected;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   // The risk columns compare each strategy's fair value with its book, so they need every traded book.
@@ -38,8 +50,10 @@ function useBackend(route: Route) {
   const everyTradedRef = useRef(everyTraded);
   everyTradedRef.current = everyTraded;
 
+  // The drawer and the watch window show no books: their stream carries none.
+  const bookless = route.page === "drawer" || route.page === "watch";
   const stream = useMemo(() => {
-    const sync = () => stream.open(store.wantedInstruments(focusedRef.current, everyTradedRef.current));
+    const sync = () => stream.open(bookless ? new Set<string>() : store.wantedInstruments(focusedRef.current, everyTradedRef.current));
     const stream = Object.assign(
       api.createStream({
         snapshot: data => {
@@ -73,6 +87,11 @@ function useBackend(route: Route) {
 
   // The tab title and notifications follow every recount, even in the background.
   useEffect(() => onAlerts(updateTabSignal), []);
+  // The tab's title names the page: history, the tab list and screen readers say where this is.
+  useEffect(() => {
+    setPageName(route.page === "strategy" ? f.strategyName(route.id)
+      : route.page === "overview" ? "Overview" : route.page === "markets" ? "Instruments" : route.page === "settings" ? "Settings" : null);
+  }, [route]);
 
   // A new focus or workspace changes which books the stream must carry.
   useTopics("prefs");
@@ -304,13 +323,13 @@ function Console() {
     };
   }, [menuOpen, sheetOpen, shortcuts]);
 
-  useTopics("strategies", "status", "tick");
-  const frozen = dataFrozen();
-  const railStrategy = route.page === "strategy" ? state.strategies.get(route.id) ?? null : null;
+  // Only what the frame itself shows: each page and panel follows its own data.
+  const frozen = useStore(dataFrozen);
+  const railId = useStore(() => (route.page === "strategy" && state.strategies.has(route.id) ? route.id : null));
   if (route.page === "drawer") {
     return (
       <>
-        <DrawerPage />
+        <Suspense fallback={null}><DrawerPage /></Suspense>
         <TooltipLayer />
       </>
     );
@@ -318,7 +337,7 @@ function Console() {
   if (route.page === "watch") {
     return (
       <div className={cx("watch-shell", frozen && "shell--frozen")}>
-        <WatchPage />
+        <Suspense fallback={null}><WatchPage /></Suspense>
         <TooltipLayer />
       </div>
     );
@@ -331,7 +350,7 @@ function Console() {
         frozen && "shell--frozen",
         state.prefs.navCollapsed && "shell--nav-folded",
         isDesktop && "shell--titlebar",
-        railStrategy && (state.prefs.railCollapsed ? "shell--rail-folded" : "shell--rail-open"),
+        railId && (state.prefs.railCollapsed ? "shell--rail-folded" : "shell--rail-open"),
       )}
       style={{ ["--rail-width" as string]: `${state.prefs.railWidth}px` }}
     >
@@ -343,9 +362,9 @@ function Console() {
             {route.page === "overview" ? <OverviewPage /> : null}
             {route.page === "strategy" ? <StrategyPage key={route.id} id={route.id} /> : null}
             {route.page === "markets" ? <MarketsPage /> : null}
-            {route.page === "settings" ? <SettingsPage onShortcuts={() => setSheetOpen(true)} /> : null}
+            {route.page === "settings" ? <Suspense fallback={null}><SettingsPage onShortcuts={() => setSheetOpen(true)} /></Suspense> : null}
           </main>
-          {railStrategy ? <RightPanel strategy={railStrategy} /> : null}
+          {railId ? <RightPanel id={railId} /> : null}
         </div>
       </div>
       <ConnectionBanner />

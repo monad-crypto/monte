@@ -4,11 +4,11 @@
 // applied, refused, not confirmed, or no reply (it may have applied).
 
 import { useEffect } from "react";
-import { useConfirm, useToast, type ConfirmOptions } from "../ds/index.ts";
+import { CompareTable, ModalNote, useConfirm, useToast, type ConfirmOptions } from "../ds/index.ts";
 import * as api from "../lib/api.ts";
 import { controlsEnabled } from "../lib/api.ts";
 import * as f from "../lib/format.ts";
-import { telemetry } from "../lib/health.ts";
+import { telemetry, isReduceMode } from "../lib/health.ts";
 import {
   dataFrozen, dataNow, pendingDone, putStrategy, setControlsRefused, setPending, startAction, state, useTopics, type Pending,
 } from "../lib/store.ts";
@@ -26,7 +26,7 @@ export const MODE_CHOICES = [
 /** The mode a control can set that matches the strategy's current mode. */
 export function settableMode(mode: unknown): string {
   if (mode === "Stopped") return "Stopped";
-  return String(mode ?? "").startsWith("ReducePosition") ? "ReducePosition" : "Normal";
+  return isReduceMode(mode) ? "ReducePosition" : "Normal";
 }
 
 /** Modes that only lower risk, so they may be set even on old data. */
@@ -67,7 +67,7 @@ export function controlState(strategy: Strategy): { busy: boolean; stale: boolea
 /** "Status from 2.1s ago." for a confirmation, so the operator knows what the change is based on. */
 function statusAge(strategy: Strategy) {
   const tele = telemetry(strategy, dataNow());
-  return <p className="ds-modal__age">Based on its status from {tele.ageMs == null ? "an unknown time" : f.age(tele.ageMs)}.</p>;
+  return <ModalNote tone="age">Based on its status from {tele.ageMs == null ? "an unknown time" : f.age(tele.ageMs)}.</ModalNote>;
 }
 
 export function useStrategyControl() {
@@ -146,19 +146,16 @@ export function useStrategyControl() {
         title: `Change ${name}'s drawdown limits?`,
         body: (
           <>
-            <table className="ds-compare">
-              <thead><tr><th /><th>Now</th><th>New</th></tr></thead>
-              <tbody>
-                <tr><td>Reduce at</td><td>{f.limit(strategy.drawdown_reduce)}</td><td><b>{f.limit(reduce)}</b></td></tr>
-                <tr><td>Shutdown at</td><td>{f.limit(strategy.drawdown_shutdown)}</td><td><b>{f.limit(shutdown)}</b></td></tr>
-              </tbody>
-            </table>
-            <p className="ds-modal__note">{drawdown == null ? "Current drawdown is unknown: the PnL mark is invalid." : `Current drawdown is ${f.fixed(drawdown, 2)}.`}</p>
+            <CompareTable rows={[
+              { label: "Reduce at", before: f.limit(strategy.drawdown_reduce), after: f.limit(reduce) },
+              { label: "Shutdown at", before: f.limit(strategy.drawdown_shutdown), after: f.limit(shutdown) },
+            ]} />
+            <ModalNote>{drawdown == null ? "Current drawdown is unknown: the PnL mark is invalid." : `Current drawdown is ${f.fixed(drawdown, 2)}.`}</ModalNote>
             {trips ? (
-              <p className="ds-modal__danger">
+              <ModalNote tone="danger">
                 The new {trips === "Stopped" ? "shutdown" : "reduce"} limit is at or below the current drawdown: {name} switches
                 to <b>{trips}</b> as soon as it is applied.
-              </p>
+              </ModalNote>
             ) : null}
             {statusAge(strategy)}
           </>

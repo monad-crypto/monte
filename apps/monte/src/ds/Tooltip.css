@@ -5,7 +5,7 @@
   position: fixed;
   z-index: var(--z-tooltip);
   max-width: min(320px, calc(100vw - 16px));
-  padding: 5px 8px;
+  padding: 5px var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--tooltip-bg);
   color: var(--tooltip-fg);
@@ -35,5 +35,5 @@
 }
 @keyframes ds-fade-in { from { opacity: 0; } }
 /* The shortcut sits after the words, on the same line. */
-.ds-tooltip__keys { margin-left: 8px; vertical-align: 1px; }
-.ds-tooltip .ds-kbd { height: 17px; min-width: 17px; font-size: 10px; background: var(--color-surface-active); }
+.ds-tooltip__keys { margin-left: var(--space-2); vertical-align: 1px; }
+.ds-tooltip .ds-kbd { height: 18px; min-width: 18px; font-size: var(--text-xs); background: var(--color-surface-active); }

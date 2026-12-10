@@ -9,13 +9,12 @@
 
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
-import { Grip, Icon, IconButton, ScrollRow, StatusDot, Tag, cx, type Reorderable } from "../../ds/index.ts";
+import { Grip, Icon, IconButton, NativeSelect, ScrollRow, StatusDot, Tag, cx, type Reorderable } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { feedProblems } from "../../lib/health.ts";
 import { ZOOM_STEPS } from "../../lib/priceGrid.ts";
-import {
-  fairValuesFor, now, ownKey, ownOrdersAt, setCardStrategy, setPref, setZoom, state, strategiesOn, ui, type OwnLevel,
-} from "../../lib/store.ts";
+import { fairValuesFor, now, setCardStrategy, setPref, setZoom, state, ui } from "../../lib/store.ts";
+import { ownKey, ownOrdersAt, strategiesOn, type OwnLevel } from "../../lib/ownOrders.ts";
 import type { Book, Level } from "../../lib/types.ts";
 import { MarketLogo } from "../assets/MarketIdentity.tsx";
 import { parseMarket, venueName } from "../../lib/market.ts";
@@ -211,17 +210,16 @@ function StrategyPicker({ instrument }: { instrument: string }) {
   if (on.length <= 1) return null;
   const chosen = cardStrategy(instrument) ?? "";
   return (
-    <select
-      className="ladder-card__picker"
-      value={chosen}
-      aria-label={`Strategy shown on ${instrument}`}
-      data-tip="Whose orders, fair value and fills to show"
-      onChange={event => setCardStrategy(instrument, event.target.value || null)}
-      onPointerDown={event => event.stopPropagation()}
-    >
-      <option value="">All strategies</option>
-      {on.map(s => <option key={s.strategy_id} value={s.strategy_id}>{f.strategyName(s.strategy_id)}</option>)}
-    </select>
+    // Inside a draggable card: a press here must not start a drag.
+    <span className="ladder-card__picker" onPointerDown={event => event.stopPropagation()}>
+      <NativeSelect
+        label={`Strategy shown on ${instrument}`}
+        tip="Whose orders, fair value and fills to show"
+        value={chosen}
+        onChange={value => setCardStrategy(instrument, value || null)}
+        options={[{ value: "", label: "All strategies" }, ...on.map(s => ({ value: s.strategy_id, label: f.strategyName(s.strategy_id) }))]}
+      />
+    </span>
   );
 }
 

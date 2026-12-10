@@ -2,7 +2,7 @@
 // minute by minute, and every market data feed the strategies read.
 
 import { useState } from "react";
-import { Button, Icon, Popover, StatusDot, Tag, UptimeBar, cx, type UptimeSegment } from "../../ds/index.ts";
+import { Button, Icon, Popover, StatusDot, Tag, UptimeBar, cx, type UptimeSegment, EmptyState, List, ListItem, SectionLabel } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { backendLabel } from "../../lib/api.ts";
 import { BACKEND_KEY, HEALTH_MINUTES, MINUTE_MS, healthStrip, healthyShare, minuteOf, type Mark } from "../../lib/healthHistory.ts";
@@ -77,7 +77,7 @@ function feeds(): FeedEntry[] {
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** A row in the list: a tile, a title with its tags, a detail line, a status line and an action. */
+/** A connection or feed: its tile, a title with its tags, where it is, how it is and an action. */
 function Item({ tile, title, tags, detail, status, action }: {
   tile: React.ReactNode;
   title: React.ReactNode;
@@ -86,17 +86,7 @@ function Item({ tile, title, tags, detail, status, action }: {
   status: React.ReactNode;
   action?: React.ReactNode;
 }) {
-  return (
-    <li className="health-item">
-      <span className="health-item__tile" aria-hidden>{tile}</span>
-      <span className="health-item__body">
-        <span className="health-item__title">{title}{tags}</span>
-        <span className="health-item__detail">{detail}</span>
-        <span className="health-item__status">{status}</span>
-      </span>
-      {action ? <span className="health-item__action">{action}</span> : null}
-    </li>
-  );
+  return <ListItem leading={tile} title={title} addon={tags} detail={detail} meta={status} action={action} />;
 }
 
 function Connections({ onLeave }: { onLeave: () => void }) {
@@ -106,7 +96,7 @@ function Connections({ onLeave }: { onLeave: () => void }) {
   const since = connection.lastEventMs ? Date.now() - connection.lastEventMs : null;
   const tone = connection.state === "live" ? "ok" : connection.state === "degraded" ? "warning" : connection.state === "connecting" ? "accent" : "critical";
   return (
-    <ul className="health-list" aria-label="Connections">
+    <List bordered label="Connections">
       <Item
         tile={<Icon name="pulse" size={16} />}
         title="Backend"
@@ -141,8 +131,8 @@ function Connections({ onLeave }: { onLeave: () => void }) {
           />
         );
       })}
-      {list.length === 0 ? <li className="health-list__none">No feeds reported yet</li> : null}
-    </ul>
+      {list.length === 0 ? <EmptyState as="li" size="inline" className="health__none" title="No feeds reported yet" /> : null}
+    </List>
   );
 }
 
@@ -151,14 +141,14 @@ export function HealthPanel({ onLeave = () => {} }: { onLeave?: () => void }) {
   return (
     <div className="health">
       <section className="health__section" aria-label="Last hour">
-        <h2 className="health__heading">Last hour</h2>
+        <SectionLabel as="h2" className="health__heading">Last hour</SectionLabel>
         <div className="health__strips">
           <HealthStrip id={BACKEND_KEY} title="Backend" compact />
           {sortedStrategies(null).map(s => <HealthStrip key={s.strategy_id} id={s.strategy_id} title={f.strategyName(s.strategy_id)} compact />)}
         </div>
       </section>
       <section className="health__section" aria-label="Connections and feeds">
-        <h2 className="health__heading">Connections and feeds</h2>
+        <SectionLabel as="h2" className="health__heading">Connections and feeds</SectionLabel>
         <Connections onLeave={onLeave} />
       </section>
     </div>
@@ -176,7 +166,7 @@ export function HealthButton() {
   const live = connection.state === "live";
   const badFeeds = feeds().filter(e => e.problems.length > 0 && !e.unseeded).length;
   const states: Record<string, string> = { degraded: "Degraded", down: "Disconnected", connecting: "Connecting" };
-  const label = live ? (badFeeds ? `${badFeeds} feed${badFeeds === 1 ? "" : "s"}` : "Live") : states[connection.state] ?? connection.state;
+  const label = live ? (badFeeds ? `${badFeeds} ${f.plural(badFeeds, "feed")}` : "Live") : states[connection.state] ?? connection.state;
   const tone = live ? (badFeeds ? "warning" : "ok") : connection.state === "connecting" ? "accent" : connection.state === "degraded" ? "warning" : "critical";
   return (
     <Popover

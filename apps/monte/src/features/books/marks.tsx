@@ -5,7 +5,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { OWN_STATES, type OwnLevel, type OwnState } from "../../lib/store.ts";
+import { OWN_STATES, type OwnLevel, type OwnState } from "../../lib/ownOrders.ts";
 import type { Book } from "../../lib/types.ts";
 
 /** Matches the backend: a price shows its trades this long after the last one. */
@@ -121,7 +121,7 @@ function chipsOf(level: OwnLevel | null): Chip[] {
   const side = level.side === "buy" ? "Buy" : "Sell";
   const chips: Chip[] = OWN_STATES.filter(state => level.states[state].count > 0).map(state => {
     const bucket = level.states[state];
-    const orders = `${bucket.count} order${bucket.count === 1 ? "" : "s"}`;
+    const orders = `${bucket.count} ${f.plural(bucket.count, "order")}`;
     const tip = `${side} · ${STATE_TIP[state]} · ${orders}: ${f.compact(bucket.remaining)} remaining${bucket.filled > 0 ? `, ${f.compact(bucket.filled)} filled` : ""}`;
     return {
       key: `${level.side}|${state}`,

@@ -84,9 +84,8 @@ export function bps(value: unknown, decimals = 1): string {
   return number == null ? "—" : `${fixed(number, decimals)} bps`;
 }
 
-/** A drawdown limit: the bot treats 0 as turned off. */
 /**
- * A drawdown limit: "off" for 0, whole numbers without decimals, others with
+ * A drawdown limit (the bot treats 0 as turned off): "off" for 0, whole numbers without decimals, others with
  * `decimals`, so 0.4 never reads as "0" (which would look like off).
  */
 export function limit(value: unknown, decimals = 2): string {
@@ -154,11 +153,9 @@ export function strategyName(id: unknown): string {
   return String(id ?? "").replace(/^Strategy:/, "");
 }
 
-/** "KURU2.MONUSDC" → { venue: "KURU2", symbol: "MONUSDC" }. */
-export function splitInstrument(instrument: unknown): { venue: string; symbol: string } {
-  const text = String(instrument ?? "");
-  const dot = text.indexOf(".");
-  return dot < 0 ? { venue: "", symbol: text } : { venue: text.slice(0, dot), symbol: text.slice(dot + 1) };
+/** A word for a count: plural(1, "alert") is "alert", plural(3, "alert") is "alerts". */
+export function plural(count: number, word: string, many = `${word}s`): string {
+  return count === 1 ? word : many;
 }
 
 export function modeLabel(mode: unknown): string {

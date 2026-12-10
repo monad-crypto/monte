@@ -1,9 +1,9 @@
 // Small pieces that describe a strategy the same way everywhere.
 
 import { routeHref } from "../../app/router.ts";
-import { Icon, StatusDot, Tag } from "../../ds/index.ts";
+import { Icon, StatusDot, Tag, type IconName } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { telemetry } from "../../lib/health.ts";
+import { telemetry, modeTone } from "../../lib/health.ts";
 import { dataNow, state } from "../../lib/store.ts";
 import type { Severity, Strategy } from "../../lib/types.ts";
 import { MarketStack } from "../assets/MarketIdentity.tsx";
@@ -12,7 +12,7 @@ import "./strategies.css";
 
 export const SEVERITY_LABEL: Record<Severity, string> = { critical: "Critical", warning: "Warning", ok: "Healthy" };
 
-const SEVERITY_ICON = { critical: "critical", warning: "alert", ok: "check" } as const;
+export const SEVERITY_ICON = { critical: "critical", warning: "alert", ok: "check" } as const satisfies Record<Severity, IconName>;
 
 /**
  * Severity as a shape as well as a colour (red, amber and green are the
@@ -39,7 +39,7 @@ export function TelemetryLabel({ strategy }: { strategy: Strategy }) {
 }
 
 export function ModeTag({ mode }: { mode: unknown }) {
-  const tone = mode === "Normal" ? "ok" : mode === "Stopped" ? "critical" : "warning";
+  const tone = modeTone(mode);
   return <Tag tone={tone}>{f.modeLabel(mode)}</Tag>;
 }
 

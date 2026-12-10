@@ -24,21 +24,19 @@
 
 .catalog { width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: var(--space-2); }
 .catalog__preset {
-  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  display: flex; flex-direction: column; gap: var(--space-0-5); align-items: flex-start;
   padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   background: var(--color-accent-soft); text-align: left; font-size: var(--text-md);
 }
-.catalog__preset:hover { border-color: var(--color-accent); }
+@media (hover: hover) { .catalog__preset:hover { border-color: var(--color-accent); } }
 .catalog__list { max-height: 360px; overflow: auto; }
 .catalog__venue { display: flex; align-items: center; gap: var(--space-2); }
-.catalog__none { padding: var(--space-4); color: var(--color-text-muted); font-size: var(--text-md); }
-.catalog .ds-menu__item:disabled { opacity: 0.5; cursor: default; }
 
 .markets-toolbar {
   gap: var(--space-3);
   margin-bottom: var(--space-4);
 }
-.markets-toolbar__group { display: inline-flex; gap: 2px; }
+.markets-toolbar__group { display: inline-flex; gap: var(--space-0-5); }
 /* A hairline between groups, so the row reads as separate controls, not one run of words. */
 .markets-toolbar__sep { flex: none; align-self: center; width: 1px; height: 16px; background: var(--color-divider); }
 .markets--price { --markets-min: 360px; }
@@ -62,4 +60,4 @@
 .price-tile__facts { flex: 1; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A card reached with the arrow keys: the ring sits just outside it. */
 .markets__slot:focus { outline: none; }
-.markets__slot:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+.markets__slot:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }

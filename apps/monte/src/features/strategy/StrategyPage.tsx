@@ -182,7 +182,7 @@ export function StrategyPage({ id }: { id: string }) {
   return (
     <div className="page page--strategy">
       <PageHeader
-        eyebrow={<><a href="#/overview">Strategies</a><span className="subtle">/</span><span>{f.strategyName(id)}</span></>}
+        compact
         title={
           <>
             <SeverityDot severity={severityOf(id)} />
@@ -194,7 +194,7 @@ export function StrategyPage({ id }: { id: string }) {
             <TelemetryLabel strategy={strategy} />
             <ModeState strategy={strategy} />
             <span>Status {tele.ageMs == null ? "never received" : f.age(tele.ageMs)}</span>
-            {start ? <span title={start.exact ? undefined : "Counted from when the backend first saw this run"}>{start.exact ? "Running for" : "Up for at least"} {f.duration(now() - start.at)}</span> : null}
+            {start ? <span data-tip={start.exact ? undefined : "Counted from when the backend first saw this run"} tabIndex={start.exact ? undefined : 0}>{start.exact ? "Running for" : "Up for at least"} {f.duration(now() - start.at)}</span> : null}
           </>
         }
         actions={

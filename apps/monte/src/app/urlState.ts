@@ -4,14 +4,13 @@
 
 import { useEffect, useRef } from "react";
 import {
-  LEVELS, MARKET_VIEWS, MARKET_WINDOWS, setHealthFilter, setInstrumentFilter, setPref, state, ui, useTopics, STRATEGY_VIEWS,
-  type StrategyTab, type StrategyView, type TableView,
+  LEVELS, MARKET_VIEWS, MARKET_WINDOWS, STRATEGY_TABS, TABLE_VIEWS, setHealthFilter, setInstrumentFilter, setPref, state, ui, useTopics, STRATEGY_VIEWS,
+  type StrategyView,
 } from "../lib/store.ts";
+import { DEFAULT_PREFS } from "../lib/prefs.ts";
 import type { Severity } from "../lib/types.ts";
 import { hashParams, parseRoute, provideParams, replaceParams, routeHref, useHash, type Route } from "./router.ts";
 
-const TABLE_VIEWS: TableView[] = ["overview", "risk", "execution", "markouts"];
-const TABS: StrategyTab[] = ["performance", "orders", "log", "controls"];
 const SEVERITIES: Severity[] = ["critical", "warning", "ok"];
 
 const pick = <T extends string>(value: string | null, allowed: readonly T[]): T | null =>
@@ -37,7 +36,7 @@ function applyFromUrl(hash: string) {
       if (!current || current.size !== markets.size || [...markets].some(m => !current.has(m))) setInstrumentFilter(markets);
     } else if (ui.instrumentFilter) setInstrumentFilter(null);
   } else if (route.page === "strategy") {
-    const tab = pick(params.get("tab"), TABS);
+    const tab = pick(params.get("tab"), STRATEGY_TABS);
     if (tab && tab !== state.prefs.strategyTab) setPref("strategyTab", tab);
   } else if (route.page === "markets") {
     const list = (name: string) => (params.get(name) ?? "").split(",").map(item => item.trim()).filter(Boolean);
@@ -49,8 +48,8 @@ function applyFromUrl(hash: string) {
     }
     const view = pick(params.get("view"), MARKET_VIEWS);
     if (view && view !== state.prefs.marketView) setPref("marketView", view);
-    const window = MARKET_WINDOWS.find(w => w.label === params.get("window"));
-    if (window && window.value !== state.prefs.marketWindow) setPref("marketWindow", window.value);
+    const chartWindow = MARKET_WINDOWS.find(w => w.label === params.get("window"));
+    if (chartWindow && chartWindow.value !== state.prefs.marketWindow) setPref("marketWindow", chartWindow.value);
     if (params.has("orders")) {
       const orders = params.get("orders") !== "0";
       if (orders !== state.prefs.marketOrders) setPref("marketOrders", orders);
@@ -69,17 +68,17 @@ function currentParams(hash: string): URLSearchParams {
   const route = parseRoute(hash);
   const params = new URLSearchParams();
   if (route.page === "overview") {
-    if (state.prefs.tableView !== "overview") params.set("columns", state.prefs.tableView);
-    if (state.prefs.strategyView !== "online") params.set("show", state.prefs.strategyView);
+    if (state.prefs.tableView !== DEFAULT_PREFS.tableView) params.set("columns", state.prefs.tableView);
+    if (state.prefs.strategyView !== DEFAULT_PREFS.strategyView) params.set("show", state.prefs.strategyView);
     if (ui.healthFilter) params.set("health", ui.healthFilter);
     if (ui.instrumentFilter) params.set("market", [...ui.instrumentFilter].sort().join(","));
   } else if (route.page === "strategy") {
     params.set("tab", state.prefs.strategyTab);
   } else if (route.page === "markets") {
     if (state.prefs.workspace.length) params.set("markets", state.prefs.workspace.map(panel => panel.instrument).join(","));
-    if (state.prefs.marketView !== "ladders") params.set("view", state.prefs.marketView);
-    const window = MARKET_WINDOWS.find(w => w.value === state.prefs.marketWindow);
-    if (window && window.value !== 5 * 60_000) params.set("window", window.label);
+    if (state.prefs.marketView !== DEFAULT_PREFS.marketView) params.set("view", state.prefs.marketView);
+    const chartWindow = MARKET_WINDOWS.find(w => w.value === state.prefs.marketWindow);
+    if (chartWindow && chartWindow.value !== DEFAULT_PREFS.marketWindow) params.set("window", chartWindow.label);
     if (!state.prefs.marketOrders) params.set("orders", "0");
     params.set("levels", String(state.prefs.levels));
     const open = state.prefs.expanded.filter(i => state.prefs.workspace.some(panel => panel.instrument === i));

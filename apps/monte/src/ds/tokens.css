@@ -56,9 +56,14 @@
   --pink-400: #f58fc9;
 
   --space-0: 0;
+  --space-0-5: 2px;
   --space-1: 4px;
+  --space-1-5: 6px;
   --space-2: 8px;
+  --space-2-5: 10px;
   --space-3: 12px;
+  /* The leading inset of list rows and navigation links. */
+  --space-3-5: 14px;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
@@ -66,6 +71,8 @@
   --space-10: 40px;
   --space-12: 48px;
 
+  /* Bars, ticks and chips inside a chart or a meter. */
+  --radius-2xs: 3px;
   --radius-xs: 8px;
   --radius-sm: 10px;
   --radius-md: 14px;
@@ -73,19 +80,20 @@
   --radius-xl: 26px;
   --radius-pill: 999px;
 
-  --font-sans: "Allo", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Allo", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Roboto Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   /* Small labels: section names, table and ladder headers, counts. */
   --font-label: var(--font-sans);
 
-  --text-2xs: 12px;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 14px;
   --text-base: 15px;
   --text-lg: 17px;
-  /* Key figures in a strip under a page title: big enough to scan, a step under the title. */
-  --text-figure: 20px;
+  /* The strategy's key figures, and the one figure that leads the side panel. */
+  --text-stat-sm: 24px;
+  --text-stat: 30px;
+  --text-hero: 36px;
   --text-xl: 22px;
   --text-2xl: 26px;
   --text-3xl: 34px;
@@ -103,17 +111,27 @@
    * no springs or bounce. Keyboard changes are instant; every animation has
    * a reduced-motion path. Exit is faster than entry.
    */
-  --duration-instant: 70ms;
   --duration-fast: 120ms;
+  /* The give of a press, and its release. */
+  --duration-press: 160ms;
   --duration-base: 180ms;
   --duration-move: 250ms;
   --duration-slow: 300ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-press: cubic-bezier(0.19, 1, 0.22, 1);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --press-scale: 0.97;
-  --hit-min: 28px;
+
+  /* Icons: four sizes. */
+  --icon-xs: 12px;
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 20px;
+
+  /* Focus: one ring everywhere; inset where an outset ring would be clipped. */
+  --focus-ring: 2px solid var(--color-focus);
+  --focus-offset: 2px;
+  --focus-offset-inset: -2px;
 
   --z-sticky: 10;
   --z-popover: 40;
@@ -150,7 +168,7 @@
   --color-divider: rgba(255, 255, 255, 0.08);
 
   --color-text: var(--gray-50);
-  /* Subtle is used for 10px labels, so it still clears 4.5:1 on every surface;
+  /* Subtle is used for the smallest labels (12px), so it still clears 4.5:1 on every surface;
      muted stays a clear step above it. */
   --color-text-muted: oklch(0.72 0 0);
   --color-text-subtle: oklch(0.62 0 0);
@@ -174,6 +192,8 @@
   --color-critical: var(--red-500);
   /* Behind white text (danger button, badge, hold fill): 5.2:1, where red-500 is 3.4. */
   --color-critical-fill: #c93434;
+  --color-critical-fill-hover: #b02a2a;
+  --color-on-critical: #fff;
   --color-critical-soft: rgba(242, 85, 85, 0.13);
   --color-warning: var(--amber-400);
   --color-warning-soft: rgba(247, 195, 95, 0.12);
@@ -247,6 +267,8 @@
   --color-neg: var(--red-600);
   --color-critical: var(--red-600);
   --color-critical-fill: var(--red-600);
+  --color-critical-fill-hover: #a51f1f;
+  --color-on-critical: #fff;
   --color-critical-soft: rgba(207, 56, 56, 0.1);
   --color-warning: #8f600e;
   --color-warning-soft: rgba(194, 132, 27, 0.12);

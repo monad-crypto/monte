@@ -21,7 +21,6 @@
   "dependencies": {
     "@hayderkg/detent": "^0.1.4",
     "@web3icons/react": "^4.1.28",
-    "allo-font": "^1.2.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -31,6 +30,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "allo-font": "^1.2.4",
     "typescript": "^5.9.3",
     "vite": "^6.4.6"
   }

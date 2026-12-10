@@ -28,7 +28,9 @@ test("small prices keep five significant figures", () => {
 });
 
 test("instrument and strategy names", () => {
-  assert.deepEqual(f.splitInstrument("KURU2.MONUSDC"), { venue: "KURU2", symbol: "MONUSDC" });
+  assert.equal(f.plural(1, "alert"), "alert");
+  assert.equal(f.plural(0, "alert"), "alerts");
+  assert.equal(f.plural(2, "child", "children"), "children");
   assert.equal(f.strategyName("Strategy:demo-quoter-1"), "demo-quoter-1");
   assert.equal(f.modeLabel("ReducePosition"), "Reduce");
 });

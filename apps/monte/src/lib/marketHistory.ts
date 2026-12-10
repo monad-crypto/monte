@@ -6,6 +6,7 @@
 // Pure: the store feeds it and the charts read it, so it can be tested alone.
 
 import type { Book, Order, Strategy } from "./types.ts";
+import { lowerBound } from "./search.ts";
 
 export const MARKET_HISTORY_MS = 30 * 60_000;
 /** Snapshots closer together than this update the last sample instead of adding one. */
@@ -146,7 +147,9 @@ export class MarketHistory {
       const last = entry.samples[entry.samples.length - 1];
       if (last && t - last.t < SAMPLE_EVERY_MS && t >= last.t) entry.samples[entry.samples.length - 1] = { ...sample, t: last.t };
       else entry.samples.push(sample);
-      while (entry.samples.length && entry.samples[0].t < cutoff) entry.samples.shift();
+      // One splice for everything past the window, not a shift per sample.
+      const stale = lowerBound(entry.samples, cutoff);
+      if (stale) entry.samples.splice(0, stale);
     }
 
     for (const { strategy, online } of contributors) {

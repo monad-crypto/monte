@@ -35,6 +35,12 @@ export const BALANCE_STALE_MS = 90_000;
 export const GAS_WARN_MS = 2 * 60 * 60 * 1000;
 export const GAS_CRITICAL_MS = 30 * 60 * 1000;
 
+/** How worrying a gas runway is, or null when it is unknown. */
+export function gasLevel(runwayMs: number | null | undefined): Severity | null {
+  if (runwayMs == null) return null;
+  return runwayMs <= GAS_CRITICAL_MS ? "critical" : runwayMs <= GAS_WARN_MS ? "warning" : "ok";
+}
+
 /** Half-life of the fair value against midpoint average, as in the LiveViewer. */
 export const MID_OFFSET_HALF_LIFE_MS = 10_000;
 
@@ -77,6 +83,21 @@ export function netMarkouts(strategy: Strategy | null | undefined): Map<number, 
 
 export function isReduceMode(mode: unknown): boolean {
   return typeof mode === "string" && mode.startsWith("ReducePosition");
+}
+
+/** Not quoting: set to Stopped, by a control or by its shutdown limit. */
+export function isStopped(mode: unknown): boolean {
+  return typeof mode === "string" && mode.toLowerCase() === "stopped";
+}
+
+/** The two modes are the same, counting every reduce variant as one. */
+export function sameMode(a: unknown, b: unknown): boolean {
+  return a === b || (isReduceMode(a) && isReduceMode(b));
+}
+
+/** How a mode reads: quoting normally, reducing, or stopped. */
+export function modeTone(mode: unknown): "ok" | "warning" | "critical" {
+  return isStopped(mode) ? "critical" : mode === "Normal" ? "ok" : "warning";
 }
 
 export function feedProblems(feed: Feed): string[] {
@@ -195,7 +216,6 @@ export interface AlertContext {
   restartedAt?: number | null;
 }
 
-const sameMode = (a: string, b: string) => a === b || (a.startsWith("ReducePosition") && b.startsWith("ReducePosition"));
 
 /**
  * Every condition on one strategy that an operator should see, worst first.
@@ -245,7 +265,7 @@ export function strategyAlerts(strategy: Strategy, nowMs: number, context: Alert
   // (a limit, its reject policy, a restart) is news; one an operator made is not.
   const change = context.modeChange && sameMode(context.modeChange.to, String(strategy.mode ?? "")) ? context.modeChange : null;
   const automatic = change != null && !change.manual;
-  if (strategy.mode === "Stopped") {
+  if (isStopped(strategy.mode)) {
     if (automatic) {
       alerts.push({ key: `${id}|mode`, strategyId: id, severity: "critical", title: "Switched to Stopped by itself", detail: change.reason, notify: true });
     } else {

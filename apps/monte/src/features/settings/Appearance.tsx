@@ -4,7 +4,7 @@
 // market's sides and of gains and losses, which no theme touches; density.
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Icon, type IconName, Segmented, Tabs, cx } from "../../ds/index.ts";
+import { Icon, RadioCards, SectionLabel, Segmented, Tabs, cx, type RadioCard } from "../../ds/index.ts";
 import {
   PALETTES, applyAppearance, paletteSwatch, resolvePalette, themeVars,
   type Density, type MarketColors, type Mode, type PaletteId, type PnlColors, type ThemeMode,
@@ -91,7 +91,7 @@ function Section({ title, detail, children }: { title: string; detail?: ReactNod
   return (
     <section className="look__section" aria-label={title}>
       <div className="look__head">
-        <h3 className="look__title">{title}</h3>
+        <h2 className="look__title">{title}</h2>
         {detail ? <p className="look__detail">{detail}</p> : null}
       </div>
       {children}
@@ -131,33 +131,21 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 }
 
 /** Accents that read well and mean nothing else in monte: blues, violets, pinks, teals, a grey. */
-const SUGGESTED_ACCENTS = ["#8b93f8", "#6aa8ff", "#4cc4d6", "#b48cf5", "#e07ad8", "#f08bb4", "#c7c9d1"];
+const SUGGESTED_ACCENTS = [
+  { hex: "#8b93f8", name: "Periwinkle" },
+  { hex: "#6aa8ff", name: "Sky" },
+  { hex: "#4cc4d6", name: "Teal" },
+  { hex: "#b48cf5", name: "Violet" },
+  { hex: "#e07ad8", name: "Orchid" },
+  { hex: "#f08bb4", name: "Pink" },
+  { hex: "#c7c9d1", name: "Silver" },
+];
 
-function ModeChoice() {
-  const value = state.prefs.themeMode;
-  const items: { value: ThemeMode; label: string; icon: IconName }[] = [
-    { value: "light", label: "Light", icon: "sun" },
-    { value: "dark", label: "Dark", icon: "moon" },
-    { value: "system", label: "System", icon: "monitor" },
-  ];
-  return (
-    <div className="look__modes" role="radiogroup" aria-label="Mode">
-      {items.map(item => (
-        <button
-          key={item.value}
-          type="button"
-          role="radio"
-          aria-checked={value === item.value}
-          className={cx("look__mode", value === item.value && "look__mode--on")}
-          onClick={() => setPref("themeMode", item.value)}
-        >
-          <Icon name={item.icon} size={16} />
-          {item.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+const MODES: RadioCard<ThemeMode>[] = [
+  { value: "light", label: "Light", icon: "sun" },
+  { value: "dark", label: "Dark", icon: "moon" },
+  { value: "system", label: "System", icon: "monitor" },
+];
 
 export function AppearanceSettings() {
   useTopics("prefs");
@@ -178,40 +166,31 @@ export function AppearanceSettings() {
     if (state.prefs.palette !== "custom") setPref("palette", "custom");
   };
 
-  const card = (id: PaletteId, label: string) => {
-    const { frame, accent } = paletteSwatch(id, mode);
-    const on = p.palette === id;
-    return (
-      <button
-        key={id}
-        type="button"
-        role="radio"
-        aria-checked={on}
-        className={cx("look__theme", on && "look__theme--on")}
-        onMouseEnter={() => tryOn(id)}
-        onFocus={() => tryOn(id)}
-        onBlur={() => tryOn(null)}
-        onClick={() => { trying.current = null; setPref("palette", id); }}
-      >
-        <span className="look__orb" style={{ "--frame": frame, "--accent": accent } as CSSProperties} />
-        <span className="look__theme-name">{label}</span>
-        {on ? <Icon name="check" size={14} /> : null}
-      </button>
-    );
-  };
+  // Pointing at a theme, or moving to it with the keyboard, tries it on the whole console.
+  const preview = (palette: PaletteId | null) => tryOn(palette);
   const group = (name: string, kind: "neutral" | "tinted") => (
     <div className="look__group">
-      <span className="look__group-name">{name}</span>
-      <div className="look__themes" role="radiogroup" aria-label={name} onMouseLeave={() => tryOn(null)}>
-        {PALETTES.filter(x => x.group === kind).map(x => card(x.id, x.label))}
-      </div>
+      <SectionLabel as="h3">{name}</SectionLabel>
+      <RadioCards<PaletteId>
+        label={`${name} themes`}
+        layout="grid"
+        checkmark
+        className="look__themes"
+        value={p.palette}
+        onChange={id => { trying.current = null; setPref("palette", id); }}
+        onPreview={preview}
+        options={PALETTES.filter(x => x.group === kind).map(x => {
+          const { frame, accent } = paletteSwatch(x.id, mode);
+          return { value: x.id, label: x.label, media: <span className="look__orb" style={{ "--frame": frame, "--accent": accent } as CSSProperties} /> };
+        })}
+      />
     </div>
   );
 
   return (
     <div className="look">
       <Section title="Mode" detail="Light or dark, or as your computer is set. Shift+T switches between light and dark.">
-        <ModeChoice />
+        <RadioCards<ThemeMode> label="Mode" layout="row" size="sm" className="look__modes" value={p.themeMode} onChange={value => setPref("themeMode", value)} options={MODES} />
       </Section>
 
       <Section title="Theme" detail="The frame, the surfaces and the accent. Alert colours and the market's never change with it.">
@@ -231,13 +210,14 @@ export function AppearanceSettings() {
               <ColorField label="Frame and navigation" value={p.customChrome} onChange={hex => setCustom("customChrome", hex)} />
               <ColorField label="Accent" value={p.customAccent} onChange={hex => setCustom("customAccent", hex)} />
               <div className="look__suggest" role="group" aria-label="Suggested accents">
-                {SUGGESTED_ACCENTS.map(hex => (
+                {SUGGESTED_ACCENTS.map(({ hex, name }) => (
                   <button
                     key={hex}
                     type="button"
                     className={cx("look__chip", p.customAccent.toLowerCase() === hex && "look__chip--on")}
                     style={{ background: hex }}
-                    aria-label={`Accent ${hex}`}
+                    aria-label={name}
+                    data-tip={name}
                     aria-pressed={p.customAccent.toLowerCase() === hex}
                     onClick={() => setCustom("customAccent", hex)}
                   />

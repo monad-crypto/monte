@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { cx } from "./cx.ts";
 import { Icon } from "./Icon.tsx";
 import { Button } from "./Button.tsx";
+import { Kbd } from "./Status.tsx";
 import "./Popover.css";
 
 /** Closes on a click outside `ref` or on Escape while `open`. */
@@ -43,7 +44,8 @@ export function Popover({ trigger, open, onClose, align = "end", children, label
   useEffect(() => {
     const trigger = ref.current?.querySelector<HTMLElement>("button, [role=button]");
     if (!trigger) return;
-    trigger.setAttribute("aria-haspopup", "dialog");
+    // A trigger that names its own kind of popup (a menu) keeps it.
+    if (!trigger.hasAttribute("aria-haspopup")) trigger.setAttribute("aria-haspopup", "dialog");
     trigger.setAttribute("aria-expanded", String(open));
     if (!open) return;
     return () => {
@@ -169,11 +171,26 @@ export function Select<T extends string>({ label, value, options, onChange, alig
               {option.label}
               {option.hint ? <span className="ds-menu__item-hint">{option.hint}</span> : null}
             </span>
-            {option.shortcut ? <kbd className="ds-kbd">{option.shortcut}</kbd> : null}
+            {option.shortcut ? <Kbd>{option.shortcut}</Kbd> : null}
             <span className="ds-menu__check"><Icon name="check" size={14} /></span>
           </button>
         ))}
       </div>
     </Popover>
+  );
+}
+
+/** A small heading over a run of menu items. */
+export function MenuLabel({ icon, children, className }: { icon?: ReactNode; children: ReactNode; className?: string }) {
+  return <div className={cx("ds-menu__label", className)}>{icon}{children}</div>;
+}
+
+/** A plain action in a menu or a list that looks like one: its text, then a muted value on the right. */
+export function MenuItem({ children, aside, disabled, onClick }: { children: ReactNode; aside?: ReactNode; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="ds-menu__item" disabled={disabled} onClick={onClick}>
+      <span className="ds-menu__item-text">{children}</span>
+      {aside != null ? <span className="ds-menu__item-aside">{aside}</span> : null}
+    </button>
   );
 }

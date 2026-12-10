@@ -1,7 +1,7 @@
 // The keyboard shortcuts, as a searchable sheet (?), and the hint shown while
 // a sequence waits for its second key ("g" then "o").
 import { useMemo, useState } from "react";
-import { Icon, KeyCombo, Modal, Switch, keyName } from "../ds/index.ts";
+import { EmptyState, Icon, Kbd, KeyCombo, Modal, Switch, keyName } from "../ds/index.ts";
 import { setPref, state, useTopics } from "../lib/store.ts";
 import { followers, isCharacterShortcut, usePendingStep, type Scope, type Shortcut } from "./keys.ts";
 import "./shortcuts.css";
@@ -33,7 +33,7 @@ export function ShortcutSheet({ shortcuts, scope, onClose }: { shortcuts: Shortc
         <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search shortcuts…" aria-label="Search shortcuts" data-autofocus />
       </div>
       <div className="shortcut-sheet__body">
-        {sections.length === 0 ? <p className="shortcut-sheet__empty">No shortcut matches “{query}”</p> : null}
+        {sections.length === 0 ? <EmptyState size="sm" icon="search" title={<>No shortcut matches “{query}”</>} /> : null}
         {sections.map(section => (
           <section key={section.scope} className="shortcut-sheet__section" aria-label={SCOPE_TITLE[section.scope]}>
             <h3 className="shortcut-sheet__title">
@@ -76,11 +76,11 @@ export function SequenceHint({ shortcuts, scope }: { shortcuts: Shortcut[]; scop
   if (!next.length) return null;
   return (
     <div className="sequence-hint" role="status">
-      <kbd className="ds-kbd">{keyName(step)}</kbd>
+      <Kbd>{keyName(step)}</Kbd>
       <span className="sequence-hint__then">then</span>
       {next.map(item => (
         <span key={item.key} className="sequence-hint__item">
-          <kbd className="ds-kbd">{item.key === "1" ? "1–9" : keyName(item.key)}</kbd>
+          <Kbd>{item.key === "1" ? "1–9" : keyName(item.key)}</Kbd>
           {item.key === "1" ? "Strategy" : item.label}
         </span>
       ))}

@@ -3,7 +3,7 @@
   --hold-fg: var(--color-critical);
   --hold-bg: var(--color-critical-soft);
   --hold-fill: var(--color-critical-fill);
-  --hold-fill-fg: #fff;
+  --hold-fill-fg: var(--color-on-critical);
   position: relative;
   display: inline-grid;
   height: var(--control-height-md);
@@ -21,7 +21,7 @@
   -webkit-touch-callout: none;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 160ms var(--ease-press);
+  transition: transform var(--duration-press) var(--ease-press);
 }
 .ds-hold:active:not(:disabled) { transform: scale(var(--press-scale)); }
 .ds-hold:disabled { opacity: 0.45; }
@@ -39,7 +39,7 @@
   color: var(--hold-fill-fg);
   /* Letting go pulls the fill back quickly. */
   clip-path: inset(0 100% 0 0);
-  transition: clip-path 180ms var(--ease-out);
+  transition: clip-path var(--duration-base) var(--ease-out);
 }
 /* Held: the fill sweeps at constant speed, so its progress reads as time left. */
 .ds-hold[data-phase="holding"] .ds-hold__fill {

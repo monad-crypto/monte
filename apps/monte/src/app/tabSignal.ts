@@ -14,7 +14,7 @@ import type { Alert } from "../lib/types.ts";
 import { GLYPH_PATH, GLYPH_VIEWBOX } from "./BrandMark.tsx";
 import { navigate } from "./router.ts";
 
-const BASE_TITLE = "monte";
+const BASE = "monte";
 
 /** How long the data must stay frozen before a notification says so. */
 const LOST_NOTICE_MS = 10_000;
@@ -37,21 +37,33 @@ let iconLink: HTMLLinkElement | null = null;
 export type Link = "ok" | "frozen" | "unreached" | "degraded";
 
 /** The title and icon for the fleet as it stands. Exported for tests. */
-export function tabState(open: Alert[], link: Link): { title: string; dot: Dot } {
-  if (link === "unreached") return { title: `Not connected · ${BASE_TITLE}`, dot: "frozen" };
-  if (link === "frozen") return { title: `Disconnected · ${BASE_TITLE}`, dot: "frozen" };
+export function tabState(open: Alert[], link: Link, page: string | null = null): { title: string; dot: Dot } {
+  // The page the tab is on, for the browser's history and tab list; the menu bar item leaves it out.
+  const base = page ? `${page} · ${BASE}` : BASE;
+  if (link === "unreached") return { title: `Not connected · ${base}`, dot: "frozen" };
+  if (link === "frozen") return { title: `Disconnected · ${base}`, dot: "frozen" };
   // The backend is up but lost its market data: every number is stale, which outranks any one alert.
-  if (link === "degraded") return { title: `Backend degraded · ${BASE_TITLE}`, dot: "warning" };
+  if (link === "degraded") return { title: `Backend degraded · ${base}`, dot: "warning" };
   const critical = open.filter(alert => alert.severity === "critical").length;
   const warning = open.length - critical;
   // Alerts, not strategies (the top bar counts strategies), so it says so.
-  if (critical) return { title: `${critical} critical alert${critical === 1 ? "" : "s"} · ${BASE_TITLE}`, dot: "critical" };
-  if (warning) return { title: `${warning} warning${warning === 1 ? "" : "s"} · ${BASE_TITLE}`, dot: "warning" };
-  return { title: BASE_TITLE, dot: null };
+  if (critical) return { title: `${critical} critical ${f.plural(critical, "alert")} · ${base}`, dot: "critical" };
+  if (warning) return { title: `${warning} ${f.plural(warning, "warning")} · ${base}`, dot: "warning" };
+  return { title: base, dot: null };
+}
+
+/** The page on screen, named in the tab's title. */
+let pageName: string | null = null;
+
+/** Called on each route change: names the page in the title right away. */
+export function setPageName(name: string | null) {
+  if (name === pageName) return;
+  pageName = name;
+  updateTabSignal();
 }
 
 function updateTab(open: Alert[], link: Link) {
-  const next = tabState(open, link);
+  const next = tabState(open, link, pageName);
   if (next.title !== shownTitle) {
     document.title = next.title;
     shownTitle = next.title;
@@ -147,7 +159,7 @@ function updateDesktop(open: Alert[], link: Link) {
       pnl: pnl == null ? "—" : `${pnl > 0 ? "+" : ""}${f.money(pnl, quoteOf(tradedInstruments(strategy)))}`,
     };
   });
-  desktop.signal({ headline: title.replace(new RegExp(` · ${BASE_TITLE}$`), "") || "All clear", dot, open: open.length, strategies });
+  desktop.signal({ headline: title.replace(new RegExp(` · ${BASE}$`), "") || "All clear", dot, open: open.length, strategies });
 }
 
 /** Asks the browser for permission; resolves to whether notifications can now be shown. */

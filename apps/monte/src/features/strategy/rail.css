@@ -31,10 +31,8 @@
   flex: none;
 }
 .right-panel--collapsed .right-panel__head { justify-content: center; padding: 0; }
-.right-panel__actions { display: flex; align-items: center; gap: 2px; flex: none; }
-.right-panel__foot { margin-top: auto; display: flex; justify-content: center; padding: var(--space-3) 0; border-top: 1px solid var(--color-divider); }
+.right-panel__actions { display: flex; align-items: center; gap: var(--space-0-5); flex: none; }
 .right-panel__title { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
-.right-panel__title b { font-weight: var(--weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /*
  * The body holds the open panel at its open width, against the right edge.
@@ -92,8 +90,7 @@
 /* The header says which section is at the top; a change cross-fades. */
 .right-panel__where { animation: rail-where var(--duration-base) var(--ease-out); }
 @keyframes rail-where { from { opacity: 0; translate: 0 3px; } }
-.rail__none { color: var(--color-text-subtle); font-size: var(--text-md); }
-.rail__note { display: flex; align-items: center; gap: 6px; margin-top: var(--space-2); color: var(--color-text-subtle); font-size: var(--text-sm); }
+.rail__note { display: flex; align-items: center; gap: var(--space-1-5); margin-top: var(--space-2); color: var(--color-text-subtle); font-size: var(--text-sm); }
 
 .rail__kv { display: flex; justify-content: space-between; font-size: var(--text-md); color: var(--color-text-muted); padding-top: var(--space-1); }
 .rail__kv b { color: var(--color-text); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
@@ -102,7 +99,7 @@
 .risk { display: flex; flex-direction: column; gap: var(--space-3); }
 .risk__figure { display: flex; align-items: baseline; gap: var(--space-2); }
 .risk__value {
-  font-size: 36px;
+  font-size: var(--text-hero);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.03em;
   line-height: 1;
@@ -143,7 +140,7 @@
 .risk__scale-end { right: 0; }
 .risk__facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin: var(--space-1) 0 0; }
 .risk__facts div { padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-surface); }
-.risk__facts dt { color: var(--color-text-subtle); font-size: var(--text-xs); margin-bottom: 2px; }
+.risk__facts dt { color: var(--color-text-subtle); font-size: var(--text-xs); margin-bottom: var(--space-0-5); }
 .risk__facts dd { margin: 0; font-size: var(--text-base); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
 
 /* A position that just moved shows it once, tinted the way it went. */
@@ -205,19 +202,19 @@
   animation: rail-peek-in var(--duration-fast) var(--ease-out);
 }
 @keyframes rail-peek-in { from { opacity: 0; translate: 4px 0; } }
-.rail-peek__title { font-family: var(--font-label); font-size: var(--text-2xs); letter-spacing: var(--tracking-caps); color: var(--color-text-subtle); margin-bottom: var(--space-1); }
+.rail-peek__title { font-family: var(--font-label); font-size: var(--text-xs); letter-spacing: var(--tracking-caps); color: var(--color-text-subtle); margin-bottom: var(--space-1); }
 .rail-peek__body { display: flex; flex-direction: column; gap: var(--space-2); animation: rail-peek-swap var(--duration-fast) var(--ease-out); }
 @keyframes rail-peek-swap { from { opacity: 0; } }
 .rail-peek__value { font-size: var(--text-base); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
-.rail-peek__list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
-.rail-peek__list li { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-peek__list { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.rail-peek__list li { display: flex; align-items: center; gap: var(--space-1-5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: reduce) {
   .rail__pulse, .right-panel__where { animation: none; }
   .rail-peek { transition: none; }
   .rail-peek, .rail-peek__body { animation-name: rail-peek-swap; }
 }
 /* The alert count, a design-system badge, pinned to the strip button's corner and a little smaller. */
-.rail-strip__badge { position: absolute; top: 4px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; }
+.rail-strip__badge { position: absolute; top: 4px; right: 3px; min-width: 16px; height: 16px; padding: 0 var(--space-1); }
 .rail-strip__dot { position: absolute; top: 7px; right: 7px; display: flex; }
 .rail__stop { display: flex; flex-direction: column; align-items: stretch; margin-top: var(--space-3); }
 .rail__stop .ds-hold { width: 100%; }

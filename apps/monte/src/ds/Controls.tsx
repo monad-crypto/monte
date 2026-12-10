@@ -222,22 +222,73 @@ export const TextField = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLIn
   },
 );
 
-export function Notice({ tone = "info", icon, children }: { tone?: "info" | "warning" | "critical"; icon?: IconName; children: ReactNode }) {
+/**
+ * A message set in a box above what it is about. Standing text is a note;
+ * `live` is for one that appears or changes while the operator is here, so a
+ * screen reader says it: politely, or at once when critical.
+ */
+export function Notice({ tone = "info", icon, live, children }: { tone?: "info" | "warning" | "critical"; icon?: IconName; live?: boolean; children: ReactNode }) {
+  const role = !live ? "note" : tone === "critical" ? "alert" : "status";
   return (
-    <div className={cx("ds-notice", tone !== "info" && `ds-notice--${tone}`)} role={tone === "info" ? "note" : "alert"}>
+    <div className={cx("ds-notice", tone !== "info" && `ds-notice--${tone}`)} role={role}>
       <Icon name={icon ?? (tone === "info" ? "info" : tone === "warning" ? "alert" : "critical")} size={16} />
       <div>{children}</div>
     </div>
   );
 }
 
-export function EmptyState({ icon, title, children, action }: { icon?: IconName; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
+/**
+ * What a place shows when it has nothing to show, and what would fill it.
+ * Large for a page or a card; small inside a panel or a menu; inline as one
+ * quiet line in a list. `tone` colours the icon: ok for "all clear", unknown
+ * when there is no data to judge by. `as="li"` when it sits in a list.
+ */
+export function EmptyState({ icon, title, children, action, size = "lg", tone, as: Tag = "div", className }: {
+  icon?: IconName;
+  title: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+  size?: "lg" | "sm" | "inline";
+  tone?: "ok" | "unknown";
+  as?: "div" | "li" | "p";
+  className?: string;
+}) {
   return (
-    <div className="ds-empty">
-      {icon ? <div className="ds-empty__icon"><Icon name={icon} size={20} /></div> : null}
-      <div className="ds-empty__title">{title}</div>
-      {children ? <div className="ds-empty__text">{children}</div> : null}
-      {action ? <div className="ds-empty__action">{action}</div> : null}
-    </div>
+    <Tag className={cx("ds-empty", `ds-empty--${size}`, tone && `ds-empty--${tone}`, className)}>
+      {icon ? <span className="ds-empty__icon" aria-hidden><Icon name={icon} size={size === "lg" ? 20 : 16} /></span> : null}
+      <span className="ds-empty__title">{title}</span>
+      {children ? <span className="ds-empty__text">{children}</span> : null}
+      {action ? <span className="ds-empty__action">{action}</span> : null}
+    </Tag>
+  );
+}
+
+/**
+ * A compact native select, for a choice inside a dense row (a table cell, a
+ * card header): the system menu is never clipped by a scrolling container
+ * and comes with its own keyboard and screen-reader handling. Use Select
+ * for a choice that stands on its own.
+ */
+export function NativeSelect<T extends string>({ label, value, options, onChange, disabled, tip, className }: {
+  label: string;
+  value: T;
+  options: { value: T; label: string; disabled?: boolean }[];
+  onChange: (value: T) => void;
+  disabled?: boolean;
+  /** Shown on hover and focus; the label stays the accessible name. */
+  tip?: string;
+  className?: string;
+}) {
+  return (
+    <select
+      className={cx("ds-native-select", className)}
+      aria-label={label}
+      data-tip={tip}
+      value={value}
+      disabled={disabled}
+      onChange={event => onChange(event.target.value as T)}
+    >
+      {options.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+    </select>
   );
 }

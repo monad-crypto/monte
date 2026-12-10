@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { timeTicks } from "../lib/timeTicks.ts";
 import { cx } from "./cx.ts";
 import "./Chart.css";
+import { nearestByTime } from "../lib/search.ts";
 
 export interface Point { t: number; v: number }
 
@@ -155,15 +156,8 @@ export function TimeChart({
   const base = series[0]?.points.filter(p => Number.isFinite(p.v)) ?? [];
   const zeroY = baseline != null ? y(baseline) : bottom;
 
-  const nearest = (t: number) => {
-    let best = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < base.length; i += 1) {
-      const dist = Math.abs(base[i].t - t);
-      if (dist < bestDist) { bestDist = dist; best = i; }
-    }
-    return best < 0 ? null : base[best];
-  };
+  // The points are in time order: a binary search, not a scan, on every pointer move.
+  const nearest = (t: number) => nearestByTime(base, t);
   const controlled = onHover != null;
   const hoverAt = controlled ? hoverT ?? null : ownHover;
   const hoverPoint = hoverAt != null && hoverAt >= tMin && hoverAt <= tMax ? nearest(hoverAt) : null;

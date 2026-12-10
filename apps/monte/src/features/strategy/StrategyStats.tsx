@@ -54,7 +54,7 @@ function figures(strategy: Strategy) {
     },
     {
       key: "position", label: "Position", info: (strategy.positions ?? []).map(p => `${p.instrument}: ${p.position}`).join("\n") || "No positions",
-      value: onlyPosition(strategy) != null ? f.compact(onlyPosition(strategy)) : `${(strategy.positions ?? []).length || "No"} instrument${(strategy.positions ?? []).length === 1 ? "" : "s"}`, tone: "" as const, sub: `Started at ${f.compact(starting)}`,
+      value: onlyPosition(strategy) != null ? f.compact(onlyPosition(strategy)) : `${(strategy.positions ?? []).length || "No"} ${f.plural((strategy.positions ?? []).length, "instrument")}`, tone: "" as const, sub: `Started at ${f.compact(starting)}`,
       trend: <Sparkline values={samples.map(s => s.position)} width={120} height={22} tone="accent" />,
     },
     {

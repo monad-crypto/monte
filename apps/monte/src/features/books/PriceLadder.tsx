@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { ZOOM_STEPS, autoZoom, buildGrid, guessTick, rowOf, type Grid } from "../../lib/priceGrid.ts";
-import { now, ownOrdersAt, state, ui, type OwnLevel } from "../../lib/store.ts";
+import { now, state, ui } from "../../lib/store.ts";
+import { ownOrdersAt, type OwnLevel } from "../../lib/ownOrders.ts";
 import type { Book } from "../../lib/types.ts";
 import { OwnStacks, midText, mergeTrades, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
 

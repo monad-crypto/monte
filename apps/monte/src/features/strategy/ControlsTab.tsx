@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Button, Card, CardHeader, HoldButton, Notice, TextField, cx } from "../../ds/index.ts";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Button, Card, CardHeader, HoldButton, Notice, RadioCards, TextField, cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { controlsEnabled } from "../../lib/api.ts";
 import type { Strategy } from "../../lib/types.ts";
@@ -37,7 +37,6 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
   const unit = quoteOf(tradedInstruments(strategy));
   const inUnit = (label: string) => (unit ? `${label} (${unit})` : label);
   const refused = controlsEnabled && state.controlsRefused;
-  const options = useRef<(HTMLButtonElement | null)[]>([]);
 
   // A new strategy, or limits changed elsewhere, refill the form.
   useEffect(() => {
@@ -61,15 +60,6 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
   const unchanged = Number(reduce) === Number(strategy.drawdown_reduce) && Number(shutdown) === Number(strategy.drawdown_shutdown)
     && reduce.trim() !== "" && shutdown.trim() !== "";
 
-  // A radio group: one tab stop, arrows move between the modes.
-  const onModeKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    const at = options.current.indexOf(document.activeElement as HTMLButtonElement);
-    const next = (Math.max(0, at) + step + MODE_CHOICES.length) % MODE_CHOICES.length;
-    options.current[next]?.focus();
-  };
   const hwm = f.finite(strategy.high_water_mark);
   const drawdownNow = f.finite(strategy.drawdown);
 
@@ -80,30 +70,26 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
     mode: (
       <Card flush>
         <CardHeader reorder={sortable.reorder("mode")} title="Mode" subtitle={pending ? `Now ${f.modeLabel(strategy.mode)} · ${pendingLabel(pending)}` : `Now ${f.modeLabel(strategy.mode)}`} />
-        <div className="mode-options" role="radiogroup" aria-label="Mode" onKeyDown={onModeKey}>
-          {MODE_CHOICES.map((choice, i) => {
-            const checked = current === choice.mode;
-            // The current mode stays focusable (it is the group's tab stop); it just does nothing.
-            const blocked = !checked && !allows(choice.mode);
-            return (
-              <button
-                key={choice.mode}
-                ref={el => { options.current[i] = el; }}
-                type="button"
-                role="radio"
-                aria-checked={checked}
-                aria-disabled={checked || blocked}
-                tabIndex={checked ? 0 : -1}
-                className={cx("mode-option", choice.mode === "Stopped" && "mode-option--danger", blocked && "mode-option--blocked")}
-                onClick={() => { if (!checked && !blocked) control.setMode(strategy, choice.mode); }}
-              >
-                <span className="mode-option__label">{choice.label}{checked ? <span className="mode-option__now">Now</span> : null}</span>
-                <span className="mode-option__text">{choice.text}</span>
-                {blocked && reason && controlsEnabled ? <span className="mode-option__reason">{reason}</span> : null}
-              </button>
-            );
+        <RadioCards
+          className="mode-options"
+          label="Mode"
+          value={current}
+          // Each change asks for confirmation: arrows move, Enter or Space chooses.
+          followFocus={false}
+          onChange={mode => { if (allows(mode)) control.setMode(strategy, mode); }}
+          options={MODE_CHOICES.map(choice => {
+            const blocked = current !== choice.mode && !allows(choice.mode);
+            return {
+              value: choice.mode,
+              label: choice.label,
+              badge: current === choice.mode ? "Now" : undefined,
+              description: choice.text,
+              danger: choice.mode === "Stopped",
+              disabled: blocked,
+              reason: blocked && reason && controlsEnabled ? reason : undefined,
+            };
           })}
-        </div>
+        />
       </Card>
     ),
     limits: (
@@ -112,7 +98,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
         <form className="limits" onSubmit={submit}>
           <TextField label={inUnit("Reduce at")} type="number" step="any" min="0" value={reduce} error={errors.reduce} onChange={e => { setReduce(e.target.value); setErrors({}); }} disabled={locked} />
           <TextField label={inUnit("Shutdown at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
-          <Button type="submit" variant="primary" disabled={locked || unchanged} title={unchanged ? "These are the limits in effect" : undefined}>
+          <Button type="submit" variant="primary" disabled={locked || unchanged} data-tip={unchanged ? "These are the limits in effect" : undefined}>
             {pending?.kind === "limits" ? "Applying…" : "Apply limits"}
           </Button>
         </form>
@@ -162,7 +148,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
         : controlsEnabled
           ? <Notice tone="warning">Changes here go to the live strategy. Each one asks for confirmation first; a reset is confirmed by holding its button.</Notice>
           : <Notice>This console is read-only. Start it with <code>MONTE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
-      {controlsEnabled && !refused && reason ? <Notice tone={busy ? "info" : "warning"}>{reason}.</Notice> : null}
+      {controlsEnabled && !refused && reason ? <Notice live tone={busy ? "info" : "warning"}>{reason}.</Notice> : null}
       <div ref={sortable.container} className="card-slots">
         {sortable.order.map((id, index) => <div key={id} {...sortable.slot((index === 1 || index === 2) && "card-slots__half")}>{cards[id]}</div>)}
         {sortable.live}

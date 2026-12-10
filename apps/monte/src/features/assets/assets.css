@@ -11,7 +11,7 @@
 .market-stack > * + * { margin-left: -6px; }
 .market-stack .ds-avatar-pair__badge { display: none; }
 .market-stack .ds-avatar { box-shadow: 0 0 0 2px var(--color-surface); }
-.market-stack__more { margin-left: 4px; color: var(--color-text-muted); font-size: var(--text-xs); }
+.market-stack__more { margin-left: var(--space-1); color: var(--color-text-muted); font-size: var(--text-xs); }
 
 /* The venue badge ring takes the colour of what it sits on. */
 .ladder-card { --avatar-ring: var(--color-surface-sunken); }

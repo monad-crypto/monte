@@ -3,7 +3,7 @@
 // page); here they are together, with what each does.
 
 import { useState, type ReactNode } from "react";
-import { Button, Icon, KeyCombo, type IconName, Segmented, Select, Stepper, Switch, Tabs, useToast } from "../../ds/index.ts";
+import { Button, KeyCombo, type IconName, Segmented, Select, Stepper, Switch, Tabs, useToast, ListItem, PageHeader, SectionLabel } from "../../ds/index.ts";
 import { backendLabel, controlsEnabled } from "../../lib/api.ts";
 import { isDesktop, toggleDrawer, toggleWatch } from "../../lib/desktop.ts";
 import { LEVELS, MARKET_WINDOWS, setPref, state, useTopics } from "../../lib/store.ts";
@@ -16,16 +16,7 @@ type Tab = "general" | "appearance" | "keyboard" | "views" | "desktop" | "connec
 
 /** One setting: what it is and what it does on the left, its control on the right. */
 function Row({ icon, title, detail, children }: { icon: IconName; title: string; detail?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="settings__row">
-      <span className="settings__icon" aria-hidden><Icon name={icon} size={16} /></span>
-      <div className="settings__text">
-        <span className="settings__name">{title}</span>
-        {detail ? <span className="settings__detail">{detail}</span> : null}
-      </div>
-      <div className="settings__control">{children}</div>
-    </div>
-  );
+  return <ListItem as="div" size="lg" leading={icon} title={title} detail={detail} action={children} />;
 }
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
@@ -34,7 +25,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 
 /** A heading inside a tab, when it holds settings for more than one page. */
 function Group({ children }: { children: ReactNode }) {
-  return <div className="settings__group">{children}</div>;
+  return <SectionLabel as="h2" className="settings__group">{children}</SectionLabel>;
 }
 
 export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
@@ -52,7 +43,7 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
   ];
   return (
     <div className="page settings">
-      <h1 className="settings__heading">Settings</h1>
+      <PageHeader title="Settings" />
       <div className="settings__panel">
         <div className="settings__tabs"><Tabs label="Settings" items={tabs} value={tab} onChange={setTab} /></div>
         <div className="settings__rows" role="tabpanel" aria-label={tabs.find(t => t.value === tab)?.label}>
@@ -94,7 +85,7 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
                 <Segmented label="Performance range" value={prefs.chartRange} onChange={value => setPref("chartRange", value)} options={RANGES} />
               </Row>
               <Row icon="layers" title="Book depth" detail="Levels each side in a strategy's books.">
-                <Stepper label="Levels" value={prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />
+                <Stepper label="Strategy book levels" value={prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />
               </Row>
               <Group>Instruments</Group>
               <Row icon="markets" title="Chart window" detail="Time shown by market charts.">
@@ -104,7 +95,7 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
                 <Toggle label="Our orders on charts" checked={prefs.marketOrders} onChange={on => setPref("marketOrders", on)} />
               </Row>
               <Row icon="layers" title="Book depth" detail="Levels each side in the instrument books.">
-                <Stepper label="Levels" value={prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
+                <Stepper label="Instrument book levels" value={prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
               </Row>
             </>
           ) : null}

@@ -3,11 +3,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { clamp01, riskInk } from "../strategies/riskInk.ts";
-import { Badge, Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, RollingNumber, RollingText, Segmented, StatusDot, Tag, cx, reducedMotion, useGlide, type IconName } from "../../ds/index.ts";
+import { Badge, Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, RollingNumber, RollingText, Segmented, StatusDot, Tag, cx, reducedMotion, useGlide, type IconName, EmptyState } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { drawdownLevel } from "../../lib/health.ts";
+import { drawdownLevel, gasBalance, gasLevel, gasRunwayMs, isStopped, modeTone, wallets } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
-import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state } from "../../lib/store.ts";
+import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state, useTopics } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { openSection } from "./openSection.ts";
 import { HealthStrip } from "../health/Health.tsx";
@@ -16,7 +16,6 @@ import { MarketName } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
 import { AlertSlot } from "./AlertSlot.tsx";
 import { FundsSummary } from "./Funds.tsx";
-import { gasBalance, gasRunwayMs, wallets, GAS_WARN_MS, GAS_CRITICAL_MS } from "../../lib/health.ts";
 import "./rail.css";
 
 /**
@@ -118,7 +117,7 @@ function Positions({ strategy }: { strategy: Strategy }) {
   const changes = useChanges(new Map(positions.map(p => [p.instrument, Number(p.position) || 0])), strategy.strategy_id);
   return (
     <Section id="rail-position" icon="layers" title="Position" aside={onlyPosition(strategy) != null ? <span className="muted">{f.compact(onlyPosition(strategy))}</span> : undefined}>
-      {positions.length === 0 ? <p className="rail__none">No positions</p> : null}
+      {positions.length === 0 ? <EmptyState size="inline" title="No positions" /> : null}
       <ul className="rail__list">
         {positions.map(p => {
           const change = (Number(p.position) || 0) - (Number(p.starting_position) || 0);
@@ -160,16 +159,13 @@ function Mode({ strategy }: { strategy: Strategy }) {
   const gate = controlState(strategy);
   // Off in this console, or refused by the backend: either way nothing can be sent.
   const readOnly = !controlsEnabled || state.controlsRefused;
-  const readOnlyNote = (
-    <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled ? "The backend refuses controls: it runs read-only" : "Read-only console"}</p>
-  );
   if (readOnly) {
-    const tone = strategy.mode === "Stopped" ? "critical" : strategy.mode === "Normal" ? "ok" : "warning";
+    const tone = modeTone(strategy.mode);
     return (
       <Section id="rail-mode" icon="sliders" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
         <div className="rail__mode-text"><StatusDot tone={tone} /> {f.modeLabel(strategy.mode)}</div>
         <PendingNote strategy={strategy} />
-        {readOnlyNote}
+        <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled ? "The backend refuses controls: it runs read-only" : "Read-only console"}</p>
       </Section>
     );
   }
@@ -182,7 +178,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
         options={MODE_CHOICES.map(choice => ({
           value: choice.mode,
           label: choice.label,
-          title: readOnly ? "Read-only" : choice.mode !== current && !gate.allows(choice.mode) ? gate.reason : choice.text,
+          title: choice.mode !== current && !gate.allows(choice.mode) ? gate.reason : choice.text,
           disabled: choice.mode !== current && !gate.allows(choice.mode),
         }))}
         onChange={mode => {
@@ -190,23 +186,21 @@ function Mode({ strategy }: { strategy: Strategy }) {
         }}
       />
       <PendingNote strategy={strategy} />
-      {!readOnly && gate.stale ? <p className="rail__note rail__note--warning">{gate.reason}.</p> : null}
-      {!readOnly ? (
-        <div className="rail__stop">
-          {strategy.mode === "Stopped" ? null : (
-            <HoldButton
-              icon="stop"
-              disabled={!gate.allows("Stopped")}
-              doneLabel="Stopping"
-              onConfirm={() => control.setMode(strategy, "Stopped", true)}
-              onKeyboard={() => control.setMode(strategy, "Stopped")}
-            >
-              Hold to stop
-            </HoldButton>
-          )}
-          <p className="rail__note">Other changes ask for confirmation.</p>
-        </div>
-      ) : readOnlyNote}
+      {gate.stale ? <p className="rail__note rail__note--warning">{gate.reason}.</p> : null}
+      <div className="rail__stop">
+        {isStopped(strategy.mode) ? null : (
+          <HoldButton
+            icon="stop"
+            disabled={!gate.allows("Stopped")}
+            doneLabel="Stopping"
+            onConfirm={() => control.setMode(strategy, "Stopped", true)}
+            onKeyboard={() => control.setMode(strategy, "Stopped")}
+          >
+            Hold to stop
+          </HoldButton>
+        )}
+        <p className="rail__note">Other changes ask for confirmation.</p>
+      </div>
     </Section>
   );
 }
@@ -347,16 +341,17 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const items: { id: string; icon: IconName; title: string; label: string; mark?: ReactNode }[] = [
-    { id: "rail-alerts", title: "Alerts", icon: "bell", label: `${alerts.length} alert${alerts.length === 1 ? "" : "s"}`, mark: alerts.length ? <Badge className="rail-strip__badge" tone={worst ?? "neutral"}>{alerts.length}</Badge> : null },
+    { id: "rail-alerts", title: "Alerts", icon: "bell", label: `${alerts.length} ${f.plural(alerts.length, "alert")}`, mark: alerts.length ? <Badge className="rail-strip__badge" tone={worst ?? "neutral"}>{alerts.length}</Badge> : null },
     { id: "rail-risk", title: "Risk", icon: "shield", label: "Drawdown", mark: level !== "ok" ? <span className="rail-strip__dot"><StatusDot tone={level} /></span> : null },
     { id: "rail-health", title: "Last hour", icon: "pulse", label: "Health, last hour" },
-    { id: "rail-mode", title: "Mode", icon: "sliders", label: "Mode", mark: strategy.mode !== "Normal" ? <span className="rail-strip__dot"><StatusDot tone={strategy.mode === "Stopped" ? "critical" : "warning"} /></span> : null },
+    { id: "rail-mode", title: "Mode", icon: "sliders", label: "Mode", mark: strategy.mode !== "Normal" ? <span className="rail-strip__dot"><StatusDot tone={modeTone(strategy.mode)} /></span> : null },
     { id: "rail-position", title: "Position", icon: "layers", label: onlyPosition(strategy) != null ? `Position ${f.compact(onlyPosition(strategy))}` : "Positions" },
     { id: "rail-fills", title: "Our fills", icon: "orders", label: "Our fills" },
   ];
   if (wallets(strategy).length) {
     const runway = gasRunwayMs(gasBalance(strategy), gasRate(strategy.strategy_id));
-    const gasTone = runway == null ? null : runway <= GAS_CRITICAL_MS ? "critical" : runway <= GAS_WARN_MS ? "warning" : null;
+    const level = gasLevel(runway);
+    const gasTone = level === "ok" ? null : level;
     items.splice(4, 0, { id: "rail-funds", title: "Funds", icon: "wallet", label: "Funds and gas", mark: gasTone ? <span className="rail-strip__dot"><StatusDot tone={gasTone} /></span> : null });
   }
   const show = (index: number, el: HTMLElement, wait: boolean) => {
@@ -478,7 +473,9 @@ function playFold(panel: HTMLElement, before: FoldSnapshot, folded: boolean) {
 }
 
 /** The right-hand panel for the strategy on screen, full height, foldable. */
-export function RightPanel({ strategy }: { strategy: Strategy }) {
+export function RightPanel({ id }: { id: string }) {
+  useTopics("strategies", "alerts", "status", "tick", "prefs", "history");
+  const strategy = state.strategies.get(id);
   const collapsed = state.prefs.railCollapsed;
   const panel = useRef<HTMLElement>(null);
   const [where, setWhere] = useState<string | null>(null);
@@ -502,6 +499,7 @@ export function RightPanel({ strategy }: { strategy: Strategy }) {
     requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView?.({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" }));
   };
   const shell = () => document.querySelector<HTMLElement>(".shell");
+  if (!strategy) return null;
   return (
     <aside ref={panel} className={cx("right-panel", collapsed && "right-panel--collapsed")} aria-label="Strategy at a glance">
       {collapsed ? null : (
@@ -521,7 +519,6 @@ export function RightPanel({ strategy }: { strategy: Strategy }) {
           <div className="right-panel__title">
             {/* Which section is at the top; changes cross-fade. */}
             <RollingText className="ds-section-label right-panel__where">{where ?? "At a glance"}</RollingText>
-            <b>{f.strategyName(strategy.strategy_id)}</b>
           </div>
         )}
         <div className="right-panel__actions">

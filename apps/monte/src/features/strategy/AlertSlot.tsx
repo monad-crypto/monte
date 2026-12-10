@@ -3,8 +3,8 @@
 // shows the worst alert, with the others a step away.
 
 import { useEffect, useState } from "react";
-import { Popover } from "../../ds/index.ts";
-import { Icon, IconButton, cx } from "../../ds/index.ts";
+import { Icon, IconButton, Popover, cx } from "../../ds/index.ts";
+import * as f from "../../lib/format.ts";
 import { setAcked, state } from "../../lib/store.ts";
 import "./alertslot.css";
 
@@ -77,7 +77,7 @@ export function AlertDock({ strategyId }: { strategyId: string }) {
             type="button"
             className={cx("alert-dock__bar", `alert-dock__bar--${tone}`)}
             onClick={() => setOpen(o => !o)}
-            aria-label={`${alerts.length} alert${alerts.length === 1 ? "" : "s"}: ${worst.title}`}
+            aria-label={`${alerts.length} ${f.plural(alerts.length, "alert")}: ${worst.title}`}
           >
             <Icon name={tone === "critical" ? "critical" : "alert"} size={16} />
             <span className="alert-dock__text"><b>{worst.title}</b><span>{worst.detail}</span></span>

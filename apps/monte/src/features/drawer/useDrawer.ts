@@ -3,6 +3,7 @@
 // lands with a spring, and opens into a panel and folds back. The geometry
 // is in `lib/drawerMotion.ts`; this moves the window one frame at a time.
 
+import { prefersReducedMotion } from "../../ds/index.ts";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { drawerGeometry, placeDrawer, type Box } from "../../lib/desktop.ts";
 import {
@@ -12,7 +13,7 @@ import {
 } from "../../lib/drawerMotion.ts";
 
 /** The window is moved by the app, not animated in the page: only the person's setting counts. */
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reducedMotion = prefersReducedMotion;
 
 const STORE_KEY = "monte.drawer.v1";
 /** A press that moves less than this is a click: it opens or folds the drawer. */
