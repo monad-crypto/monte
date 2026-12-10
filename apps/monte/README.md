@@ -57,7 +57,8 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   places with it, and each takes the size of the slot it lands in (move a
   markout chart onto PnL and it becomes the big one, PnL takes its place).
   The order is kept between sessions, per strategy for its books.
-- Under the books: status and run time, six key figures with trend lines,
+- Under the books: status and run time, four key figures (PnL, drawdown
+  against its limits, position, 16 s markout with fills and volume under it),
   and sections for Performance (PnL green above zero and red below, against
   its high water mark, with the drawdown on the same clock underneath;
   cumulative markouts and markout by horizon in one ramp of a colour, from
@@ -109,8 +110,26 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   times. The history is kept in the browser for 30 minutes from the
   stream, so time before the page opened is hatched; nothing more is asked
   of the backend.
-- **Top bar** with pages, a strategy switcher, fleet health counts that
-  stay in view on every page, connection and control state.
+- **Navigation** down the left: the pages, every strategy by worst alert
+  with its dot, and Settings. `⌘B` folds it to icons and dots.
+- **Top bar** with back and forward, search centred, fleet health counts that stay in view on every
+  page, connection and control state.
+- **Health**, from the connection pill at the top bar's right: the last hour
+  of the backend connection and of each strategy, one bar a minute coloured
+  by the worst it was (grey when healthy, hatched when nobody was looking),
+  and every market data feed the strategies read with its last tick and any
+  problem. The console records the hour itself, as the backend keeps no
+  such history, and keeps it between launches. A strategy's own hour is in
+  its side panel.
+- **Settings** (`g` `,`): every preference in one place (theme,
+  notifications, single-key shortcuts, chart ranges, book depth, card
+  order), and the backend and controls this console runs with.
+- **Appearance** (in Settings): dark, light or as the system is set; a
+  list of themes, neutral and tinted, tried on by pointing at one; a custom
+  theme from two colours (frame and accent) beside a small console drawn in
+  it, moved where it would not read; bid/ask and gain/loss colours of
+  their own; comfortable or compact density. Themes change the frame,
+  surfaces and accent only: alert colours never change.
 - **Side panel** on a strategy page, full height, resizable by its left
   edge and foldable to a strip of icons: alerts, risk against the limits,
   mode, position by market and our latest fills. Resting on a folded icon
@@ -227,7 +246,7 @@ the console passes and one from any other site is still refused. `npm run build`
 | `MONTE_BACKEND` | `http://127.0.0.1:8787` | LiveViewer backend the API paths go to |
 | `MONTE_PORT` | `8790` | Port the console is served on |
 | `MONTE_CONTROLS` | off | `1` shows working strategy controls |
-| `MONTE_BACKEND_URL` | empty | Call the backend directly instead of through the dev server, e.g. from a desktop shell |
+| `MONTE_BACKEND_URL` | empty | Call the backend directly instead of through the dev server |
 
 Controls are off unless `MONTE_CONTROLS=1`. With them on, every mode
 change and limit change asks for confirmation in a dialog. Stopping from the
@@ -235,6 +254,97 @@ side panel and resetting the high water mark are confirmed by holding the
 button down instead (from the keyboard they open the dialog). A backend
 started with `--read-only` still refuses them all. The setting is read
 when the console is built or served.
+
+## Desktop app
+
+`src-tauri/` wraps the same console in a macOS window. It needs nothing
+from a terminal: the app opens the SSH tunnel itself and serves the console
+and the API paths on one local origin, as the dev server does, so controls
+pass the backend's origin check with no change on the server.
+
+- **Tunnel.** The app runs the system `/usr/bin/ssh` with your
+  `~/.ssh/config`, so jump hosts, keys, the agent and the keychain work as in
+  a terminal. It opens `-L` on a free local port, watches it and reopens it
+  after 1, 2, 5, 10 and then every 30 seconds if it drops. ssh runs with
+  `BatchMode=yes`: the key must load without a prompt and the host key must
+  already be known, so run `ssh <liveviewer-host>` once in a terminal first.
+- **Connection page.** The first launch asks for the SSH host (an alias from
+  `~/.ssh/config`) and the backend port on that host. They are saved in
+  `~/Library/Application Support/foundation.monad.monte/settings.json`, never
+  in the repository. Connection → Connection… (⇧⌘,) reopens the page, with
+  the tunnel's state and ssh's last error.
+- **Local origin.** The console is served on `http://127.0.0.1:18790` (another
+  free port if that one is taken; preferences are kept per port). Requests
+  whose Host is not that address, and connection changes posted from any
+  other page, are refused.
+- **Controls** follow `MONTE_CONTROLS` at build time, as in the browser.
+
+What the app adds to the console:
+
+- **System notifications.** The same alerts the tab announces (new critical
+  alerts, a strategy acting by itself, a lost connection), as macOS
+  notifications, on from the first launch (macOS asks once). They come while
+  monte is not in front, hidden or on another desktop. Clicking one brings
+  monte forward on the view it was left on.
+- **Menu bar item and Dock badge.** The item shows the open alert count with
+  the worst severity's colour, and nothing while all is well. Its menu lists
+  each strategy with its state and PnL (choosing one opens it), the tunnel's
+  state and the connection page. The Dock icon carries the open alert count.
+- **Closing the window hides it.** monte keeps the tunnel, the stream and the
+  alerts running from the menu bar until it is quit (⌘Q or Quit monte). The
+  page runs unthrottled while hidden, so alerts keep their timing.
+- **⌃⌥M from any app** brings monte forward, or hides it if it is in front.
+- **Watch window.** ⇧⌘M, Monitor → Watch window or the menu bar item opens
+  a small window in the screen's top right corner, kept above every other
+  app and on every desktop: a status line and one row per strategy (worst
+  first) with its PnL, drawdown against the shutdown limit, its mode when
+  not Normal, and its open alert. Clicking a row brings the main window
+  forward on that strategy. `#/watch` shows the same view in a browser.
+- **Drawer.** ⇧⌘D, Monitor → Drawer or the menu bar item puts a tab on
+  an edge of the screen, above every app and on every desktop. Its dot
+  takes the colour of the worst open alert. Drag it anywhere along any
+  edge of any screen. It holds to the edge and slides along it, comes free
+  past a short pull, and catches the nearest edge again. Pushed into a
+  corner it turns onto the next edge, and thrown, it lands on the edge it
+  was heading for. On a screen with a camera notch it starts in the notch,
+  as a black island around it: the state on its left, the fleet's PnL on
+  its right. Slid along the top edge towards the notch, the tab is drawn
+  in and grows into the island; slid away, it lets go. A click opens it into a panel: totals, every strategy
+  with a PnL sparkline and drawdown gauge, and for the strategy chosen its
+  limits, positions and alerts, which can be acknowledged there (every
+  window sees it). It folds back when monte loses focus unless pinned, and
+  it reopens where it was left. Changing modes or limits stays in the main
+  window. The page computes the motion (`src/lib/drawerMotion.ts`) and
+  the app moves the window one frame at a time.
+- **More windows.** ⌘N, or the button in a strategy's header or on a book
+  card, opens that view in a window of its own (on Instruments, ⌘N takes
+  the focused book). Extra windows show the live data but keep their
+  preferences to themselves and stay silent: notifications, the badge and
+  the menu bar item come from the main window only.
+
+The page asks the app for these with POSTs to its local server
+(`/__desktop/notify`, `/signal`, `/window`, `/focus`, `/watch`, `/drawer`),
+refused from any other origin; the drawer also reads its screens with a GET
+on `/__desktop/drawer`. `src/lib/desktop.ts` makes these calls, and does
+nothing in a browser.
+
+Needs Rust (the version in `rust-toolchain.toml`) and the Xcode command line
+tools. The crate has its own Cargo workspace and does not build with the
+crates at the repository root.
+
+```sh
+npm run desktop          # build the console, run the app in debug
+npm run desktop:build    # src-tauri/target/release/bundle/macos/monte.app
+npm run desktop:test     # the shell's unit tests
+```
+
+`MONTE_BACKEND=http://127.0.0.1:8787 npm run desktop` skips the tunnel and
+uses that backend directly, for the mock. `monte-desktop --headless dist`
+runs the proxy and tunnel without a window, serving `dist/` from disk; it is
+there for testing where no window can open.
+
+The app is not signed. It runs on the Mac that built it; giving it to other
+Macs needs a Developer ID signature.
 
 ## Keyboard
 
@@ -263,7 +373,8 @@ Rules the keys keep:
 | `g` then `o` / `i` / `s` | Everywhere | Overview / Instruments / the strategy list |
 | `g` then `1`–`9` | Everywhere | Strategy 1 to 9, in the list's order |
 | `n` / `Shift`+`n` | Everywhere | Next / previous strategy needing attention, worst first |
-| `F6` / `Shift`+`F6` | Everywhere | Move between the top bar, the page and the side panel |
+| `⌘[` / `⌘]` | Everywhere | Back and forward through the pages seen, as the arrows left of search do |
+| `F6` / `Shift`+`F6` | Everywhere | Move between the navigation, the top bar, the page and the side panel |
 | `Shift`+`T` | Everywhere | Light or dark theme |
 | `j` / `k`, `↓` / `↑` | Overview | Move through strategies |
 | `Enter`, `o` | Overview | Open the selected strategy |
@@ -380,4 +491,5 @@ changes what it sends, update the mock and `src/lib/types.ts` too.
 ```sh
 npm test            # unit tests: alert rules, formatting, markets, price grid, market history
 npm run typecheck
+npm run desktop:test  # desktop shell: settings, ssh arguments, requests, routes
 ```
