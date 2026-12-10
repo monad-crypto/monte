@@ -2,7 +2,7 @@
 // the market), then its figures, charts, orders, log and controls.
 
 import {
-  Badge, Button, EmptyState, Grip, IconButton, PageHeader, Stepper, Tabs, cx, useAutoHeight, type Reorderable, type TabItem,
+  Badge, Button, EmptyState, Grip, IconButton, PageHeader, Stepper, Tabs, cx, holdHeight, useAutoHeight, type Reorderable, type TabItem,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
@@ -11,6 +11,7 @@ import {
 } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { navigate } from "../../app/router.ts";
+import { canPopOut, popOut } from "../../app/popout.ts";
 import { LadderCard, toggleExpanded } from "../books/Ladder.tsx";
 import { ModeState, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
 import { sortedStrategies } from "../strategies/model.tsx";
@@ -19,7 +20,7 @@ import { PerformanceTab } from "./PerformanceTab.tsx";
 import { OrdersTab } from "./OrdersTab.tsx";
 import { LogTab } from "./LogTab.tsx";
 import { ControlsTab } from "./ControlsTab.tsx";
-import { AlertSlot } from "./AlertSlot.tsx";
+import { AlertDock } from "./AlertSlot.tsx";
 import { MarketChart } from "./MarketChart.tsx";
 import { openSection } from "./openSection.ts";
 import { useSortable } from "../../app/sortable.tsx";
@@ -102,7 +103,7 @@ function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reor
     <section className="strategy__sections" aria-label="Strategy sections">
       <div className={cx("strategy__tabs-bar", reorder && "ds-movable")} {...reorder?.handle}>
         {reorder ? <Grip {...reorder.grip} /> : null}
-        <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => setPref("strategyTab", value)} />
+        <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => { holdHeight(panelBox.current); setPref("strategyTab", value); }} />
       </div>
       <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined} ref={panelBox}>
         {/* Keyed by tab: the new section fades in while the box eases to its height. */}
@@ -175,8 +176,8 @@ export function StrategyPage({ id }: { id: string }) {
   const railOpen = !state.prefs.railCollapsed;
   const omit = railOpen ? ["drawdown", "position"] : [];
 
-  // With the side panel folded, alerts sit above the books instead.
-  // Always there, so the books never move when an alert fires or clears.
+  // With the side panel folded, the worst alert floats at the foot of the
+  // page, over the content: nothing in the page moves when one fires.
   const alertsInline = state.prefs.railCollapsed;
   return (
     <div className="page page--strategy">
@@ -200,6 +201,7 @@ export function StrategyPage({ id }: { id: string }) {
           <>
             <IconButton morph icon="chevronUp" label="Previous strategy" shortcut="k" disabled={!prev || prev === id} onClick={goPrev} />
             <IconButton morph icon="chevronDown" label="Next strategy" shortcut="j" disabled={!next || next === id} onClick={goNext} />
+            {canPopOut ? <IconButton variant="ghost" icon="popout" label="Open in a new window" shortcut="mod+n" onClick={() => popOut({ page: "strategy", id })} /> : null}
             <Button variant="ghost" icon="sliders" data-tip="Mode, limits and high water" data-kbd="c" onClick={() => openSection("controls")}>Controls</Button>
           </>
         }
@@ -207,10 +209,10 @@ export function StrategyPage({ id }: { id: string }) {
       <StatsStrip strategy={strategy} omit={omit} />
       <div className="strategy-layout">
         <div className="strategy">
-          {alertsInline ? <AlertSlot strategyId={id} /> : null}
           <Sections strategy={strategy} />
         </div>
       </div>
+      {alertsInline ? <AlertDock strategyId={id} /> : null}
     </div>
   );
 }

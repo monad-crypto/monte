@@ -6,7 +6,7 @@ import * as f from "../../lib/format.ts";
 import { setPref, state } from "../../lib/store.ts";
 import { useSortable } from "../../app/sortable.tsx";
 
-const RANGES = [
+export const RANGES = [
   { value: 15 * 60e3, label: "15m" },
   { value: 60 * 60e3, label: "1H" },
   { value: 4 * 60 * 60e3, label: "4H" },
