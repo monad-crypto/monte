@@ -16,17 +16,31 @@
   border: 1px solid var(--color-border);
   overflow: hidden;
 }
-.ladder-card__head { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-3); }
-.ladder-card__title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.ladder-card__name { display: flex; flex: 1; min-width: 0; overflow: hidden; }
-.ladder-card__name .market-name, .ladder-card__name .market-name__text { min-width: 0; }
-/* The pair gives way last, and then with an ellipsis rather than under its neighbours. */
-.ladder-card__name .market-name__pair { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ladder-card__end { margin-left: auto; display: flex; align-items: center; gap: var(--space-1); flex: none; }
-.ladder-card--reference .market-name__pair { color: var(--color-text-muted); }
-.ladder-card__facts { gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* One line: what does not fit scrolls sideways (ScrollRow) rather than pushing the book down. */
-.ladder-card__ours { gap: var(--space-1); min-height: 22px; }
+.ladder-card__head { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-3) var(--space-3) var(--space-4); }
+/* Logo, then pair over venue, then the buttons hugging the top right corner. */
+.ladder-card__title { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.ladder-card__logo { flex: none; display: inline-flex; }
+.ladder-card__names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
+.ladder-card__pair { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-base); font-weight: var(--weight-semibold); }
+/* The pair gives way last, and then with an ellipsis, never onto a second line. */
+.ladder-card__pair-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-card__kind { flex: none; }
+.ladder-card__venue { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-subtle); font-size: var(--text-sm); }
+.ladder-card--reference .ladder-card__pair-text { color: var(--color-text-muted); }
+.ladder-card__end { flex: none; align-self: flex-start; display: flex; align-items: center; gap: 0; margin: -4px 0 0 auto; }
+/* Header buttons stay quiet until the card is pointed at or reached by keyboard. */
+.ladder-card__end .ds-button { opacity: 0.45; transition: opacity var(--duration-fast, 120ms) ease; }
+.ladder-card:hover .ladder-card__end .ds-button,
+.ladder-card:focus-within .ladder-card__end .ds-button,
+.ladder-card__end .ds-button[aria-pressed="true"] { opacity: 1; }
+@media (hover: none) { .ladder-card__end .ds-button { opacity: 1; } }
+
+/* One line: the market's figures on the left, ours on the right; what does not fit scrolls sideways. */
+.ladder-card__facts { display: flex; align-items: center; gap: var(--space-3); min-width: 0; height: 24px; color: var(--color-text-subtle); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ladder-card__fact { flex: none; }
+.ladder-card__fact--mid { color: var(--color-text); font-size: var(--text-base); font-weight: var(--weight-medium); }
+.ladder-card__ours { flex: 1 1 0; min-width: 0; justify-content: flex-end; gap: 4px; margin-left: var(--space-2); }
+.ladder-card__ours .ds-tag { height: 22px; font-size: var(--text-xs); }
 .ladder-card__none { color: var(--color-text-subtle); font-size: var(--text-sm); line-height: 22px; }
 .fv-offset { font-style: normal; opacity: 0.75; margin-left: 4px; }
 
@@ -49,6 +63,11 @@
   column-gap: var(--space-2);
   padding: 0 var(--ladder-pad);
 }
+/* No column for our orders on a reference book. */
+.ladder--no-own { --ladder-cols: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.8fr); }
+.ladder--no-own .ladder__own { display: none; }
+.ladder--no-own .ladder__spread-label { grid-row: 1; grid-column: 1; }
+.ladder--no-own .ladder__mid { grid-row: 1; grid-column: 1 / span 2; }
 .ladder__head {
   height: 28px;
   color: var(--color-text-subtle);
@@ -97,10 +116,10 @@
 /* The spread: the anchor between the sides, raised above the card. */
 .ladder__spread {
   height: 34px;
-  margin: 3px 0;
+  margin: 4px var(--space-2);
+  padding: 0 calc(var(--ladder-pad) - var(--space-2));
+  border-radius: var(--radius-sm);
   background: var(--color-surface-raised);
-  border-top: 1px solid var(--color-border-strong);
-  border-bottom: 1px solid var(--color-border-strong);
   font-size: var(--text-sm);
 }
 /* May run into the price column, which the mid leaves empty on its left: never cut. */
@@ -140,11 +159,6 @@
 
 /* Narrow cards drop what matters least rather than squeezing or overlapping the rest. */
 @container ladder (max-width: 420px) {
-  .ladder-card__chart { width: var(--control-height-sm); padding: 0; justify-content: center; }
-  .ladder-card__chart-label { display: none; }
-}
-@container ladder (max-width: 340px) {
-  .ladder-card__role { display: none; }
   .ladder-card__fact--extra { display: none; }
 }
 
@@ -273,5 +287,3 @@
 .book-orders__empty { padding: var(--space-4) 0; font-size: var(--text-md); text-align: center; }
 
 /* The book's role is a quiet word, not a bordered pill: the card's content leads. */
-.ladder-card__role { color: var(--color-text-subtle); font-size: var(--text-sm); white-space: nowrap; }
-.ladder-card__role--traded { color: var(--color-text-muted); }

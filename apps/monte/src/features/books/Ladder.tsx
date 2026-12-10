@@ -9,7 +9,7 @@
 
 import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
-import { Button, Grip, Icon, IconButton, ScrollRow, StatusDot, Tag, cx, type Reorderable } from "../../ds/index.ts";
+import { Grip, Icon, IconButton, ScrollRow, StatusDot, Tag, cx, type Reorderable } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { feedProblems } from "../../lib/health.ts";
 import { ZOOM_STEPS } from "../../lib/priceGrid.ts";
@@ -17,12 +17,14 @@ import {
   fairValuesFor, now, ownKey, ownOrdersAt, setCardStrategy, setPref, setZoom, state, strategiesOn, ui, type OwnLevel,
 } from "../../lib/store.ts";
 import type { Book, Level } from "../../lib/types.ts";
-import { MarketName } from "../assets/MarketIdentity.tsx";
+import { MarketLogo } from "../assets/MarketIdentity.tsx";
+import { parseMarket, venueName } from "../../lib/market.ts";
 import { MarketCanvas } from "./MarketCanvas.tsx";
 import { BookOrders } from "./BookOrders.tsx";
 import { GRID_HEADER_PX, PriceLadder, useGrid } from "./PriceLadder.tsx";
 import { OwnStacks, midText, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
 import { priceToY } from "../../lib/priceGrid.ts";
+import { canPopOut, popOutMarket } from "../../app/popout.ts";
 import "./books.css";
 
 type Side = "ask" | "bid";
@@ -91,7 +93,7 @@ export function bookDecimals(book: Book | undefined, tick?: number | null): numb
 
 
 /** The level list for `instrument`, always `levels` rows on each side. */
-export function Ladder({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
+export function Ladder({ instrument, levels, strategyId, reference }: { instrument: string; levels: number; strategyId?: string; reference?: boolean }) {
   const previous = useRef(new Map<string, string>());
   const book = state.books.get(instrument);
   const asks = (book?.asks ?? []).slice(0, levels);
@@ -126,9 +128,11 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
   const own = ownOrdersAt(instrument, strategyId);
   const trades = tradesByPrice(book, now());
   const props = { own, trades, decimals };
+  // A reference book holds none of our orders: no column waiting for them.
+  const noOwn = reference && own.size === 0;
   return (
     <div
-      className={cx("ladder", "ladder--motion", book?.valid === false && "ladder--invalid")}
+      className={cx("ladder", "ladder--motion", noOwn && "ladder--no-own", book?.valid === false && "ladder--invalid")}
       role="group"
       aria-label={`${instrument} book`}
       aria-busy={!book}
@@ -176,6 +180,7 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
   const held = position ? Number(position.position) : null;
   const traded = held != null;
   const tip = "Open orders: count and remaining quantity, including those sent and not yet acknowledged and pending cancels";
+  if (!bidCount && !askCount && !traded && fair.size === 0) return null;
   return (
     <ScrollRow className="ladder-card__ours" data-selectable>
       {/* A reference book has none of ours: "0 bid · 0" there is noise. */}
@@ -297,7 +302,7 @@ function GridBody({ instrument, levels, strategyId, traded }: { instrument: stri
   );
 }
 
-/** A market card: what it is, mid and spread, our orders and fair value, the book. */
+/** A market card: what it is, mid and spread with our orders, position and fair value beside them, the book. */
 export function LadderCard({ instrument, levels, role, actions, reorder, strategyId: fixed, expanded, onToggleChart }: {
   instrument: string;
   /** Shows only this strategy's orders and fair values, with no picker. */
@@ -330,53 +335,58 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
     ? (Number(feed.received_ts_ns) - Number(feed.event_ts_ns)) / 1e6 : null;
   const channel = feed?.channel && feed.channel.toLowerCase() !== "default" ? feed.channel : null;
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
+  const market = parseMarket(instrument);
   return (
     <section className={cx("ladder-card", role && `ladder-card--${role}`, expanded && "ladder-card--expanded")} data-instrument={instrument} aria-label={instrument}>
       <header className={cx("ladder-card__head", reorder && "ds-movable")} {...reorder?.handle}>
         <div className="ladder-card__title">
-          {reorder ? (
-            <Grip {...reorder.grip} />
-          ) : null}
-          <span className="ladder-card__name" data-tip={role ? `${instrument} · ${role === "traded" ? "traded by this strategy" : "read as a reference"}` : instrument}>
-            <MarketName instrument={instrument} />
+          {reorder ? <Grip {...reorder.grip} /> : null}
+          <span className="ladder-card__logo"><MarketLogo instrument={instrument} size={28} /></span>
+          <span className="ladder-card__names" data-tip={role ? `${instrument} · ${role === "traded" ? "traded by this strategy" : "read as a reference"}` : instrument}>
+            <span className="ladder-card__pair">
+              <span className="ladder-card__pair-text">{market.pair || instrument}</span>
+              {market.perp ? <Tag caps tone="accent" className="ladder-card__kind">Perp</Tag> : null}
+            </span>
+            <span className="ladder-card__venue">
+              {[market.venue ? venueName(market.venue) : null, role === "traded" ? "Traded" : role === "reference" ? "Reference" : null].filter(Boolean).join(" · ")}
+            </span>
           </span>
           <span className="ladder-card__end">
-            {role ? <span className={cx("ladder-card__role", role === "traded" && "ladder-card__role--traded")}>{role === "traded" ? "Traded" : "Reference"}</span> : null}
             {fixed ? null : <StrategyPicker instrument={instrument} />}
             {onToggleChart ? (
-              <Button
+              <IconButton
                 size="sm"
                 variant={expanded ? "secondary" : "ghost"}
                 icon="chart"
                 className="ladder-card__chart"
-                aria-label="Chart"
-                data-tip={expanded ? "Back to the level list" : "Price grid with the instrument's chart"}
+                label={expanded ? "Back to the level list" : "Price grid with the instrument's chart"}
                 aria-pressed={!!expanded}
                 onClick={onToggleChart}
                 onPointerDown={stop}
-              >
-                <span className="ladder-card__chart-label">Chart</span>
-              </Button>
+              />
+            ) : null}
+            {canPopOut ? (
+              <IconButton size="sm" variant="ghost" icon="popout" label="Open this book in a new window" onClick={() => popOutMarket(instrument)} onPointerDown={stop} />
             ) : null}
             {actions}
           </span>
         </div>
-        <ScrollRow className="ladder-card__facts" data-selectable>
-          <StatusDot tone={health.tone} title={health.title} />
-          <span className="ladder-card__fact" data-tip="Mid price"><span className="sr-only">Mid </span>{book ? midText(book.mid, decimals) : "—"}</span>
+        <div className="ladder-card__facts" data-selectable>
+          <StatusDot tone={health.tone} title={`${health.title}${book?.publisher_sequence != null ? `\nPublisher sequence #${String(book.publisher_sequence)}` : ""}`} />
+          <span className="ladder-card__fact ladder-card__fact--mid" data-tip="Mid price"><span className="sr-only">Mid </span>{book ? midText(book.mid, decimals) : "—"}</span>
           {book?.spread_bps != null ? <span className="ladder-card__fact" data-tip="Spread"><span className="sr-only">Spread </span>{f.bps(book.spread_bps, 2)}</span> : null}
           {latencyMs != null ? <span className="ladder-card__fact ladder-card__fact--extra" data-tip="Venue to recorder latency"><span className="sr-only">Latency </span>{latencyMs.toFixed(0)} ms</span> : null}
-          {book?.publisher_sequence != null ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Publisher sequence"><span className="sr-only">Sequence </span>#{String(book.publisher_sequence)}</span> : null}
           {channel ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Market data channel"><span className="sr-only">Channel </span>{channel}</span> : null}
-        </ScrollRow>
-        <OursLine instrument={instrument} book={book} strategyId={strategyId} />
+          {/* Ours on the same line, right-aligned: the card is as tall as any other. */}
+          <OursLine instrument={instrument} book={book} strategyId={strategyId} />
+        </div>
       </header>
       {problems.length ? (
         <div className="ladder-card__note ladder-card__note--critical" role="note">
           Feed {problems.join(", ")} · these prices may not be the venue's now
         </div>
       ) : unseeded ? <div className="ladder-card__note" role="note">Not seeded · waiting for a snapshot: only what arrived since the viewer connected</div> : null}
-      {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} traded={role === "traded"} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />}
+      {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} traded={role === "traded"} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} reference={role === "reference"} />}
     </section>
   );
 }
