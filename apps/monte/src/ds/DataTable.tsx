@@ -53,6 +53,7 @@ export function DataTable<Row>({
                 <th
                   key={column.key}
                   className={cx(right && "ds-table__right")}
+                  data-col={column.key}
                   style={column.width != null ? { width: column.width } : undefined}
                   aria-sort={active ? (sort!.dir > 0 ? "ascending" : "descending") : undefined}
                   scope="col"
@@ -83,7 +84,7 @@ export function DataTable<Row>({
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
               >
                 {columns.map(column => (
-                  <td key={column.key} className={cx(column.align === "right" && "ds-table__right")}>
+                  <td key={column.key} data-col={column.key} className={cx(column.align === "right" && "ds-table__right")}>
                     {column.render(row)}
                   </td>
                 ))}
