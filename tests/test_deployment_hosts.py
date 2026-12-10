@@ -457,9 +457,23 @@ class DeploymentHostsTests(unittest.TestCase):
                 description,
             )
 
+        self.assertIn(
+            f"install -m 0600 -o monte -g monte {stage}/rclone.conf /etc/monte/rclone.conf",
+            actions["install rclone config"].argv[-1],
+        )
+
         install = actions["install systemd services"].argv[-1]
         self.assertTrue(install.startswith(f"((chown -R root:root {stage}) && "))
         self.assertTrue(install.endswith(f"; status=$?; rm -rf {stage}; exit $status"))
+        self.assertIn(
+            f"test -f /etc/monte/monte.env || install -m 0600 -o root -g root "
+            f"{stage}/bundle/etc/monte.env.example /etc/monte/monte.env",
+            install,
+        )
+        self.assertIn(
+            "chown root:root /etc/monte/monte.env && chmod 0600 /etc/monte/monte.env",
+            install,
+        )
         # Every file is named exactly; nothing is globbed.
         self.assertEqual(re.findall(r"\S*\*\S*", install), [])
         self.assertIn(
@@ -674,6 +688,10 @@ class DeploymentHostsTests(unittest.TestCase):
         # directory, whether or not it succeeds.
         self.assertRegex(
             plan.actions[4].argv[-1],
+            r"install -m 0600 -o monte -g monte /tmp/monte-deploy-[0-9a-f]{32}/rclone\.conf /etc/monte/rclone\.conf",
+        )
+        self.assertRegex(
+            plan.actions[4].argv[-1],
             r"; status=\$\?; rm -rf /tmp/monte-deploy-[0-9a-f]{32}; exit \$status$",
         )
         commands = "\n".join(" ".join(action.argv) for action in plan.actions)
@@ -736,9 +754,13 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(generate[-2:], ("--market-stats-job", "fetch"))
         install = plan.actions[-1].argv[-1]
         self.assertIn(
-            "test -f /etc/monte/monte.env || install -m 0640 -o root -g monte "
+            "test -f /etc/monte/monte.env || install -m 0600 -o root -g root "
             f"{BUNDLE}/etc/monte-market-stats.env.example "
             "/etc/monte/monte.env",
+            install,
+        )
+        self.assertIn(
+            "chown root:root /etc/monte/monte.env && chmod 0600 /etc/monte/monte.env",
             install,
         )
         self.assertIn("systemctl enable --now monte-hourly-market-stats.timer", install)
@@ -817,6 +839,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 "host": "host.example.com",
                 "ssh_user": "deployer",
                 "ssh_port": 2222,
+                "local_rclone_config_path": "/tmp/rclone.conf",
                 "bootstrap": False,
                 "build_release": False,
                 "enable_recorders": False,
@@ -840,10 +863,23 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(install_config[:3], ("ssh", "-p", "2222"))
         self.assertIn("deployer@host.example.com", install_config)
         self.assertIn("sudo install", install_config[-1])
+        self.assertRegex(
+            actions["install rclone config"][-1],
+            r"sudo install -m 0600 -o monte -g monte /tmp/monte-deploy-[0-9a-f]{32}/rclone\.conf /etc/monte/rclone\.conf",
+        )
         # The SSH user made the staging directory, but root takes it before
         # installing from it, and removes it after.
         install = actions["install systemd services"][-1]
         self.assertTrue(install.startswith("((sudo chown -R root:root /tmp/monte-deploy-"))
+        self.assertRegex(
+            install,
+            r"sudo test -f /etc/monte/monte\.env \|\| sudo install -m 0600 -o root -g root "
+            r"/tmp/monte-deploy-[0-9a-f]{32}/bundle/etc/monte\.env\.example /etc/monte/monte\.env",
+        )
+        self.assertIn(
+            "sudo chown root:root /etc/monte/monte.env && sudo chmod 0600 /etc/monte/monte.env",
+            install,
+        )
         self.assertRegex(install, r"; sudo rm -rf /tmp/monte-deploy-[0-9a-f]{32}; exit \$status$")
 
         bootstrap_host = HostDeployConfig.from_dict(
@@ -860,6 +896,73 @@ class DeploymentHostsTests(unittest.TestCase):
         )
         self.assertIn("sudo chown -R monte:monte /srv/monte", bootstrap_plan.actions[0].argv[-1])
         _as_service_user(bootstrap_plan.actions[1].argv[-1])
+
+    def test_custom_service_user_and_group_and_stats_sudo_permissions(self) -> None:
+        services = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte",
+                "colo": "fal",
+                "user": "svcuser",
+                "group": "svcgroup",
+                "rclone_remote": "hetzner:team-bucket",
+                "rclone_config_path": "/etc/monte/rclone.conf",
+                "market_stats_job": {"enabled": True, "database_upload": True},
+            }
+        )
+        host = HostDeployConfig.from_dict(
+            {
+                "host": "prod.example.com",
+                "local_rclone_config_path": "/tmp/rclone.conf",
+                "bootstrap": False,
+                "build_release": False,
+                "enable_recorders": False,
+            }
+        )
+        plan = build_host_deploy_plan(
+            host_config=host,
+            services_config=services,
+            services_config_path="services.json",
+        )
+        actions = {action.description: action.argv[-1] for action in plan.actions}
+        self.assertRegex(
+            actions["install rclone config"],
+            r"install -m 0600 -o svcuser -g svcgroup /tmp/monte-deploy-[0-9a-f]{32}/rclone\.conf /etc/monte/rclone\.conf",
+        )
+        self.assertRegex(
+            actions["install systemd services"],
+            r"test -f /etc/monte/monte\.env \|\| install -m 0600 -o root -g root "
+            r"/tmp/monte-deploy-[0-9a-f]{32}/bundle/etc/monte\.env\.example /etc/monte/monte\.env",
+        )
+        self.assertIn(
+            "chown root:root /etc/monte/monte.env && chmod 0600 /etc/monte/monte.env",
+            actions["install systemd services"],
+        )
+
+        stats_host = HostDeployConfig.from_dict(
+            {
+                "host": "research.example.com",
+                "ssh_user": "deployer",
+                "install_services": False,
+                "market_stats_job": True,
+                "bootstrap": False,
+                "build_release": False,
+            }
+        )
+        stats_plan = build_host_deploy_plan(
+            host_config=stats_host,
+            services_config=services,
+            services_config_path="services.json",
+        )
+        stats_install = stats_plan.actions[-1].argv[-1]
+        self.assertRegex(
+            stats_install,
+            r"sudo test -f /etc/monte/monte\.env \|\| sudo install -m 0600 -o root -g root "
+            r"/tmp/monte-deploy-[0-9a-f]{32}/bundle/etc/monte-market-stats\.env\.example /etc/monte/monte\.env",
+        )
+        self.assertIn(
+            "sudo chown root:root /etc/monte/monte.env && sudo chmod 0600 /etc/monte/monte.env",
+            stats_install,
+        )
 
     def test_build_release_script_builds_every_service_binary_package(self) -> None:
         script = REPO_ROOT / "scripts" / "deployment" / "build-release.sh"

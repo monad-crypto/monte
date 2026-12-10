@@ -353,7 +353,7 @@ control host that sends it. In your own checkout:
 | --- | --- | --- |
 | `MONTE_CARGO_PROFILE` | `release` for replays of real data; unset for tests | `SignalSampling.run`, `StrategySimulation` |
 | `MARKET_DATA_ROOT` | The colo's tree, such as `/data/market_data/fal`, or wherever you fetched it | `signal_sampling`, `strategy_simulation` |
-| `RCLONE_CONFIG` | `/etc/monte/rclone.conf` on a host, or your own copy | `historical_research.py prefetch`, rclone |
+| `RCLONE_CONFIG` | Your own copy (such as `$MONTE_CONTROL_REPO/deploy/rclone.conf`); `/etc/monte/rclone.conf` is `0600 monte:monte` for service jobs and `RemoteHistoricalResearchClient` | `historical_research.py prefetch`, rclone |
 | `PYTHONPATH` | `src` | Every Python entry point |
 | `SIGNAL_SAMPLING_ROOT` | A directory for outputs, if a spec has no `output_path` | `SignalSampling.run` |
 | `MONTE_CONTROL_REPO` | Your clone of the control repo, such as `~/git/monte-control` | `hosts.py`, `ship-release.py`, `services.py validate`, research scripts |

@@ -235,6 +235,13 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn("MONTE_STATS_DATE", env)
             self.assertIn("MONTE_MANIFEST_DATE", env)
 
+            readme = (root / "README.md").read_text(encoding="utf-8")
+            self.assertIn(
+                "sudo install -m 0600 -o root -g root etc/monte.env.example /etc/monte/monte.env",
+                readme,
+            )
+            self.assertNotIn("sudo cp etc/monte.env.example", readme)
+
     def test_cli_generate_outputs_written_paths(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -199,7 +199,8 @@ checkout.
 SSH into the **target host** for the remaining steps.
 
 7. **Fill in `/etc/monte/monte.env` and restart recorders.** The first run
-   installs a template readable by the `monte` group and never overwrites it.
+   installs a `0600 root:root` template and never overwrites it (systemd reads
+   `EnvironmentFile=` as root, so the `monte` group never needs access).
    Set:
    - `MARKET_DATA_SEGMENTS_DATABASE_URL`: Postgres segment index URL. Without
      it, spool ingestion skips every run and nothing appears on the Data

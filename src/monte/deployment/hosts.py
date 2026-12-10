@@ -362,8 +362,8 @@ def build_host_deploy_plan(
                         host_config,
                         staged_rclone,
                         host_config.remote_rclone_config_path,
-                        mode="0640",
-                        owner="root",
+                        mode="0600",
+                        owner=services_config.user,
                         group=services_config.group,
                     ),
                     cleanup,
@@ -416,7 +416,6 @@ def build_host_deploy_plan(
                 become=become,
                 bundle_dir=bundle_dir,
                 env_file=shlex.quote(services_config.env_file),
-                group=shlex.quote(services_config.group),
             )
         # Root takes the directory before installing from it, so the SSH
         # user's later writes cannot reach what root installs either.

@@ -733,7 +733,7 @@ Generated files for installing monte recorders on a host.
 ```sh
 sudo mkdir -p /opt/monte/bin /etc/monte
 sudo cp bin/monte-spool-ingest.sh bin/monte-catalog-upload.sh bin/monte-manifest-export.sh /opt/monte/bin/
-sudo cp etc/monte.env.example {config.env_file}
+sudo install -m 0600 -o root -g root etc/monte.env.example {config.env_file}
 sudo cp systemd/*.service systemd/*.timer /etc/systemd/system/
 sudo install -d {config.recorded_instruments_dir}
 sudo cp etc/recorded-instruments/*.json {config.recorded_instruments_dir}/  # if any unit lists its instruments

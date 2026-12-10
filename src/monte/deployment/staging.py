@@ -272,9 +272,13 @@ def install_services_commands(
             else []
         ),
         (
-            f"test -f {shlex.quote(services_config.env_file)} || "
-            f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "
+            f"{become}test -f {shlex.quote(services_config.env_file)} || "
+            f"{become}install -m 0600 -o root -g root "
             f"{bundle_dir}/etc/monte.env.example {shlex.quote(services_config.env_file)}"
+        ),
+        (
+            f"{become}chown root:root {shlex.quote(services_config.env_file)} && "
+            f"{become}chmod 0600 {shlex.quote(services_config.env_file)}"
         ),
         env_file_roots_check(services_config, become),
         *(
