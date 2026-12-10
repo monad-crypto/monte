@@ -92,8 +92,8 @@ cargo run -q -p monte-signal-sampling --bin signal_sampling -- \
 ```
 
 - Without `--spec`, the spec JSON is read from stdin.
-- Without `--output-path`, the spec must contain `output_path` or a `name`
-  resolvable under `SIGNAL_SAMPLING_ROOT`.
+- Without `--output-path`, the spec must contain an `output_path` inside
+  `SIGNAL_SAMPLING_ROOT` or a `name` resolvable under `SIGNAL_SAMPLING_ROOT`.
 
 Build a trace JSON for Signal Viewer:
 

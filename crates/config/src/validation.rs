@@ -296,11 +296,20 @@ pub(crate) fn validate_lookaheads(
     for (index, lookahead) in lookaheads.iter().enumerate() {
         let path = format!("lookaheads[{index}]");
         match &lookahead.id {
-            Some(id) if lookahead_ids.insert(id.clone()) => {}
-            Some(id) => errors.push(ValidationError::new(
-                format!("{path}.id"),
-                format!("duplicate lookahead id {id}"),
-            )),
+            Some(id) => {
+                if !is_valid_component_id(id) {
+                    errors.push(ValidationError::new(
+                        format!("{path}.id"),
+                        "lookahead id must have the form LookaheadName:identifier",
+                    ));
+                }
+                if !lookahead_ids.insert(id.clone()) {
+                    errors.push(ValidationError::new(
+                        format!("{path}.id"),
+                        format!("duplicate lookahead id {id}"),
+                    ));
+                }
+            }
             None => errors.push(ValidationError::new(
                 format!("{path}.id"),
                 "missing lookahead id",
@@ -717,13 +726,19 @@ pub(crate) fn validate_samplers(
     let mut sampler_ids = BTreeSet::new();
     for (index, sampler) in samplers.iter().enumerate() {
         let path = format!("samplers[{index}]");
-        if let Some(id) = &sampler.id
-            && !sampler_ids.insert(id.clone())
-        {
-            errors.push(ValidationError::new(
-                format!("{path}.id"),
-                format!("duplicate sampler id {id}"),
-            ));
+        if let Some(id) = &sampler.id {
+            if !is_valid_component_id(id) {
+                errors.push(ValidationError::new(
+                    format!("{path}.id"),
+                    "sampler id must have the form SamplerName:identifier",
+                ));
+            }
+            if !sampler_ids.insert(id.clone()) {
+                errors.push(ValidationError::new(
+                    format!("{path}.id"),
+                    format!("duplicate sampler id {id}"),
+                ));
+            }
         }
 
         let Some(sampler_type) = &sampler.sampler_type else {

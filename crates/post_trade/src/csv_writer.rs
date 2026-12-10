@@ -198,7 +198,7 @@ fn write_csv_line(
     file.write_all(b"\n")
 }
 
-fn write_csv_field(file: &mut impl Write, field: &str) -> io::Result<()> {
+pub fn write_csv_field<W: Write + ?Sized>(file: &mut W, field: &str) -> io::Result<()> {
     if !field
         .bytes()
         .any(|byte| matches!(byte, b',' | b'"' | b'\n' | b'\r'))

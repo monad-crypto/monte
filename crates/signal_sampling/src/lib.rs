@@ -14,16 +14,12 @@ mod trace;
 mod util;
 
 use anyhow::{Context, Result};
-use cli::{Args, create_output_parent, resolve_output_path};
+use cli::{Args, create_temp_output_file, resolve_output_path};
 use monte_config::SignalSamplingConfig;
 use monte_core::build_info::{ExtensionBuildInfo, startup_line_with_extension};
 use monte_signals::SignalRegistry;
 use run::HistoricalSignalSamplingRun;
-use std::{
-    fs,
-    fs::File,
-    io::{BufWriter, Write as _},
-};
+use std::io::{BufWriter, Write as _};
 use trace::HistoricalSignalTraceRun;
 
 const CSV_WRITE_BUFFER_BYTES: usize = 1024 * 1024;
@@ -68,7 +64,6 @@ fn run_cli_inner(
     let validation = registry.validation_registry();
     let config = SignalSamplingConfig::from_json_with_registry(&spec_json, &validation)?;
     let output_path = resolve_output_path(args.output_path, &config)?;
-    create_output_parent(&output_path)?;
 
     if args.trace_json {
         let mut run = HistoricalSignalTraceRun::new_with_registry(
@@ -78,18 +73,24 @@ fn run_cli_inner(
             registry,
         )?;
         let output = run.run_json(args.book_depth, args.viewer_instrument_depths)?;
-        fs::write(&output_path, output)
+        let (mut file, guard) = create_temp_output_file(&output_path)?;
+        file.write_all(output.as_bytes())
             .with_context(|| format!("failed to write {}", output_path.display()))?;
+        file.flush()
+            .with_context(|| format!("failed to write {}", output_path.display()))?;
+        drop(file);
+        guard.persist(&output_path)?;
     } else {
         let mut run =
             HistoricalSignalSamplingRun::new_with_registry(config, args.market_data_root, registry)?;
-        let file = File::create(&output_path)
-            .with_context(|| format!("failed to create {}", output_path.display()))?;
+        let (file, guard) = create_temp_output_file(&output_path)?;
         let mut writer = BufWriter::with_capacity(CSV_WRITE_BUFFER_BYTES, file);
         run.write_csv(&mut writer)?;
         writer
             .flush()
             .with_context(|| format!("failed to write {}", output_path.display()))?;
+        drop(writer);
+        guard.persist(&output_path)?;
         #[cfg(feature = "profiling")]
         if let Some(summary) = run.profiling_summary() {
             eprintln!("{summary}");

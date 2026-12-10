@@ -1379,6 +1379,50 @@ fn rejects_invalid_signal_sampling_configs() {
             Validation("samplers[1].id: duplicate sampler id BookSampler:duplicate"),
         ),
         (
+            "rejects_sampler_id_with_newline",
+            json!({"samplers": [
+                {"id": "ClockSampler:s\nINJECTED", "type": "ClockSampler", "interval_ms": 1000}
+            ]}),
+            Validation("samplers[0].id: sampler id must have the form SamplerName:identifier"),
+        ),
+        (
+            "rejects_sampler_id_without_component_separator",
+            json!({"samplers": [
+                {"id": "plain_sampler", "type": "ClockSampler", "interval_ms": 1000}
+            ]}),
+            Validation("samplers[0].id: sampler id must have the form SamplerName:identifier"),
+        ),
+        (
+            "rejects_lookahead_id_with_newline",
+            json!({
+                "signals": [midpoint],
+                "output_signals": ["Midpoint:coinbase"],
+                "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],
+                "lookaheads": [{
+                    "id": "TimeLookahead:l\nINJECTED",
+                    "type": "TimeLookahead",
+                    "signal": "Midpoint:coinbase",
+                    "seconds": 1
+                }]
+            }),
+            Validation("lookaheads[0].id: lookahead id must have the form LookaheadName:identifier"),
+        ),
+        (
+            "rejects_lookahead_id_without_component_separator",
+            json!({
+                "signals": [midpoint],
+                "output_signals": ["Midpoint:coinbase"],
+                "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],
+                "lookaheads": [{
+                    "id": "plain_lookahead",
+                    "type": "TimeLookahead",
+                    "signal": "Midpoint:coinbase",
+                    "seconds": 1
+                }]
+            }),
+            Validation("lookaheads[0].id: lookahead id must have the form LookaheadName:identifier"),
+        ),
+        (
             "rejects_feed_without_instrument",
             json!({"feeds": [{"exchange": "COINBASE"}]}),
             Validation("feeds[0].instrument: missing string field"),

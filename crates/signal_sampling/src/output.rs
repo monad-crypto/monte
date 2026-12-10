@@ -62,7 +62,7 @@ impl SignalSamplingProcess {
             if index > 0 {
                 writer.write_all(b",")?;
             }
-            writer.write_all(column.as_bytes())?;
+            monte_post_trade::write_csv_field(writer, column)?;
         }
         writer.write_all(b"\n")
     }

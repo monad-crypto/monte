@@ -196,6 +196,58 @@ class HistoricalResearchTests(unittest.TestCase):
                 "timestamp,mid\n1,2\n",
             )
 
+    def test_sample_signals_passes_output_path_flag_only_when_explicit(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_path = root / "samples.csv"
+            binary = root / "fake_signal_sampling.py"
+            binary.write_text(
+                "\n".join(
+                    [
+                        "#!/usr/bin/env python3",
+                        "import json, sys",
+                        "json.loads(sys.stdin.read())",
+                        "print(json.dumps(sys.argv[1:]))",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            binary.chmod(0o755)
+
+            instrument = "COINBASE.MONUSD"
+            mid = Midpoint(instrument)
+            spec = SignalSamplingSpec(
+                signals=[mid],
+                output_signals=[mid],
+                samplers=[BookSampler(instrument, bbo_price_only=True)],
+                start_ts="2026-06-20T00:00:00Z",
+                end_ts="2026-06-20T00:01:00Z",
+            )
+            client = HistoricalResearchClient(
+                HistoricalResearchConfig(
+                    colo="fal",
+                    market_data_root=root / "market_data",
+                    catalog_root=root / "catalog",
+                    signal_sampling_binary_path=binary,
+                )
+            )
+
+            # Raw JSON dict spec without explicit output_path must not receive --output-path.
+            dict_spec = {**spec.to_dict(), "output_path": str(output_path)}
+            dict_result = client.sample_signals(dict_spec, fetch=False)
+            self.assertEqual(json.loads(dict_result.stdout), [])
+
+            # Explicit output_path argument is passed via --output-path.
+            explicit_result = client.sample_signals(
+                dict_spec,
+                output_path=output_path,
+                fetch=False,
+            )
+            self.assertEqual(
+                json.loads(explicit_result.stdout),
+                ["--output-path", str(output_path)],
+            )
+
     def test_remote_sampling_prefetches_on_host_and_copies_result_back(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

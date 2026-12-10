@@ -189,7 +189,7 @@ configuration.
 | `start_ts` | no | Sampling start timestamp. |
 | `end_ts` | no | Sampling end timestamp. |
 | `name` | no | Stable sampling run name used by helper-managed output paths. |
-| `output_path` | no | Direct output CSV path. |
+| `output_path` | no | Direct output CSV path; must lie inside `SIGNAL_SAMPLING_ROOT` unless overridden with `--output-path`. |
 | `output_format` | no | Currently only `csv` is supported. Omitted defaults to CSV. |
 
 Sampler and lookahead objects also use `id` and `type`. Common sampler fields:

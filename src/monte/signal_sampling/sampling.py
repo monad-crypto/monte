@@ -286,7 +286,7 @@ class SignalSampling:
                 spec_path = Path(tmpdir) / SAMPLING_SPEC_FILENAME
                 spec_path.write_text(f"{spec_json}\n", encoding="utf-8")
                 return subprocess.run(
-                    [*command, "--spec", str(spec_path)],
+                    [*command, "--spec", str(spec_path), "--output-path", str(output_path)],
                     text=True,
                     capture_output=True,
                     check=True,
@@ -343,12 +343,16 @@ class SignalSampling:
     def run_json(
         spec_json: str,
         *,
+        output_path: str | Path | None = None,
         binary_path: str | Path | Sequence[str | Path] | None = None,
         env: Mapping[str, str | Path] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         sampling_env = _sampling_env(env)
+        command = _sampling_command(binary_path, sampling_env)
+        if output_path is not None:
+            command = [*command, "--output-path", str(output_path)]
         return subprocess.run(
-            _sampling_command(binary_path, sampling_env),
+            command,
             input=spec_json,
             text=True,
             capture_output=True,
@@ -375,6 +379,7 @@ def sampling_book_fields_from_market_data_to_csv(
 
     return SignalSampling.run_json(
         json.dumps(payload, separators=(",", ":")),
+        output_path=output_path,
         binary_path=binary_path,
         env=env,
     )

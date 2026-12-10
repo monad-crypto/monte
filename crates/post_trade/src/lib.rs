@@ -7,7 +7,7 @@ pub use async_sink::{AsyncPostTradeMetrics, AsyncPostTradeSink};
 pub use csv::{
     CsvPostTradeWriter, PostTradeLogWriter, PostTradeResponseRecord, write_post_trade_csv_logs,
 };
-pub use csv_writer::{CsvFile, CsvRow};
+pub use csv_writer::{CsvFile, CsvRow, write_csv_field};
 pub use simulation_csv::SimulationCsvWriter;
 
 use monte_actors::StrategyMode;

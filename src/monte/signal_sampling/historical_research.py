@@ -187,6 +187,7 @@ class HistoricalResearchClient:
         fetch_runner: Runner | None = None,
     ) -> subprocess.CompletedProcess[str]:
         payload = signal_sampling_spec_dict(spec)
+        cli_output_path = output_path if output_path is not None else (spec._output_path if isinstance(spec, SignalSamplingSpec) else None)
         if output_path is not None:
             payload["output_path"] = str(output_path)
         if "output_path" not in payload:
@@ -214,6 +215,7 @@ class HistoricalResearchClient:
 
         return SignalSampling.run_json(
             json.dumps(payload, separators=(",", ":")),
+            output_path=cli_output_path,
             binary_path=self.config.signal_sampling_binary_path,
             env=env,
         )
@@ -361,12 +363,13 @@ class RemoteHistoricalResearchClient:
                 )
             )
 
+        remote_cmd = self._remote_signal_sampling_command(remote_spec_path, remote_output_path)
         remote_start = time.perf_counter()
         runner(
             self._ssh_argv(
                 _join_remote_commands_in_dir(
                     str(self.config.repo_path),
-                    [self._remote_signal_sampling_command(remote_spec_path)],
+                    [remote_cmd],
                 )
             )
         )
@@ -389,7 +392,7 @@ class RemoteHistoricalResearchClient:
             flush=True,
         )
         return subprocess.CompletedProcess(
-            args=self._ssh_argv(self._remote_signal_sampling_command(remote_spec_path)),
+            args=self._ssh_argv(remote_cmd),
             returncode=0,
             stdout=f"remote sampling copied to {local_output_path}\n",
             stderr="",
@@ -795,10 +798,11 @@ class RemoteHistoricalResearchClient:
         )
         return prefix + " ".join(shlex.quote(str(arg)) for arg in args)
 
-    def _remote_signal_sampling_command(self, remote_spec_path: str) -> str:
+    def _remote_signal_sampling_command(self, remote_spec_path: str, remote_output_path: str | None = None) -> str:
+        suffix = f" --output-path {shlex.quote(remote_output_path)}" if remote_output_path is not None else ""
         return (
             f"MARKET_DATA_ROOT={shlex.quote(str(self.config.market_data_root))} "
-            f"{self.config.signal_sampling_command} --spec {shlex.quote(remote_spec_path)}"
+            f"{self.config.signal_sampling_command} --spec {shlex.quote(remote_spec_path)}{suffix}"
         )
 
     def _remote_simulation_command(

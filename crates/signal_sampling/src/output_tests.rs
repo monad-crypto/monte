@@ -141,3 +141,20 @@ fn empty_sampling_writes_exactly_one_header() {
     assert_eq!(String::from_utf8(output).unwrap(), expected);
     assert_eq!(expected.lines().count(), 1);
 }
+
+#[test]
+fn csv_header_escapes_special_characters() {
+    let (mut sampling, _) = sampling(json!([]));
+    sampling.columns = vec![
+        "timestamp".to_owned(),
+        "col,with,comma".to_owned(),
+        "col\"quote\"".to_owned(),
+        "col\ninjected".to_owned(),
+    ];
+    let mut output = Vec::new();
+    sampling.write_csv_header_to(&mut output).unwrap();
+    assert_eq!(
+        String::from_utf8(output).unwrap(),
+        "timestamp,\"col,with,comma\",\"col\"\"quote\"\"\",\"col\ninjected\"\n"
+    );
+}
