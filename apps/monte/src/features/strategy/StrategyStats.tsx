@@ -10,13 +10,12 @@ import { quoteOf } from "../../lib/market.ts";
 import type { Strategy } from "../../lib/types.ts";
 import "./stats.css";
 
-function deltas(series: number[]) {
-  const out: number[] = [];
-  for (let i = 1; i < series.length; i += 1) out.push(Math.max(0, series[i] - series[i - 1]));
-  return out;
-}
-
-/** Every figure once, so each layout shows the same numbers. */
+/**
+ * The four figures that say how a run is going: what it made, how far it is
+ * from its limits, what it holds, and whether its fills are good. Activity
+ * (fill count, volume) rides under the markout; rejects and errors raise
+ * alerts and live in the execution view.
+ */
 function figures(strategy: Strategy) {
   const id = strategy.strategy_id;
   const samples = state.samples.get(id) ?? [];
@@ -31,7 +30,6 @@ function figures(strategy: Strategy) {
   const level = drawdownLevel(strategy);
   const fills = Number(strategy.fills) || 0;
   const submits = Number(strategy.submit_actions_sent) || 0;
-  const errors = state.unreadErrors.get(id) ?? 0;
   const starting = (strategy.positions ?? []).reduce((sum, p) => sum + (Number(p.starting_position) || 0), 0);
   const tone = level === "ok" ? "" as const : level;
   return [
@@ -60,19 +58,9 @@ function figures(strategy: Strategy) {
       trend: <Sparkline values={samples.map(s => s.position)} width={120} height={22} tone="accent" />,
     },
     {
-      key: "fills", label: "Fills", value: fills.toLocaleString("en-US"), tone: "" as const,
-      sub: `${f.money(strategy.fill_volume_quote, quoteOf(tradedInstruments(strategy)))} · ${submits ? f.percent(fills / submits, 1) : "—"} filled`,
-      trend: <Sparkline values={deltas(samples.map(s => s.fills))} width={120} height={22} tone="accent" />,
-    },
-    {
-      key: "mo16", label: "Markout 16s", info: "Marked to the strategy's PnL mark: use it to watch this run, not to compare strategies",
-      value: f.signed(mo, 2), tone: f.tone(mo), sub: mo == null && !fills ? "No fills yet" : `Net of ${f.fixed(strategy.markouts?.[0]?.fee_quote, 2)} fees`,
+      key: "mo16", label: "Markout 16s", info: `Net of fees (${f.fixed(strategy.markouts?.[0]?.fee_quote, 2)} so far). Marked to the strategy's PnL mark: use it to watch this run, not to compare strategies.\n${submits ? f.percent(fills / submits, 1) : "—"} of orders filled`,
+      value: f.signed(mo, 2), tone: f.tone(mo), sub: !fills ? "No fills yet" : `${fills.toLocaleString("en-US")} fills · ${f.money(strategy.fill_volume_quote, quoteOf(tradedInstruments(strategy)))}`,
       trend: <Sparkline values={points.slice(-240).map(p => Number(p.markouts?.[mo16Index]))} width={120} height={22} baseline={0} tone={f.tone(mo)} />,
-    },
-    {
-      key: "rejects", label: "Rejects", value: String(Number(strategy.rejects) || 0), tone: errors ? "warning" as const : "" as const,
-      sub: `${Number(strategy.cancel_rejects) || 0} cancel · ${errors} unread error${errors === 1 ? "" : "s"}`,
-      trend: <Sparkline values={deltas(samples.map(s => s.rejects))} width={120} height={22} />,
     },
   ];
 }
