@@ -4,6 +4,8 @@
 // Updates are grouped by topic and flushed once per animation frame; a
 // component re-renders only when a topic it reads has changed (`useTopics`).
 
+import { DEFAULT_CUSTOM, resolveMode, type Density, type MarketColors, type PaletteId, type PnlColors, type ThemeMode } from "./appearance.ts";
+import { BACKEND_KEY, recordHealth } from "./healthHistory.ts";
 import { useSyncExternalStore } from "react";
 import {
   AlertClock, ackId, countsAsError, emaStep, gasBalance, gasRunwayMs, parseModeChange, strategyAlerts, telemetry, worstSeverity,
@@ -15,6 +17,7 @@ import * as f from "./format.ts";
 import type { Alert, Book, ControlPayload, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
 import { MarketHistory } from "./marketHistory.ts";
 import { animateCards, animateLayout } from "../ds/motion.ts";
+import { isDesktop, isSecondaryWindow } from "./desktop.ts";
 
 export type Topic =
   | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
@@ -45,7 +48,16 @@ export type StrategyView = "online" | "running" | "all";
 export const STRATEGY_VIEWS: StrategyView[] = ["online", "running", "all"];
 
 export interface Prefs {
+  /** The mode in use: the one chosen, or the system's when `themeMode` follows it. */
   theme: "dark" | "light";
+  themeMode: ThemeMode;
+  palette: PaletteId;
+  /** The custom palette's two choices, as hex. */
+  customAccent: string;
+  customChrome: string;
+  marketColors: MarketColors;
+  pnlColors: PnlColors;
+  density: Density;
   selected: string | null;
   tableView: TableView;
   sort: { key: string; dir: 1 | -1 };
@@ -62,6 +74,8 @@ export interface Prefs {
   layouts: Record<string, string[]>;
   /** The strategy side panel folded to a strip of icons. */
   railCollapsed: boolean;
+  /** The navigation down the left folded to its icons and dots. */
+  navCollapsed: boolean;
   /** Width of the open side panel, in CSS pixels. */
   railWidth: number;
   strategyView: StrategyView;
@@ -95,6 +109,13 @@ export const RAIL_WIDTH = { min: 280, max: 520, initial: 340 } as const;
 
 const DEFAULT_PREFS: Prefs = {
   theme: "dark",
+  themeMode: "dark",
+  palette: "monte",
+  customAccent: DEFAULT_CUSTOM.accent,
+  customChrome: DEFAULT_CUSTOM.chrome,
+  marketColors: "blue-orange",
+  pnlColors: "green-red",
+  density: "comfortable",
   selected: null,
   tableView: "overview",
   sort: { key: "severity", dir: 1 },
@@ -105,20 +126,25 @@ const DEFAULT_PREFS: Prefs = {
   bookLevels: 8,
   layouts: {},
   railCollapsed: true,
+  navCollapsed: false,
   railWidth: RAIL_WIDTH.initial,
   strategyView: "online",
   marketView: "ladders",
   marketWindow: 5 * 60_000,
   marketOrders: true,
   expanded: [],
-  notify: false,
+  // The desktop app notifies from the start; macOS asks for permission once.
+  notify: isDesktop,
   characterKeys: true,
   overviewBooks: true,
 };
 
 function loadPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") };
+    const stored = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+    // Saved before there was a mode to follow: the mode is the theme chosen then.
+    if (stored.theme && !stored.themeMode) stored.themeMode = stored.theme;
+    return { ...DEFAULT_PREFS, ...stored };
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -371,13 +397,19 @@ const LAYOUT_PREFS = new Set<keyof Prefs>(["workspace", "levels", "bookLevels", 
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   if (LAYOUT_PREFS.has(key) && value !== state.prefs[key]) animateCards({ exits: key === "workspace" });
   state.prefs = { ...state.prefs, [key]: value };
+  // Choosing light or dark (the toggle, Shift+T) stops following the system.
+  if (key === "theme") state.prefs.themeMode = value as Prefs["theme"];
+  if (key === "themeMode") state.prefs.theme = resolveMode(value as ThemeMode);
   // Folding the panel yourself is a choice to keep; the narrow-window fold is not.
   if (key === "railCollapsed") savedRailCollapsed = null;
   const saved = savedRailCollapsed == null ? state.prefs : { ...state.prefs, railCollapsed: savedRailCollapsed };
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(saved));
-  } catch {
-    // Storage can be unavailable; preferences then last for the session.
+  // A window opened from the main one keeps its choices to itself.
+  if (!isSecondaryWindow) {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(saved));
+    } catch {
+      // Storage can be unavailable; preferences then last for the session.
+    }
   }
   invalidate("prefs");
 }
@@ -700,6 +732,8 @@ export function sample() {
   // Frozen data is not sampled: a gap in a trend line is honest, a flat line is not.
   if (!dataLive()) {
     recomputeAlerts();
+    // Without data the strategies' minutes stay unknown; only the connection is recorded.
+    recordHealth(Date.now(), backendHealth());
     invalidate("tick", "alerts", "status");
     return;
   }
@@ -729,7 +763,17 @@ export function sample() {
     state.mids.set(instrument, series);
   }
   recomputeAlerts();
+  recordHealth(Date.now(), [
+    ...backendHealth(),
+    ...Array.from(state.strategies.keys(), id => [id, severityOf(id)] as [string, Severity]),
+  ]);
   invalidate("tick", "alerts", "status");
+}
+
+/** The connection's row: nothing while it first connects. */
+function backendHealth(): [string, Severity][] {
+  const level = ({ live: "ok", degraded: "warning", down: "critical" } as const)[state.connection.state as "live" | "degraded" | "down"];
+  return level ? [[BACKEND_KEY, level]] : [];
 }
 
 const num = (value: unknown) => {
@@ -825,6 +869,27 @@ function saveAcks() {
   } catch {
     // Storage can be unavailable; acknowledgements then last for the session.
   }
+}
+
+// Another window of the app (the drawer, a view opened on its own) shares
+// this storage: an alert acknowledged there is acknowledged here too.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", event => {
+    // The look is shared: the drawer and other windows follow a change made here.
+    if (event.key === PREFS_KEY) {
+      const next = loadPrefs();
+      const keys = ["theme", "themeMode", "palette", "customAccent", "customChrome", "marketColors", "pnlColors", "density"] as const;
+      if (keys.some(k => next[k] !== state.prefs[k])) {
+        state.prefs = { ...state.prefs, ...Object.fromEntries(keys.map(k => [k, next[k]])) };
+        invalidate("prefs");
+      }
+      return;
+    }
+    if (event.key !== ACKS_KEY) return;
+    state.acks = loadAcks();
+    recomputeAlerts();
+    invalidate("alerts", "strategies");
+  });
 }
 
 /** Marks an alert as seen, or takes that back. */
