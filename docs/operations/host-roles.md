@@ -168,6 +168,10 @@ Set up with a `research-host.json` in the host's folder
 - It can also run the hourly market stats job, with
   `"market_stats_job": true` in its host config, fetching each day from
   object storage.
+- Because a research host holds no trading keys and may have wider SSH access
+  than prod hosts, do not use it as the sole `--build-host-config` for
+  production `ship-release.py` runs; build on a production-tier builder (or in
+  place on a prod host), or rebuild independently and compare `SHA256SUMS`.
 
 ## A Host That Does Both
 

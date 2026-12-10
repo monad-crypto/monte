@@ -14,10 +14,11 @@
 # target/release (and into DIR/bin when staging), replacing the matching stock
 # binaries (such as monte_bot, signal_sampling, and strategy_simulation).
 #
-# --stage DIR also copies the binaries it built into DIR/bin and writes their
-# commit to DIR/COMMIT, for scripts/deployment/ship-release.py to install on
-# another host. It refuses a checkout with uncommitted changes, since those
-# binaries would match no commit the other host could check out.
+# --stage DIR also copies the binaries it built into DIR/bin, writes their
+# commit to DIR/COMMIT, and writes their SHA-256 checksums to DIR/SHA256SUMS,
+# for scripts/deployment/ship-release.py to verify and install on another host.
+# It refuses a checkout with uncommitted changes, since those binaries would
+# match no commit the other host could check out.
 #
 # Everything runs inside main so that a pull which changes this file cannot
 # change the script mid-run: sh has read all of it before main starts.
@@ -150,6 +151,7 @@ stage_binaries() {
     if [ -n "$stage_ext_root" ]; then
         git -C "$stage_ext_root" rev-parse HEAD >"$stage_dir/EXTENSION_COMMIT"
     fi
+    (cd "$stage_dir" && LC_ALL=C sha256sum bin/* >SHA256SUMS)
     echo "staged $(ls "$stage_dir/bin" | wc -l) binaries in $stage_dir"
 }
 

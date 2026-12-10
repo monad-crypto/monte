@@ -65,7 +65,7 @@ flowchart LR
 | `deploy/hosts/<alias>/production-services.json` | Control repo | **What runs on a host:** its `colo`, recorder units and their `instruments`, upload remote, and optional jobs/tuning. |
 | `scripts/deployment/services.py` | `monte` | Validates a services config and previews the systemd bundle locally (control host). |
 | `scripts/deployment/hosts.py` | `monte` | Provisions packages, Rust, `monte` user, NATS, checkout, build, and systemd units over SSH (control host). |
-| `scripts/deployment/ship-release.py` | `monte` | Builds release binaries on one host (usually a research host) and ships them to target hosts (control host). |
+| `scripts/deployment/ship-release.py` | `monte` | Builds release binaries on a production-tier build host and ships them to target hosts (control host). |
 | `scripts/deployment/build-release.sh` | `monte` | Pulls and builds release binaries in place on a host (target host, as `monte`). |
 
 ### Key rules
@@ -317,13 +317,13 @@ sudo -u monte -H /srv/monte/scripts/deployment/build-release.sh --pull
 *Run on your **control host**.*
 
 A release build uses every core and several GB of RAM for minutes, adding
-latency to co-located recorders and strategies. If you have a
-[research host](#research-host) with a compatible OS/glibc, build there once and
+latency to co-located recorders and strategies. If you have a dedicated
+production-tier build host with a compatible OS/glibc, build there once and
 ship the binaries to one or more target hosts:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/ship-release.py \
-  --build-host-config "$MONTE_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
+  --build-host-config "$MONTE_CONTROL_REPO/deploy/hosts/build0/production-host.json" \
   --host-config "$MONTE_CONTROL_REPO/deploy/hosts/fal0/production-host.json" \
   --host-config "$MONTE_CONTROL_REPO/deploy/hosts/tok0/production-host.json" \
   --services-config "$MONTE_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
@@ -334,16 +334,25 @@ Preview the plan, then add `--execute` (with committed configs in
 services config works here since `ship-release.py` reads only the shared user
 and repo path.
 
+- **Build-host trust boundary:** Any host that builds `monte_bot` for
+  production sits in the production trusted computing base because those
+  binaries run with every strategy's keys. Use a production-tier builder (same
+  operator access boundary as prod hosts) or build in place on a prod host —
+  do not use a shared lower-trust research host as the sole builder unless you
+  rebuild independently and compare `SHA256SUMS`.
 - The build host runs `build-release.sh --pull --stage`, refusing uncommitted
-  changes or untracked files under `crates/`, and packages the binaries and
-  commit hash. (Research jobs running on the build host slow down during the
-  build.)
-- The bundle transfers through your control host, so target hosts need no SSH
-  access to each other.
-- Each target checks every binary with `ldd`, fast-forwards its checkout to the
-  bundle's commit (requiring that commit on the target's configured `branch` at
-  `origin`), and renames the binaries into `target/release`. Any failed check or
-  diverged checkout leaves the target unchanged.
+  changes or untracked files under `crates/`, and packages the binaries,
+  `COMMIT`, and `SHA256SUMS` over `bin/*`.
+- The bundle transfers through your control host, which records its SHA-256 on
+  download, verifies it has not changed before each target upload, and prints
+  `bundle_sha256` in the summary. Target hosts need no SSH access to each other.
+- Each target verifies `SHA256SUMS` with `sha256sum -c` (and confirms every
+  file in `bin/` is listed), checks every binary with `ldd`, fast-forwards its
+  checkout to the bundle's commit (requiring that commit on the target's
+  configured `branch` at `origin`), and renames the binaries into
+  `target/release`. Any failed check or diverged checkout leaves the target
+  unchanged. (`SHA256SUMS` catches corruption and transit tampering, not a
+  compromised build host.)
 - Nothing is restarted automatically; restart services when ready.
 - Set `"build_release": false` in target host configs so `hosts.py` does not
   build on them either.
