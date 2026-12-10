@@ -1,14 +1,16 @@
 // The side panel: what an operator glances at while reading the books.
 // Alerts, risk against the limits, position by market, mode, our latest fills.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Badge, Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, Segmented, StatusDot, Tag, cx, reducedMotion, type IconName } from "../../ds/index.ts";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { clamp01, riskInk } from "../strategies/riskInk.ts";
+import { Badge, Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, RollingNumber, RollingText, Segmented, StatusDot, Tag, cx, reducedMotion, useGlide, type IconName } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { drawdownLevel } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
 import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { openSection } from "./openSection.ts";
+import { HealthStrip } from "../health/Health.tsx";
 import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
@@ -17,10 +19,19 @@ import { FundsSummary } from "./Funds.tsx";
 import { gasBalance, gasRunwayMs, wallets, GAS_WARN_MS, GAS_CRITICAL_MS } from "../../lib/health.ts";
 import "./rail.css";
 
-function Section({ id, title, aside, children }: { id?: string; title: string; aside?: ReactNode; children: ReactNode }) {
+/**
+ * A section of the open panel. Its header stays at the top while the
+ * section scrolls under it, and its icon is the one the folded strip shows
+ * for it: folding and opening fly that icon between the two.
+ */
+function Section({ id, icon, title, aside, children }: { id: string; icon: IconName; title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rail__section" aria-label={title} id={id}>
-      <header className="rail__head"><h3>{title}</h3>{aside}</header>
+    <section className="rail__section" aria-label={title} id={id} data-title={title}>
+      <header className="rail__head">
+        <span className="rail__icon" data-flip={id} aria-hidden><Icon name={icon} size={15} /></span>
+        <h3>{title}</h3>
+        {aside}
+      </header>
       {children}
     </section>
   );
@@ -32,42 +43,94 @@ function Risk({ strategy }: { strategy: Strategy }) {
   const drawdown = known == null ? null : Math.max(0, known);
   const reduce = f.finite(strategy.drawdown_reduce);
   const shutdown = f.finite(strategy.drawdown_shutdown);
+  const limited = shutdown != null && shutdown > 0;
+  const room = limited && drawdown != null ? shutdown - drawdown : null;
+  // The fill and its colour glide; the number rolls to each value.
+  const shown = useGlide(drawdown);
+  const share = limited && shown != null ? shown / shutdown : null;
+  const reduceShare = limited && reduce != null && reduce > 0 ? clamp01(reduce / shutdown) : null;
   const level = drawdownLevel(strategy);
-  const tone = level === "ok" ? "" : level;
-  const room = shutdown != null && shutdown > 0 && drawdown != null ? shutdown - drawdown : null;
   return (
-    <Section id="rail-risk" title="Risk" aside={strategy.pnl_mark_valid === false ? <Tag tone="warning">Mark invalid</Tag> : null}>
-      <div className="rail__risk">
-        <div className="rail__big">
-          <span className={tone === "critical" ? "critical-text" : tone === "warning" ? "warning-text" : ""}>{drawdown == null ? "—" : f.fixed(drawdown, 2)}</span>
-          <span className="muted"> drawdown</span>
+    <Section id="rail-risk" icon="shield" title="Risk" aside={strategy.pnl_mark_valid === false ? <Tag tone="warning">Mark invalid</Tag> : null}>
+      <div
+        className={cx("risk", `risk--${level}`)}
+        style={{
+          ["--risk-fill" as string]: riskInk(share, reduceShare, "var(--color-ok)"),
+          ["--risk-ink" as string]: riskInk(share, reduceShare, "var(--color-text)"),
+          ["--risk-share" as string]: share == null ? 0 : clamp01(share),
+        }}
+      >
+        <div className="risk__figure">
+          <RollingNumber className="risk__value" value={drawdown} />
+          <span className="risk__of">{limited ? <>of {f.limit(shutdown)}</> : "no shutdown limit"}</span>
         </div>
-        <Meter value={shutdown && drawdown != null ? drawdown / shutdown : null} mark={shutdown && reduce ? reduce / shutdown : null} tone={tone} label="Drawdown against the limits" />
-        <div className="rail__scale">
+        <div
+          className="risk__track"
+          role="meter"
+          aria-label="Drawdown against the shutdown limit"
+          aria-valuemin={0}
+          aria-valuemax={limited ? shutdown : undefined}
+          aria-valuenow={drawdown ?? undefined}
+          aria-valuetext={drawdown == null ? "No drawdown reported" : limited ? `${f.fixed(drawdown, 2)} of ${f.limit(shutdown)}` : f.fixed(drawdown, 2)}
+        >
+          <span className="risk__fill" />
+          {reduceShare != null ? <span className="risk__tick" style={{ left: `${reduceShare * 100}%` }} /> : null}
+        </div>
+        <div className="risk__scale">
           <span>0</span>
-          <span>Reduce {f.limit(reduce)}</span>
-          <span>Shutdown {f.limit(shutdown)}</span>
+          {reduceShare != null ? (
+            <span className="risk__scale-mark" style={{ left: `${Math.min(78, Math.max(22, reduceShare * 100))}%` }}>Reduce {f.limit(reduce)}</span>
+          ) : null}
+          <span className="risk__scale-end">{limited ? `Shutdown ${f.limit(shutdown)}` : "Shutdown off"}</span>
         </div>
-        <div className="rail__kv"><span>High water</span><b>{f.fixed(strategy.high_water_mark, 2)}</b></div>
-        <div className="rail__kv"><span>Room to shutdown</span><b>{shutdown === 0 ? "no limit" : f.fixed(room, 2)}</b></div>
+        <dl className="risk__facts">
+          <div><dt>Room to shutdown</dt><dd>{limited ? f.fixed(room, 2) : "no limit"}</dd></div>
+          <div><dt>High water</dt><dd>{f.fixed(strategy.high_water_mark, 2)}</dd></div>
+        </dl>
       </div>
     </Section>
   );
 }
 
+/**
+ * Keys whose value changed since the last render, and which way: what a
+ * row needs to pulse once when its number moves. Nothing on the first
+ * render, nor when the scope (the strategy) changes.
+ */
+function useChanges(values: Map<string, number>, scope: unknown): Map<string, number> {
+  const last = useRef<{ scope: unknown; values: Map<string, number> } | null>(null);
+  const changed = useRef(new Map<string, number>());
+  const prior = last.current;
+  if (prior && prior.scope === scope) {
+    for (const [key, value] of values) {
+      const before = prior.values.get(key);
+      if (before != null && before !== value) changed.current.set(key, value > before ? 1 : -1);
+    }
+  } else {
+    changed.current = new Map();
+  }
+  useLayoutEffect(() => { last.current = { scope, values }; });
+  return changed.current;
+}
+
 function Positions({ strategy }: { strategy: Strategy }) {
   const positions = strategy.positions ?? [];
+  const changes = useChanges(new Map(positions.map(p => [p.instrument, Number(p.position) || 0])), strategy.strategy_id);
   return (
-    <Section id="rail-position" title="Position" aside={onlyPosition(strategy) != null ? <span className="muted">{f.compact(onlyPosition(strategy))}</span> : undefined}>
+    <Section id="rail-position" icon="layers" title="Position" aside={onlyPosition(strategy) != null ? <span className="muted">{f.compact(onlyPosition(strategy))}</span> : undefined}>
       {positions.length === 0 ? <p className="rail__none">No positions</p> : null}
       <ul className="rail__list">
         {positions.map(p => {
           const change = (Number(p.position) || 0) - (Number(p.starting_position) || 0);
+          const moved = changes.get(p.instrument);
           return (
             <li key={p.instrument} className="rail__position">
               <MarketName instrument={p.instrument} size="sm" />
               <span className="rail__position-value">
-                <b>{f.compact(p.position)} {parseMarket(p.instrument).base}</b>
+                {/* Keyed by the value, so each move pulses once, tinted the way it went. */}
+                <b key={String(p.position)} className={cx(moved != null && "rail__pulse", moved === 1 && "rail__pulse--up", moved === -1 && "rail__pulse--down")}>
+                  {f.compact(p.position)} {parseMarket(p.instrument).base}
+                </b>
                 <span className={f.tone(change)}>{change > 0 ? "+" : ""}{f.quantity(change)} this run</span>
               </span>
             </li>
@@ -85,7 +148,7 @@ function PendingNote({ strategy }: { strategy: Strategy }) {
 
 function Funds({ strategy }: { strategy: Strategy }) {
   return (
-    <Section id="rail-funds" title="Funds" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("orders")}>Wallets</Button>}>
+    <Section id="rail-funds" icon="wallet" title="Funds" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("orders")}>Wallets</Button>}>
       <FundsSummary strategy={strategy} />
     </Section>
   );
@@ -103,7 +166,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
   if (readOnly) {
     const tone = strategy.mode === "Stopped" ? "critical" : strategy.mode === "Normal" ? "ok" : "warning";
     return (
-      <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
+      <Section id="rail-mode" icon="sliders" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
         <div className="rail__mode-text"><StatusDot tone={tone} /> {f.modeLabel(strategy.mode)}</div>
         <PendingNote strategy={strategy} />
         {readOnlyNote}
@@ -111,7 +174,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
     );
   }
   return (
-    <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
+    <Section id="rail-mode" icon="sliders" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
       <Segmented
         pills
         label="Mode"
@@ -151,7 +214,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
 function Fills({ strategy }: { strategy: Strategy }) {
   const fills = (state.fillTape.get(strategy.strategy_id) ?? []).slice(-11).reverse();
   return (
-    <Section id="rail-fills" title="Our fills" aside={<span className="muted">{(Number(strategy.fills) || 0).toLocaleString("en-US")} total</span>}>
+    <Section id="rail-fills" icon="orders" title="Our fills" aside={<span className="muted">{(Number(strategy.fills) || 0).toLocaleString("en-US")} total</span>}>
       <FeedList
         label="Our latest fills"
         items={fills}
@@ -174,11 +237,40 @@ function Fills({ strategy }: { strategy: Strategy }) {
   );
 }
 
-function StrategyRail({ strategy }: { strategy: Strategy }) {
+/**
+ * The open panel. Reports which section is at the top as it scrolls, so the
+ * panel's header can say where in the panel the reader is.
+ */
+function StrategyRail({ strategy, onWhere }: { strategy: Strategy; onWhere: (title: string | null) => void }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let frame = 0;
+    const spy = () => {
+      frame = 0;
+      let current: string | null = null;
+      // The last section whose top has gone under the header line.
+      for (const section of el.querySelectorAll<HTMLElement>(".rail__section")) {
+        if (section.offsetTop - el.scrollTop <= 1) current = section.dataset.title ?? null;
+      }
+      onWhere(current);
+    };
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(spy); };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    spy();
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [onWhere]);
   return (
-    <div className="rail">
-      <div className="rail__alerts" id="rail-alerts"><AlertSlot strategyId={strategy.strategy_id} /></div>
+    <div className="rail" ref={scroller}>
+      <div className="rail__alerts" id="rail-alerts"><AlertSlot strategyId={strategy.strategy_id} flip="rail-alerts" /></div>
       <Risk strategy={strategy} />
+      <Section id="rail-health" icon="pulse" title="Last hour">
+        <HealthStrip id={strategy.strategy_id} compact />
+      </Section>
       <Mode strategy={strategy} />
       <Positions strategy={strategy} />
       {wallets(strategy).length ? <Funds strategy={strategy} /> : null}
@@ -257,6 +349,7 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
   const items: { id: string; icon: IconName; title: string; label: string; mark?: ReactNode }[] = [
     { id: "rail-alerts", title: "Alerts", icon: "bell", label: `${alerts.length} alert${alerts.length === 1 ? "" : "s"}`, mark: alerts.length ? <Badge className="rail-strip__badge" tone={worst ?? "neutral"}>{alerts.length}</Badge> : null },
     { id: "rail-risk", title: "Risk", icon: "shield", label: "Drawdown", mark: level !== "ok" ? <span className="rail-strip__dot"><StatusDot tone={level} /></span> : null },
+    { id: "rail-health", title: "Last hour", icon: "pulse", label: "Health, last hour" },
     { id: "rail-mode", title: "Mode", icon: "sliders", label: "Mode", mark: strategy.mode !== "Normal" ? <span className="rail-strip__dot"><StatusDot tone={strategy.mode === "Stopped" ? "critical" : "warning"} /></span> : null },
     { id: "rail-position", title: "Position", icon: "layers", label: onlyPosition(strategy) != null ? `Position ${f.compact(onlyPosition(strategy))}` : "Positions" },
     { id: "rail-fills", title: "Our fills", icon: "orders", label: "Our fills" },
@@ -291,8 +384,11 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
           onBlur={hide}
           onClick={() => onOpen(item.id)}
         >
-          <Icon name={item.icon} size={18} />
-          {item.mark}
+          {/* The icon and its mark move as one when the panel folds or opens. */}
+          <span className="rail-strip__glyph" data-flip={item.id}>
+            <Icon name={item.icon} size={18} />
+            {item.mark}
+          </span>
         </button>
       ))}
       {shown && peek ? (
@@ -305,16 +401,109 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
   );
 }
 
+// ---------- folding and opening ----------
+
+const FOLD_MS = 420;
+const FOLD_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
+
+interface FoldSnapshot {
+  /** Where each section's icon was, before the change. */
+  icons: Map<string, DOMRect>;
+  /** The open panel as it last looked, kept on screen while it folds away. */
+  ghost: HTMLElement | null;
+  scrollTop: number;
+}
+
+function snapshot(panel: HTMLElement | null, folding: boolean): FoldSnapshot | null {
+  if (!panel) return null;
+  const icons = new Map<string, DOMRect>();
+  for (const el of panel.querySelectorAll<HTMLElement>("[data-flip]")) icons.set(el.dataset.flip as string, el.getBoundingClientRect());
+  const rail = folding ? panel.querySelector<HTMLElement>(".rail") : null;
+  return { icons, ghost: rail ? (rail.cloneNode(true) as HTMLElement) : null, scrollTop: rail?.scrollTop ?? 0 };
+}
+
+/**
+ * One movement, not a swap. Opening, each icon of the strip flies to its
+ * section's header while the sections arrive behind it, one after another.
+ * Folding, the open panel stays as a picture that fades while each section's
+ * icon flies back to its place in the strip. The panel's width moves at the
+ * same time and on the same curve (the frame's own transition).
+ */
+function playFold(panel: HTMLElement, before: FoldSnapshot, folded: boolean) {
+  const options = { duration: FOLD_MS, easing: FOLD_EASE };
+  const body = panel.querySelector<HTMLElement>(".right-panel__body");
+  body?.classList.add("is-moving");
+  window.setTimeout(() => body?.classList.remove("is-moving"), FOLD_MS + 40);
+  for (const el of panel.querySelectorAll<HTMLElement>("[data-flip]")) {
+    const from = before.icons.get(el.dataset.flip as string);
+    if (!from) continue;
+    const to = el.getBoundingClientRect();
+    if (!to.width || !from.width) continue;
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    const scale = from.width / to.width;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${scale})` }, { transform: "none" }], options);
+  }
+  if (folded) {
+    const ghost = before.ghost;
+    if (!body || !ghost) return;
+    ghost.classList.add("rail--ghost");
+    ghost.removeAttribute("id");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.setAttribute("inert", "");
+    // Its icons are the ones flying; the picture keeps only the rest.
+    for (const icon of ghost.querySelectorAll<HTMLElement>("[data-flip]")) icon.style.visibility = "hidden";
+    body.appendChild(ghost);
+    ghost.scrollTop = before.scrollTop;
+    ghost.animate([{ opacity: 1, filter: "blur(0)" }, { opacity: 0, filter: "blur(3px)" }], { duration: FOLD_MS * 0.6, easing: "ease-out", fill: "forwards" })
+      .finished.finally(() => ghost.remove());
+    return;
+  }
+  // Opening: the header's title and each section after its icon, in order.
+  const parts = [
+    ...panel.querySelectorAll<HTMLElement>(".right-panel__title"),
+    ...panel.querySelectorAll<HTMLElement>(".rail__alerts .alert-slot__text, .rail__alerts .alert-slot > .ds-button, .rail__head > :not([data-flip]), .rail__section > :not(.rail__head)"),
+  ];
+  const order = new Map<Element, number>();
+  let index = 0;
+  for (const part of parts) {
+    const group = part.closest(".rail__section, .rail__alerts, .right-panel__head") ?? part;
+    if (!order.has(group)) order.set(group, index++);
+    part.animate(
+      [{ opacity: 0, transform: "translateX(14px)" }, { opacity: 1, transform: "none" }],
+      { duration: FOLD_MS * 0.8, easing: FOLD_EASE, delay: 60 + (order.get(group) as number) * 40, fill: "backwards" },
+    );
+  }
+}
+
 /** The right-hand panel for the strategy on screen, full height, foldable. */
 export function RightPanel({ strategy }: { strategy: Strategy }) {
   const collapsed = state.prefs.railCollapsed;
+  const panel = useRef<HTMLElement>(null);
+  const [where, setWhere] = useState<string | null>(null);
+  // Folding can be asked for from several places (the button, P, the resize
+  // handle, a narrow window): noticed here, while the old panel is still on
+  // screen, so it can be measured before it changes.
+  const was = useRef(collapsed);
+  const pending = useRef<FoldSnapshot | null>(null);
+  if (was.current !== collapsed) {
+    was.current = collapsed;
+    pending.current = reducedMotion() ? null : snapshot(panel.current, collapsed);
+  }
+  useLayoutEffect(() => {
+    const before = pending.current;
+    pending.current = null;
+    if (before && panel.current) playFold(panel.current, before, collapsed);
+    if (collapsed) setWhere(null);
+  }, [collapsed]);
   const open = (section: string) => {
     setPref("railCollapsed", false);
     requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView?.({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" }));
   };
   const shell = () => document.querySelector<HTMLElement>(".shell");
   return (
-    <aside className={cx("right-panel", collapsed && "right-panel--collapsed")} aria-label="Strategy at a glance">
+    <aside ref={panel} className={cx("right-panel", collapsed && "right-panel--collapsed")} aria-label="Strategy at a glance">
       {collapsed ? null : (
         <ResizeHandle
           label="Resize side panel"
@@ -330,7 +519,8 @@ export function RightPanel({ strategy }: { strategy: Strategy }) {
       <header className="right-panel__head">
         {collapsed ? null : (
           <div className="right-panel__title">
-            <span className="ds-section-label">At a glance</span>
+            {/* Which section is at the top; changes cross-fade. */}
+            <RollingText className="ds-section-label right-panel__where">{where ?? "At a glance"}</RollingText>
             <b>{f.strategyName(strategy.strategy_id)}</b>
           </div>
         )}
@@ -342,11 +532,15 @@ export function RightPanel({ strategy }: { strategy: Strategy }) {
             label={collapsed ? "Open side panel" : "Fold side panel"}
             shortcut="p"
             aria-pressed={!collapsed}
+            data-flip="fold"
             onClick={() => setPref("railCollapsed", !collapsed)}
           />
         </div>
       </header>
-      {collapsed ? <RailStrip strategy={strategy} onOpen={open} /> : <StrategyRail strategy={strategy} />}
+      {/* Laid out at the open width and held to the right, so opening uncovers it rather than squeezing it. */}
+      <div className="right-panel__body">
+        {collapsed ? <RailStrip strategy={strategy} onOpen={open} /> : <StrategyRail strategy={strategy} onWhere={setWhere} />}
+      </div>
     </aside>
   );
 }
