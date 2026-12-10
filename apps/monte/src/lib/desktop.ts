@@ -1,0 +1,108 @@
+// What the desktop app adds to the console: notifications from the system,
+// the menu bar item and Dock badge, and views in windows of their own. The
+// app serves the console itself and marks the page with a meta tag; in a
+// browser the tag is absent and every call here does nothing, so the views
+// call these without asking where they run.
+//
+// The calls go to the app's local server on the page's own origin (the app
+// refuses them from any other page), not through a script bridge, so the
+// console needs no desktop library.
+
+/** Whether the console runs inside the desktop app. */
+export const isDesktop = typeof document !== "undefined" && document.querySelector('meta[name="monte-desktop"]') != null;
+
+/** Windows opened from the main one: they show a view but keep no preferences, so they never overwrite the main window's. */
+export const isSecondaryWindow = isDesktop && new URLSearchParams(window.location.search).has("window");
+
+function post(path: string, body: unknown) {
+  if (!isDesktop) return;
+  void fetch(`/__desktop/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {
+    // The app is quitting or restarting its server; the next update resends everything.
+  });
+}
+
+/** A system notification; clicking it brings the app forward, on whatever view it was left. */
+export function notify(title: string, body: string) {
+  post("notify", { title, body });
+}
+
+export type SignalDot = "critical" | "warning" | "frozen" | null;
+
+export interface StrategyLine {
+  id: string;
+  name: string;
+  severity: "critical" | "warning" | "ok";
+  /** Ready to show: "+12.3 USDC". */
+  pnl: string;
+}
+
+export interface Signal {
+  /** The same words as the tab title: "2 critical alerts", "Disconnected"… */
+  headline: string;
+  dot: SignalDot;
+  /** Open alerts, for the Dock badge. */
+  open: number;
+  strategies: StrategyLine[];
+}
+
+let lastSignal = "";
+
+/** Updates the menu bar item and the Dock badge; sends only what changed. */
+export function signal(next: Signal) {
+  if (!isDesktop || isSecondaryWindow) return;
+  const text = JSON.stringify(next);
+  if (text === lastSignal) return;
+  lastSignal = text;
+  post("signal", next);
+}
+
+/** Brings the main window forward on `hash`, from another window. */
+export function focusMain(hash: string) {
+  post("focus", { hash });
+}
+
+/** Opens the watch window, or closes it if it is open. */
+export function toggleWatch() {
+  post("watch", {});
+}
+
+/** Opens the drawer on its screen edge, or closes it. */
+export function toggleDrawer() {
+  post("drawer/toggle", {});
+}
+
+export interface Box { x: number; y: number; w: number; h: number }
+
+/**
+ * The usable area of every screen, the camera notch of each (null where
+ * there is none) and the drawer window's frame, in screen points.
+ */
+export async function drawerGeometry(): Promise<{ screens: Box[]; notches?: (Box | null)[]; frame: Box } | null> {
+  if (!isDesktop) return null;
+  try {
+    const response = await fetch("/__desktop/drawer", { cache: "no-store" });
+    const body = await response.json();
+    return body && Array.isArray(body.screens) && body.screens.length ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Moves and sizes the drawer window. Resolves once the window has moved, so
+ * a caller sending one frame at a time never queues stale ones.
+ */
+export async function placeDrawer(frame: Box, options: { animate?: boolean; show?: boolean; shadow?: boolean } = {}): Promise<void> {
+  if (!isDesktop) return;
+  try {
+    const body = { ...frame, animate: !!options.animate, show: !!options.show, ...(options.shadow == null ? {} : { shadow: options.shadow }) };
+    await fetch("/__desktop/drawer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    // The app is going away; nothing to move.
+  }
+}
+
+/** Opens `hash` (a route such as `#/strategy/x`) in a window of its own. */
+export function openWindow(hash: string, title: string) {
+  post("window", { hash, title });
+}
