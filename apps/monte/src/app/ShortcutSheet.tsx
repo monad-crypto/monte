@@ -6,7 +6,7 @@ import { setPref, state, useTopics } from "../lib/store.ts";
 import { followers, isCharacterShortcut, usePendingStep, type Scope, type Shortcut } from "./keys.ts";
 import "./shortcuts.css";
 
-const SCOPE_TITLE: Record<Scope, string> = { global: "Everywhere", overview: "Overview", strategy: "Strategy page", markets: "Instruments page" };
+const SCOPE_TITLE: Record<Scope, string> = { global: "Everywhere", overview: "Overview", strategy: "Strategy page", markets: "Instruments page", settings: "Settings", watch: "Watch window", drawer: "Drawer" };
 
 export function ShortcutSheet({ shortcuts, scope, onClose }: { shortcuts: Shortcut[]; scope: Scope; onClose: () => void }) {
   useTopics("prefs");

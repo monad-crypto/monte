@@ -18,6 +18,9 @@ import { openSection } from "../features/strategy/openSection.ts";
 import { VIEW_KEYS, VIEWS, sortedStrategies } from "../features/strategies/model.tsx";
 import { toggleExpanded } from "../features/books/Ladder.tsx";
 import { navigate, type Route } from "./router.ts";
+import { goBack, goForward } from "./history.ts";
+import { canPopOut, popOut, popOutMarket } from "./popout.ts";
+import { toggleDrawer, toggleWatch } from "../lib/desktop.ts";
 import type { Shortcut } from "./keys.ts";
 
 /** Where the open side panel floats over the books (shell.css). */
@@ -106,7 +109,7 @@ function stepLevels(pref: "levels" | "bookLevels", step: number) {
 }
 
 /** The landmarks F6 moves between, in reading order. */
-const REGIONS = [".topbar", ".frame__page", ".right-panel"];
+const REGIONS = [".sidenav", ".topbar", ".frame__page", ".right-panel"];
 
 function cycleRegion(step: number) {
   const regions = REGIONS.map(s => document.querySelector<HTMLElement>(s)).filter((el): el is HTMLElement => el != null && el.offsetParent !== null);
@@ -194,6 +197,23 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
     { id: "attention-next", keys: "n", label: "Next strategy needing attention", group: "General", scope: "global", run: () => goToAttention(1, deps), command: { icon: "alert" } },
     { id: "attention-prev", keys: "shift+n", label: "Previous strategy needing attention", group: "General", scope: "global", run: () => goToAttention(-1, deps) },
     { id: "region", keys: "F6", also: ["shift+F6"], label: "Move between top bar, page and side panel", group: "General", scope: "global", run: event => cycleRegion(event.shiftKey ? -1 : 1) },
+    ...(canPopOut ? [{
+      id: "window", keys: "mod+n", label: "Open this view in a new window (the focused book, on Instruments)", group: "General", scope: "global" as const,
+      run: () => {
+        const card = focusedSlot()?.querySelector<HTMLElement>("[data-instrument]");
+        if (card?.dataset.instrument) popOutMarket(card.dataset.instrument);
+        else popOut();
+      },
+      command: { icon: "popout" as const, label: "Open in a new window" },
+    }, {
+      id: "watch", keys: "mod+shift+m", label: "Open or close the watch window, kept above other apps", group: "General", scope: "global" as const,
+      run: () => toggleWatch(),
+      command: { icon: "pulse" as const, label: "Watch window" },
+    }, {
+      id: "drawer", keys: "mod+shift+d", label: "Open or close the drawer on the screen edge", group: "General", scope: "global" as const,
+      run: () => toggleDrawer(),
+      command: { icon: "panelRight" as const, label: "Drawer" },
+    }] : []),
     {
       id: "theme", keys: "shift+t", label: "Switch light or dark theme", group: "General", scope: "global",
       run: () => setPref("theme", state.prefs.theme === "dark" ? "light" : "dark"),
@@ -202,7 +222,12 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
     // Go to
     { id: "go-overview", keys: "g o", label: "Overview", group: "Go to", scope: "global", run: () => navigate({ page: "overview" }) },
     { id: "go-instruments", keys: "g i", label: "Instruments", group: "Go to", scope: "global", run: () => navigate({ page: "markets" }) },
-    { id: "go-switcher", keys: "g s", label: "Strategy list", group: "Go to", scope: "global", run: () => { press(".topnav__switcher"); } },
+    // The open strategy's link if there is one, else the first: arrows and Tab go on from there.
+    { id: "go-switcher", keys: "g s", label: "Strategy list", group: "Go to", scope: "global", run: () => { document.querySelector<HTMLElement>(".sidenav__strategy[aria-current=page], .sidenav__strategy")?.focus(); } },
+    { id: "go-back", keys: "mod+[", label: "Back", group: "Go to", scope: "global", run: () => goBack() },
+    { id: "go-forward", keys: "mod+]", label: "Forward", group: "Go to", scope: "global", run: () => goForward() },
+    { id: "go-settings", keys: "g ,", label: "Settings", group: "Go to", scope: "global", run: () => navigate({ page: "settings" }) },
+    { id: "nav-fold", keys: "mod+b", label: "Fold or unfold the navigation", group: "Go to", scope: "global", run: () => setPref("navCollapsed", !state.prefs.navCollapsed) },
     {
       id: "go-strategy", keys: "g 1", also: ["2", "3", "4", "5", "6", "7", "8", "9"].map(n => `g ${n}`), label: "Strategy 1 to 9, in the list's order", group: "Go to", scope: "global",
       run: event => {
