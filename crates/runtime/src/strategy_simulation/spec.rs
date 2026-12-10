@@ -239,6 +239,12 @@ impl SimulationSpec {
                 bail!("duplicate simulation strategy case name {}", case.name);
             }
             case.strategy.validate_with_registry(validation_registry)?;
+            if case.strategy.portfolio_policy.is_some() && self.strategy_cases.len() != 1 {
+                bail!("portfolio policy currently supports a single shared strategy case");
+            }
+            if case.output.portfolio_jsonl.is_some() && case.strategy.portfolio_policy.is_none() {
+                bail!("portfolio_jsonl requires portfolio_policy");
+            }
             if let Some((instrument, position)) = case
                 .starting_positions
                 .iter()
@@ -512,6 +518,8 @@ impl From<ClockSpec> for SimulatorClock {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OutputSpec {
+    #[serde(default)]
+    pub(crate) portfolio_jsonl: Option<PathBuf>,
     /// Strategy submits, cancels, modifies, and IOC submits.
     #[serde(default)]
     pub(crate) actions_csv: Option<PathBuf>,
@@ -539,6 +547,7 @@ impl OutputSpec {
             &self.fills_csv,
             &self.states_csv,
             &self.summary_json,
+            &self.portfolio_jsonl,
         ]
         .into_iter()
         .flatten()

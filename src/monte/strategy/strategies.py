@@ -90,6 +90,8 @@ class Strategy:
     #: When the Strategy may place orders; outside them it only cancels.
     #: ``None`` trades at any time.
     trading_hours: TradingHours | None = None
+    #: Optional experimental shared marked-dollar quoting and risk policy.
+    portfolio_policy: Mapping[str, int | float] | None = None
 
     def to_dict(self) -> JsonObject:
         signal_objects = self._signal_closure()
@@ -123,6 +125,8 @@ class Strategy:
             payload["pnl_mark_signal"] = _pnl_mark_signal_to_json(self.pnl_mark_signal)
         if self.trading_hours is not None:
             payload["trading_hours"] = self.trading_hours.to_json()
+        if self.portfolio_policy is not None:
+            payload["portfolio_policy"] = dict(self.portfolio_policy)
         return canonicalize_payload(payload)
 
     def to_json(self, *, indent: int | None = 2) -> str:

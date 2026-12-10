@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 mod actor_config;
 mod clmm_validation;
 mod iteration_validation;
+mod portfolio;
 mod price_collar;
+pub use portfolio::PortfolioPolicyConfig;
 mod trading_hours;
 mod validation;
 
@@ -1341,6 +1343,8 @@ pub struct PostTradeConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StrategyConfig {
+    #[serde(default)]
+    pub portfolio_policy: Option<PortfolioPolicyConfig>,
     #[serde(default, deserialize_with = "actor_config::deserialize_actors")]
     pub actors: Vec<ActorConfig>,
     #[serde(default)]
@@ -1507,6 +1511,9 @@ impl StrategyConfig {
             &mut errors,
         );
         validate_pnl_monitor_params(&self.pnl_monitor_params, &mut errors);
+        if let Some(policy) = &self.portfolio_policy {
+            if let Err(message) = policy.validate() { errors.push(ValidationError::new("portfolio_policy", message)); }
+        }
         finish_validation(errors)
     }
 

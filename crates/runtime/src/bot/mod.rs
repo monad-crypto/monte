@@ -60,6 +60,7 @@ mod envelope_timing;
 mod feed_silence;
 mod kuru_live;
 mod live;
+mod paper;
 mod multi_venue;
 mod strategy_control;
 
@@ -144,6 +145,9 @@ fn run_with_registry(
     extension: Option<ExtensionBuildInfo<'_>>,
 ) -> Result<String, CliError> {
     let args = CliArgs::parse(args)?;
+    if matches!(args.mode, CliMode::PaperLive(_)) && args.secrets_env_path.is_some() {
+        return Err(CliError::Usage("paper mode does not load secrets files".into()));
+    }
     if let Some(path) = &args.secrets_env_path {
         load_secrets_env(path)?;
     }
@@ -183,6 +187,8 @@ fn run_with_registry(
                 args.config_path.to_string_lossy()
             ))
         }
+        CliMode::PaperLive(settings) => paper::run(&config,&args.config_path,args.prod_strategy_id,settings,
+            run_output(&config,args.output_dir.as_deref())?,registry,extension),
         CliMode::ShadowLive(settings) => run_shadow_live(
             &config,
             &args.config_path,
@@ -333,7 +339,7 @@ fn run_shadow_live(
     let mut client = NatsClient::connect(&settings.nats_addr, "monte-shadow-bot", &subjects)
         .map_err(|error| CliError::Shadow(format!("{error:#}")))?;
     let mut stats = ShadowLiveStats::default();
-    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
+    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output, true)?;
     runtime.strategy_log.attach(&comms);
     runtime
         .strategy_log
@@ -707,6 +713,7 @@ fn start_strategy_comms(
     prod_strategy_id: u64,
     settings: &ShadowLiveSettings,
     output: &RunOutput,
+    monitor_wallets: bool,
 ) -> Result<strategy_control::StrategyComms, CliError> {
     let mut comms = strategy_control::StrategyComms::start(
         settings.nats_addr.clone(),
@@ -717,11 +724,11 @@ fn start_strategy_comms(
         settings.strategy_control_subject.clone(),
         output.strategy_log(),
     );
-    comms.context.wallet_monitors = config
+    if monitor_wallets { comms.context.wallet_monitors = config
         .venues
         .iter()
         .filter_map(crate::wallet_telemetry::WalletMonitor::start)
-        .collect();
+        .collect(); }
     Ok(comms)
 }
 

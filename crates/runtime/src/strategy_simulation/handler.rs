@@ -3,6 +3,7 @@ use super::output::SimulationPostTradeSink;
 #[cfg(feature = "profiling")]
 use super::profile::{SimulationHandlerProfile, profile_start, record_profile_counter};
 use super::records::{SimulationStateRecord, record_latest_metrics_and_state};
+use anyhow::{Result, anyhow};
 use monte_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use monte_engine::{ClockTick, EventLoopHandler, MarketDataEngine, MarketDataPacket};
 use monte_execution::{ExecutionVenue, OrderEvent, OrderRequest};
@@ -12,7 +13,6 @@ use monte_simulator::{MultiInstrumentOrderBookExchangeSimulator, SimulatorTimeli
 use monte_strategy::{
     StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics, StrategyRunner,
 };
-use anyhow::{Result, anyhow};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct SimulationReplayHandler {
@@ -59,7 +59,7 @@ impl SimulationReplayHandler {
         }
     }
 
-    fn record_strategy_cycle(&mut self, timestamp: Timestamp, cycle: &StrategyEngineCycle) {
+    fn record_strategy_cycle(&mut self, timestamp: Timestamp, cycle: &StrategyEngineCycle) -> Result<()> {
         #[cfg(feature = "profiling")]
         let record_start = profile_start(self.profile.enabled());
         record_latest_metrics_and_state(
@@ -77,6 +77,8 @@ impl SimulationReplayHandler {
         );
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.record_strategy_cycle, record_start);
+        self.runner.post_trade_sink.write_portfolio_snapshot(timestamp, &self.runner.engine)?;
+        Ok(())
     }
 
     pub(crate) fn poll_venue_and_record(
@@ -167,7 +169,7 @@ impl SimulationReplayHandler {
             .runner
             .on_deadline(timestamp, trigger)
             .map_err(|error| anyhow!("failed to process deadline: {error:?}"))?;
-        self.record_strategy_cycle(timestamp, &cycle);
+        self.record_strategy_cycle(timestamp, &cycle)?;
         Ok(())
     }
 
@@ -211,7 +213,7 @@ impl SimulationReplayHandler {
             .map_err(|error| anyhow!("failed to process time clock: {error:?}"))?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_time_clock, strategy_start);
-        self.record_strategy_cycle(tick.timestamp_ns, &cycle);
+        self.record_strategy_cycle(tick.timestamp_ns, &cycle)?;
         Ok(())
     }
 
@@ -230,7 +232,7 @@ impl SimulationReplayHandler {
             .map_err(|error| anyhow!("failed to process strategy packet: {error:?}"))?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_market_data, strategy_start);
-        self.record_strategy_cycle(timestamp, &cycle);
+        self.record_strategy_cycle(timestamp, &cycle)?;
         Ok(())
     }
 }

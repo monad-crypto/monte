@@ -1,0 +1,97 @@
+//! Bounded one-second native state telemetry for a read-only replay portal.
+use monte_core::{Side, Timestamp};
+use monte_strategy::StrategyEngine;
+use serde_json::json;
+use std::{
+    fs::File,
+    io::{self, BufWriter, Write},
+    path::Path,
+};
+
+pub(crate) struct PortfolioOutput {
+    writer: BufWriter<File>,
+    next_ns: Timestamp,
+    bytes: usize,
+    latest_path: std::path::PathBuf,
+}
+
+impl PortfolioOutput {
+    pub(crate) fn create(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            writer: BufWriter::new(File::create(path)?),
+            next_ns: 0,
+            bytes: 0,
+            latest_path: path.with_extension("latest.json"),
+        })
+    }
+    pub(crate) fn write(
+        &mut self,
+        timestamp: Timestamp,
+        engine: &StrategyEngine,
+        fees: f64,
+        fills: usize,
+        cancels: usize,
+    ) -> io::Result<()> {
+        if timestamp < self.next_ns {
+            return Ok(());
+        }
+        self.next_ns = timestamp.saturating_add(1_000_000_000);
+        let policy = engine
+            .strategy
+            .portfolio_policy
+            .as_ref()
+            .ok_or_else(|| io::Error::other("portfolio telemetry requires portfolio policy"))?;
+        let positions = engine.strategy.positions_by_instrument();
+        let exposure = policy.exposure(positions, &engine.order_manager);
+        let pnl_marks = engine
+            .pnl_mark_values()
+            .unwrap_or_else(|| policy.marks.clone());
+        let pnl = engine.strategy.state.quote_pnl
+            + positions
+                .iter()
+                .map(|(i, q)| q * pnl_marks.get(i).copied().unwrap_or(0.0))
+                .sum::<f64>();
+        let markets: Vec<_> = engine.strategy.actors().iter().map(|slot| {
+            let position = engine.strategy.position_for_instrument(&slot.instrument);
+            let q = policy.quote(&slot.instrument,slot.tick_size,slot.order_rules,positions);
+            let fv = engine.market_data.signal_snapshot(&slot.valuation)
+                .filter(|s| s.is_valid).and_then(|s| s.value.as_f64());
+            let price = |side| engine.order_manager.orders().values()
+                .find(|o| o.is_open() && o.instrument == slot.instrument && o.side == side).map(|o|o.price);
+            let references: std::collections::BTreeMap<_,_> = policy.config.reference_diagnostics.get(&slot.instrument).into_iter().flat_map(|m|m.iter()).map(|(key,id)| (key,engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()))).collect();
+            json!({"instrument":slot.instrument.as_str(),"fair_value":fv,"position":position,
+                "pnl_mark_price":pnl_marks.get(&slot.instrument).copied(),
+                "position_usd":position * policy.marks.get(&slot.instrument).copied().unwrap_or(0.0),
+                "valid":policy.ready(),"reason":if policy.ready(){"valid · portfolio pressure + causal range"}else{"warming up / stale or invalid feed"},
+                "quantity":q.quantity,"tick_size":slot.tick_size,"references":references,
+                "bid":{"price":price(Side::Buy),"target_ticks":q.bid_target_ticks,"inner_ticks":q.bid_inner_ticks,"outer_ticks":q.bid_outer_ticks},
+                "ask":{"price":price(Side::Sell),"target_ticks":q.ask_target_ticks,"inner_ticks":q.ask_inner_ticks,"outer_ticks":q.ask_outer_ticks}})
+        }).collect();
+        let open_orders: Vec<_> = engine.order_manager.orders().values().filter(|o|o.is_open()).map(|o|json!({
+            "id":o.internal_order_id.as_str(),"instrument":o.instrument.as_str(),"side":format!("{:?}",o.side),
+            "price":o.price,"remaining_quantity":o.remaining_quantity,"status":format!("{:?}",o.status),"post_only":o.post_only})).collect();
+        let feed_health:Vec<_>=engine.market_data.feeds.keys().map(|i|json!({"instrument":i.as_str(),"valid":engine.market_data.feed_is_valid(i),"stale":engine.market_data.feed_is_stale(i),"gapped":engine.market_data.feed_is_gapped(i),"crossed":engine.market_data.feed_is_crossed(i)})).collect();
+        let row = json!({"market_time_ns":timestamp,"pnl_after_fees":pnl,"fees_paid":fees,
+            "net_exposure":exposure.net,"gross_exposure":exposure.gross,
+            "reserved_net":exposure.reserved_net,"reserved_gross":exposure.reserved_gross,
+            "high_water_mark":engine.strategy.state.high_water_mark,
+            "drawdown":(engine.strategy.state.high_water_mark-pnl).max(0.0),
+            "fill_count":fills,"cancel_count":cancels,"open_order_count":open_orders.len(),
+            "open_orders":open_orders,"markets":markets,"feed_health":feed_health,"risk_rejections":policy.rejected_orders,
+            "risk_reason":policy.last_gate_reason,"strategy_mode":format!("{:?}",engine.strategy.state.mode)});
+        let mut bytes = serde_json::to_vec(&row)?;
+        bytes.push(b'\n');
+        self.bytes += bytes.len();
+        if self.bytes > 64 * 1024 * 1024 {
+            return Err(io::Error::other("portfolio telemetry exceeds64MiB"));
+        }
+        self.writer.write_all(&bytes)?;
+        self.writer.flush()?;
+        let temporary = self.latest_path.with_extension("tmp");
+        std::fs::write(&temporary, &bytes)?;
+        std::fs::rename(temporary, &self.latest_path)
+    }
+    pub(crate) fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}

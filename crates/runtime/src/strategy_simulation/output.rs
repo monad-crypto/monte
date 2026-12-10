@@ -3,14 +3,14 @@ use super::{
     spec::OutputSpec,
     summary::{SimulationSummary, SimulationSummaryBuilder},
 };
+use anyhow::{Context, Result};
 use monte_core::{BookEvent, InstrumentId};
 use monte_execution::OrderEvent;
 use monte_post_trade::{
-    ActionRecord, BboRecord, FillRecord, PostTradeRecord, PostTradeResponseRecord,
-    PostTradeSink, SimulationCsvWriter,
+    ActionRecord, BboRecord, FillRecord, PostTradeRecord, PostTradeResponseRecord, PostTradeSink,
+    SimulationCsvWriter,
 };
 use monte_strategy::StrategyEngine;
-use anyhow::{Context, Result};
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -29,6 +29,8 @@ pub(crate) struct SimulationOutputCounts {
 
 pub(crate) struct SimulationPostTradeSink {
     writer: SimulationCsvWriter<BufWriter<File>>,
+    portfolio: Option<super::portfolio_output::PortfolioOutput>,
+    total_fees: f64,
     summary: SimulationSummaryBuilder,
     counts: SimulationOutputCounts,
     instruments_by_internal_order_id: BTreeMap<String, InstrumentId>,
@@ -37,6 +39,8 @@ pub(crate) struct SimulationPostTradeSink {
 impl SimulationPostTradeSink {
     pub(crate) fn create(output: &OutputSpec, engine: &StrategyEngine) -> io::Result<Self> {
         Ok(Self {
+            portfolio: output.portfolio_jsonl.as_deref().map(super::portfolio_output::PortfolioOutput::create).transpose()?,
+            total_fees: 0.0,
             writer: SimulationCsvWriter::create(
                 output.actions_csv.as_deref(),
                 output.responses_csv.as_deref(),
@@ -74,7 +78,16 @@ impl SimulationPostTradeSink {
     }
 
     pub(crate) fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
+        self.writer.flush()?;
+        if let Some(portfolio) = &mut self.portfolio { portfolio.flush()?; }
+        Ok(())
+    }
+
+    pub(crate) fn write_portfolio_snapshot(&mut self, timestamp: monte_core::Timestamp, engine: &StrategyEngine) -> io::Result<()> {
+        if let Some(portfolio) = &mut self.portfolio {
+            portfolio.write(timestamp, engine, self.total_fees, self.counts.response_fills, self.counts.action_cancels)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn counts(&self) -> SimulationOutputCounts {
@@ -108,7 +121,8 @@ impl SimulationPostTradeSink {
 
     fn record_response(&mut self, record: &SimulationResponseRecord) -> Result<()> {
         self.counts.responses += 1;
-        if matches!(record, SimulationResponseRecord::Fill(_)) {
+        if let SimulationResponseRecord::Fill(fill) = record {
+            self.total_fees += fill.fee_quote;
             self.counts.response_fills += 1;
         }
         self.summary.record_response(record)?;

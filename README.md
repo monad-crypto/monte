@@ -207,3 +207,41 @@ The software is provided “as is,” without warranty of any kind, as set out i
 Nothing in this repository is investment, financial, trading, legal, or tax advice, or a recommendation to buy, sell, or trade any asset. Any strategies, parameters, or examples included are illustrative only and are not represented as profitable or suitable for live trading.
 
 You are solely responsible for your use of this software and for complying with all laws and regulations that apply to you, including those governing market manipulation, spoofing, wash trading, algorithmic trading, licensing or registration, and sanctions. Inclusion of any venue, protocol, or integration does not imply endorsement of, or affiliation with, that venue or protocol.
+
+### Experimental Market Making V1 (live paper only)
+
+`monte_bot --paper-live` consumes the existing public NATS feeds and uses Monte's
+native order-book queue simulator in place of a real execution venue. It starts
+flat with one shared virtual BTC/ETH/SOL Hyperliquid portfolio. It does not load
+secrets or construct real order clients. This mode is experimental: queue
+positions are estimates, and funding, liquidation and market impact are absent.
+
+Generate explicit configuration from a JSON list of canonical public feed IDs
+(USD/USDT/USDC only, matching assets, at least three venues per asset):
+
+```sh
+PYTHONPATH=src .venv/bin/python examples/market_making_v1.py feeds.json paper-run
+MONTE_PAPER_SETTINGS=paper-run/paper.json cargo run --release --bin monte_bot -- \
+  --paper-live --config paper-run/runtime.json --strategy paper-run/strategy.json \
+  --output-dir paper-run --initial-strategy-mode normal --nats-url nats://127.0.0.1:4222
+.venv/bin/python apps/portfolio-viewer/server.py --live-paper --run paper-run
+```
+
+The read-only portfolio portal defaults to `http://127.0.0.1:8788`, with
+`/api/state`, `/api/parameters` and `/api/health`. Its native price/order grid uses
+the existing LiveViewer on port8787. Forward both ports when using SSH. Parameters
+are displayed, not interactive controls. Review generated fee, grid, latency,
+virtual budget and range assumptions before use; they are not optimized values.
+
+The optional portfolio policy reserves all pending order exposure, including
+cancel races, and adds stronger signed net-exposure pressure plus weaker local
+position pressure to passive quote bands. References use equal-venue median
+after causal recent-basis adjustment, freshness and outlier filtering; basis is
+not exact FX conversion. Native actions/responses CSV, strategy logs, markouts
+and one-second portfolio telemetry provide the audit trail. Quote/fill timestamps
+use local receive time for simulated execution, while source packet timestamps
+remain in the native audit. Invalid feeds pause quoting. Transport failure stops
+safely; automatic reconnect preserving queue state is not implemented. Restart
+creates a new flat session: preserve the old run and choose a new output folder.
+Telemetry stops at64MiB per session; also set a local disk/output guard for a
+long-running session. No profitability or fill-probability claim is made.

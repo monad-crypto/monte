@@ -3,6 +3,7 @@
 //! Downstream crates with custom signals can register them on a
 //! [`SignalRegistry`] and call [`run_cli`] from a thin binary wrapper.
 
+pub(crate) mod portfolio_output;
 mod cli;
 mod csv;
 mod gas;

@@ -11,6 +11,7 @@ use std::panic::{self, AssertUnwindSafe};
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the venue in startup logs, e.g. `kuru`.
     fn venue_label(&self) -> String;
+    fn is_paper(&self) -> bool { false }
 
     /// MON the venue's transactions have paid for gas so far; zero on a
     /// venue that sends none.
@@ -26,6 +27,9 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
 
     /// Publish strategy positions and open orders to venues with background reconciliation.
     fn sync_positions(&mut self, _engine: &StrategyEngine) {}
+    /// A paper venue can persist a bounded read-only state snapshot.
+    fn observe_state(&mut self, _engine: &StrategyEngine, _cancels: u64) -> Result<(),ExecutionError> { Ok(()) }
+
     /// Called as graceful shutdown starts, before its cancels.
     fn begin_shutdown(&mut self) {}
     /// Added to the shutdown line when shutdown left something undone, such
@@ -86,7 +90,7 @@ pub(super) fn run_live<V: LiveVenue>(
              loop's wake ({error})"
         );
     }
-    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
+    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output, !runtime.runner.venue.is_paper())?;
     drive_live(&mut runtime, &mut client, &comms, &settings, &startup_line)
 }
 
@@ -991,6 +995,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
     }
 
     fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
+        self.runner.venue.observe_state(&self.runner.engine,self.action_diagnostics.cancel_actions_sent)
+            .map_err(|e|CliError::Live(e.to_string()))?;
         self.runner
             .poll_venue()
             .inspect(|cycles| {

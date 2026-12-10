@@ -5,6 +5,7 @@ pub mod engine;
 mod feed_indices;
 mod flat;
 mod order_minimum;
+pub mod portfolio;
 mod price_collar;
 #[cfg(feature = "profiling")]
 mod profile;
@@ -14,10 +15,10 @@ pub mod runtime;
 pub mod state;
 mod submit_reject_policy;
 
-use monte_core::{InstrumentId, SignalId};
-pub use monte_engine::*;
 pub use cancel_identifier::{cancel_identifier_for_exchange, cancel_identifier_for_instrument};
 pub use engine::*;
+use monte_core::{InstrumentId, SignalId};
+pub use monte_engine::*;
 pub use order_minimum::OrderMinimumNotice;
 #[cfg(feature = "profiling")]
 pub use profile::StrategyEngineProfile;

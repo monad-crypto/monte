@@ -94,6 +94,16 @@ impl Quoter {
     }
 
     fn side_allowed(&self, ctx: &ActorContext, side: Side) -> bool {
+        if let Some(quote) = ctx.portfolio_quote {
+            if !(quote.valid
+                && match side {
+                    Side::Buy => quote.buy_allowed,
+                    Side::Sell => quote.sell_allowed,
+                })
+            {
+                return false;
+            }
+        }
         side_allowed(
             side,
             &self.params,
@@ -119,12 +129,19 @@ impl Actor for Quoter {
             return self.cancel_all();
         }
 
-        if ctx.fair_value_number().is_none() {
+        if ctx.fair_value_number().is_none()
+            || ctx.portfolio_quote.is_some_and(|quote| !quote.valid)
+        {
             return self.cancel_all();
         }
 
         let mut intents = Vec::new();
-        let edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
+        let mut edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
+        if let Some(quote) = ctx.portfolio_quote {
+            let scale = ctx.tick_size / ctx.fair_value_number().unwrap() * 10_000.0;
+            edges.buy_edge_bps = quote.bid_target_ticks * scale;
+            edges.sell_edge_bps = quote.ask_target_ticks * scale;
+        }
         self.quote_side(ctx, Side::Buy, edges.buy_edge_bps, &mut intents);
         self.quote_side(ctx, Side::Sell, edges.sell_edge_bps, &mut intents);
         intents
@@ -231,7 +248,8 @@ impl Quoter {
         let quantity = tradable(
             order_quantity(
                 side,
-                self.params.quantity,
+                ctx.portfolio_quote
+                    .map_or(self.params.quantity, |quote| quote.quantity),
                 ctx.mode,
                 ctx.instrument_position,
                 &ctx.order_rules,
@@ -294,6 +312,20 @@ impl Quoter {
         let resting_edge_bps = edge_bps(side, resting.price, fair_value);
         let (cancel_outward_edge_bps, cancel_inward_edge_bps) =
             self.maintain_band_bps(submit_edge_bps);
+        if let Some(quote) = ctx.portfolio_quote {
+            let distance = match side { Side::Buy => fair_value-resting.price, Side::Sell => resting.price-fair_value } / ctx.tick_size;
+            let (inner, outer) = match side {
+                Side::Buy => (quote.bid_inner_ticks, quote.bid_outer_ticks),
+                Side::Sell => (quote.ask_inner_ticks, quote.ask_outer_ticks),
+            };
+            if distance <= inner + 1e-8
+                || (distance + 1e-8 >= outer && improves_quote(side, resting.price, desired_price))
+                || resting.quantity > desired_quantity
+            {
+                self.reprice_side(ctx, side, desired_price, desired_quantity, intents);
+            }
+            return;
+        }
         if resting_edge_bps < cancel_outward_edge_bps
             || (resting_edge_bps > cancel_inward_edge_bps
                 && improves_quote(side, resting.price, desired_price))

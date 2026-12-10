@@ -1,3 +1,4 @@
+mod build;
 use crate::{
     DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS, DrawdownParams, StrategyBuildError, StrategyState,
     SubmitRejectPolicyConfig,
@@ -185,6 +186,7 @@ impl GlobalPositionProjector {
 }
 
 pub struct StrategyRuntime {
+    pub portfolio_policy: Option<crate::portfolio::PortfolioPolicy>,
     pub state: StrategyState,
     actors: Vec<ActorSlot>,
     positions_by_instrument: BTreeMap<InstrumentId, f64>,
@@ -192,7 +194,8 @@ pub struct StrategyRuntime {
     global_position_projectors: BTreeMap<String, GlobalPositionProjector>,
     pub(crate) max_order_price_deviation_bps: BTreeMap<InstrumentId, f64>,
     pub(crate) feeds_show_own_orders: bool,
-    pub(crate) own_venue_book_orders: Option<BTreeMap<InstrumentId, monte_signals::OwnRestingOrders>>,
+    pub(crate) own_venue_book_orders:
+        Option<BTreeMap<InstrumentId, monte_signals::OwnRestingOrders>>,
     /// Venues whose submits the rate-limit backoff mutes, which the engine
     /// sets before each cycle's Actors run.
     pub(crate) submit_muted_venues: BTreeSet<String>,
@@ -332,6 +335,7 @@ impl StrategyRuntime {
     pub fn new(state: StrategyState) -> Self {
         Self {
             state,
+            portfolio_policy: None,
             actors: Vec::new(),
             positions_by_instrument: BTreeMap::new(),
             starting_positions_by_instrument: BTreeMap::new(),
@@ -342,45 +346,6 @@ impl StrategyRuntime {
             submit_muted_venues: BTreeSet::new(),
             submit_muted_sides: BTreeMap::new(),
         }
-    }
-
-    pub fn from_config(
-        config: &StrategyConfig,
-        options: &RuntimeBuildOptions,
-    ) -> Result<Self, StrategyBuildError> {
-        let mut state = StrategyState::waiting_for_initial_fair_value(drawdown_params_from_config(
-            &config.pnl_monitor_params,
-        ));
-        if let Some(max_short_position) = config.max_short_position {
-            state = state.with_max_short_position(max_short_position);
-        }
-        if let Some(trading_hours) = &config.trading_hours {
-            state = state.with_trading_hours(trading_hours.clone());
-        }
-
-        let signal_ids = config
-            .signals
-            .iter()
-            .filter_map(|signal| signal.id.clone())
-            .collect::<BTreeSet<_>>();
-
-        let global_position_projectors =
-            build_global_position_projectors(&config.global_position_projectors)?;
-        let mut runtime = Self::new(state);
-        runtime.global_position_projectors = global_position_projectors;
-        runtime.max_order_price_deviation_bps = config.max_order_price_deviation_bps.clone();
-        runtime.feeds_show_own_orders = options.feeds_show_own_orders;
-        for actor in &config.actors {
-            runtime.add_actor(build_actor_slot(
-                actor,
-                &signal_ids,
-                &runtime.global_position_projectors,
-                options,
-            )?);
-        }
-        runtime.positions_by_instrument = starting_positions(options)?;
-        runtime.starting_positions_by_instrument = runtime.positions_by_instrument.clone();
-        Ok(runtime)
     }
 
     pub fn add_actor(&mut self, actor: ActorSlot) {
@@ -718,6 +683,14 @@ impl StrategyRuntime {
                 })
             };
             let ctx = ActorContext {
+                portfolio_quote: self.portfolio_policy.as_ref().map(|p| {
+                    p.quote(
+                        &slot.instrument,
+                        slot.tick_size,
+                        slot.order_rules,
+                        &self.positions_by_instrument,
+                    )
+                }),
                 instrument_position: self.position_for_instrument(&slot.instrument),
                 global_position: self.global_position_for_slot(slot),
                 mode: self.state.mode,
@@ -1185,9 +1158,7 @@ fn iteration_limits(
     if !(extra >= 0.0) {
         return Err(invalid(widen, "must be non-negative"));
     }
-    Ok(monte_actors::IterationLimits::quoter(
-        full_at, limit, extra,
-    ))
+    Ok(monte_actors::IterationLimits::quoter(full_at, limit, extra))
 }
 
 fn projector_owner(config: &GlobalPositionProjectorConfig, index: usize) -> String {

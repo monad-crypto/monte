@@ -100,12 +100,28 @@ pub struct InFlightIoc {
     pub sell_limit: Option<f64>,
 }
 
+/// Dollar-sized adaptive quotes supplied by an optional shared portfolio policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PortfolioQuote {
+    pub valid: bool,
+    pub buy_allowed: bool,
+    pub sell_allowed: bool,
+    pub quantity: f64,
+    pub bid_target_ticks: f64,
+    pub ask_target_ticks: f64,
+    pub bid_inner_ticks: f64,
+    pub ask_inner_ticks: f64,
+    pub bid_outer_ticks: f64,
+    pub ask_outer_ticks: f64,
+}
+
 /// What an Actor sees on one cycle. It borrows the book and the resting
 /// orders from the strategy rather than copying them: the strategy builds a
 /// context for every Actor on most replayed packets, and copying them cost an
 /// allocation and a reference count per order every time. Tests own theirs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorContext<'a> {
+    pub portfolio_quote: Option<PortfolioQuote>,
     pub instrument_position: f64,
     pub global_position: Option<f64>,
     pub mode: StrategyMode,
@@ -2125,10 +2141,7 @@ mod tests {
         ));
         assert_eq!(
             intents,
-            vec![
-                cancel_order(&resting_buy),
-                submit_limit(Side::Sell, 200.0),
-            ]
+            vec![cancel_order(&resting_buy), submit_limit(Side::Sell, 200.0),]
         );
     }
 
@@ -2561,6 +2574,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn portfolio_bands_hold_sides_independently_and_reprice_at_both_edges() {
+        let quoter = Quoter::with_price_change_mode_and_post_only(sample_actor_params("Quoter:q1"),0.4,QuoterPriceChangeMode::CancelThenSubmit,true);
+        let q = PortfolioQuote { valid:true,buy_allowed:true,sell_allowed:true,quantity:1.0,
+            bid_target_ticks:5.0,ask_target_ticks:5.0,bid_inner_ticks:3.0,ask_inner_ticks:3.0,
+            bid_outer_ticks:7.0,ask_outer_ticks:7.0 };
+        let orders=vec![resting_order(Side::Buy,99.95,1.0),resting_order(Side::Sell,100.05,1.0)];
+        let mut context=ctx(0.0,StrategyMode::Normal,true,orders.clone());context.portfolio_quote=Some(q);
+        assert!(quoter.on_signal_update(&context).is_empty());
+        context.fair_value.value=SignalValue::Number(99.98);
+        let intents=quoter.on_signal_update(&context);
+        assert!(intents.iter().any(|i|matches!(i,OrderIntent::Cancel{side:Side::Buy,..})));
+        assert!(intents.iter().any(|i|matches!(i,OrderIntent::Cancel{side:Side::Sell,..})));
+        context.fair_value.value=SignalValue::Number(100.0);
+        context.portfolio_quote=Some(PortfolioQuote{bid_target_ticks:6.0,bid_inner_ticks:4.0,bid_outer_ticks:8.0,..q});
+        assert!(quoter.on_signal_update(&context).is_empty());
+        context.portfolio_quote=Some(PortfolioQuote{valid:false,..q});
+        assert!(matches!(quoter.on_signal_update(&context).as_slice(),[OrderIntent::CancelAllForActor{..}]));
+    }
+
     fn sample_quoter() -> Quoter {
         Quoter::new(sample_actor_params("Quoter:q1"), 0.5)
     }
@@ -2708,6 +2741,7 @@ mod tests {
         resting_orders: Vec<RestingOrder>,
     ) -> ActorContext<'static> {
         ActorContext {
+            portfolio_quote: None,
             instrument_position,
             global_position: None,
             mode,

@@ -136,6 +136,7 @@ impl CliArgs {
                     &mut mode,
                     CliMode::ShadowLive(ShadowLiveSettings::default()),
                 )?,
+                "--paper-live" => set_mode(&mut mode, CliMode::PaperLive(ShadowLiveSettings::default()))?,
                 "--live" => set_mode(&mut mode, CliMode::Live(ShadowLiveSettings::default()))?,
                 "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
                 unknown => {
@@ -147,7 +148,7 @@ impl CliArgs {
             }
         }
 
-        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::Live(_))) {
+        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::Live(_) | CliMode::PaperLive(_))) {
             // The label is printed; the address keeps the credentials.
             let parsed_nats = parse_nats_url(&nats_label).map_err(|error| {
                 CliError::Usage(format!(
@@ -190,6 +191,7 @@ impl CliArgs {
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
                 Some(CliMode::Live(_)) => CliMode::Live(settings),
+                Some(CliMode::PaperLive(_)) => CliMode::PaperLive(settings),
                 other => other.expect("live mode checked above"),
             });
         }
@@ -204,7 +206,7 @@ impl CliArgs {
             output_dir,
             mode: mode.ok_or_else(|| {
                 CliError::Usage(format!(
-                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --live\n{}",
+                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, --paper-live, or --live\n{}",
                     usage()
                 ))
             })?,
@@ -218,6 +220,7 @@ pub(super) enum CliMode {
     ValidateOnly,
     DryRun,
     ShadowLive(ShadowLiveSettings),
+    PaperLive(ShadowLiveSettings),
     Live(ShadowLiveSettings),
 }
 
@@ -261,7 +264,7 @@ impl fmt::Debug for ShadowLiveSettings {
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
     if mode.replace(next).is_some() {
         return Err(CliError::Usage(
-            "choose only one mode: --validate-only, --dry-run, --shadow-live, or --live".to_owned(),
+            "choose only one mode: --validate-only, --dry-run, --shadow-live, --paper-live, or --live".to_owned(),
         ));
     }
     Ok(())
@@ -286,5 +289,5 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--allow-unauthenticated-nats] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
+    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --paper-live | --live [--nats-url URL] [--allow-unauthenticated-nats] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
 }

@@ -1,3 +1,4 @@
+mod order_policy;
 use crate::feed_indices::FeedIndices;
 #[cfg(feature = "profiling")]
 use crate::profile::{StrategyEngineProfile, profile_start, record_profile_counter};
@@ -312,6 +313,7 @@ impl StrategyEngine {
         &mut self,
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        self.observe_portfolio_packet(&packet);
         let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
         let own_order_notifications = self.sync_own_resting_orders_for_packet(&packet);
         let signal_notifications = with_own_order_notifications(
@@ -332,9 +334,11 @@ impl StrategyEngine {
     }
 
     pub fn warm_up_market_data_packet(&mut self, packet: MarketDataPacket) -> StrategyEngineCycle {
+        self.observe_portfolio_packet(&packet);
         let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
         let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
         self.market_data.on_after_packet();
+        self.refresh_portfolio(self.market_data.now_ns());
         StrategyEngineCycle {
             signal_notifications,
             end_of_packet_signal_notifications,
@@ -428,6 +432,7 @@ impl StrategyEngine {
         if packet.timestamp() < start_ns {
             Ok(self.warm_up_market_data_packet(packet))
         } else {
+            self.observe_portfolio_packet(&packet);
             let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
             let own_order_notifications = self.sync_own_resting_orders_for_packet(&packet);
@@ -832,6 +837,7 @@ impl StrategyEngine {
             // fill), and no later cycle forces the others to evaluate: it
             // would see no change of mode. So every Actor sees one now.
             let mode_changed = self.strategy.state.mode != prior_mode;
+            self.refresh_portfolio(timestamp);
             self.sync_resting_orders_if_dirty();
             #[cfg(feature = "profiling")]
             let actor_start = profile_start(self.profile.enabled());
@@ -852,7 +858,8 @@ impl StrategyEngine {
             record_profile_counter(&mut self.profile.actor_intents, actor_start);
             #[cfg(feature = "profiling")]
             let order_manager_start = profile_start(self.profile.enabled());
-            let order_requests = self.apply_intents_with_books(order_intents.clone(), timestamp, books)?;
+            let order_requests =
+                self.apply_intents_with_books(order_intents.clone(), timestamp, books)?;
             #[cfg(feature = "profiling")]
             record_profile_counter(
                 &mut self.profile.order_manager_apply_intents,
@@ -1008,6 +1015,13 @@ impl StrategyEngine {
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         #[cfg(feature = "profiling")]
         let cycle_start = profile_start(self.profile.enabled());
+        self.refresh_portfolio(timestamp);
+        let feeds_valid = feeds_valid
+            && self
+                .strategy
+                .portfolio_policy
+                .as_ref()
+                .is_none_or(|p| p.ready());
         let prior_mode = self.strategy.state.mode;
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
         let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);
@@ -1053,7 +1067,9 @@ impl StrategyEngine {
         }
         // Releasing the hold evaluates every Actor rather than waiting for a
         // Signal to move, which a quiet reference feed need not do soon.
-        let force_all = force_actor_evaluation
+        let force_all = (self.strategy.portfolio_policy.is_some()
+            && self.pnl_mark_signal_notifications_changed(notifications))
+            || force_actor_evaluation
             || rate_limit_released
             || side_block_released
             || self.strategy.state.mode != prior_mode
@@ -1069,7 +1085,8 @@ impl StrategyEngine {
             // leaving resting orders live until reseed or an order event.
             if !feeds_valid
                 && (self.strategy.state.mode.allows_only_cancels()
-                    || self.strategy.state.mode == StrategyMode::ReducePosition)
+                    || self.strategy.state.mode == StrategyMode::ReducePosition
+                    || self.strategy.portfolio_policy.is_some())
             {
                 let mode_cancels = self.cancel_all_open_orders_if_any(
                     timestamp,
@@ -1149,13 +1166,14 @@ impl StrategyEngine {
         record_profile_counter(&mut self.profile.actor_intents, actor_start);
         #[cfg(feature = "profiling")]
         let order_manager_start = profile_start(self.profile.enabled());
-        let order_requests = match self.apply_intents_with_books(order_intents.clone(), timestamp, books) {
-            Ok(requests) => requests,
-            Err(error) => {
-                self.revert_unsent_requests(&crossed_cancels.order_requests);
-                return Err(error);
-            }
-        };
+        let order_requests =
+            match self.apply_intents_with_books(order_intents.clone(), timestamp, books) {
+                Ok(requests) => requests,
+                Err(error) => {
+                    self.revert_unsent_requests(&crossed_cancels.order_requests);
+                    return Err(error);
+                }
+            };
         #[cfg(feature = "profiling")]
         record_profile_counter(
             &mut self.profile.order_manager_apply_intents,
@@ -1318,7 +1336,8 @@ impl StrategyEngine {
         record_profile_counter(&mut self.profile.actor_intents, actor_start);
         #[cfg(feature = "profiling")]
         let order_manager_start = profile_start(self.profile.enabled());
-        let order_requests = self.apply_intents_with_books(order_intents.clone(), timestamp, books)?;
+        let order_requests =
+            self.apply_intents_with_books(order_intents.clone(), timestamp, books)?;
         #[cfg(feature = "profiling")]
         record_profile_counter(
             &mut self.profile.order_manager_apply_intents,
@@ -1572,25 +1591,6 @@ impl StrategyEngine {
         self.resting_orders_dirty = false;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.sync_resting_orders, start);
-    }
-
-    pub(crate) fn apply_order_intents(
-        &mut self,
-        order_intents: Vec<OrderIntent>,
-        timestamp: Timestamp,
-    ) -> Result<Vec<OrderRequest>, OrderManagerError> {
-        let order_intents = self
-            .cancel_recovery
-            .filter_intents(order_intents, &self.order_manager);
-        let order_intents = self.filter_submit_reject_policy(order_intents, timestamp);
-        let order_intents =
-            self.rate_limit_backoff
-                .filter_intents(order_intents, timestamp, &self.order_manager);
-        let order_requests = self.order_manager.apply_intents(order_intents, timestamp)?;
-        if !order_requests.is_empty() {
-            self.mark_resting_orders_dirty();
-        }
-        Ok(order_requests)
     }
 
     fn filter_submit_reject_policy(
