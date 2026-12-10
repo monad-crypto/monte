@@ -1,10 +1,10 @@
 .ds-button {
   --button-height: var(--control-height-md);
-  --button-pad: 0 18px;
+  --button-pad: 0 20px;
   --button-bg: var(--color-surface-raised);
   --button-fg: var(--color-text);
-  --button-hover: var(--color-surface-active);
-  --button-border: var(--color-border);
+  --button-hover: color-mix(in oklab, var(--color-surface-raised), var(--color-text) 8%);
+  --button-border: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -15,8 +15,8 @@
   border-radius: var(--radius-pill);
   background: var(--button-bg);
   color: var(--button-fg);
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
   transition: transform 160ms var(--ease-press), opacity var(--duration-fast);
   -webkit-tap-highlight-color: transparent;
@@ -47,8 +47,8 @@
   --button-hover: var(--red-600);
   --button-border: transparent;
 }
-.ds-button--sm { --button-height: var(--control-height-sm); --button-pad: 0 14px; font-size: var(--text-sm); }
-.ds-button--lg { --button-height: var(--control-height-lg); --button-pad: 0 22px; font-size: var(--text-base); }
+.ds-button--sm { --button-height: var(--control-height-sm); --button-pad: 0 15px; font-size: var(--text-md); }
+.ds-button--lg { --button-height: var(--control-height-lg); --button-pad: 0 26px; font-size: var(--text-lg); }
 
 .ds-button--icon { --button-pad: 0; width: var(--button-height); }
 .ds-button--icon.ds-button--ghost { --button-fg: var(--color-text-muted); }

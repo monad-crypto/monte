@@ -27,4 +27,7 @@ export { TooltipLayer } from "./Tooltip.tsx";
 export { useReorder } from "./useReorder.ts";
 export { useArrivals, FeedList } from "./arrivals.tsx";
 export { PageHeader, SectionLabel, Stack } from "./Page.tsx";
-export { animateLayout, animateCards, useAutoHeight, useIndicator, reducedMotion } from "./motion.ts";
+export { useGlide } from "./glide.ts";
+export { animateLayout, animateCards, useAutoHeight, useIndicator, reducedMotion, holdHeight } from "./motion.ts";
+export { RollingNumber, RollingText } from "./Rolling.tsx";
+export { UptimeBar, type UptimeSegment, type UptimeTone } from "./UptimeBar.tsx";

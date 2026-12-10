@@ -234,3 +234,34 @@ export function useAutoHeight<T extends HTMLElement = HTMLDivElement>() {
   }, []);
   return ref;
 }
+
+const holds = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * Call before a box's content is swapped for content that may be shorter
+ * (a tab for another). A page scrolled down would otherwise jump up as it
+ * loses height, and the reader lose their place. The box keeps the height
+ * that holds the page still, and gives it back as the reader scrolls up.
+ */
+export function holdHeight(box: HTMLElement | null) {
+  if (!box) return;
+  holds.get(box)?.();
+  const scroller = (box.closest(".frame__page") as HTMLElement | null) ?? (document.scrollingElement as HTMLElement | null);
+  if (!scroller) return;
+  box.style.minHeight = `${box.offsetHeight}px`;
+  const release = () => {
+    box.style.minHeight = "";
+    scroller.removeEventListener("scroll", fit);
+    holds.delete(box);
+  };
+  function fit() {
+    const content = (box!.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
+    const below = scroller!.scrollHeight - scroller!.scrollTop - scroller!.clientHeight;
+    const keep = box!.offsetHeight - below;
+    if (keep <= content + 1) release();
+    else box!.style.minHeight = `${keep}px`;
+  }
+  holds.set(box, release);
+  scroller.addEventListener("scroll", fit, { passive: true });
+  requestAnimationFrame(() => requestAnimationFrame(fit));
+}
