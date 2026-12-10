@@ -1,20 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, cx, useToast, type Command, type ToastFn } from "../ds/index.ts";
 import * as api from "../lib/api.ts";
+import { applyAppearance, resolveMode } from "../lib/appearance.ts";
+import { isDesktop } from "../lib/desktop.ts";
 import * as f from "../lib/format.ts";
 import * as store from "../lib/store.ts";
 import { dataFrozen, onAlerts, setPref, state, strategyInstruments, useTopics } from "../lib/store.ts";
 import { OverviewPage } from "../features/overview/OverviewPage.tsx";
 import { StrategyPage, STRATEGY_TABS } from "../features/strategy/StrategyPage.tsx";
 import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
+import { WatchPage } from "../features/watch/WatchPage.tsx";
+import { DrawerPage } from "../features/drawer/DrawerPage.tsx";
 import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
-import { ConnectionBanner, TopNav } from "./Shell.tsx";
+import { ConnectionBanner, SideNav, TopBar } from "./Shell.tsx";
+import { SettingsPage } from "../features/settings/SettingsPage.tsx";
+import { toggleNotifications } from "./notifications.ts";
 import { RightPanel } from "../features/strategy/StrategyRail.tsx";
 import "./layout.css";
 import { navigate, useRoute, type Route } from "./router.ts";
 import { PendingWatcher } from "./controls.tsx";
 import { connectionActions } from "./connection.ts";
-import { enableNotifications, updateTabSignal } from "./tabSignal.ts";
+import { updateTabSignal } from "./tabSignal.ts";
 import { useUrlState } from "./urlState.ts";
 import { buildShortcuts, NARROW_RAIL } from "./shortcuts.ts";
 import { available, cancelPending, dispatch, type Scope, type Shortcut } from "./keys.ts";
@@ -134,18 +140,6 @@ function explainModes() {
   }
 }
 
-async function toggleNotifications(toast: ToastFn) {
-  if (state.prefs.notify) {
-    setPref("notify", false);
-    toast("Notifications off", "info");
-    return;
-  }
-  const granted = await enableNotifications();
-  setPref("notify", granted);
-  toast(granted
-    ? "Notifications on: new critical alerts and a lost connection, while this tab is not in front"
-    : "The browser blocked notifications for this page; allow them in its site settings", granted ? "ok" : "error");
-}
 
 function commands(toast: ToastFn, shortcuts: Shortcut[], scope: Scope): Command[] {
   // What can be done here first, each with its key, so the menu teaches them.
@@ -252,9 +246,19 @@ function Console() {
   useUrlState();
   useTopics("prefs");
 
+  const { theme, themeMode, palette, customAccent, customChrome, marketColors, pnlColors, density } = state.prefs;
   useEffect(() => {
-    document.documentElement.dataset.theme = state.prefs.theme;
-  }, [state.prefs.theme]);
+    applyAppearance({ mode: theme, palette, custom: { accent: customAccent, chrome: customChrome }, market: marketColors, pnl: pnlColors, density });
+  }, [theme, palette, customAccent, customChrome, marketColors, pnlColors, density]);
+  // Following the system: light or dark as macOS changes.
+  useEffect(() => {
+    if (themeMode !== "system") return;
+    const query = window.matchMedia?.("(prefers-color-scheme: light)");
+    const follow = () => { const mode = resolveMode("system"); if (mode !== state.prefs.theme) setPref("themeMode", "system"); };
+    follow();
+    query?.addEventListener?.("change", follow);
+    return () => query?.removeEventListener?.("change", follow);
+  }, [themeMode]);
 
   // The strategy on screen is the one other views follow.
   const routeId = route.page === "strategy" ? route.id : null;
@@ -303,23 +307,43 @@ function Console() {
   useTopics("strategies", "status", "tick");
   const frozen = dataFrozen();
   const railStrategy = route.page === "strategy" ? state.strategies.get(route.id) ?? null : null;
+  if (route.page === "drawer") {
+    return (
+      <>
+        <DrawerPage />
+        <TooltipLayer />
+      </>
+    );
+  }
+  if (route.page === "watch") {
+    return (
+      <div className={cx("watch-shell", frozen && "shell--frozen")}>
+        <WatchPage />
+        <TooltipLayer />
+      </div>
+    );
+  }
   return (
     <div
       className={cx(
         "shell",
         "shell--top",
         frozen && "shell--frozen",
+        state.prefs.navCollapsed && "shell--nav-folded",
+        isDesktop && "shell--titlebar",
         railStrategy && (state.prefs.railCollapsed ? "shell--rail-folded" : "shell--rail-open"),
       )}
       style={{ ["--rail-width" as string]: `${state.prefs.railWidth}px` }}
     >
+      <SideNav route={route} />
       <div className="main">
-        <TopNav route={route} onSearch={openMenu} />
+        <TopBar onSearch={openMenu} />
         <div className="frame">
           <main className="frame__page">
             {route.page === "overview" ? <OverviewPage /> : null}
             {route.page === "strategy" ? <StrategyPage key={route.id} id={route.id} /> : null}
             {route.page === "markets" ? <MarketsPage /> : null}
+            {route.page === "settings" ? <SettingsPage onShortcuts={() => setSheetOpen(true)} /> : null}
           </main>
           {railStrategy ? <RightPanel strategy={railStrategy} /> : null}
         </div>

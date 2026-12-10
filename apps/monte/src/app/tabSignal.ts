@@ -6,8 +6,10 @@
 // tab gets no animation frames, so a redraw would wait for the operator to
 // come back, which is exactly when the signal is no longer needed.
 
+import * as desktop from "../lib/desktop.ts";
 import * as f from "../lib/format.ts";
-import { dataFrozen, notConnected, openAlerts, state } from "../lib/store.ts";
+import { quoteOf } from "../lib/market.ts";
+import { dataFrozen, notConnected, openAlerts, severityOf, state, tradedInstruments } from "../lib/store.ts";
 import type { Alert } from "../lib/types.ts";
 import { GLYPH_PATH, GLYPH_VIEWBOX } from "./BrandMark.tsx";
 import { navigate } from "./router.ts";
@@ -70,10 +72,16 @@ let frozenSince: number | null = null;
 let lostAnnounced = false;
 
 function canNotify(): boolean {
+  // Only the main window speaks, or every open window would repeat it.
+  if (desktop.isDesktop) return state.prefs.notify && !desktop.isSecondaryWindow;
   return state.prefs.notify && typeof Notification !== "undefined" && Notification.permission === "granted";
 }
 
 function notify(title: string, body: string, tag: string, strategyId?: string) {
+  if (desktop.isDesktop) {
+    desktop.notify(title, body);
+    return;
+  }
   try {
     const notice = new Notification(title, { body, tag, icon: "/mark.svg" });
     notice.onclick = () => {
@@ -124,10 +132,28 @@ export function updateTabSignal() {
   const link: Link = notConnected() ? "unreached" : frozen ? "frozen" : state.connection.backendDegraded ? "degraded" : "ok";
   updateTab(open, link);
   updateNotifications(open, frozen);
+  if (desktop.isDesktop) updateDesktop(open, link);
+}
+
+/** The menu bar item and Dock badge: the tab's signal, plus a line per strategy. */
+function updateDesktop(open: Alert[], link: Link) {
+  const { title, dot } = tabState(open, link);
+  const strategies = Array.from(state.strategies.values()).map(strategy => {
+    const pnl = f.finite(strategy.pnl);
+    return {
+      id: strategy.strategy_id,
+      name: f.strategyName(strategy.strategy_id),
+      severity: severityOf(strategy.strategy_id),
+      pnl: pnl == null ? "—" : `${pnl > 0 ? "+" : ""}${f.money(pnl, quoteOf(tradedInstruments(strategy)))}`,
+    };
+  });
+  desktop.signal({ headline: title.replace(new RegExp(` · ${BASE_TITLE}$`), "") || "All clear", dot, open: open.length, strategies });
 }
 
 /** Asks the browser for permission; resolves to whether notifications can now be shown. */
 export async function enableNotifications(): Promise<boolean> {
+  // In the app, macOS asks the first time one is shown.
+  if (desktop.isDesktop) return true;
   if (typeof Notification === "undefined") return false;
   const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
   return permission === "granted";

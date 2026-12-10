@@ -1,21 +1,23 @@
-// The frame around every page: one top bar holds navigation, fleet health
-// and connection.
+// The frame around every page: the navigation down the left, and a top bar
+// with search, fleet health and connection.
 
-import { useState } from "react";
-import { Button, cx, Icon, IconButton, KeyCombo, Popover, StatusDot } from "../ds/index.ts";
+import type { ReactNode } from "react";
+import { Button, cx, Icon, IconButton, KeyCombo, StatusDot, type IconName } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
-import { backendLabel, controlsEnabled } from "../lib/api.ts";
-import { dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
+import { controlsEnabled } from "../lib/api.ts";
+import { isDesktop } from "../lib/desktop.ts";
+import { dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, useTopics } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
 import { sortedStrategies } from "../features/strategies/model.tsx";
 import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
-import { MarketStack } from "../features/assets/MarketIdentity.tsx";
 import { navigate, routeHref, type Route } from "./router.ts";
 import { BrandMark } from "./BrandMark.tsx";
+import { goBack, goForward, useHistoryReach } from "./history.ts";
 import { connectionActions } from "./connection.ts";
+import { HealthButton } from "../features/health/Health.tsx";
 import "./shell.css";
 
-/** Light or dark. Sits in the top right corner: in the side panel when there is one, else in the top bar. */
+/** Light or dark, at the top bar's far right. */
 export function ThemeToggle() {
   useTopics("prefs");
   const theme = state.prefs.theme;
@@ -31,58 +33,98 @@ export function ThemeToggle() {
   );
 }
 
-// ---------- Top navigation: everything the sidebar held, in one bar ----------
+// ---------- Side navigation: the pages, every strategy, and settings ----------
 
-function StrategySwitcher({ route }: { route: Route }) {
-  const [open, setOpen] = useState(false);
-  const current = route.page === "strategy" ? state.strategies.get(route.id) : null;
-  const strategies = sortedStrategies(null);
-  const label = current ? f.strategyName(current.strategy_id) : "Strategies";
+function NavLink({ route, to, icon, label, kbd, children }: {
+  route: Route;
+  to: Route;
+  icon: IconName;
+  label: string;
+  kbd?: string;
+  children?: ReactNode;
+}) {
+  const active = route.page === to.page && (to.page !== "strategy" || (route.page === "strategy" && route.id === to.id));
   return (
-    <Popover
-      open={open}
-      onClose={() => setOpen(false)}
-      align="start"
-      label="Strategies"
-      trigger={
-        <button
-          type="button"
-          className={cx("topnav__link", "topnav__switcher", current && "topnav__link--active")}
-          data-tip="Strategies"
-          data-kbd="g s"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {current ? <StatusDot tone={severityOf(current.strategy_id)} /> : <Icon name="strategy" size={16} />}
-          <span className="topnav__switcher-label">{label}</span>
-          <Icon name="chevronDown" size={14} />
-        </button>
-      }
+    <a
+      className={cx("sidenav__link", active && "sidenav__link--active")}
+      href={routeHref(to)}
+      aria-current={active ? "page" : undefined}
+      data-tip={label}
+      data-kbd={kbd}
     >
-      {/* Plain links in a nav: Tab moves through them, as it does through any links. */}
-      <nav className="switcher" aria-label="Strategies">
-        <div className="ds-menu__label">Strategies · {strategies.length}</div>
-        {strategies.map(s => (
-          <a
-            key={s.strategy_id}
-            href={routeHref({ page: "strategy", id: s.strategy_id })}
-            className={cx("ds-menu__item", "switcher__item")}
-            aria-current={current?.strategy_id === s.strategy_id ? "page" : undefined}
-            onClick={() => setOpen(false)}
+      <Icon name={icon} size={18} />
+      <span className="sidenav__label">{label}</span>
+      {children}
+    </a>
+  );
+}
+
+/**
+ * Pages at the top, every strategy under them by worst alert (its dot says
+ * how it is, even folded), settings and the fold at the foot. Folded, it
+ * keeps its icons and dots and loses its words.
+ */
+/** In the desktop app the bar is the window's title bar: its empty parts move the window, and a double click zooms it. */
+const DRAG = isDesktop ? { "data-tauri-drag-region": "" } : {};
+
+export function SideNav({ route }: { route: Route }) {
+  useTopics("strategies", "alerts", "prefs");
+  const folded = state.prefs.navCollapsed;
+  const strategies = sortedStrategies(null);
+  const brand = (
+    <a href="#/overview" className="brand sidenav__brand" aria-label="monte overview">
+      <BrandMark />
+    </a>
+  );
+  return (
+    <aside className="sidenav" aria-label="Navigation">
+      {/* In the app the window's buttons sit up here, and the mark moves into the card. */}
+      {isDesktop ? <div className="sidenav__titlebar" {...DRAG} /> : brand}
+      <nav className="sidenav__card" aria-label="Pages">
+        {isDesktop ? brand : null}
+        <NavLink route={route} to={{ page: "overview" }} icon="overview" label="Overview" kbd="g o" />
+        <NavLink route={route} to={{ page: "markets" }} icon="markets" label="Instruments" kbd="g i">
+          {state.prefs.workspace.length ? <span className="sidenav__count">{state.prefs.workspace.length}</span> : null}
+        </NavLink>
+        <div className="sidenav__section" id="sidenav-strategies">
+          <span className="sidenav__heading">Strategies</span>
+          <span className="sidenav__count">{strategies.length}</span>
+        </div>
+        <div className="sidenav__strategies" role="list" aria-labelledby="sidenav-strategies">
+          {strategies.map(s => {
+            const active = route.page === "strategy" && route.id === s.strategy_id;
+            return (
+              <a
+                key={s.strategy_id}
+                role="listitem"
+                href={routeHref({ page: "strategy", id: s.strategy_id })}
+                className={cx("sidenav__link", "sidenav__strategy", active && "sidenav__link--active")}
+                aria-current={active ? "page" : undefined}
+                data-tip={folded ? `${f.strategyName(s.strategy_id)} · ${f.signed(s.pnl, 2)}` : undefined}
+              >
+                <span className="sidenav__dot"><StatusDot tone={severityOf(s.strategy_id)} /></span>
+                <span className="sidenav__label">{f.strategyName(s.strategy_id)}</span>
+              </a>
+            );
+          })}
+          {strategies.length === 0 ? <div className="sidebar__none">None reporting yet</div> : null}
+        </div>
+        <div className="sidenav__foot">
+          <NavLink route={route} to={{ page: "settings" }} icon="sliders" label="Settings" kbd="g ," />
+          <button
+            type="button"
+            className="sidenav__fold"
+            aria-label={folded ? "Unfold the navigation" : "Fold the navigation"}
+            aria-expanded={!folded}
+            data-tip={folded ? "Unfold the navigation" : "Fold the navigation"}
+            data-kbd="mod+b"
+            onClick={() => setPref("navCollapsed", !folded)}
           >
-            <StatusDot tone={severityOf(s.strategy_id)} />
-            <span className="ds-menu__item-text">
-              {f.strategyName(s.strategy_id)}
-              <span className="ds-menu__item-hint">{f.modeLabel(s.mode)}</span>
-            </span>
-            <MarketStack instruments={tradedInstruments(s)} max={3} />
-            <span className={cx("switcher__pnl", f.tone(s.pnl))}>{f.signed(s.pnl, 2)}</span>
-          </a>
-        ))}
-        {strategies.length === 0 ? <div className="sidebar__none">None reporting yet</div> : null}
+            <Icon name="sidebar" size={18} />
+          </button>
+        </div>
       </nav>
-    </Popover>
+    </aside>
   );
 }
 
@@ -122,61 +164,43 @@ function FleetPulse() {
   );
 }
 
-/** Shown only when something is wrong: a live connection needs no badge. */
-function ConnectionPill() {
-  useTopics("status", "tick");
-  const { connection } = state;
-  // Screen readers still hear when the connection comes back.
-  if (connection.state === "live") return <span className="sr-only" role="status" aria-live="polite">Live</span>;
-  const label = { degraded: "Degraded", down: "Disconnected", connecting: "Connecting" }[connection.state];
-  const tone = connection.state === "connecting" ? "accent" : connection.state === "degraded" ? "warning" : "critical";
-  const since = connection.lastEventMs ? Date.now() - connection.lastEventMs : null;
+/** Back and forward, search in the middle; fleet health, connection and theme on the right. */
+export function TopBar({ onSearch }: { onSearch: () => void }) {
+  useTopics("strategies", "alerts", "prefs");
   return (
-    <span
-      className={cx("status-pill", `status-pill--${connection.state}`)}
-      role="status"
-      aria-live="polite"
-      data-tip={`${connection.message}${since != null ? `\nUpdated ${f.age(since)}` : ""}\nBackend: ${backendLabel}`}
-    >
-      <StatusDot tone={tone} pulse={connection.state === "connecting"} />
-      <span className="status-pill__text">{label}</span>
-    </span>
+    <header className="topbar topbar--nav" {...DRAG}>
+      {/* Three columns: the arrows end the left one, search is centred, health ends the right one. */}
+      <div className="topbar__side topbar__side--start" {...DRAG}>
+        <HistoryArrows />
+      </div>
+      <button type="button" className="search-pill" onClick={onSearch} aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K /">
+        <Icon name="search" size={16} />
+        <span className="search-pill__label">Search strategies, instruments, commands…</span>
+        <KeyCombo keys="mod+k" />
+      </button>
+      <div className="topbar__side topbar__side--end" {...DRAG}>
+        <FleetPulse />
+        <HealthButton />
+        {controlsEnabled ? (
+          <span className="status-pill status-pill--armed" data-tip="This console can change strategy modes and limits">
+            <Icon name="bolt" size={14} />
+            <span className="status-pill__text">Controls on</span>
+          </span>
+        ) : null}
+        <ThemeToggle />
+      </div>
+    </header>
   );
 }
 
-export function TopNav({ route, onSearch }: { route: Route; onSearch: () => void }) {
-  useTopics("strategies", "alerts", "prefs");
+/** Back and forward through the pages seen, as ⌘[ and ⌘] do. */
+function HistoryArrows() {
+  const reach = useHistoryReach();
   return (
-    <header className="topbar topbar--nav">
-      <a href="#/overview" className="brand" aria-label="monte overview">
-        <BrandMark />
-      </a>
-      <nav className="topnav" aria-label="Pages">
-        <a className={cx("topnav__link", route.page === "overview" && "topnav__link--active")} href={routeHref({ page: "overview" })} aria-current={route.page === "overview" ? "page" : undefined} data-tip="Overview" data-kbd="g o">
-          <Icon name="overview" size={16} /><span className="topnav__label">Overview</span>
-        </a>
-        <StrategySwitcher route={route} />
-        <a className={cx("topnav__link", route.page === "markets" && "topnav__link--active")} href={routeHref({ page: "markets" })} aria-current={route.page === "markets" ? "page" : undefined} data-tip="Instruments" data-kbd="g i">
-          <Icon name="markets" size={16} /><span className="topnav__label">Instruments</span>
-          {state.prefs.workspace.length ? <span className="subtle">{state.prefs.workspace.length}</span> : null}
-        </a>
-      </nav>
-      <button type="button" className="search-pill search-pill--compact" onClick={onSearch} aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K /">
-        <Icon name="search" size={16} />
-        <span className="search-pill__label">Search or jump to…</span>
-        <KeyCombo keys="mod+k" />
-      </button>
-      <div className="topbar__spacer" />
-      <FleetPulse />
-      <ConnectionPill />
-      {controlsEnabled ? (
-        <span className="status-pill status-pill--armed" data-tip="This console can change strategy modes and limits">
-          <Icon name="bolt" size={14} />
-          <span className="status-pill__text">Controls on</span>
-        </span>
-      ) : null}
-      <ThemeToggle />
-    </header>
+    <span className="history-arrows">
+      <IconButton icon="arrowLeft" variant="ghost" size="sm" label="Back" shortcut="mod+[" disabled={!reach.back} onClick={goBack} />
+      <IconButton icon="arrowRight" variant="ghost" size="sm" label="Forward" shortcut="mod+]" disabled={!reach.forward} onClick={goForward} />
+    </span>
   );
 }
 

@@ -1,7 +1,7 @@
 // The monte wordmark and its "m", drawn in the current text colour so they
 // follow the theme. Same outlines as the docs site and the LiveViewer.
 
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, type RefObject } from "react";
 import { reducedMotion } from "../ds/index.ts";
 
 /** The letters after the "m", kept apart so the wordmark can fold to its "m". */
@@ -18,12 +18,16 @@ export const GLYPH_VIEWBOX = "-10 25 276 257";
  */
 export function BrandMark({ height = 18 }: { height?: number }) {
   const mark = useRef<SVGSVGElement>(null);
-  useIntro(mark);
+  const letters = useRef<SVGGElement>(null);
+  const maskId = `brand-intro-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  useIntro(mark, letters, maskId);
   return (
     <span className="brand__word" style={{ ["--brand-height" as string]: `${height}px` }}>
       <svg ref={mark} className="brand__mark" height={height} width={Math.round(height * 1024 / 242)} viewBox="0 0 1024 242" fill="currentColor" aria-hidden="true">
-        <path fillRule="evenodd" clipRule="evenodd" d={GLYPH_PATH} />
-        <path className="brand__rest" fillRule="evenodd" clipRule="evenodd" d={REST_PATH} />
+        <g ref={letters}>
+          <path fillRule="evenodd" clipRule="evenodd" d={GLYPH_PATH} />
+          <path className="brand__rest" fillRule="evenodd" clipRule="evenodd" d={REST_PATH} />
+        </g>
       </svg>
     </span>
   );
@@ -36,7 +40,13 @@ export function BrandMark({ height = 18 }: { height?: number }) {
 // the front passes its own threshold, so the letters arrive as a grain that
 // settles into solid strokes. It suits letters cut on a pixel grid, and
 // plays once per load.
+//
+// The grain is an SVG mask of cells inside the mark itself, switched on in
+// place. No image is made per frame: a browser that decodes images
+// asynchronously (WebKit does) would show frames with no mask at all.
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const VIEW = { w: 1024, h: 242 };
 /** The 4 × 4 Bayer matrix as thresholds between 0 and 1. */
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
 /** A dither cell, in CSS pixels: about a ninth of the wordmark's height. */
@@ -49,56 +59,67 @@ const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
 let introPlayed = false;
 
-function useIntro(ref: RefObject<SVGSVGElement | null>) {
+function useIntro(svgRef: RefObject<SVGSVGElement | null>, lettersRef: RefObject<SVGGElement | null>, maskId: string) {
   useLayoutEffect(() => {
-    const svg = ref.current;
-    if (!svg || introPlayed || reducedMotion()) return;
+    const svg = svgRef.current;
+    const letters = lettersRef.current;
+    if (!svg || !letters || introPlayed || reducedMotion()) return;
     introPlayed = true;
     const box = svg.getBoundingClientRect();
     if (!box.width || !box.height) return;
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
     const cols = Math.ceil(box.width / CELL_PX);
     const rows = Math.ceil(box.height / CELL_PX);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(box.width * ratio);
-    canvas.height = Math.round(box.height * ratio);
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    const cell = CELL_PX * ratio;
-    const style = svg.style;
-    const apply = () => {
-      const url = `url(${canvas.toDataURL()})`;
-      style.setProperty("mask-image", url);
-      style.setProperty("-webkit-mask-image", url);
-    };
-    style.setProperty("mask-size", "100% 100%");
-    style.setProperty("-webkit-mask-size", "100% 100%");
-    // Hidden until the first frame, so the finished mark never shows first.
-    apply();
+    const cellW = VIEW.w / cols;
+    const cellH = VIEW.h / rows;
 
+    // Every cell, with the point of the sweep at which it switches on: the
+    // front reaches its column, then its own share of the band.
+    const mask = document.createElementNS(SVG_NS, "mask");
+    mask.setAttribute("id", maskId);
+    mask.setAttribute("maskUnits", "userSpaceOnUse");
+    mask.setAttribute("x", "0");
+    mask.setAttribute("y", "0");
+    mask.setAttribute("width", String(VIEW.w));
+    mask.setAttribute("height", String(VIEW.h));
+    const cells: { el: SVGRectElement; at: number }[] = [];
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const rect = document.createElementNS(SVG_NS, "rect");
+        // A hair of overlap, so neighbouring cells leave no seam once all are on.
+        rect.setAttribute("x", (c * cellW - 0.25).toFixed(2));
+        rect.setAttribute("y", (r * cellH - 0.25).toFixed(2));
+        rect.setAttribute("width", (cellW + 0.5).toFixed(2));
+        rect.setAttribute("height", (cellH + 0.5).toFixed(2));
+        rect.setAttribute("fill", "#fff");
+        rect.setAttribute("visibility", "hidden");
+        mask.appendChild(rect);
+        cells.push({ el: rect, at: (c + 0.5) / cols + BAND * BAYER[(r % 4) * 4 + (c % 4)] });
+      }
+    }
+    // Switched on in order, so each frame only touches the cells it adds.
+    cells.sort((a, b) => a.at - b.at);
+    const defs = document.createElementNS(SVG_NS, "defs");
+    defs.appendChild(mask);
+    svg.insertBefore(defs, svg.firstChild);
+    // Hidden until the first frame, so the finished mark never shows first.
+    letters.setAttribute("mask", `url(#${maskId})`);
+
+    let next = 0;
     let frame = 0;
+    let done = false;
+    const finish = () => {
+      done = true;
+      letters.removeAttribute("mask");
+      defs.remove();
+    };
     const start = performance.now() + DELAY_MS;
     const draw = (now: number) => {
       const progress = easeOut(Math.min(1, Math.max(0, (now - start) / DURATION_MS)));
       // The front starts off the left edge and leaves past the right one.
       const front = progress * (1 + BAND);
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      context.fillStyle = "#fff";
-      for (let c = 0; c < cols; c++) {
-        const level = Math.min(1, Math.max(0, (front - (c + 0.5) / cols) / BAND));
-        if (level <= 0) continue;
-        for (let r = 0; r < rows; r++) {
-          if (level >= 1 || level > BAYER[(r % 4) * 4 + (c % 4)]) context.fillRect(c * cell, r * cell, cell, cell);
-        }
-      }
-      apply();
+      while (next < cells.length && cells[next].at <= front) cells[next++].el.removeAttribute("visibility");
       if (progress < 1) frame = requestAnimationFrame(draw);
       else finish();
-    };
-    let done = false;
-    const finish = () => {
-      done = true;
-      for (const name of ["mask-image", "-webkit-mask-image", "mask-size", "-webkit-mask-size"]) style.removeProperty(name);
     };
     frame = requestAnimationFrame(draw);
     return () => {
@@ -108,5 +129,5 @@ function useIntro(ref: RefObject<SVGSVGElement | null>) {
       if (!done) introPlayed = false;
       finish();
     };
-  }, [ref]);
+  }, [svgRef, lettersRef, maskId]);
 }
