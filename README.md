@@ -247,7 +247,12 @@ not exact FX conversion. Native actions/responses CSV, strategy logs, markouts
 and one-second portfolio telemetry provide the audit trail. Quote/fill timestamps
 use local receive time for simulated execution, while source packet timestamps
 remain in the native audit. Invalid feeds pause quoting. Transport failure stops
-safely; automatic reconnect preserving queue state is not implemented. Restart
+safely; automatic reconnect preserving queue state is not implemented. Paper
+delivery backlog instead cancels orders and invalidates feeds, discards untrusted
+envelopes, waits one full freshness window of stable delivery, then reseeds only
+from fresh full snapshots. Positions/cash remain continuous. Discarded intervals
+are explicit simulation coverage gaps: possible fills during those intervals
+are not estimated. Recovery does not relax the freshness or portfolio limits. Restart
 creates a new flat session: preserve the old run and choose a new output folder.
 Telemetry rotates into64MiB segments without deleting audit data, with a hard
 maximum of16 segments per session (1GiB). Also set a local disk/output guard for a

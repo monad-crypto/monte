@@ -11,6 +11,7 @@ struct ThreadedVenue(Arc<Mutex<ThreadedVenueState>>);
 #[derive(Default)]
 struct ThreadedVenueState {
     paper: bool,
+    recovery_episodes: u64,
     submitted: Vec<InternalOrderId>,
     canceled: Vec<InternalOrderId>,
     events: Vec<OrderEvent>,
@@ -63,6 +64,7 @@ impl ExecutionVenue for ThreadedVenue {
 
 impl LiveVenue for ThreadedVenue {
     fn is_paper(&self) -> bool { self.state().paper }
+    fn observe_recovery(&mut self, _waiting: usize, _discarded: u64, episodes: u64, _draining: bool) { self.state().recovery_episodes=episodes; }
     fn venue_label(&self) -> String {
         "threaded".to_owned()
     }
@@ -980,9 +982,9 @@ fn paper_backlog_cancels_preserves_positions_and_requires_fresh_full_snapshots()
                 .feed_is_gapped(&InstrumentId::from(i))
         );
     }
-    let fresh = recovery_envelope("OKX.XAUUSDTP", now, now, true);
+    let fresh = recovery_envelope("OKX.XAUUSDTP", now+3_000_000_000, now+3_000_000_000, true);
     assert!(
-        runtime.paper_delivery_gate(&fresh, now).unwrap().is_some(),
+        runtime.paper_delivery_gate(&fresh, now+3_000_000_000).unwrap().is_some(),
         "cancel acknowledgments are still pending"
     );
     runtime.poll_venue().unwrap();
@@ -1073,8 +1075,8 @@ fn paper_backlog_waits_for_inflight_submit_then_cancel_acknowledgments() {
         true,
     );
     runtime.paper_delivery_gate(&stale, now).unwrap();
-    let fresh = recovery_envelope("OKX.XAUUSDTP", now, now, true);
-    assert!(runtime.paper_delivery_gate(&fresh, now).unwrap().is_some());
+    let fresh = recovery_envelope("OKX.XAUUSDTP", now+3_000_000_000, now+3_000_000_000, true);
+    assert!(runtime.paper_delivery_gate(&fresh, now+3_000_000_000).unwrap().is_some());
     let submitted = venue.state().submitted.clone();
     venue.state().events = submitted
         .into_iter()
@@ -1092,5 +1094,20 @@ fn paper_backlog_waits_for_inflight_submit_then_cancel_acknowledgments() {
         0,
         "late accepted orders must also be canceled before reseeding"
     );
-    assert!(runtime.paper_delivery_gate(&fresh, now).unwrap().is_none());
+    assert!(runtime.paper_delivery_gate(&fresh, now+3_000_000_000).unwrap().is_none());
+}
+
+#[test]
+fn interleaved_fresh_and_delayed_publishers_are_one_paper_recovery_episode() {
+    let venue=ThreadedVenue::default();venue.state().paper=true;
+    let mut runtime=quoting_runtime(&venue);let now=now_timestamp_ns();
+    for i in 0..50 {
+        let time=now+i*10_000_000;
+        let stale=recovery_envelope("OKX.XAUUSDTP",time-3_000_000_000,time-3_000_000_000,true);
+        assert!(runtime.paper_delivery_gate(&stale,time).unwrap().is_some());
+        let fresh=recovery_envelope("BINANCE.XAUTUSDTP",time,time,true);
+        assert!(runtime.paper_delivery_gate(&fresh,time).unwrap().is_some());
+    }
+    assert_eq!(venue.state().recovery_episodes,1);
+    assert!(runtime.runner.engine.market_data.feed_is_gapped(&InstrumentId::from("BINANCE.XAUTUSDTP")));
 }

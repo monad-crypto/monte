@@ -8,6 +8,7 @@ pub(super) struct PaperRecovery {
     cancels_drained: bool,
     discarded: u64,
     episodes: u64,
+    last_stale_ns: u64,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -33,9 +34,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
         if !stale && self.paper_recovery.waiting.is_empty() {
             return Ok(None);
         }
+        let quiet_ns = (max_age * 1_000_000_000.0) as u64;
         let mut cycles = Vec::new();
         if stale {
-            if !self.paper_recovery.draining {
+            if self.paper_recovery.episodes == 0
+                || now.saturating_sub(self.paper_recovery.last_stale_ns) > quiet_ns
+            {
                 self.paper_recovery.episodes += 1;
                 self.paper_recovery.draining = true;
                 self.paper_recovery.cancels_drained = false;
@@ -73,6 +77,16 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 self.record_market_cycles(&cycles);
                 self.status_dirty = true;
             }
+            self.paper_recovery.last_stale_ns = now;
+            self.paper_recovery.draining = true;
+            self.paper_recovery.discarded += 1;
+            self.publish_paper_recovery();
+            return Ok(Some(cycles));
+        }
+        // Old and fresh publishers interleave during a single queued burst.
+        // Do not repeatedly restart recovery or reseed until delivery has
+        // stayed fresh for one complete freshness window.
+        if now.saturating_sub(self.paper_recovery.last_stale_ns) < quiet_ns {
             self.paper_recovery.discarded += 1;
             self.publish_paper_recovery();
             return Ok(Some(cycles));

@@ -228,7 +228,7 @@ class LivePaper:
                 except (OSError,ValueError):state['storage'][name]={'status':'unknown'}
         state['pause_reason']='; '.join(v.get('reason','storage guard stopped') for v in state['storage'].values() if v.get('reason'))
         recovery=state.get('data_recovery') or {}
-        if age <= 5 and state.get('strategy_mode') != 'Stopped' and (recovery.get('draining_backlog') or recovery.get('awaiting_snapshots',0)):
+        if age <= 5 and state.get('strategy_mode') != 'Stopped' and (recovery.get('draining_backlog') or (recovery.get('awaiting_snapshots',0) and not all(m.get('valid') for m in state.get('markets',[])))):
             state['status']='warming up / paused'
             state['pause_reason']=f"Delivery backlog recovery: {recovery.get('awaiting_snapshots',0)} feeds awaiting fresh full snapshots; portfolio preserved"
         state['cached_strategy_mode'] = state.get('strategy_mode')
