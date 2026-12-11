@@ -291,6 +291,69 @@ mod tests {
         );
     }
     #[test]
+    fn positive_overlay_keeps_hyperliquid_significant_digit_grid_valid() {
+        let mut p = policy();
+        let native: InstrumentId = "HYPERLIQUID.AUSDCP".into();
+        let other: InstrumentId = "B".into();
+        let mid = 9978.1;
+        let history = p.histories.remove(&"A".into()).unwrap();
+        p.histories.insert(native.clone(), history);
+        p.histories.insert(other.clone(), Default::default());
+        p.marks.remove(&"A".into());
+        p.update_midpoints(T + 50_000_000_000, true, |i| {
+            Some(if i == &native { mid } else { 100. })
+        });
+        p.update_midpoints(T + 52_000_000_000, true, |i| {
+            Some(if i == &native { mid } else { 100. })
+        });
+        p.observe_book_packet(&native, p.now);
+        p.observe_book_packet(&other, p.now);
+        p.config.continuous.as_mut().unwrap().base_bps = 4.;
+        let mut s = snapshot(0.001);
+        let mut asset = s.assets.remove(&"A".into()).unwrap();
+        asset.anchor_price = Some(mid);
+        s.assets.insert(native.clone(), asset);
+        p.update_alpha_snapshot(s).unwrap();
+        let positions = BTreeMap::from([(native.clone(), 5000. / mid), (other, -30.)]);
+        let fair = p.alpha_fair_value(&native, 0.1, &positions, mid * 1.002);
+        let (tick, q) = p.quote_with_fair_values(
+            &native,
+            0.1,
+            monte_actors::OrderSizeRules {
+                size_units: Some(100.),
+                ..Default::default()
+            },
+            &positions,
+            Some(fair),
+            Some(fair),
+        );
+        assert!(q.valid);
+        assert_eq!(
+            tick, 1.0,
+            "positive alpha crosses the10000price threshold; fractional integer prices would be invalid"
+        );
+        let mut disabled = p.config.alpha.clone().unwrap();
+        disabled.version = 2;
+        disabled.enabled = false;
+        p.update_alpha_config(disabled).unwrap();
+        let (baseline_tick, _) = p.quote_with_fair_values(
+            &native,
+            0.1,
+            monte_actors::OrderSizeRules {
+                size_units: Some(100.),
+                ..Default::default()
+            },
+            &positions,
+            Some(mid * 1.002),
+            Some(mid * 1.002),
+        );
+        assert_eq!(
+            baseline_tick, 0.1,
+            "alpha-off retains the original venue-grid behavior"
+        );
+    }
+
+    #[test]
     fn overlay_is_price_and_tick_scale_invariant() {
         let mut a = policy();
         let mut b = policy();

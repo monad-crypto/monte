@@ -291,7 +291,10 @@ impl PortfolioPolicy {
                 let decimal_tick = units / 1_000_000.0;
                 for _ in 0..8 {
                     let quote = self.quote(instrument, tick, rules, positions);
-                    let upper = mark * 1.002 + quote.ask_outer_ticks * tick;
+                    // Include the actual positive valuation overlay at price-grid thresholds.
+                    // Zero/disabled/expired alpha retains the original bound exactly.
+                    let alpha_up=self.alpha_diagnostics(instrument,tick,positions).applied_bps.max(0.0);
+                    let upper = mark * 1.002 * libm::exp(alpha_up/10_000.0) + quote.ask_outer_ticks * tick;
                     if !upper.is_finite() || upper <= 0.0 {
                         break;
                     }
