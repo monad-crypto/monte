@@ -138,9 +138,11 @@ impl Actor for Quoter {
         let mut intents = Vec::new();
         let mut edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
         if let Some(quote) = ctx.portfolio_quote {
-            let scale = ctx.tick_size / ctx.fair_value_number().unwrap() * 10_000.0;
-            edges.buy_edge_bps = quote.bid_target_ticks * scale;
-            edges.sell_edge_bps = quote.ask_target_ticks * scale;
+            let scale = |side| ctx.tick_size
+                / ctx.side_fair_value_number(side).unwrap_or(ctx.fair_value_number().unwrap())
+                * 10_000.0;
+            edges.buy_edge_bps = quote.bid_target_ticks * scale(Side::Buy);
+            edges.sell_edge_bps = quote.ask_target_ticks * scale(Side::Sell);
         }
         self.quote_side(ctx, Side::Buy, edges.buy_edge_bps, &mut intents);
         self.quote_side(ctx, Side::Sell, edges.sell_edge_bps, &mut intents);
@@ -322,6 +324,14 @@ impl Quoter {
                 || (distance + 1e-8 >= outer && improves_quote(side, resting.price, desired_price))
                 || resting.quantity > desired_quantity
             {
+                // A midpoint-clamped target can coincide with its inner edge.
+                // Keep an identical feasible grid price instead of canceling it
+                // on every packet; a newly unsafe price still moves outward.
+                if (resting.price - desired_price).abs() <= ctx.tick_size * 1e-8
+                    && resting.quantity <= desired_quantity
+                {
+                    return;
+                }
                 self.reprice_side(ctx, side, desired_price, desired_quantity, intents);
             }
             return;

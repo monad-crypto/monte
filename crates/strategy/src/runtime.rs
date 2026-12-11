@@ -682,12 +682,19 @@ impl StrategyRuntime {
                     })
                 })
             };
+            let bid_fair_value = side_fair_value(&slot.bid_valuation);
+            let ask_fair_value = side_fair_value(&slot.ask_valuation);
+            let number = |snapshot: &SignalSnapshot| {
+                snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
+            };
             let portfolio = self.portfolio_policy.as_ref().map(|p| {
-                p.quote_with_tick(
+                p.quote_with_fair_values(
                     &slot.instrument,
                     slot.tick_size,
                     slot.order_rules,
                     &self.positions_by_instrument,
+                    number(bid_fair_value.as_ref().unwrap_or(&fair_value)),
+                    number(ask_fair_value.as_ref().unwrap_or(&fair_value)),
                 )
             });
             let ctx = ActorContext {
@@ -696,8 +703,8 @@ impl StrategyRuntime {
                 global_position: self.global_position_for_slot(slot),
                 mode: self.state.mode,
                 fair_value,
-                bid_fair_value: side_fair_value(&slot.bid_valuation),
-                ask_fair_value: side_fair_value(&slot.ask_valuation),
+                bid_fair_value,
+                ask_fair_value,
                 book,
                 tick_size: portfolio.as_ref().map_or(slot.tick_size, |(tick, _)| *tick),
                 order_rules: slot.order_rules,

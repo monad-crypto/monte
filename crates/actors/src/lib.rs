@@ -2593,6 +2593,24 @@ mod tests {
         context.portfolio_quote=Some(PortfolioQuote{valid:false,..q});
         assert!(matches!(quoter.on_signal_update(&context).as_slice(),[OrderIntent::CancelAllForActor{..}]));
     }
+    #[test]
+    fn portfolio_clamped_inner_edge_holds_identical_grid_price_but_moves_unsafe_order() {
+        let quoter=Quoter::with_price_change_mode_and_post_only(sample_actor_params("Quoter:q1"),0.4,QuoterPriceChangeMode::CancelThenSubmit,true);
+        let q=PortfolioQuote{valid:true,buy_allowed:true,sell_allowed:true,quantity:1.0,
+            bid_target_ticks:3.0,ask_target_ticks:3.0,bid_inner_ticks:3.0,ask_inner_ticks:3.0,bid_outer_ticks:5.0,ask_outer_ticks:5.0};
+        let mut context=ctx(0.0,StrategyMode::Normal,true,vec![resting_order(Side::Buy,99.97,1.0),resting_order(Side::Sell,100.03,1.0)]);
+        context.portfolio_quote=Some(q);
+        assert!(quoter.on_signal_update(&context).is_empty());
+        context.portfolio_quote=Some(PortfolioQuote{bid_target_ticks:4.0,bid_inner_ticks:4.0,bid_outer_ticks:6.0,..q});
+        assert!(matches!(quoter.on_signal_update(&context).as_slice(),[OrderIntent::Cancel{side:Side::Buy,..}]));
+        context.resting_orders=Cow::Owned(Vec::new());
+        context.bid_fair_value=Some(number_snapshot(100.2,true));
+        context.ask_fair_value=Some(number_snapshot(99.8,true));
+        context.portfolio_quote=Some(PortfolioQuote{bid_target_ticks:22.0,ask_target_ticks:22.0,..q});
+        let intents=quoter.on_signal_update(&context);
+        assert!(intents.iter().any(|i|matches!(i,OrderIntent::SubmitLimit{side:Side::Buy,price,..} if (*price-99.98).abs()<1e-9)));
+        assert!(intents.iter().any(|i|matches!(i,OrderIntent::SubmitLimit{side:Side::Sell,price,..} if (*price-100.02).abs()<1e-9)));
+    }
 
     fn sample_quoter() -> Quoter {
         Quoter::new(sample_actor_params("Quoter:q1"), 0.5)

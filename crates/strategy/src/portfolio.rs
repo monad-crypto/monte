@@ -76,6 +76,40 @@ impl Reachable {
 }
 
 impl PortfolioPolicy {
+    /// Retain the fair-value offset, but never maintain a continuous-policy
+    /// order inside the contemporaneous midpoint fee/grid minimum.
+    pub fn quote_with_fair_values(
+        &self,
+        instrument: &InstrumentId,
+        configured_tick: f64,
+        rules: OrderSizeRules,
+        positions: &BTreeMap<InstrumentId, f64>,
+        bid_fair: Option<f64>,
+        ask_fair: Option<f64>,
+    ) -> (f64, PortfolioQuote) {
+        let (tick, mut quote) = self.quote_with_tick(instrument, configured_tick, rules, positions);
+        if self.config.continuous.is_some() && quote.valid {
+            let mid = self.marks[instrument];
+            let edge = (self.config.min_ticks * tick)
+                .max(mid * self.config.maker_fee_bps / 10_000.0 + tick);
+            if let Some(fair) = bid_fair.filter(|p| p.is_finite() && *p > 0.0) {
+                let floor = (fair - mid + edge) / tick;
+                let half = quote.bid_outer_ticks - quote.bid_target_ticks;
+                quote.bid_target_ticks = quote.bid_target_ticks.max(floor);
+                quote.bid_inner_ticks = quote.bid_inner_ticks.max(floor);
+                quote.bid_outer_ticks = quote.bid_outer_ticks.max(quote.bid_target_ticks + half);
+            }
+            if let Some(fair) = ask_fair.filter(|p| p.is_finite() && *p > 0.0) {
+                let floor = (mid + edge - fair) / tick;
+                let half = quote.ask_outer_ticks - quote.ask_target_ticks;
+                quote.ask_target_ticks = quote.ask_target_ticks.max(floor);
+                quote.ask_inner_ticks = quote.ask_inner_ticks.max(floor);
+                quote.ask_outer_ticks = quote.ask_outer_ticks.max(quote.ask_target_ticks + half);
+            }
+        }
+        (tick, quote)
+    }
+
     /// Validate first; a rejected update changes neither policy nor portfolio.
     pub fn update_continuous_policy(
         &mut self,
@@ -653,6 +687,27 @@ mod tests {
         assert!(q.bid_inner_ticks >= 16.0 && q.ask_inner_ticks >= 16.0);
         assert!(q.bid_inner_ticks < q.bid_target_ticks && q.bid_target_ticks < q.bid_outer_ticks);
         assert!(q.ask_inner_ticks < q.ask_target_ticks && q.ask_target_ticks < q.ask_outer_ticks);
+    }
+    #[test]
+    fn midpoint_minimum_clamps_targets_and_maintenance_without_dropping_fair_offset() {
+        let mut p = ready();
+        p.config.maker_fee_bps = 1.5;
+        p.update_continuous_policy(continuous()).unwrap();
+        let positions=BTreeMap::new();
+        for fair in [99.8,100.2] {
+            let (tick,q)=p.quote_with_fair_values(&"A".into(),0.001,OrderSizeRules::default(),&positions,Some(fair),Some(fair));
+            let edge=(2.0*tick).max(100.0*1.5/10_000.0+tick);
+            assert!(fair-q.bid_target_ticks*tick<=100.0-edge+1e-10);
+            assert!(fair+q.ask_target_ticks*tick>=100.0+edge-1e-10);
+            assert!(fair-q.bid_inner_ticks*tick<=100.0-edge+1e-10);
+            assert!(fair+q.ask_inner_ticks*tick>=100.0+edge-1e-10);
+            assert!(q.bid_outer_ticks>q.bid_target_ticks && q.ask_outer_ticks>q.ask_target_ticks);
+            if fair>100.0 {assert!(fair+q.ask_target_ticks*tick>100.2);} else {assert!(fair-q.bid_target_ticks*tick<99.8);}
+        }
+        // Distinct side valuations receive their own midpoint constraints.
+        let (_,q)=p.quote_with_fair_values(&"A".into(),0.001,OrderSizeRules::default(),&positions,Some(100.2),Some(99.8));
+        assert!(100.2-q.bid_target_ticks*0.001<=99.984+1e-10);
+        assert!(99.8+q.ask_target_ticks*0.001>=100.016-1e-10);
     }
     fn submit(i: &str, quantity: f64, side: Side) -> OrderIntent {
         OrderIntent::SubmitLimit {

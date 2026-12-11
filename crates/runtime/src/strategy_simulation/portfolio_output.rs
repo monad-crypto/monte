@@ -96,9 +96,18 @@ impl PortfolioOutput {
                 .sum::<f64>();
         let markets: Vec<_> = engine.strategy.actors().iter().map(|slot| {
             let position = engine.strategy.position_for_instrument(&slot.instrument);
-            let (tick, q) = policy.quote_with_tick(&slot.instrument,slot.tick_size,slot.order_rules,positions);
             let fv = engine.market_data.signal_snapshot(&slot.valuation)
                 .filter(|s| s.is_valid).and_then(|s| s.value.as_f64());
+            let side_fair = |id: &Option<monte_core::SignalId>| match id {
+                Some(id) => engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()),
+                None => fv,
+            };
+            let bid_fv=side_fair(&slot.bid_valuation);
+            let ask_fv=side_fair(&slot.ask_valuation);
+            let (tick, q) = policy.quote_with_fair_values(&slot.instrument,slot.tick_size,slot.order_rules,positions,bid_fv,ask_fv);
+            let mid=policy.marks.get(&slot.instrument).copied();
+            let bid_target=bid_fv.map(|fair|fair-q.bid_target_ticks*tick);
+            let ask_target=ask_fv.map(|fair|fair+q.ask_target_ticks*tick);
             let price = |side| engine.order_manager.orders().values()
                 .find(|o| o.is_open() && o.instrument == slot.instrument && o.side == side).map(|o|o.price);
             let references: std::collections::BTreeMap<_,_> = policy.config.reference_diagnostics.get(&slot.instrument).into_iter().flat_map(|m|m.iter()).map(|(key,id)| (key,engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()))).collect();
@@ -115,8 +124,8 @@ impl PortfolioOutput {
                     "asset_pressure":d.asset_pressure,"pressure":d.pressure,
                     "minimum_bps":d.minimum_bps,"adaptive_base_bps":d.base_bps,
                     "bid_distance_bps":d.bid_bps,"ask_distance_bps":d.ask_bps})),
-                "bid":{"price":price(Side::Buy),"target_ticks":q.bid_target_ticks,"inner_ticks":q.bid_inner_ticks,"outer_ticks":q.bid_outer_ticks},
-                "ask":{"price":price(Side::Sell),"target_ticks":q.ask_target_ticks,"inner_ticks":q.ask_inner_ticks,"outer_ticks":q.ask_outer_ticks}})
+                "bid":{"price":price(Side::Buy),"target_price":bid_target,"midpoint_distance_bps":bid_target.zip(mid).map(|(p,m)|(m-p)/m*10_000.0),"target_ticks":q.bid_target_ticks,"inner_ticks":q.bid_inner_ticks,"outer_ticks":q.bid_outer_ticks},
+                "ask":{"price":price(Side::Sell),"target_price":ask_target,"midpoint_distance_bps":ask_target.zip(mid).map(|(p,m)|(p-m)/m*10_000.0),"target_ticks":q.ask_target_ticks,"inner_ticks":q.ask_inner_ticks,"outer_ticks":q.ask_outer_ticks}})
         }).collect();
         let open_orders: Vec<_> = engine.order_manager.orders().values().filter(|o|o.is_open()).map(|o|json!({
             "id":o.internal_order_id.as_str(),"instrument":o.instrument.as_str(),"side":format!("{:?}",o.side),
