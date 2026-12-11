@@ -32,6 +32,13 @@ class Topic90BridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.control_payload(dict(value=float('nan')))
 
+    def test_poll_header_requires_current_chain_time(self):
+        head = dict(chain_id=bridge.NETWORK, height='100', time='2026-12-11T20:42:00Z')
+        self.assertTrue(bridge.fresh_header(head, T + 14_999_999_999))
+        self.assertFalse(bridge.fresh_header(head, T + 15_000_000_000))
+        self.assertFalse(bridge.fresh_header(head, T - 1))
+        self.assertFalse(bridge.fresh_header(dict(head, chain_id='wrong'), T))
+
     def test_nanosecond_timestamp_preserves_chain_precision(self):
         self.assertEqual(bridge.timestamp_ns("2026-12-11T20:42:00.123456789Z"),T+123456789)
 

@@ -33,6 +33,11 @@ def timestamp_ns(value):
     return int(stamp.timestamp()) * 1_000_000_000 + int((match[2] or '').ljust(9, '0'))
 
 
+def fresh_header(header, now_ns):
+    return (header['chain_id'] == NETWORK and int(header['height']) > 0
+            and 0 <= now_ns - timestamp_ns(header['time']) < 15_000_000_000)
+
+
 def labels(event):
     names, values = event['labelNames'], json.loads(event['combinedValue'])
     if not isinstance(names, list) or not isinstance(values, list) or len(names) != len(values) or len(names) > 4096:
@@ -336,11 +341,13 @@ async def run(args):
             bootstrap = True
             while True:
                 now = time.monotonic()
-                healthy = (now - state['header_seen'] < 15 or now - state['poll_proven_at'] < 15) and not state['ingestion_failed']
-                if bootstrap or (not healthy and now >= next_poll):
+                stream_healthy = now - state['header_seen'] < 15 and not state['ingestion_failed']
+                healthy = (stream_healthy or now - state['poll_proven_at'] < 15) and not state['ingestion_failed']
+                if bootstrap or (not stream_healthy and now >= next_poll):
                     try:
-                        head = await request(http, RPC + '/status')
-                        healthy = 0 <= time.time_ns() - timestamp_ns(head['result']['sync_info']['latest_block_time']) < 15_000_000_000
+                        head = (await request(http, RPC + '/header'))['result']['header']
+                        healthy = fresh_header(head, time.time_ns())
+                        audit.write(dict(kind='poll_header', received_ns=time.time_ns(), header=head, healthy=healthy))
                         if healthy:
                             state['poll_proven_at'] = time.monotonic()
                         await catchup()
