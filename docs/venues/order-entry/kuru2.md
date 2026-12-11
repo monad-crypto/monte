@@ -152,10 +152,12 @@ Market data: [KURU2 Market Data](../market-data/kuru2.md).
   `transaction reverted: out of gas in a nested call`. See [Gas](#gas).
 - **In-run reconciliation**: a background `kuru2-reconcile` thread periodically
   reads all 62 order slots (`getOrderId`) and AccountCore's free + reserved
-  base balance pinned to one block from `RECONCILE_RPC_URL` (an independent
-  `https://` host). A mismatch that persists across 5 confirmation reads (20 s),
-  3 consecutive RPC read failures, or unexpected thread exit stops the strategy
-  fatally and triggers graceful shutdown.
+  base balance atomically in one Multicall3 `aggregate` `eth_call` from
+  `RECONCILE_RPC_URL` (an independent `https://` host). A mismatch that
+  persists across 5 confirmation reads (20 s), 3 consecutive RPC read failures,
+  or unexpected thread exit stops the strategy fatally and triggers graceful
+  shutdown. Pass `--disable-kuru2-reconcile` to `monte_bot --live` to disable
+  this check (emits a startup warning and skips requiring `RECONCILE_RPC_URL`).
 
 ## Configuration
 
@@ -217,7 +219,7 @@ In `secrets.env`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `RPC_URL` | required | Primary `https://` Monad JSON-RPC endpoint for transaction sends and receipt polling. Non-`https://` URLs are refused. |
-| `RECONCILE_RPC_URL` | required | Independent second `https://` Monad JSON-RPC endpoint (distinct host from `RPC_URL`) for periodic in-run reconciliation of all 62 order slots (`getOrderId`) and AccountCore base balance against the strategy's position. Divergence stops the strategy fatally. |
+| `RECONCILE_RPC_URL` | required (unless `--disable-kuru2-reconcile`) | Independent second `https://` Monad JSON-RPC endpoint (distinct host from `RPC_URL`) for periodic in-run reconciliation of all 62 order slots (`getOrderId`) and AccountCore base balance via Multicall3 against the strategy's position. Divergence stops the strategy fatally. |
 | `KURU2_RECONCILE_INTERVAL_SECS` | 30 | Interval in seconds (1–300) between KURU2 in-run reconciliation passes. |
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | `relay` only. Extra trading keys for the same account, comma-separated, each onboarded like the first. Each adds one call in flight; useful up to about the number of order groups the strategy updates independently. |
 | `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. The websocket is the same host over `wss`. |

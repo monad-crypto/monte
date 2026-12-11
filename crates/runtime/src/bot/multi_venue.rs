@@ -487,6 +487,7 @@ pub(super) fn live_runtime(
     sink: RuntimePostTradeSink,
     prod_strategy_id: u64,
     signal_registry: &SignalRegistry,
+    disable_kuru2_reconcile: bool,
 ) -> Result<LiveRuntime<MultiLiveVenue>, CliError> {
     refuse_shared_signers(config)?;
     let mut venues = Vec::new();
@@ -528,16 +529,22 @@ pub(super) fn live_runtime(
         if let (LiveVenueSlot::Kuru2(kuru), Some((primary_rpc, chain_id))) =
             (&mut slot, kuru2_reconcile_meta)
         {
-            let starting_position = venue_positions.get(&instrument).copied().unwrap_or(0.0);
-            let params = kuru.inner.client().inner().params().clone();
-            let reconciler = super::kuru_live::reconcile::Kuru2Reconciler::start(
-                venue_config,
-                &primary_rpc,
-                chain_id,
-                &params,
-                starting_position,
-            )?;
-            kuru.attach_reconciler(reconciler);
+            if disable_kuru2_reconcile {
+                eprintln!(
+                    "WARNING: KURU2 in-run reconciliation disabled via --disable-kuru2-reconcile for {instrument}"
+                );
+            } else {
+                let starting_position = venue_positions.get(&instrument).copied().unwrap_or(0.0);
+                let params = kuru.inner.client().inner().params().clone();
+                let reconciler = super::kuru_live::reconcile::Kuru2Reconciler::start(
+                    venue_config,
+                    &primary_rpc,
+                    chain_id,
+                    &params,
+                    starting_position,
+                )?;
+                kuru.attach_reconciler(reconciler);
+            }
         }
         starting_positions.extend(venue_positions);
         order_rules.insert(instrument.clone(), rules);

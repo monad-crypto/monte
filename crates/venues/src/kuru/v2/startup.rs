@@ -1,8 +1,11 @@
 //! What a KURU2 venue reads from chain before it trades.
 use super::lost_intent::{CHAIN_CATCH_UP, finalized_block_past_ts};
 use super::*;
-use crate::evm::abi::{Word, address_word, encode_call, uint_word};
+use crate::evm::abi::{address_word, encode_call, uint_word, word_to_u64};
 use crate::evm::hex::{address_hex, parse_address};
+use crate::evm::multicall::{
+    MULTICALL3_ADDRESS, MulticallCall, decode_aggregate, encode_aggregate,
+};
 use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views::{self, MarketParams};
 use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting};
@@ -335,13 +338,10 @@ pub(crate) fn read_occupied_slots(
 /// Read-only KURU2 state reader bound to an independent reconciliation RPC.
 /// Resolves `accountCore()` and `baseToken()` and verifies `eth_chainId` once
 /// at construction, then reads all 62 slots and AccountCore's free + reserved
-/// base balance pinned to one `eth_blockNumber` per pass.
+/// base balance atomically in one Multicall3 `aggregate` `eth_call` per pass.
 pub struct Kuru2ReconcileReader {
     rpc: JsonRpc,
-    market_address: String,
-    account_id: u64,
-    account_core: String,
-    base_token_word: Word,
+    multicall_calldata: Vec<u8>,
     base_decimals: u32,
 }
 
@@ -365,25 +365,46 @@ impl Kuru2ReconcileReader {
             )));
         }
         let market_address = market_address.into();
+        let market_bytes =
+            parse_address(&market_address).map_err(|error| ExecutionError::new(error.to_string()))?;
         let account_core = read_contract_address(&rpc, &market_address, "accountCore()")?;
+        let account_core_bytes =
+            parse_address(&account_core).map_err(|error| ExecutionError::new(error.to_string()))?;
         let base_token = read_contract_address(&rpc, &market_address, "baseToken()")?;
         let base_token_word = address_word(
             &parse_address(&base_token)
                 .map_err(|error| ExecutionError::new(error.to_string()))?,
         );
+
+        let mut calls = Vec::with_capacity(usize::from(slots::MAX_SLOTS) + 2);
+        for slot in 0..slots::MAX_SLOTS {
+            calls.push(MulticallCall {
+                target: market_bytes,
+                call_data: encode_call(
+                    views::GET_ORDER_ID,
+                    &[uint_word(u128::from(account_id)), uint_word(u128::from(slot))],
+                ),
+            });
+        }
+        let balance_args = [uint_word(u128::from(account_id)), base_token_word];
+        calls.push(MulticallCall {
+            target: account_core_bytes,
+            call_data: encode_call("getBalance(uint40,address)", &balance_args),
+        });
+        calls.push(MulticallCall {
+            target: account_core_bytes,
+            call_data: encode_call("getSpotReservedBalance(uint40,address)", &balance_args),
+        });
+
         Ok(Self {
             rpc,
-            market_address,
-            account_id,
-            account_core,
-            base_token_word,
+            multicall_calldata: encode_aggregate(&calls),
             base_decimals,
         })
     }
 
     /// Read all 62 slots and the AccountCore base balance (free + reserved)
-    /// pinned to one block number (`eth_blockNumber`) within a bounded pass
-    /// deadline.
+    /// atomically at one block via Multicall3 `aggregate`.
     pub fn read_state(&self) -> Result<(Vec<OccupiedSlot>, f64), ExecutionError> {
         self.read_state_with_deadline(Instant::now() + RECONCILE_PASS_TIMEOUT)
     }
@@ -392,49 +413,43 @@ impl Kuru2ReconcileReader {
         &self,
         deadline: Instant,
     ) -> Result<(Vec<OccupiedSlot>, f64), ExecutionError> {
-        let block = self
-            .rpc
-            .hex_u64("eth_blockNumber", json!([]))
-            .map_err(|error| ExecutionError::new(error.to_string()))?;
-        let block_tag = format!("0x{block:x}");
-        let occupied = read_occupied_slots(
-            &self.rpc,
-            &self.market_address,
-            self.account_id,
-            &block_tag,
-            Some(deadline),
-        )?;
-        let args = [uint_word(u128::from(self.account_id)), self.base_token_word];
         if Instant::now() >= deadline {
             return Err(ExecutionError::new(
-                "KURU2 reconciliation pass timed out before balance read",
+                "KURU2 reconciliation pass timed out before multicall",
             ));
         }
-        let free = self
+        let raw = self
             .rpc
-            .eth_call_at(
-                &self.account_core,
-                &encode_call("getBalance(uint40,address)", &args),
-                &block_tag,
-            )
+            .eth_call(MULTICALL3_ADDRESS, &self.multicall_calldata)
             .map_err(|error| ExecutionError::new(error.to_string()))?;
-        if Instant::now() >= deadline {
-            return Err(ExecutionError::new(
-                "KURU2 reconciliation pass timed out reading reserved balance",
-            ));
+        let (_block_number, results) =
+            decode_aggregate(&raw).map_err(|error| ExecutionError::new(error.to_string()))?;
+        let slot_count = usize::from(slots::MAX_SLOTS);
+        if results.len() != slot_count + 2 {
+            return Err(ExecutionError::new(format!(
+                "KURU2 reconciliation multicall returned {} results, expected {}",
+                results.len(),
+                slot_count + 2
+            )));
         }
-        let reserved = self
-            .rpc
-            .eth_call_at(
-                &self.account_core,
-                &encode_call("getSpotReservedBalance(uint40,address)", &args),
-                &block_tag,
-            )
-            .map_err(|error| ExecutionError::new(error.to_string()))?;
-        let free_word = free
+
+        let mut occupied = Vec::new();
+        for (idx, data) in results[..slot_count].iter().enumerate() {
+            let order_id = data
+                .get(..32)
+                .and_then(word_to_u64)
+                .ok_or_else(|| ExecutionError::new("KURU2 getOrderId is missing or too large"))?;
+            if order_id != 0 {
+                occupied.push(OccupiedSlot {
+                    slot: idx as u8,
+                    order_id,
+                });
+            }
+        }
+        let free_word = results[slot_count]
             .get(..32)
             .ok_or_else(|| ExecutionError::new("KURU2 getBalance returned fewer than 32 bytes"))?;
-        let reserved_word = reserved.get(..32).ok_or_else(|| {
+        let reserved_word = results[slot_count + 1].get(..32).ok_or_else(|| {
             ExecutionError::new("KURU2 getSpotReservedBalance returned fewer than 32 bytes")
         })?;
         let total = BigUint::from_bytes_be(free_word) + BigUint::from_bytes_be(reserved_word);
@@ -769,8 +784,20 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_reader_pins_all_62_slots_and_balances_to_one_block() {
-        let mut script = vec![
+    fn reconcile_reader_reads_all_62_slots_and_balances_in_one_multicall() {
+        use crate::evm::hex::hex_data;
+        use crate::evm::multicall::encode_aggregate_return;
+
+        let mut slot_words: Vec<Vec<u8>> = vec![uint_word(0).to_vec(); usize::from(slots::MAX_SLOTS)];
+        slot_words[2] = uint_word(9001).to_vec();
+        slot_words[61] = uint_word(9002).to_vec();
+        // Free = 7.5e6, reserved = 2.5e6 (6 decimals -> total 10.0).
+        slot_words.push(uint_word(7_500_000).to_vec());
+        slot_words.push(uint_word(2_500_000).to_vec());
+        let return_refs: Vec<&[u8]> = slot_words.iter().map(Vec::as_slice).collect();
+        let multicall_result = hex_data(encode_aggregate_return(0x123, &return_refs));
+
+        let script = vec![
             ("eth_chainId", json!({"result": "0x8f"})),
             (
                 "eth_call",
@@ -780,12 +807,8 @@ mod tests {
                 "eth_call",
                 json!({"result": "0x0000000000000000000000004444444444444444444444444444444444444444"}),
             ),
-            ("eth_blockNumber", json!({"result": "0x123"})),
+            ("eth_call", json!({"result": multicall_result})),
         ];
-        script.extend(slot_reads(&[(2, 9001), (61, 9002)]));
-        // Free = 7.5e6, reserved = 2.5e6 (6 decimals -> total 10.0).
-        script.push(("eth_call", json!({"result": format!("0x{:064x}", 7_500_000u64)})));
-        script.push(("eth_call", json!({"result": format!("0x{:064x}", 2_500_000u64)})));
 
         let (url, server) = mock_rpc(script);
         let reader = Kuru2ReconcileReader::new(url, MARKET, 7, 143, 6).unwrap();
@@ -806,11 +829,10 @@ mod tests {
         );
         assert!((base_balance - 10.0).abs() < 1e-12, "got {base_balance}");
         let params = server.join().unwrap();
-        // 3 startup calls + 1 eth_blockNumber + 62 getOrderId + 2 balance calls.
-        assert_eq!(params.len(), 3 + 1 + usize::from(slots::MAX_SLOTS) + 2);
-        for call in &params[4..] {
-            assert_eq!(call[1], "0x123");
-        }
+        // 3 startup calls + 1 Multicall3 eth_call.
+        assert_eq!(params.len(), 4);
+        assert_eq!(params[3][0]["to"], MULTICALL3_ADDRESS);
+        assert_eq!(params[3][1], "latest");
     }
 
     #[test]
@@ -829,6 +851,15 @@ mod tests {
 
     #[test]
     fn reconcile_reader_errors_on_truncated_slot_word_and_expired_deadline() {
+        use crate::evm::hex::hex_data;
+        use crate::evm::multicall::encode_aggregate_return;
+
+        let mut bad_returns: Vec<Vec<u8>> =
+            vec![uint_word(0).to_vec(); usize::from(slots::MAX_SLOTS) + 2];
+        bad_returns[0] = vec![0x12, 0x34];
+        let return_refs: Vec<&[u8]> = bad_returns.iter().map(Vec::as_slice).collect();
+        let bad_multicall = hex_data(encode_aggregate_return(0x123, &return_refs));
+
         let script = vec![
             ("eth_chainId", json!({"result": "0x8f"})),
             (
@@ -839,8 +870,7 @@ mod tests {
                 "eth_call",
                 json!({"result": "0x0000000000000000000000004444444444444444444444444444444444444444"}),
             ),
-            ("eth_blockNumber", json!({"result": "0x123"})),
-            ("eth_call", json!({"result": "0x1234"})),
+            ("eth_call", json!({"result": bad_multicall})),
         ];
         let (url, server) = mock_rpc(script);
         let reader = Kuru2ReconcileReader::new(url, MARKET, 7, 143, 6).unwrap();
@@ -852,7 +882,7 @@ mod tests {
         );
         server.join().unwrap();
 
-        // Expired pass deadline aborts before reading slots.
+        // Expired pass deadline aborts before sending multicall.
         let (url, server) = mock_rpc(vec![
             ("eth_chainId", json!({"result": "0x8f"})),
             (
@@ -863,7 +893,6 @@ mod tests {
                 "eth_call",
                 json!({"result": "0x0000000000000000000000004444444444444444444444444444444444444444"}),
             ),
-            ("eth_blockNumber", json!({"result": "0x123"})),
         ]);
         let reader = Kuru2ReconcileReader::new(url, MARKET, 7, 143, 6).unwrap();
         let err = reader.read_state_with_deadline(Instant::now()).unwrap_err();

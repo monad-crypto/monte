@@ -40,6 +40,7 @@ impl CliArgs {
         let mut pin_cpu = None;
         let mut allow_unauthenticated_nats = false;
         let mut sim_config_path = None;
+        let mut disable_kuru2_reconcile = false;
         let mut args = args.into_iter();
 
         while let Some(arg) = args.next() {
@@ -80,6 +81,7 @@ impl CliArgs {
                     nats_label = value;
                 }
                 "--allow-unauthenticated-nats" => allow_unauthenticated_nats = true,
+                "--disable-kuru2-reconcile" => disable_kuru2_reconcile = true,
                 "--subject" => {
                     let Some(value) = args.next() else {
                         return Err(CliError::Usage("--subject requires a subject".to_owned()));
@@ -213,6 +215,7 @@ impl CliArgs {
                 initial_strategy_mode,
                 busy_poll,
                 pin_cpu,
+                disable_kuru2_reconcile,
             };
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
@@ -275,6 +278,9 @@ pub(super) struct ShadowLiveSettings {
     pub(super) busy_poll: bool,
     /// `--pin-cpu`: the CPU the loop's thread runs on.
     pub(super) pin_cpu: Option<usize>,
+    /// `--disable-kuru2-reconcile`: skip KURU2 periodic in-run reconciliation
+    /// against `RECONCILE_RPC_URL`.
+    pub(super) disable_kuru2_reconcile: bool,
 }
 
 impl fmt::Debug for ShadowLiveSettings {
@@ -291,6 +297,7 @@ impl fmt::Debug for ShadowLiveSettings {
             .field("initial_strategy_mode", &self.initial_strategy_mode)
             .field("busy_poll", &self.busy_poll)
             .field("pin_cpu", &self.pin_cpu)
+            .field("disable_kuru2_reconcile", &self.disable_kuru2_reconcile)
             .finish()
     }
 }
@@ -324,5 +331,5 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --paper-live | --live-sim [--sim-config PATH] | --live [--nats-url URL] [--allow-unauthenticated-nats] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
+    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --paper-live | --live-sim [--sim-config PATH] | --live [--nats-url URL] [--allow-unauthenticated-nats] [--disable-kuru2-reconcile] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
 }
