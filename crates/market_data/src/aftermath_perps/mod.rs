@@ -52,8 +52,7 @@ pub async fn run_from_env() -> Result<()> {
     let object_reader = ObjectReader::new(config.graphql_url.clone());
     let venue = AftermathPerpsVenue::new(config.markets)
         .with_object_reader(object_reader, config.seed_from_chain)
-        .with_start_checkpoint(run_config.start)
-        .with_funding_output_dir(run_config.root.join(DATA_DIR_NAME).join("funding"));
+        .with_start_checkpoint(run_config.start);
     let publisher = "aftermath-perps-market-data-writer";
 
     let grpc_url = env::var("SUI_GRPC_URL").context("SUI_GRPC_URL is required")?;

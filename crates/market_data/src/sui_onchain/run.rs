@@ -123,7 +123,7 @@ impl RunConfig {
 }
 
 /// Run `venue` as configured: a bounded backfill, or follow-mode recording
-/// that publishes to the live feed as `publisher`. Returns when asked to stop
+/// that publishes to the live stream as `publisher`. Returns when asked to stop
 /// (SIGINT or SIGTERM), and with an error when the checkpoint subscription
 /// ends, so a service manager restarts the recorder.
 pub(crate) async fn run<V: SuiVenue>(

@@ -30,7 +30,7 @@ pub(crate) mod windows;
 
 pub(crate) use crate::onchain::window_writer::Persisted;
 pub(crate) use crate::onchain::{
-    Datasets, HeldMarkets, MarketKey, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock,
+    DatasetSpec, Datasets, HeldMarkets, MarketKey, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock,
 };
 use anyhow::{Result, bail, ensure};
 use apache_avro::types::Value as AvroValue;
@@ -167,7 +167,11 @@ pub(crate) struct CheckpointOutput {
     /// Incremental Avro rows in chain order: by event, then by position
     /// inside the event. See [`Self::row`].
     pub rows: Vec<EventRow>,
-    /// Normalized updates for the live feed, by market index, in the same
+    /// Auxiliary Avro rows for venue-defined extra streams (e.g. funding),
+    /// keyed by `(market_index, dataset_name, row)`. Written into the same
+    /// UTC-aligned 15-minute windows as incremental and snapshot streams.
+    pub extra_rows: Vec<(usize, &'static str, AvroValue)>,
+    /// Normalized updates for the live stream, by market index, in the same
     /// order.
     pub live: Vec<(usize, MarketDataUpdate)>,
 }
@@ -220,7 +224,7 @@ pub(crate) trait SuiVenue {
     /// Every market's book at a checkpoint boundary.
     type State;
 
-    /// Exchange name for the live feed and every segment's header.
+    /// Exchange name for the live stream and every segment's header.
     fn exchange(&self) -> &'static str;
     fn market_type(&self) -> &'static str;
     /// The incremental schema must declare, as `long`s, [`CHECKPOINT_FIELD`],
@@ -228,6 +232,11 @@ pub(crate) trait SuiVenue {
     /// `long` [`RECEIVED_TIMESTAMP_FIELD`]. The engine sets all four on every
     /// row, so a venue leaves them out of the rows it builds.
     fn datasets(&self) -> Datasets;
+    /// Additional market-scoped windowed streams (e.g. funding) written in the
+    /// same UTC-aligned windows and announced to the segment spool.
+    fn extra_datasets(&self) -> Vec<DatasetSpec> {
+        Vec::new()
+    }
     /// The recorded markets, fixed for the run.
     fn markets(&self) -> &[MarketKey];
     /// The events [`Self::apply_checkpoint`] is given.

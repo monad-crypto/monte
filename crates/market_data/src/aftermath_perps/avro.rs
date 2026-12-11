@@ -443,7 +443,7 @@ pub(crate) fn build_snapshot_avro(
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(Value::Record(vec![
-        ("timestampNs".to_owned(), Value::Long(timestamp_ns)),
+        ("snapshotTimestampNs".to_owned(), Value::Long(timestamp_ns)),
         (
             "checkpoint".to_owned(),
             Value::Long(to_long(at.sequence, "checkpoint")?),

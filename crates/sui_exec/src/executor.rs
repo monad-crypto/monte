@@ -286,6 +286,12 @@ impl<T: Transport> Executor<T> {
         self.gas_limits
     }
 
+    /// Update the gas limits (for example, raising `max_price` when Sui's
+    /// epoch reference gas price increases).
+    pub fn set_gas_limits(&mut self, limits: GasLimits) {
+        self.gas_limits = limits;
+    }
+
     /// Allow or forbid broadcasting. The caller passes
     /// [`SubmitPolicy::Enabled`] explicitly; nothing else sets it.
     pub fn with_submit_policy(mut self, policy: SubmitPolicy) -> Self {

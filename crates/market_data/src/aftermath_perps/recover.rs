@@ -31,7 +31,8 @@ pub(crate) fn market_data_partition_root(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchivedSnapshot {
-    timestamp_ns: i64,
+    #[serde(alias = "timestampNs")]
+    snapshot_timestamp_ns: i64,
     checkpoint: i64,
     #[serde(default)]
     orders: Vec<ArchivedSnapshotOrder>,
@@ -72,7 +73,7 @@ impl ArchivedSnapshot {
         Ok(RecoveredSnapshot {
             book,
             checkpoint,
-            timestamp_ns: self.timestamp_ns,
+            timestamp_ns: self.snapshot_timestamp_ns,
         })
     }
 }
@@ -89,7 +90,7 @@ pub(crate) fn newest_snapshot(
         &partition,
         target_ns,
         read_all::<ArchivedSnapshot>,
-        |snapshot| snapshot.timestamp_ns,
+        |snapshot| snapshot.snapshot_timestamp_ns,
     )?;
     found.map(ArchivedSnapshot::into_recovered).transpose()
 }

@@ -15,6 +15,7 @@ use monte_config::{
     AftermathCapabilityRole, AftermathFeedMode, AftermathIocOrderType, AftermathPerpsVenueConfig,
     VenueConfig,
 };
+use monte_execution::ExecutionError;
 use monte_market_data::aftermath_perps::fetch_market_definition;
 use monte_strategy::OrderSizeRules;
 use monte_sui_chain::objects::{MAINNET_GRAPHQL, ObjectReader};
@@ -34,11 +35,14 @@ use monte_venues::aftermath_perps::order_entry::calls::{
     set_position_initial_margin_ratio,
 };
 use monte_venues::aftermath_perps::order_entry::contracts::{
-    BuilderCode, CapabilityRole, Deployment, account_from, market_from,
+    BuilderCode, CapabilityRole, Deployment, Market, TradingAccount, account_from, market_from,
 };
 use monte_venues::aftermath_perps::order_entry::units::price_to_raw;
 use monte_venues::aftermath_perps::order_entry::worker::{
     AftermathPerpsWorkerSettings, SuiChainContext, spawn_aftermath_perps_worker,
+};
+use monte_venues::resting_at_startup::{
+    RestingAtStartup, RestingOrders, cancel_resting_at_startup,
 };
 use monte_venues::strategy_key;
 use std::str::FromStr;
@@ -310,6 +314,11 @@ pub fn build_aftermath_perps_live_venue(
     let (signer, sender_alias) = load_sui_signer_for_venue(venue_config, venue)?;
     let sender = signer.address();
     wallet_lock::claim(&sender.to_string())?;
+    if let Some((_, key_addr)) = sender_alias
+        && key_addr != sender
+    {
+        wallet_lock::claim(&key_addr.to_string())?;
+    }
     wallet_lock::claim_account(&format!(
         "aftermath-perps-{}",
         account_addr.to_string().to_ascii_lowercase()
@@ -324,7 +333,7 @@ pub fn build_aftermath_perps_live_venue(
         None => None,
     };
 
-    let (market, account, mut context, mut transport) = rt.block_on(async {
+    let (market, account, mut context, transport) = rt.block_on(async {
         let mut transport = GrpcTransport::connect(&grpc_url).map_err(|err| {
             RuntimeBuildError::Venue(format!("cannot connect Sui gRPC {grpc_url}: {err}"))
         })?;
@@ -412,34 +421,10 @@ pub fn build_aftermath_perps_live_venue(
     })?;
     let lot_step = market.grid.lot_size as f64 / 1e9;
     let order_rules = OrderSizeRules {
-        size_units: Some(1e9 / market.grid.lot_size as f64),
+        size_units: units_per_step(lot_step),
         min_quantity: lot_step,
         min_notional: 0.0,
     };
-
-    // Check resting orders and foreign-market isolation via Aftermath API.
-    let snapshot = fetch_account_snapshot_blocking(&api_url, account.account_id)
-        .map_err(|err| RuntimeBuildError::Venue(err.to_string()))?;
-    let target_market_hex = market_addr.to_string().to_ascii_lowercase();
-    for pos in &snapshot.positions {
-        if pos.market_id != target_market_hex && !pos.pending_order_ids.is_empty() {
-            return Err(RuntimeBuildError::Venue(format!(
-                "AftermathPerps account {} has {} resting order(s) on foreign market {}; \
-                 cancel them before trading {}",
-                account.account_id,
-                pos.pending_order_ids.len(),
-                pos.market_id,
-                instrument
-            )));
-        }
-    }
-    let own_pos = snapshot
-        .positions
-        .iter()
-        .find(|pos| pos.market_id == target_market_hex);
-    let own_resting: Vec<u128> = own_pos
-        .map(|pos| pos.pending_order_ids.clone())
-        .unwrap_or_default();
 
     let submit_policy = if venue.submit_enabled {
         SubmitPolicy::Enabled
@@ -453,14 +438,41 @@ pub fn build_aftermath_perps_live_venue(
             .unwrap_or(context.reference_gas_price)
             .max(DEFAULT_MAX_GAS_PRICE_MIST),
     };
+    let gas_price = venue
+        .gas_price_mist
+        .unwrap_or(context.reference_gas_price)
+        .max(context.reference_gas_price);
 
-    if submit_policy == SubmitPolicy::Enabled {
+    let target_market_hex = market_addr.to_string().to_ascii_lowercase();
+    let mut startup = AftermathStartup {
+        rt: &rt,
+        api_url: &api_url,
+        grpc_url: &grpc_url,
+        deployment: &deployment,
+        market: &market,
+        account: &account,
+        signer: &signer,
+        sender,
+        sender_alias,
+        context: &mut context,
+        gas_limits,
+        gas_price,
+        gas_budget: venue.max_gas_budget_mist,
+        submit_policy,
+        target_market_hex: &target_market_hex,
+        instrument: instrument.as_str(),
+        saw_own_position: false,
+    };
+    cancel_resting_at_startup(&mut startup, "AftermathPerps")
+        .map_err(|err| RuntimeBuildError::Venue(err.message().to_owned()))?;
+    let needs_position = !startup.saw_own_position;
+
+    if submit_policy == SubmitPolicy::Enabled && (needs_position || venue.leverage.is_some()) {
         let mut startup_ptb = Ptb::new();
-        let mut has_startup_cmds = false;
-        if own_pos.is_none() {
-            create_market_position(&mut startup_ptb, &deployment, &market, &account)
-                .map_err(|err| RuntimeBuildError::Venue(format!("startup position init PTB: {err}")))?;
-            has_startup_cmds = true;
+        if needs_position {
+            create_market_position(&mut startup_ptb, &deployment, &market, &account).map_err(
+                |err| RuntimeBuildError::Venue(format!("startup position init PTB: {err}")),
+            )?;
         }
         if let Some(lev) = venue.leverage {
             let ratio = leverage_to_margin_ratio_u256(lev).map_err(RuntimeBuildError::Venue)?;
@@ -472,73 +484,21 @@ pub fn build_aftermath_perps_live_venue(
                 ratio,
             )
             .map_err(|err| RuntimeBuildError::Venue(format!("startup leverage PTB: {err}")))?;
-            has_startup_cmds = true;
         }
-        if !own_resting.is_empty() {
-            cancel_orders(
-                &mut startup_ptb,
-                &deployment,
-                &market,
-                &account,
-                &own_resting,
-                CancelMode::SkipMissing,
-            )
-            .map_err(|err| RuntimeBuildError::Venue(format!("startup cancel sweep PTB: {err}")))?;
-            has_startup_cmds = true;
-        }
-        if has_startup_cmds {
-            let gas_price = venue
-                .gas_price_mist
-                .unwrap_or(context.reference_gas_price)
-                .max(context.reference_gas_price);
-            let tx = assemble(
-                sender,
-                startup_ptb.finish(),
-                &GasSettings {
-                    price: gas_price,
-                    budget: venue.max_gas_budget_mist,
-                    payment: GasPaymentSource::AddressBalance(ValidDuring {
-                        epoch: context.epoch,
-                        through_next_epoch: true,
-                        chain: context.chain_digest,
-                        nonce: context.initial_nonce,
-                    }),
-                    sponsor: None,
-                },
-            );
-            context.initial_nonce = context.initial_nonce.wrapping_add(1);
-            let sig = signer.sign_transaction(&tx).map_err(|err| {
-                RuntimeBuildError::Venue(format!("startup PTB signing failed: {err}"))
-            })?;
-            let mut exec = Executor::new(transport)
-                .with_gas_limits(gas_limits)
-                .with_submit_policy(SubmitPolicy::Enabled);
-            if let Some((alias_sender, alias_key)) = sender_alias {
-                exec = exec.with_sender_alias(alias_sender, alias_key);
-            }
-            rt.block_on(exec.submit(&tx, &[sig])).map_err(|err| {
-                RuntimeBuildError::Venue(format!("startup preparation PTB failed: {err}"))
-            })?;
-            if !own_resting.is_empty() {
-                // Confirm the startup cancel sweep actually cleared resting orders.
-                let verify = fetch_account_snapshot_blocking(&api_url, account.account_id)
-                    .map_err(|err| RuntimeBuildError::Venue(err.to_string()))?;
-                let remaining = verify
-                    .positions
-                    .iter()
-                    .find(|pos| pos.market_id == target_market_hex)
-                    .map(|pos| pos.pending_order_ids.len())
-                    .unwrap_or(0);
-                if remaining > 0 {
-                    return Err(RuntimeBuildError::Venue(format!(
-                        "AftermathPerps startup cancel sweep left {remaining} resting order(s) on {instrument}"
-                    )));
-                }
-            }
-            transport = GrpcTransport::connect(&grpc_url).map_err(|err| {
-                RuntimeBuildError::Venue(format!("cannot reconnect Sui gRPC {grpc_url}: {err}"))
-            })?;
-        }
+        let execution = submit_startup_ptb(
+            &rt,
+            &grpc_url,
+            &signer,
+            sender,
+            sender_alias,
+            &mut context,
+            gas_limits,
+            gas_price,
+            venue.max_gas_budget_mist,
+            startup_ptb,
+        )
+        .map_err(|err| RuntimeBuildError::Venue(format!("startup preparation PTB failed: {err}")))?;
+        apply_net_gas_cost(&mut context.initial_sui_balance_mist, execution.gas.net_cost());
     }
 
     let first_client_order_id = SystemTime::now()
@@ -678,6 +638,157 @@ async fn resolve_price_feeds(
         })?,
     };
     Ok((base_addr, collat_addr))
+}
+
+/// Whole order-size units per base unit when `1 / step` is a whole number,
+/// matching `monte_market_data::replay::size_rules::units_per_step`.
+fn units_per_step(step: f64) -> Option<f64> {
+    if !step.is_finite() || step <= 0.0 {
+        return None;
+    }
+    let inv = 1.0 / step;
+    let rounded = inv.round();
+    (rounded >= 1.0 && (inv - rounded).abs() <= 1e-9 * rounded).then_some(rounded)
+}
+
+fn apply_net_gas_cost(balance_mist: &mut u64, net_cost: i64) {
+    if net_cost >= 0 {
+        *balance_mist = balance_mist.saturating_sub(net_cost as u64);
+    } else {
+        *balance_mist = balance_mist.saturating_add(net_cost.unsigned_abs());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn submit_startup_ptb(
+    rt: &tokio::runtime::Runtime,
+    grpc_url: &str,
+    signer: &SuiAccountSigner,
+    sender: Address,
+    sender_alias: Option<(Address, Address)>,
+    context: &mut SuiChainContext,
+    gas_limits: GasLimits,
+    gas_price: u64,
+    gas_budget: u64,
+    ptb: Ptb,
+) -> Result<monte_sui_exec::Execution, String> {
+    let tx = assemble(
+        sender,
+        ptb.finish(),
+        &GasSettings {
+            price: gas_price,
+            budget: gas_budget,
+            payment: GasPaymentSource::AddressBalance(ValidDuring {
+                epoch: context.epoch,
+                through_next_epoch: true,
+                chain: context.chain_digest,
+                nonce: context.initial_nonce,
+            }),
+            sponsor: None,
+        },
+    );
+    context.initial_nonce = context.initial_nonce.wrapping_add(1);
+    let sig = signer
+        .sign_transaction(&tx)
+        .map_err(|err| format!("startup PTB signing failed: {err}"))?;
+    let transport = GrpcTransport::connect(grpc_url)
+        .map_err(|err| format!("cannot connect Sui gRPC {grpc_url}: {err}"))?;
+    let mut exec = Executor::new(transport)
+        .with_gas_limits(gas_limits)
+        .with_submit_policy(SubmitPolicy::Enabled);
+    if let Some((alias_sender, alias_key)) = sender_alias {
+        exec = exec.with_sender_alias(alias_sender, alias_key);
+    }
+    rt.block_on(exec.submit(&tx, &[sig]))
+        .map_err(|err| err.to_string())
+}
+
+struct AftermathStartup<'a> {
+    rt: &'a tokio::runtime::Runtime,
+    api_url: &'a str,
+    grpc_url: &'a str,
+    deployment: &'a Deployment,
+    market: &'a Market,
+    account: &'a TradingAccount,
+    signer: &'a SuiAccountSigner,
+    sender: Address,
+    sender_alias: Option<(Address, Address)>,
+    context: &'a mut SuiChainContext,
+    gas_limits: GasLimits,
+    gas_price: u64,
+    gas_budget: u64,
+    submit_policy: SubmitPolicy,
+    target_market_hex: &'a str,
+    instrument: &'a str,
+    saw_own_position: bool,
+}
+
+impl RestingAtStartup for AftermathStartup<'_> {
+    type Order = u128;
+
+    fn resting_orders(&mut self) -> Result<RestingOrders<u128>, ExecutionError> {
+        let snapshot = fetch_account_snapshot_blocking(self.api_url, self.account.account_id)
+            .map_err(|err| ExecutionError::new(err.to_string()))?;
+        let other_market = snapshot.positions.iter().find_map(|pos| {
+            (pos.market_id != self.target_market_hex && !pos.pending_order_ids.is_empty()).then(
+                || {
+                    ExecutionError::new(format!(
+                        "AftermathPerps account {} has {} resting order(s) on foreign market {}; \
+                         cancel them before trading {}",
+                        self.account.account_id,
+                        pos.pending_order_ids.len(),
+                        pos.market_id,
+                        self.instrument
+                    ))
+                },
+            )
+        });
+        let own_pos = snapshot
+            .positions
+            .iter()
+            .find(|pos| pos.market_id == self.target_market_hex);
+        self.saw_own_position = own_pos.is_some();
+        let own = own_pos
+            .map(|pos| pos.pending_order_ids.clone())
+            .unwrap_or_default();
+        Ok(RestingOrders::with_other_market(own, other_market))
+    }
+
+    fn cancel(&mut self, orders: &[u128]) -> Result<(), ExecutionError> {
+        if self.submit_policy != SubmitPolicy::Enabled {
+            return Err(ExecutionError::new(
+                "cannot cancel resting orders while submit_enabled is false",
+            ));
+        }
+        let mut ptb = Ptb::new();
+        cancel_orders(
+            &mut ptb,
+            self.deployment,
+            self.market,
+            self.account,
+            orders,
+            CancelMode::SkipMissing,
+        )
+        .map_err(|err| ExecutionError::new(format!("startup cancel sweep PTB: {err}")))?;
+        let execution = submit_startup_ptb(
+            self.rt,
+            self.grpc_url,
+            self.signer,
+            self.sender,
+            self.sender_alias,
+            self.context,
+            self.gas_limits,
+            self.gas_price,
+            self.gas_budget,
+            ptb,
+        )
+        .map_err(|err| ExecutionError::new(format!("startup cancel sweep failed: {err}")))?;
+        apply_net_gas_cost(
+            &mut self.context.initial_sui_balance_mist,
+            execution.gas.net_cost(),
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]

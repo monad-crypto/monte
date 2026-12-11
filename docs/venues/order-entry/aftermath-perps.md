@@ -3,12 +3,13 @@
 Aftermath Perpetuals is an on-chain order-by-order perpetuals DEX on Sui.
 Order entry builds and signs native Sui Programmable Transaction Blocks (PTBs)
 directly against the `clearing_house` Move package (v2), pays gas from the
-sender's SUI address balance (`AddressBalanceGas`), supports **all five
-Aftermath order types** (Post-Only GTC, Standard GTC, IOC, FOK, and Market)
-and **both wallet roles and key schemes** (`ADMIN` owner and `ASSISTANT` agent
-`AuthorityCap` wallets; classical Ed25519, post-quantum ML-DSA-65, 2-of-2
-Hybrid Ed25519+ML-DSA-65 multisig, and Sui Address Alias), and runs on its own
-`aftermath-perps-oe` worker thread (`WorkerVenue`).
+sender's SUI address balance (`AddressBalanceGas`), supports **Post-Only GTC,
+Standard GTC, IOC, and FOK** live (with Market orders also exposed in `calls.rs`
+but refused by live config validation) and **both wallet roles and key schemes**
+(`ADMIN` owner and `ASSISTANT` agent `AuthorityCap` wallets; classical Ed25519,
+post-quantum ML-DSA-65, 2-of-2 Hybrid Ed25519+ML-DSA-65 multisig, and Sui
+Address Alias), and runs on its own `aftermath-perps-oe` worker thread
+(`WorkerVenue`).
 
 > **Low-latency streaming ready (API coming soon):** Passive maker fills and
 > live market data currently run over finalized Sui gRPC v2 checkpoints
@@ -119,7 +120,7 @@ startup against live chain state.
   in the submitted PTB emit `FilledMakerOrders` and `FilledTakerOrder` in the
   same transaction's events. The adapter decodes every aggressive fill from the
   transaction response, splitting `taker_fees + integrator_fee_paid_usd`
-  pro-rata across fills so `OrderEvent::Fill` reports exact realized fees
+  pro-rata across fills so `OrderEvent::Filled` reports exact realized fees
   (`fills_report_fees: true`). Any remaining resting size from a Standard GTC
   order emits `PostedOrder` and transitions to resting.
 - **Passive (maker) fills:** Resting orders filled by other accounts arrive in
@@ -135,7 +136,7 @@ startup against live chain state.
   priority taking.
 - **Builder / integrator fees (v3):** Optional `builder_code`
   (`integrator_id`, `integrator_fee_bps`) attaches an `account::IntegratorInfo`
-  to `place_limit_order`, enabling third-party frontends and trading bots to
+  to `start_session`, enabling third-party frontends and trading bots to
   collect on-chain integrator fees.
 
 ## Position and Margin

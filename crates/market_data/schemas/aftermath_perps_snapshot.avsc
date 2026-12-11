@@ -5,7 +5,7 @@
   "doc": "Full Aftermath Perpetuals L3 order book snapshot as of a finalized Sui checkpoint.",
   "fields": [
     {
-      "name": "timestampNs",
+      "name": "snapshotTimestampNs",
       "type": "long",
       "doc": "Snapshot boundary timestamp in Unix nanoseconds."
     },

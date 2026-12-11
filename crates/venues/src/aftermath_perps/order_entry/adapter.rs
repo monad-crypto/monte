@@ -155,7 +155,7 @@ pub struct Built {
 pub struct AftermathPerpsOrderEntry {
     pub(super) config: OrderEntryConfig,
     pub(super) client_order_ids: ClientOrderIds,
-    pub(super) resting_order_ids: HashSet<u128>,
+    pub(super) resting_order_ids: HashMap<u128, u64>,
 }
 
 fn rejected(
@@ -193,13 +193,13 @@ impl AftermathPerpsOrderEntry {
         Self {
             config,
             client_order_ids: ClientOrderIds::starting_at(first_client_order_id),
-            resting_order_ids: HashSet::new(),
+            resting_order_ids: HashMap::new(),
         }
     }
 
     /// Currently tracked resting venue order IDs for shutdown/fatal cancel sweeps.
     pub fn resting_order_ids(&self) -> Vec<u128> {
-        let mut ids: Vec<u128> = self.resting_order_ids.iter().copied().collect();
+        let mut ids: Vec<u128> = self.resting_order_ids.keys().copied().collect();
         ids.sort_unstable();
         ids
     }
@@ -567,7 +567,7 @@ impl AftermathPerpsOrderEntry {
                 } => {
                     let posted_id = posted.get(client_order_id).copied();
                     if let Some(order_id) = posted_id {
-                        self.resting_order_ids.insert(order_id);
+                        self.resting_order_ids.insert(order_id, *client_order_id);
                         events.push(OrderEvent::Accepted {
                             timestamp,
                             internal_order_id: internal_order_id.clone(),
@@ -617,8 +617,11 @@ impl AftermathPerpsOrderEntry {
                     internal_order_id,
                     order_id,
                 } => {
-                    self.resting_order_ids.remove(order_id);
+                    let prev_cid = self.resting_order_ids.remove(order_id);
                     if canceled.contains(order_id) {
+                        if let Some(cid) = prev_cid {
+                            self.client_order_ids.forget(cid);
+                        }
                         events.push(OrderEvent::CancelAccepted {
                             timestamp,
                             internal_order_id: internal_order_id.clone(),
@@ -648,13 +651,15 @@ impl AftermathPerpsOrderEntry {
                     is_ioc,
                     ..
                 } => {
-                    self.resting_order_ids.remove(parent_order_id);
+                    if let Some(parent_cid) = self.resting_order_ids.remove(parent_order_id) {
+                        self.client_order_ids.forget(parent_cid);
+                    }
                     let posted_id = posted.get(client_order_id).copied();
                     match posted_id {
                         // `cancel_orders` aborts unless it cancels every order,
                         // so a transaction that succeeded canceled the parent.
                         Some(order_id) => {
-                            self.resting_order_ids.insert(order_id);
+                            self.resting_order_ids.insert(order_id, *client_order_id);
                             events.extend(replacement.accepted(
                                 timestamp,
                                 venue_order_id(order_id),
@@ -2064,5 +2069,71 @@ mod tests {
             c,
             Command::MoveCall(call) if call.function.as_str() == "place_market_order"
         )));
+    }
+
+    #[test]
+    fn cancel_forgets_client_order_id_and_checkpoint_cancel_detects_external_cancel() {
+        use crate::aftermath_perps::order_entry::ids::order_id;
+        let dep = Deployment::mainnet();
+        let mkt = market_bytes();
+        let mut a = adapter();
+        let batch = built(&mut a, &[OrderRequest::Submit(submit("o1", Side::Buy, 1.35, 10.0))]);
+        let oid = order_id(Side::Buy, 1_350_000_000, 1);
+        let posted = execution(vec![event(
+            &dep,
+            "PostedOrder",
+            posted_order(mkt, ACCOUNT_ID, oid, Some(FIRST_CLIENT_ID), 10_000_000_000),
+        )]);
+        a.executed(&batch, &posted, TS).unwrap();
+        assert_eq!(a.client_order_ids().len(), 1);
+        assert_eq!(a.resting_order_ids(), vec![oid]);
+
+        // Canceling via adapter forgets both resting_order_ids and client_order_ids.
+        let cancel_batch = built(&mut a, &[OrderRequest::Cancel(cancel("o1", Some(oid)))]);
+        let canceled = execution(vec![event(
+            &dep,
+            "CanceledOrder",
+            canceled_order(mkt, ACCOUNT_ID, oid),
+        )]);
+        let evs = a.executed(&cancel_batch, &canceled, TS + 1).unwrap();
+        assert!(matches!(evs.as_slice(), [OrderEvent::CancelAccepted { .. }]));
+        assert!(a.resting_order_ids().is_empty());
+        assert!(a.client_order_ids().is_empty());
+
+        // A second order canceled externally (not via adapter.executed) is detected on checkpoint stream.
+        let batch2 = built(&mut a, &[OrderRequest::Submit(submit("o2", Side::Buy, 1.34, 10.0))]);
+        let oid2 = order_id(Side::Buy, 1_340_000_000, 2);
+        let posted2 = execution(vec![event(
+            &dep,
+            "PostedOrder",
+            posted_order(
+                mkt,
+                ACCOUNT_ID,
+                oid2,
+                Some(FIRST_CLIENT_ID + 1),
+                10_000_000_000,
+            ),
+        )]);
+        a.executed(&batch2, &posted2, TS + 2).unwrap();
+        assert_eq!(a.client_order_ids().len(), 1);
+
+        let ext_cancel_bytes = canceled_order(mkt, ACCOUNT_ID, oid2);
+        let detected = a
+            .decode_checkpoint_cancel_event("ext-tx", &ext_cancel_bytes, TS + 3)
+            .unwrap();
+        assert!(matches!(
+            detected,
+            Some(OrderEvent::Expired { ref internal_order_id, .. })
+                if internal_order_id.as_str() == "o2"
+        ));
+        assert!(a.resting_order_ids().is_empty());
+        assert!(a.client_order_ids().is_empty());
+
+        // Re-delivering the same cancel event is ignored.
+        assert!(
+            a.decode_checkpoint_cancel_event("ext-tx", &ext_cancel_bytes, TS + 4)
+                .unwrap()
+                .is_none()
+        );
     }
 }

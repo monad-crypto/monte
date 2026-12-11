@@ -27,7 +27,7 @@ object ID (`ch_id`).
 | `CanceledOrder` | A resting order leaves without trading. |
 | `FilledMakerOrders` | Each fill leaves one resting order at its stated remaining size, and prints a trade. |
 | `FilledTakerOrder` | None: the taker's totals over the fills before it. |
-| `UpdatedFunding` | Archived to the `funding` dataset (`index_price`, `mark_price`, `cum_funding_rate_long`, `cum_funding_rate_short`); does not mutate the book. |
+| `UpdatedFunding`, `SettledFunding` | Archived to the `funding` stream (`cum_funding_rate_long_ifixed`, `cum_funding_rate_short_ifixed`, plus per-account settlement fields on `SettledFunding`; `index_price_e9` and `mark_price_e9` are currently `null`); does not mutate the book. |
 
 Other events in the module (collateral, TWAP and stop tickets, liquidations) do
 not change the book and are skipped.

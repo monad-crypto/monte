@@ -4,9 +4,9 @@
 //! start, then applies every `order_events` row from checkpoints strictly
 //! after the snapshot's checkpoint through the same [`PerpsBook`] and
 //! [`normalize`] pipeline used by the live recorder, guaranteeing bit-for-bit
-//! parity with the live feed.
+//! parity with the live stream.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use monte_core::{InstrumentId, Timestamp};
@@ -16,29 +16,29 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::avro_decode::RawBytes;
-use crate::avro_files::{
-    discover_avro_files, ensure_avro_files_cover_start, ensure_partition_covers_end,
-};
 use crate::replay::continuation::ReplayContinuation;
+use crate::replay::onchain::{OnchainReplay, Seeded, load_packets as load_onchain_packets};
 use crate::replay::recorded_markets::{RecordedMarket, recorded_market};
 use crate::replay::segments::Segments;
 #[cfg(feature = "profiling")]
-use crate::replay::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use crate::replay::{collect_packets, mark_received};
+use crate::replay::HistoricalReplayProfile;
 
 use super::DATA_DIR_NAME;
 use super::book::{EventContext, PerpsBook};
 use super::config::MarketConfig;
 use super::events::{CanceledOrder, FilledMakerOrder, IFixed, PostedOrder};
 use super::normalize;
-use super::recover::{market_data_partition_root, newest_snapshot};
+use super::recover::{RecoveredSnapshot, market_data_partition_root, newest_snapshot};
 
 pub(crate) struct AftermathPerpsHistoricalSource;
 
-/// Carried across windows of a continuous replay.
-#[derive(Default)]
-pub(crate) struct AftermathPerpsReplayState {
+struct AftermathPerpsReplay {
+    config: MarketConfig,
+}
+
+struct AftermathPerpsReplayBook {
     book: PerpsBook,
+    config: MarketConfig,
 }
 
 impl AftermathPerpsHistoricalSource {
@@ -69,84 +69,95 @@ impl AftermathPerpsHistoricalSource {
         end_ns: Timestamp,
         require_end_coverage: bool,
         continuation: Option<&mut ReplayContinuation>,
-        #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
+        #[cfg(feature = "profiling")] _profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-        let config = &self.market(market_data_root, instrument)?;
-        let start_ns = i64::try_from(start_ns).context("start_ts exceeds i64")?;
-        let end_ns = i64::try_from(end_ns).context("end_ts exceeds i64")?;
-
-        #[cfg(feature = "profiling")]
-        let snapshot_read_start = replay_profile_start(profile.as_deref());
-        let seed = match continuing {
-            true => None,
-            false => newest_snapshot(market_data_root, &config.clearing_house_id, start_ns)?,
+        let venue = AftermathPerpsReplay {
+            config: self.market(market_data_root, instrument)?,
         };
-        #[cfg(feature = "profiling")]
-        record_replay_avro_read(
-            profile.as_deref_mut(),
-            snapshot_read_start,
-            usize::from(seed.is_some()),
-        );
-
-        let mut local = AftermathPerpsReplayState::default();
-        let mut continuation = continuation;
-        let mut transient = Segments::transient();
-        let (state, segments) = match continuation.as_deref_mut() {
-            Some(state) => state.book_and_segments::<AftermathPerpsReplayState>(),
-            None => (&mut local, &mut transient),
-        };
-
-        let mut packets = Vec::new();
-        let mut seed_checkpoint = None;
-        let mut snapshot_start_ns = start_ns;
-        if let Some(recovered) = seed {
-            state.book = recovered.book;
-            let snapshot_ts = u64::try_from(recovered.timestamp_ns).with_context(|| {
-                format!("negative snapshot timestamp {}", recovered.timestamp_ns)
-            })?;
-            packets.push(MarketDataPacket::new(vec![normalize::order_book_snapshot(
-                &config.instrument,
-                snapshot_ts,
-                &state.book,
-            )]));
-            seed_checkpoint = Some(recovered.checkpoint);
-            snapshot_start_ns = recovered.timestamp_ns;
-        }
-
-        let dataset_name = format!("{instrument} order events");
-        #[cfg(feature = "profiling")]
-        let event_read_start = replay_profile_start(profile.as_deref());
-        let events = read_order_events(
-            segments,
+        load_onchain_packets(
+            &venue,
             market_data_root,
-            config,
-            snapshot_start_ns,
+            instrument,
+            start_ns,
             end_ns,
-            seed_checkpoint,
-            &dataset_name,
             require_end_coverage,
-        )?;
-        #[cfg(feature = "profiling")]
-        record_replay_avro_read(profile.as_deref_mut(), event_read_start, events.len());
-
-        let book = &mut state.book;
-        packets.extend(collect_packets(
-            events,
-            |event| event.timestamp_ns,
-            i64::MAX,
-            |event| apply_replay_event(book, config, event),
-            #[cfg(feature = "profiling")]
-            profile.as_deref_mut(),
-        )?);
-        if let Some(state) = continuation {
-            state.initialized = true;
-        }
-        Ok(packets)
+            continuation,
+        )
     }
 }
 
-#[derive(Deserialize)]
+impl OnchainReplay for AftermathPerpsReplay {
+    type Row = ArchivedOrderEvent;
+    type Snapshot = RecoveredSnapshot;
+    type Book = AftermathPerpsReplayBook;
+    type Position = (i64, i64, i64);
+    type Log = (i64, i64);
+
+    const VENUE: &'static str = "AFPERPS";
+
+    fn incremental_root(&self, root: &Path) -> PathBuf {
+        market_data_partition_root(root, "order_events", &self.config.clearing_house_id)
+    }
+
+    fn read_rows<'s>(&self, segments: &'s mut Segments, path: &Path) -> Result<&'s [Self::Row]> {
+        segments.rows(path)
+    }
+
+    fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<Self::Snapshot>> {
+        newest_snapshot(root, &self.config.clearing_house_id, target_ns)
+    }
+
+    fn seed(&self, snapshot: Self::Snapshot) -> Result<Seeded<Self::Book, Self::Position>> {
+        let snapshot_ts = u64::try_from(snapshot.timestamp_ns)
+            .with_context(|| format!("negative snapshot timestamp {}", snapshot.timestamp_ns))?;
+        let checkpoint = i64::try_from(snapshot.checkpoint)
+            .with_context(|| format!("snapshot checkpoint exceeds i64: {}", snapshot.checkpoint))?;
+        let update = normalize::order_book_snapshot(
+            &self.config.instrument,
+            snapshot_ts,
+            &snapshot.book,
+        );
+        Ok(Seeded {
+            book: AftermathPerpsReplayBook {
+                book: snapshot.book,
+                config: self.config.clone(),
+            },
+            snapshot: update,
+            timestamp_ns: snapshot.timestamp_ns,
+            position: (checkpoint, i64::MAX, i64::MAX),
+        })
+    }
+
+    fn empty_book(&self) -> Self::Book {
+        AftermathPerpsReplayBook {
+            book: PerpsBook::new(),
+            config: self.config.clone(),
+        }
+    }
+
+    fn row_timestamp_ns(row: &Self::Row) -> i64 {
+        row.timestamp_ns
+    }
+
+    fn row_received_timestamp_ns(row: &Self::Row) -> Option<i64> {
+        row.received_timestamp_ns
+    }
+
+    fn row_position(row: &Self::Row) -> Self::Position {
+        (row.checkpoint, row.event_index, row.event_sub_index)
+    }
+
+    fn row_log(row: &Self::Row) -> Self::Log {
+        (row.checkpoint, row.event_index)
+    }
+
+    fn apply(state: &mut Self::Book, row: Self::Row) -> Result<Vec<MarketDataUpdate>> {
+        let event = to_replay_event(&row, &state.config)?;
+        apply_replay_event(&mut state.book, &state.config, event)
+    }
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchivedOrderEvent {
     event_type: ArchivedEventType,
@@ -189,9 +200,7 @@ enum ArchivedEventType {
 
 struct ReplayEvent {
     ctx: EventContext,
-    timestamp_ns: i64,
     sub_index: u32,
-    received_timestamp_ns: Option<i64>,
     payload: ReplayPayload,
 }
 
@@ -338,48 +347,9 @@ fn to_replay_event(row: &ArchivedOrderEvent, config: &MarketConfig) -> Result<Re
             event_index,
             transaction_digest: row.transaction_digest.clone(),
         },
-        timestamp_ns: row.timestamp_ns,
         sub_index,
-        received_timestamp_ns: row.received_timestamp_ns,
         payload,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn read_order_events(
-    segments: &mut Segments,
-    root: &Path,
-    config: &MarketConfig,
-    start_ns: i64,
-    end_ns: i64,
-    seed_checkpoint: Option<u64>,
-    dataset_name: &str,
-    require_end_coverage: bool,
-) -> Result<Vec<ReplayEvent>> {
-    let partition = market_data_partition_root(root, "order_events", &config.clearing_house_id);
-    let paths = discover_avro_files(&partition, start_ns, end_ns)?;
-    if seed_checkpoint.is_some() {
-        ensure_avro_files_cover_start(&paths, start_ns, dataset_name)?;
-    }
-    if require_end_coverage {
-        ensure_partition_covers_end(&partition, &paths, end_ns, dataset_name)?;
-    }
-    segments.retain(&paths);
-    let mut events = Vec::new();
-    for path in &paths {
-        let rows: &[ArchivedOrderEvent] = segments.rows(path)?;
-        for row in rows {
-            if row.timestamp_ns < start_ns || row.timestamp_ns >= end_ns {
-                continue;
-            }
-            let cp = non_negative_u64(row.checkpoint, "checkpoint")?;
-            if seed_checkpoint.is_some_and(|seed_cp| cp <= seed_cp) {
-                continue;
-            }
-            events.push(to_replay_event(row, config)?);
-        }
-    }
-    Ok(events)
 }
 
 fn apply_replay_event(
@@ -401,7 +371,5 @@ fn apply_replay_event(
             normalize::maker_fill(&config.instrument, &event.ctx, event.sub_index, &applied)
         }
     };
-    let mut updates: Vec<MarketDataUpdate> = update.into_iter().collect();
-    mark_received(&mut updates, event.received_timestamp_ns);
-    Ok(updates)
+    Ok(update.into_iter().collect())
 }

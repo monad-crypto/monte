@@ -12,9 +12,10 @@
 
 use super::adapter::{AftermathPerpsOrderEntry, Batch, Leg};
 use crate::worker::{
-    COMMAND_CAPACITY, Stamp, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
+    COMMAND_CAPACITY, Stamp, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue,
+    now_timestamp_ns,
 };
-use monte_core::{ActionLifecycleTimestamps, InternalOrderId, OrderType, TimeInForce};
+use monte_core::{InternalOrderId, OrderType, TimeInForce};
 use monte_execution::{ExecutionError, OrderEvent, OrderRequest, RejectReason};
 use monte_sui_chain::{
     AftermathExecutedFeed, AftermathStreamConfig, CheckpointFeed, EventStream, FeedSource,
@@ -24,12 +25,44 @@ use monte_sui_exec::{
     Address, AddressBalanceGas, Digest, Executor, GasLimits, GasPaymentSource, GasSettings,
     Reconciled, Signer, SubmitError, SubmitPolicy, Transport, ValidDuring, assemble,
 };
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 const DEFAULT_RECONCILE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_RECONCILE_POLL: Duration = Duration::from_millis(500);
 const DEFAULT_EPOCH_REFRESH: Duration = Duration::from_secs(60);
+const SEEN_MAKER_FILLS_CAPACITY: usize = 10_000;
+
+/// Bounded FIFO deduplication set for passive maker fill IDs.
+struct BoundedSeenFills {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+    capacity: usize,
+}
+
+impl BoundedSeenFills {
+    fn new(capacity: usize) -> Self {
+        Self {
+            set: HashSet::new(),
+            order: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    /// Returns `true` if `fill_id` was not seen yet.
+    fn insert(&mut self, fill_id: String) -> bool {
+        if !self.set.insert(fill_id.clone()) {
+            return false;
+        }
+        self.order.push_back(fill_id);
+        while self.order.len() > self.capacity {
+            if let Some(evicted) = self.order.pop_front() {
+                self.set.remove(&evicted);
+            }
+        }
+        true
+    }
+}
 
 /// Runtime parameters for [`spawn_aftermath_perps_worker`].
 #[derive(Clone, Debug)]
@@ -154,7 +187,9 @@ async fn run_worker<T: Transport, S: Signer>(
         }
     };
     let maker_event_type = adapter.config().deployment.event_type("FilledMakerOrders");
-    let mut seen_maker_fills: HashSet<String> = HashSet::new();
+    let cancel_event_type = adapter.config().deployment.event_type("CanceledOrder");
+    let mut seen_maker_fills = BoundedSeenFills::new(SEEN_MAKER_FILLS_CAPACITY);
+    let mut untimed = UntimedRequests::default();
     let mut epoch_refresh = tokio::time::interval(settings.epoch_refresh_interval);
     epoch_refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Consume immediate first tick so refresh runs after the first interval.
@@ -186,9 +221,10 @@ async fn run_worker<T: Transport, S: Signer>(
                 frame = stream.next() => {
                     match frame {
                         Ok(Some(checkpoint)) => {
-                            ingest_checkpoint_fills(
+                            ingest_checkpoint_events(
                                 &mut adapter,
                                 &maker_event_type,
+                                &cancel_event_type,
                                 &mut seen_maker_fills,
                                 &checkpoint,
                                 &mut output,
@@ -210,14 +246,7 @@ async fn run_worker<T: Transport, S: Signer>(
                     continue;
                 }
                 _ = epoch_refresh.tick() => {
-                    if let Ok(info) = executor.epoch().await {
-                        context.epoch = info.epoch;
-                        context.reference_gas_price = info.reference_gas_price;
-                        gas_price = settings
-                            .gas_price_mist
-                            .unwrap_or(context.reference_gas_price)
-                            .max(context.reference_gas_price);
-                    }
+                    refresh_epoch(&mut executor, &mut context, &mut gas_price, &settings).await;
                     continue;
                 }
             }
@@ -228,14 +257,7 @@ async fn run_worker<T: Transport, S: Signer>(
                     None => break,
                 },
                 _ = epoch_refresh.tick() => {
-                    if let Ok(info) = executor.epoch().await {
-                        context.epoch = info.epoch;
-                        context.reference_gas_price = info.reference_gas_price;
-                        gas_price = settings
-                            .gas_price_mist
-                            .unwrap_or(context.reference_gas_price)
-                            .max(context.reference_gas_price);
-                    }
+                    refresh_epoch(&mut executor, &mut context, &mut gas_price, &settings).await;
                     continue;
                 }
             }
@@ -258,8 +280,23 @@ async fn run_worker<T: Transport, S: Signer>(
             continue;
         }
 
+        for cmd in &commands {
+            untimed.take(cmd);
+        }
         let requests = flatten_commands(commands);
         for chunk in split_into_ptb_chunks(requests) {
+            if output.is_stopped() {
+                let now = now_timestamp_ns();
+                for req in &chunk {
+                    untimed.not_sent(&output, &request_order_id(req));
+                    output.emit_all(reject_request(
+                        req,
+                        now,
+                        RejectReason::NotSent("AftermathPerps venue worker stopped".to_owned()),
+                    ));
+                }
+                continue;
+            }
             process_chunk(
                 &mut adapter,
                 &mut executor,
@@ -270,6 +307,7 @@ async fn run_worker<T: Transport, S: Signer>(
                 gas_price,
                 &settings,
                 &chunk,
+                &mut untimed,
                 &mut output,
             )
             .await;
@@ -290,6 +328,29 @@ async fn run_worker<T: Transport, S: Signer>(
             &settings,
         )
         .await;
+    }
+}
+
+async fn refresh_epoch<T: Transport>(
+    executor: &mut Executor<T>,
+    context: &mut SuiChainContext,
+    gas_price: &mut u64,
+    settings: &AftermathPerpsWorkerSettings,
+) {
+    if let Ok(info) = executor.epoch().await {
+        context.epoch = info.epoch;
+        context.reference_gas_price = info.reference_gas_price;
+        *gas_price = settings
+            .gas_price_mist
+            .unwrap_or(context.reference_gas_price)
+            .max(context.reference_gas_price);
+        if settings.gas_price_mist.is_none() {
+            let mut limits = executor.gas_limits();
+            if *gas_price > limits.max_price {
+                limits.max_price = *gas_price;
+                executor.set_gas_limits(limits);
+            }
+        }
     }
 }
 
@@ -348,7 +409,8 @@ async fn sweep_resting_orders<T: Transport, S: Signer>(
     // from resting unattended. Local accounting can only underestimate the
     // balance (a budget held for an ambiguous submit, a top-up it never
     // saw), so it must not hold the sweep back: the chain decides.
-    let mut lease = gas.reserve(settings.gas_budget_mist).ok();    let tx = assemble(
+    let mut lease = gas.reserve(settings.gas_budget_mist).ok();
+    let tx = assemble(
         sender,
         ptb,
         &GasSettings {
@@ -383,10 +445,11 @@ async fn sweep_resting_orders<T: Transport, S: Signer>(
     }
 }
 
-fn ingest_checkpoint_fills(
+fn ingest_checkpoint_events(
     adapter: &mut AftermathPerpsOrderEntry,
     maker_event_type: &str,
-    seen: &mut HashSet<String>,
+    cancel_event_type: &str,
+    seen: &mut BoundedSeenFills,
     checkpoint: &monte_sui_chain::CheckpointEvents,
     output: &mut WorkerOutput,
 ) {
@@ -394,30 +457,44 @@ fn ingest_checkpoint_fills(
     let stamp = Stamp::from_ms(Some(checkpoint.timestamp_ms), now);
     let mut emitted = Vec::new();
     for event in &checkpoint.events {
-        if event.event_type != maker_event_type {
-            continue;
-        }
-        match adapter.decode_checkpoint_maker_events(
-            &event.transaction_digest,
-            event.event_index,
-            &event.contents,
-            stamp.timestamp(),
-        ) {
-            Ok(events) => {
-                for ev in events {
-                    if let OrderEvent::Filled { ref fill_id, .. } = ev
-                        && !seen.insert(fill_id.clone())
-                    {
-                        continue;
+        if event.event_type == maker_event_type {
+            match adapter.decode_checkpoint_maker_events(
+                &event.transaction_digest,
+                event.event_index,
+                &event.contents,
+                stamp.timestamp(),
+            ) {
+                Ok(events) => {
+                    for ev in events {
+                        if let OrderEvent::Filled { ref fill_id, .. } = ev
+                            && !seen.insert(fill_id.clone())
+                        {
+                            continue;
+                        }
+                        emitted.push(stamp.event(ev));
                     }
-                    emitted.push(stamp.event(ev));
+                }
+                Err(err) => {
+                    output.stop(ExecutionError::new(format!(
+                        "AftermathPerps checkpoint FilledMakerOrders: {err}"
+                    )));
+                    return;
                 }
             }
-            Err(err) => {
-                output.stop(ExecutionError::new(format!(
-                    "AftermathPerps checkpoint FilledMakerOrders: {err}"
-                )));
-                return;
+        } else if event.event_type == cancel_event_type {
+            match adapter.decode_checkpoint_cancel_event(
+                &event.transaction_digest,
+                &event.contents,
+                stamp.timestamp(),
+            ) {
+                Ok(Some(ev)) => emitted.push(stamp.event(ev)),
+                Ok(None) => {}
+                Err(err) => {
+                    output.stop(ExecutionError::new(format!(
+                        "AftermathPerps checkpoint CanceledOrder: {err}"
+                    )));
+                    return;
+                }
             }
         }
     }
@@ -501,13 +578,44 @@ fn leg_order_id(leg: &Leg) -> InternalOrderId {
     }
 }
 
-fn time_batch(
-    batch: &Batch,
-    output: &WorkerOutput,
-    timing: ActionLifecycleTimestamps,
-) {
+fn reject_request(
+    request: &OrderRequest,
+    timestamp: monte_core::Timestamp,
+    reason: RejectReason,
+) -> Vec<OrderEvent> {
+    match request {
+        OrderRequest::Submit(req) => vec![OrderEvent::Rejected {
+            timestamp,
+            internal_order_id: req.internal_order_id.clone(),
+            reason,
+            transaction_hash: None,
+        }],
+        OrderRequest::Cancel(req) => vec![OrderEvent::CancelRejected {
+            timestamp,
+            internal_order_id: req.internal_order_id.clone(),
+            reason,
+            transaction_hash: None,
+        }],
+        OrderRequest::Replace(req) => vec![
+            OrderEvent::CancelRejected {
+                timestamp,
+                internal_order_id: req.cancel.internal_order_id.clone(),
+                reason: reason.clone(),
+                transaction_hash: None,
+            },
+            OrderEvent::Rejected {
+                timestamp,
+                internal_order_id: req.submit.internal_order_id.clone(),
+                reason,
+                transaction_hash: None,
+            },
+        ],
+    }
+}
+
+fn time_batch_not_sent(batch: &Batch, untimed: &mut UntimedRequests, output: &WorkerOutput) {
     for leg in &batch.legs {
-        output.time(leg_order_id(leg), timing);
+        untimed.not_sent(output, &leg_order_id(leg));
     }
 }
 
@@ -522,6 +630,7 @@ async fn process_chunk<T: Transport, S: Signer>(
     gas_price: u64,
     settings: &AftermathPerpsWorkerSettings,
     requests: &[OrderRequest],
+    untimed: &mut UntimedRequests,
     output: &mut WorkerOutput,
 ) {
     let now_ns = now_timestamp_ns();
@@ -530,7 +639,7 @@ async fn process_chunk<T: Transport, S: Signer>(
         Ok(built) => built,
         Err(err) => {
             for req in requests {
-                output.time(request_order_id(req), ActionLifecycleTimestamps::default());
+                untimed.not_sent(output, &request_order_id(req));
             }
             output.stop(ExecutionError::new(format!(
                 "AftermathPerps PTB build failed: {err}"
@@ -540,7 +649,6 @@ async fn process_chunk<T: Transport, S: Signer>(
     };
 
     if !built.refused.is_empty() {
-        let mut timed_refused: HashSet<InternalOrderId> = HashSet::new();
         for ev in &built.refused {
             let id = match ev {
                 OrderEvent::Rejected {
@@ -548,13 +656,11 @@ async fn process_chunk<T: Transport, S: Signer>(
                 }
                 | OrderEvent::CancelRejected {
                     internal_order_id, ..
-                } => Some(internal_order_id.clone()),
+                } => Some(internal_order_id),
                 _ => None,
             };
-            if let Some(id) = id
-                && timed_refused.insert(id.clone())
-            {
-                output.time(id, ActionLifecycleTimestamps::default());
+            if let Some(id) = id {
+                untimed.not_sent(output, id);
             }
         }
         output.emit_all(built.refused);
@@ -567,7 +673,7 @@ async fn process_chunk<T: Transport, S: Signer>(
     let mut lease = match gas.reserve(settings.gas_budget_mist) {
         Ok(lease) => lease,
         Err(err) => {
-            time_batch(&batch, output, ActionLifecycleTimestamps::default());
+            time_batch_not_sent(&batch, untimed, output);
             let events = adapter.not_sent(&batch, &format!("SUI gas balance: {err}"), now_ns);
             output.emit_all(events);
             return;
@@ -592,7 +698,7 @@ async fn process_chunk<T: Transport, S: Signer>(
 
     if settings.submit_policy == SubmitPolicy::Disabled {
         let digest = tx.digest().to_string();
-        time_batch(&batch, output, ActionLifecycleTimestamps::default());
+        time_batch_not_sent(&batch, untimed, output);
         let events = adapter.not_sent(
             &batch,
             &format!("AftermathPerps submit disabled (SubmitPolicy::Disabled; digest={digest})"),
@@ -605,7 +711,7 @@ async fn process_chunk<T: Transport, S: Signer>(
     let signature = match signer.sign_transaction(&tx) {
         Ok(sig) => sig,
         Err(err) => {
-            time_batch(&batch, output, ActionLifecycleTimestamps::default());
+            time_batch_not_sent(&batch, untimed, output);
             let events = adapter.not_sent(&batch, &format!("signing failed: {err}"), now_ns);
             output.emit_all(events);
             output.stop(ExecutionError::new(format!(
@@ -619,15 +725,8 @@ async fn process_chunk<T: Transport, S: Signer>(
     lease.mark_sent();
     let result = executor.submit(&tx, &[signature]).await;
     let send_done = now_timestamp_ns();
-    time_batch(
-        &batch,
-        output,
-        ActionLifecycleTimestamps {
-            send_start_ts: Some(send_start),
-            send_done_ts: Some(send_done),
-            ..ActionLifecycleTimestamps::default()
-        },
-    );
+    let batch_ids: Vec<InternalOrderId> = batch.legs.iter().map(leg_order_id).collect();
+    untimed.sent(output, batch_ids.iter(), send_start, Some(send_done));
 
     match result {
         Ok(execution) => {
@@ -1144,5 +1243,120 @@ mod tests {
         }
         assert_eq!(*execute_calls.lock().unwrap(), 3, "the sweep was not sent");
         assert!(venue.check_health().is_err());
+    }
+
+    #[test]
+    fn local_replace_refusal_times_only_child_not_parent() {
+        let signer = Ed25519Signer::from_secret_key([0x55; 32]);
+        let mut settings = AftermathPerpsWorkerSettings::default();
+        settings.submit_policy = SubmitPolicy::Enabled;
+        let mut venue = spawn_aftermath_perps_worker(
+            test_adapter(),
+            FakeTransport::new(),
+            signer,
+            test_context(),
+            settings,
+        )
+        .unwrap();
+        let bad_replace = monte_execution::ReplaceOrderRequest {
+            cancel: monte_execution::CancelOrderRequest {
+                timestamp: 1,
+                internal_order_id: "parent-1".into(),
+                venue_order_id: Some("12345".into()),
+                actor_id: ActorId::from("Quoter:q"),
+                instrument: INSTRUMENT.into(),
+                side: Side::Buy,
+            },
+            submit: submit_req("child-1", 0.0, 10.0), // invalid price -> locally refused
+        };
+        venue.replace(bad_replace).unwrap();
+        let evs = wait_events(&mut venue, 2);
+        assert_eq!(evs.len(), 2);
+        let timings = wait_for_timings(&mut venue, 1);
+        assert_eq!(timings, vec![("child-1".into(), false)]);
+        // Ensure no second bogus timing was emitted for parent-1.
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(venue.poll_venue_times().is_empty());
+    }
+
+    #[test]
+    fn stopped_worker_does_not_submit_subsequent_ptb_chunks() {
+        let signer = Ed25519Signer::from_secret_key([0x66; 32]);
+        let transport = FakeTransport::new();
+        let execute_calls = Arc::clone(&transport.execute_calls);
+        // Chunk 1 (IOC #1) fails with Ambiguous and times out reconciliation -> output.stop().
+        transport.push_execute(Err(Status::unavailable("chunk 1 timeout")));
+        let mut settings = AftermathPerpsWorkerSettings::default();
+        settings.submit_policy = SubmitPolicy::Enabled;
+        settings.reconcile_poll = Duration::from_millis(5);
+        settings.reconcile_timeout = Duration::from_millis(25);
+        let mut venue = spawn_aftermath_perps_worker(
+            test_adapter(),
+            transport,
+            signer,
+            test_context(),
+            settings,
+        )
+        .unwrap();
+        let mut ioc1 = submit_req("ioc-1", 1.35, 10.0);
+        ioc1.order_type = OrderType::Ioc;
+        ioc1.time_in_force = TimeInForce::Ioc;
+        ioc1.post_only = false;
+        let mut ioc2 = submit_req("ioc-2", 1.36, 10.0);
+        ioc2.order_type = OrderType::Ioc;
+        ioc2.time_in_force = TimeInForce::Ioc;
+        ioc2.post_only = false;
+        // Enqueue both taking orders back-to-back so they drain in one batch and split into 2 chunks.
+        venue.submit(ioc1).unwrap();
+        venue.submit(ioc2).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut rejected_ioc2 = false;
+        while Instant::now() < deadline {
+            for ev in venue.poll() {
+                if matches!(
+                    ev,
+                    OrderEvent::Rejected {
+                        ref internal_order_id,
+                        reason: RejectReason::NotSent(_),
+                        ..
+                    } if internal_order_id.as_str() == "ioc-2"
+                ) {
+                    rejected_ioc2 = true;
+                }
+            }
+            if rejected_ioc2 && venue.check_health().is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(rejected_ioc2, "chunk 2 should be locally rejected as NotSent");
+        assert_eq!(
+            *execute_calls.lock().unwrap(),
+            1,
+            "chunk 2 must not be submitted after chunk 1 stopped the worker"
+        );
+    }
+
+    #[test]
+    fn refresh_epoch_raises_executor_max_price_when_dynamic_rgp_increases() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let transport = FakeTransport::new();
+            let mut executor = Executor::new(transport).with_gas_limits(GasLimits {
+                max_budget: 50_000_000,
+                max_price: 50, // lower than FakeTransport::epoch() RGP of 100
+            });
+            let mut context = test_context();
+            context.reference_gas_price = 50;
+            let mut gas_price = 50;
+            let settings = AftermathPerpsWorkerSettings::default(); // gas_price_mist: None
+            refresh_epoch(&mut executor, &mut context, &mut gas_price, &settings).await;
+            assert_eq!(gas_price, 100);
+            assert_eq!(executor.gas_limits().max_price, 100);
+        });
     }
 }

@@ -65,7 +65,13 @@ impl<V: SuiVenue> Engine<V> {
     ) -> Result<Self> {
         ensure!(start > 0, "START_CHECKPOINT must be positive");
         let exchange = venue.exchange();
-        let windows = Windows::open(exchange, venue.datasets(), venue.markets(), settings)?;
+        let windows = Windows::open(
+            exchange,
+            venue.datasets(),
+            venue.extra_datasets(),
+            venue.markets(),
+            settings,
+        )?;
         let before = checkpoint_ref(source, start - 1).await?;
         let target = match settings.follow {
             // Live recording resumes as late as the archive allows.
@@ -155,13 +161,13 @@ impl<V: SuiVenue> Engine<V> {
         self.windows.wait()
     }
 
-    /// Whether the engine publishes to the live feed: from
+    /// Whether the engine publishes to the live stream: from
     /// [`Self::start_live`] on.
     pub(crate) fn is_live(&self) -> bool {
         self.live
     }
 
-    /// Start publishing to the live feed, beginning with a snapshot of every
+    /// Start publishing to the live stream, beginning with a snapshot of every
     /// market. Called once follow mode has caught up, so a restart's re-read
     /// of the open window is never republished.
     pub(crate) fn start_live(&mut self, sink: &mut impl LiveSink) {
@@ -398,7 +404,7 @@ impl<V: SuiVenue> Engine<V> {
         // window re-read after a restart keeps its rows' null.
         let received_ns = self.live.then(|| self.receive_now());
         // Publish before buffering the checkpoint's rows: stamping and
-        // buffering every row is archive work the live feed should not wait
+        // buffering every row is archive work the live stream should not wait
         // on. One envelope per market holds everything the checkpoint did
         // there, as replay builds one packet from the rows of one receive
         // time.
@@ -430,6 +436,14 @@ impl<V: SuiVenue> Engine<V> {
             stamp(&mut row.row, key, received_ns)?;
             self.windows
                 .push_row(&self.venue.markets()[row.market], at.timestamp_ns, row.row);
+        }
+        for (market, dataset, row) in output.extra_rows {
+            self.windows.push_extra(
+                &self.venue.markets()[market],
+                dataset,
+                at.timestamp_ns,
+                row,
+            );
         }
         self.next_sequence = at.sequence + 1;
         self.last = at;

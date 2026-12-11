@@ -7,7 +7,7 @@
 //! EVM recorder's (`crate::onchain::files`, `crate::onchain::window_writer`).
 //! The EVM engine keeps this same bookkeeping inline in its own `Engine`; it
 //! is written apart here so both engines could come to share it.
-use super::{Datasets, MarketKey, Persisted};
+use super::{DatasetSpec, Datasets, MarketKey, Persisted};
 use crate::onchain::engine::EngineSettings;
 use crate::onchain::files::{announce_unspooled, published_through, window_on_disk};
 use crate::onchain::window_writer::{ClosedWindowFile, WindowWriter, write_window};
@@ -24,6 +24,7 @@ struct MarketWindow {
     file_start_ns: i64,
     rows: Vec<AvroValue>,
     snapshots: Vec<AvroValue>,
+    extra: BTreeMap<&'static str, Vec<AvroValue>>,
 }
 
 impl MarketWindow {
@@ -33,6 +34,7 @@ impl MarketWindow {
             file_start_ns,
             rows: Vec::new(),
             snapshots: Vec::new(),
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -41,6 +43,7 @@ impl MarketWindow {
 pub(crate) struct Windows {
     exchange: &'static str,
     datasets: Datasets,
+    extra_datasets: Vec<DatasetSpec>,
     /// The open window's start.
     start_ns: i64,
     /// Buffers keyed by `MarketKey.dir`, the market's archive directory and
@@ -65,13 +68,17 @@ impl Windows {
     pub(crate) fn open(
         exchange: &'static str,
         datasets: Datasets,
+        extra_datasets: Vec<DatasetSpec>,
         markets: &[MarketKey],
         settings: &EngineSettings<'_>,
     ) -> Result<Self> {
         let root = settings.root.join(datasets.root_dir);
         let mut frontier = BTreeMap::new();
         for market in markets {
-            for dataset in [datasets.incremental, datasets.snapshot] {
+            for dataset in [datasets.incremental, datasets.snapshot]
+                .into_iter()
+                .chain(extra_datasets.iter().copied())
+            {
                 let dir = root.join(dataset.name).join(&market.dir);
                 let restored = announce_unspooled(&dir, settings.spool)?;
                 if restored > 0 {
@@ -98,6 +105,7 @@ impl Windows {
         Ok(Self {
             exchange,
             datasets,
+            extra_datasets,
             start_ns: 0,
             markets: BTreeMap::new(),
             published_through: frontier,
@@ -141,6 +149,20 @@ impl Windows {
         self.buffer(key, at_ns).snapshots.push(row);
     }
 
+    pub(crate) fn push_extra(
+        &mut self,
+        key: &MarketKey,
+        dataset: &'static str,
+        at_ns: i64,
+        row: AvroValue,
+    ) {
+        self.buffer(key, at_ns)
+            .extra
+            .entry(dataset)
+            .or_default()
+            .push(row);
+    }
+
     fn buffer(&mut self, key: &MarketKey, at_ns: i64) -> &mut MarketWindow {
         // Look up before inserting: `entry` would clone the key on every row.
         if !self.markets.contains_key(&key.dir) {
@@ -155,6 +177,7 @@ impl Windows {
         self.markets.keys().any(|dir| {
             [self.datasets.incremental, self.datasets.snapshot]
                 .iter()
+                .chain(self.extra_datasets.iter())
                 .any(|dataset| {
                     let key = (dataset.name, dir.clone());
                     !window_on_disk(&self.published_through, self.start_ns, &key)
@@ -204,6 +227,21 @@ impl Windows {
                     end_ns,
                     schema: dataset.schema,
                     rows: std::mem::take(rows),
+                    metadata: metadata.clone(),
+                });
+            }
+            for dataset in &self.extra_datasets {
+                let key = (dataset.name, market.dir.clone());
+                let rows = buffered.extra.remove(dataset.name).unwrap_or_default();
+                if window_on_disk(&self.published_through, self.start_ns, &key) {
+                    continue;
+                }
+                closed.push(ClosedWindowFile {
+                    market_dir: root.join(dataset.name).join(&market.dir),
+                    start_ns: buffered.file_start_ns,
+                    end_ns,
+                    schema: dataset.schema,
+                    rows,
                     metadata: metadata.clone(),
                 });
             }

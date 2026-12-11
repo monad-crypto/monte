@@ -591,9 +591,19 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                 format!("bybit:{}", strategy_key::api_key_fingerprint(&key))
             }
             VenueConfig::AftermathPerps(af) => {
-                let (signer, _) = crate::aftermath_perps::load_sui_signer_for_venue(venue, af)
-                    .map_err(|error| CliError::Live(format!("AftermathPerps: {error}")))?;
-                format!("sui:{}", monte_sui_exec::Signer::address(&signer))
+                let (signer, sender_alias) =
+                    crate::aftermath_perps::load_sui_signer_for_venue(venue, af)
+                        .map_err(|error| CliError::Live(format!("AftermathPerps: {error}")))?;
+                let sender = monte_sui_exec::Signer::address(&signer);
+                if let Some((_, key_addr)) = sender_alias
+                    && key_addr != sender
+                {
+                    by_address
+                        .entry(format!("sui:{key_addr}"))
+                        .or_default()
+                        .push(venue);
+                }
+                format!("sui:{sender}")
             }
             VenueConfig::Coinbase(cb) => {
                 strategy_key::from_env_named(venue.private_key_env())

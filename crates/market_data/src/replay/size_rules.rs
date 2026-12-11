@@ -741,4 +741,33 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn afperps_rules_read_lot_size_and_decimals() {
+        assert_eq!(
+            afperps_rules(&json!({
+                "size_decimals": 9,
+                "lot_size": 100_000
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: Some(10_000.0),
+                min_notional: None,
+                min_quantity: Some(0.0001),
+            }
+        );
+        // A lot step >= 1 (not 1/N for integer N) yields size_units: None.
+        assert_eq!(
+            afperps_rules(&json!({
+                "size_decimals": 9,
+                "lot_size": 10_000_000_000u64
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: None,
+                min_notional: None,
+                min_quantity: Some(10.0),
+            }
+        );
+    }
 }

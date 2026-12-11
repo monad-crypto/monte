@@ -2,7 +2,7 @@
 //! for [`super::adapter::AftermathPerpsOrderEntry`].
 
 use super::adapter::AftermathPerpsOrderEntry;
-use super::events::{FilledMakerOrders, FilledTakerOrder, decode, ifixed_to_f64};
+use super::events::{CanceledOrder, FilledMakerOrders, FilledTakerOrder, decode, ifixed_to_f64};
 use super::ids::{order_price, order_side};
 use monte_core::{InternalOrderId, Timestamp};
 use monte_execution::{FillLiquidity, OrderEvent};
@@ -16,6 +16,44 @@ pub(super) struct TakerFill {
 }
 
 impl AftermathPerpsOrderEntry {
+    /// Decode an external `CanceledOrder` event from the checkpoint stream.
+    ///
+    /// Returns `Some(OrderEvent::Expired)` if the canceled order belongs to our
+    /// account and market and is still tracked as active (i.e. it was canceled
+    /// externally by a keeper, liquidation, or another key rather than already
+    /// processed by our own `executed()`).
+    pub fn decode_checkpoint_cancel_event(
+        &mut self,
+        tx_digest: &str,
+        contents: &[u8],
+        timestamp: Timestamp,
+    ) -> Result<Option<OrderEvent>, String> {
+        let account_id = self.config.account.account_id;
+        let market = self.config.market.clearing_house.id.into_inner();
+        let decoded: CanceledOrder = decode(contents)?;
+        if decoded.ch_id != market || decoded.account_id != account_id {
+            return Ok(None);
+        }
+        let client_order_id = decoded
+            .client_order_id
+            .or_else(|| self.resting_order_ids.get(&decoded.order_id).copied());
+        let Some(client_order_id) = client_order_id else {
+            return Ok(None);
+        };
+        let Some(internal_order_id) = self.client_order_ids.internal(client_order_id).cloned()
+        else {
+            return Ok(None);
+        };
+        self.resting_order_ids.remove(&decoded.order_id);
+        self.client_order_ids.forget(client_order_id);
+        let hash = (!tx_digest.is_empty()).then(|| tx_digest.to_owned());
+        Ok(Some(OrderEvent::Expired {
+            timestamp,
+            internal_order_id,
+            transaction_hash: hash,
+        }))
+    }
+
     /// Decode passive maker fills and expiry/STP removals for this account from
     /// a Sui checkpoint or executed-finality stream's `FilledMakerOrders` Move
     /// event.

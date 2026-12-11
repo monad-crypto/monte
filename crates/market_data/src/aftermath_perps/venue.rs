@@ -1,9 +1,7 @@
 //! Aftermath Perpetuals as a [`SuiVenue`] for the shared `sui_onchain` engine.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::BufWriter;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use apache_avro::types::Value as AvroValue;
@@ -25,7 +23,8 @@ use super::book::{Anomaly, EventContext, PerpsBook};
 use super::config::MarketConfig;
 use super::events::{EVENTS_MODULE, MarketId, PerpsEvent, decode_event};
 use super::funding::{
-    FundingEvent, FundingRecord, FundingRecordContext, decode_funding_event, write_funding_avro,
+    FundingEvent, FundingRecord, FundingRecordContext, decode_funding_event,
+    funding_record_to_avro, funding_schema,
 };
 use super::normalize;
 use super::recover::recover;
@@ -45,7 +44,6 @@ pub(crate) struct AftermathPerpsVenue {
     object_reader: Option<ObjectReader>,
     seed_from_chain: bool,
     start_checkpoint: Option<u64>,
-    funding_output_dir: Option<PathBuf>,
     anomaly_counts: Vec<u64>,
     #[cfg(test)]
     funding_buffers: Vec<Vec<FundingRecord>>,
@@ -91,7 +89,6 @@ impl AftermathPerpsVenue {
             object_reader: None,
             seed_from_chain: false,
             start_checkpoint: None,
-            funding_output_dir: None,
             anomaly_counts: vec![0; market_count],
             #[cfg(test)]
             funding_buffers: vec![Vec::new(); market_count],
@@ -126,13 +123,6 @@ impl AftermathPerpsVenue {
         );
     }
 
-    /// Enables persisting decoded `UpdatedFunding` / `SettledFunding` events as
-    /// Avro files (`aftermath_perps_funding.avsc`) under `dir/<clearing_house_id>/`.
-    pub(crate) fn with_funding_output_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.funding_output_dir = Some(dir.into());
-        self
-    }
-
     /// Returns all funding records decoded and buffered for `market_idx`.
     #[cfg(test)]
     pub(crate) fn funding_records(&self, market_idx: usize) -> &[FundingRecord] {
@@ -147,48 +137,6 @@ impl AftermathPerpsVenue {
             .get(market_idx)
             .copied()
             .unwrap_or(6)
-    }
-
-    fn write_checkpoint_funding(
-        &self,
-        dir: &Path,
-        market_idx: usize,
-        checkpoint: u64,
-        records: &[FundingRecord],
-    ) -> Result<()> {
-        let market_dir = dir.join(&self.configs[market_idx].clearing_house_id);
-        fs::create_dir_all(&market_dir).with_context(|| {
-            format!(
-                "creating Aftermath Perps funding directory {}",
-                market_dir.display()
-            )
-        })?;
-        let final_path = market_dir.join(format!("funding_cp_{checkpoint}.avro"));
-        let tmp_path = market_dir.join(format!(".funding_cp_{checkpoint}.avro.tmp"));
-        {
-            let file = File::create(&tmp_path).with_context(|| {
-                format!(
-                    "creating temporary funding Avro file {}",
-                    tmp_path.display()
-                )
-            })?;
-            let writer = BufWriter::new(file);
-            write_funding_avro(writer, records).with_context(|| {
-                format!(
-                    "writing {} funding records for {} at checkpoint {checkpoint}",
-                    records.len(),
-                    self.configs[market_idx].instrument
-                )
-            })?;
-        }
-        fs::rename(&tmp_path, &final_path).with_context(|| {
-            format!(
-                "renaming funding Avro file {} -> {}",
-                tmp_path.display(),
-                final_path.display()
-            )
-        })?;
-        Ok(())
     }
 
     /// Enable on-chain B+ tree book seeding over Sui GraphQL.
@@ -274,6 +222,13 @@ impl SuiVenue for AftermathPerpsVenue {
                 schema: avro::snapshot_schema(),
             },
         }
+    }
+
+    fn extra_datasets(&self) -> Vec<DatasetSpec> {
+        vec![DatasetSpec {
+            name: "funding",
+            schema: funding_schema(),
+        }]
     }
 
     fn markets(&self) -> &[MarketKey] {
@@ -565,14 +520,9 @@ impl SuiVenue for AftermathPerpsVenue {
             if records.is_empty() {
                 continue;
             }
-            if let Some(dir) = &self.funding_output_dir
-                && let Err(error) =
-                    self.write_checkpoint_funding(dir, market_idx, checkpoint.sequence, &records)
-            {
-                eprintln!(
-                    "{VENUE} {}: warning: failed writing funding Avro checkpoint={}: {error:#}",
-                    self.configs[market_idx].instrument, checkpoint.sequence
-                );
+            for record in &records {
+                let row = funding_record_to_avro(record)?;
+                output.extra_rows.push((market_idx, "funding", row));
             }
             #[cfg(test)]
             self.funding_buffers[market_idx].extend(records);
@@ -620,7 +570,11 @@ mod tests {
     use crate::aftermath_perps::funding::{
         FundingEventKind, IFIXED_ONE, i128_to_ifixed, read_funding_avro,
     };
+    use crate::onchain::engine::EngineSettings;
+    use crate::sui_onchain::windows::Windows;
+    use apache_avro::Codec;
     use monte_core::InstrumentId;
+    use std::fs::{self, File};
 
     fn sample_market_config() -> (MarketId, MarketConfig) {
         let ch = "0x82a38960815f6983bbc50160723dbe774a37b8b88962bc8661ae9d8c3890935e";
@@ -636,17 +590,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_checkpoint_decodes_and_writes_updated_and_settled_funding_avro() {
+    fn apply_checkpoint_decodes_and_emits_windowed_funding_rows() {
         let (market_id, cfg) = sample_market_config();
-        let dir = std::env::temp_dir().join(format!(
-            "afperps-funding-venue-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let mut venue = AftermathPerpsVenue::new(vec![cfg.clone()]).with_funding_output_dir(&dir);
+        let mut venue = AftermathPerpsVenue::new(vec![cfg.clone()]);
         let mut state = venue.empty_state();
         let cp = CheckpointRef {
             sequence: 42_000,
@@ -700,91 +646,75 @@ mod tests {
             venue.funding_records(0)[1].event_kind,
             FundingEventKind::SettledFunding
         );
+        assert_eq!(out.extra_rows.len(), 2);
+        assert_eq!(out.extra_rows[0].0, 0);
+        assert_eq!(out.extra_rows[0].1, "funding");
 
-        let avro_path = dir
-            .join(&cfg.clearing_house_id)
-            .join("funding_cp_42000.avro");
-        let file = File::open(&avro_path).unwrap();
-        let read_back = read_funding_avro(file).unwrap();
-        assert_eq!(read_back.len(), 2);
-        assert_eq!(read_back[0].cum_funding_rate_long_ifixed, 5 * IFIXED_ONE);
-        assert_eq!(read_back[1].account_id, Some(77));
-        assert_eq!(
-            read_back[1].collateral_change_usd_ifixed,
-            Some(-2 * IFIXED_ONE)
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn apply_checkpoint_isolates_funding_io_errors_from_book_recording() {
-        let (market_id, cfg) = sample_market_config();
-        // Point funding_output_dir to a regular file so directory creation fails with an I/O error.
-        let blocking_file = std::env::temp_dir().join(format!(
-            "afperps-funding-io-err-{}-{}",
+        // Verify Windows writes a UTC-aligned 15-min funding segment with headers and spool event.
+        let root = std::env::temp_dir().join(format!(
+            "afperps-funding-window-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
-        fs::write(&blocking_file, b"not a directory").unwrap();
-
-        let mut venue = AftermathPerpsVenue::new(vec![cfg]).with_funding_output_dir(&blocking_file);
-        let mut state = venue.empty_state();
-        let cp = CheckpointRef {
-            sequence: 42_001,
-            digest: "cp42001".to_owned(),
-            timestamp_ns: 1_796_792_701_000_000_000,
+        let spool = root.join("spool");
+        fs::create_dir_all(&spool).unwrap();
+        let segment_ns = 900 * 1_000_000_000i64;
+        let window_start = (cp.timestamp_ns / segment_ns) * segment_ns;
+        let window_end = window_start + segment_ns;
+        let settings = EngineSettings {
+            root: &root,
+            spool: Some(&spool),
+            codec: Codec::Deflate,
+            segment_ns,
+            snapshot_ns: 60 * 1_000_000_000,
+            batch: 1,
+            follow: false,
+            write_in_background: false,
         };
-
-        let mut upd_bcs = Vec::with_capacity(104);
-        upd_bcs.extend_from_slice(&market_id.0);
-        upd_bcs.extend_from_slice(&i128_to_ifixed(5 * IFIXED_ONE).0);
-        upd_bcs.extend_from_slice(&i128_to_ifixed(4 * IFIXED_ONE).0);
-        upd_bcs.extend_from_slice(&1_796_792_701_000u64.to_le_bytes());
-
-        // Also include a PostedOrder in the same checkpoint to verify book recording survives.
-        let order_id: u128 = (100_000_000_000u128 << 64) | 1;
-        let mut posted_bcs = Vec::new();
-        posted_bcs.extend_from_slice(&market_id.0);
-        posted_bcs.extend_from_slice(&7u64.to_le_bytes()); // account_id
-        posted_bcs.extend_from_slice(&order_id.to_le_bytes());
-        posted_bcs.push(0); // client_order_id = None
-        posted_bcs.extend_from_slice(&1_000_000_000u64.to_le_bytes()); // order_size
-        posted_bcs.push(0); // reduce_only = false
-        posted_bcs.push(0); // expiration_timestamp_ms = None
-        posted_bcs.push(0); // integrator_id = None
-        posted_bcs.extend_from_slice(&0u32.to_le_bytes()); // integrator_fee_rate
-        posted_bcs.extend_from_slice(&[0u8; 32]); // mark_price
-        posted_bcs.push(0); // book_price = None
-
-        let events = vec![
-            ChainEvent {
-                transaction_index: 0,
-                event_index: 0,
-                transaction_digest: "TxPost".to_owned(),
-                event_type: format!("{EVENTS_MODULE}::PostedOrder"),
-                contents: posted_bcs,
-            },
-            ChainEvent {
-                transaction_index: 1,
-                event_index: 1,
-                transaction_digest: "TxFunding".to_owned(),
-                event_type: format!("{EVENTS_MODULE}::UpdatedFunding"),
-                contents: upd_bcs,
-            },
+        let mut windows = Windows::open(
+            venue.exchange(),
+            venue.datasets(),
+            venue.extra_datasets(),
+            venue.markets(),
+            &settings,
+        )
+        .unwrap();
+        windows.begin(venue.markets(), window_start, window_start);
+        for (market, dataset, row) in out.extra_rows {
+            windows.push_extra(&venue.markets()[market], dataset, cp.timestamp_ns, row);
+        }
+        let header = [
+            ("last_checkpoint", cp.sequence.to_string()),
+            ("last_checkpoint_digest", cp.digest.clone()),
         ];
+        windows.publish(&settings, window_end, &header, || None).unwrap();
 
-        let out = venue
-            .apply_checkpoint(&mut state, &cp, &events, &HeldMarkets::default())
-            .expect("funding I/O error must not abort book recording");
-        assert_eq!(out.rows.len(), 1);
-        assert_eq!(out.live.len(), 1);
-        assert_eq!(state.books[0].order_count(), 1);
+        let funding_dir = root
+            .join(DATA_DIR_NAME)
+            .join("funding")
+            .join(&cfg.clearing_house_id);
+        let found =
+            crate::avro_files::discover_avro_files(&funding_dir, window_start, window_end).unwrap();
+        assert_eq!(found.len(), 1, "expected 1 windowed funding Avro segment");
+        let read_back = read_funding_avro(File::open(&found[0]).unwrap()).unwrap();
+        assert_eq!(read_back.len(), 2);
+        assert_eq!(read_back[0].cum_funding_rate_long_ifixed, 5 * IFIXED_ONE);
+        assert_eq!(read_back[1].account_id, Some(77));
 
-        let _ = fs::remove_file(&blocking_file);
+        let spool_entries: Vec<_> = fs::read_dir(&spool)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            spool_entries.len(),
+            3,
+            "order_events + orderbook_snapshots + funding should all be announced to spool"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
