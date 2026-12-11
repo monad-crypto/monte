@@ -864,3 +864,25 @@ fn l2_decompress_rejects_malformed_and_oversized_payloads() {
         "{oversized:#}"
     );
 }
+
+/// Public MON wire frames captured2026-12-11: initial snapshot, the already
+/// reflected same-time diff, then a later valid diff. Pin the pre-fix failure
+/// before changing parser behavior; existing MON signal fixtures cover replay.
+#[test]
+fn recorded_duplicate_initial_l2_diff_reproduces_book_drift() {
+    let runtime=tokio::runtime::Runtime::new().unwrap();
+    let messages:Vec<JsonValue>=include_str!("../../../tests/fixtures/hyperliquid_l2_duplicate_startup_2026-12-11.jsonl").lines().map(|line|serde_json::from_str(line).unwrap()).collect();
+    let socket=runtime.block_on(scripted_socket(3,messages));
+    with_recorder_env(&runtime,"hyperliquid_duplicate_initial_diff",&["MON"],&[("HYPERLIQUID_WS_URL",Some(socket.url.as_str()))],|root| {
+        let before=now_timestamp_ns().unwrap()-60_000_000_000;
+        let error=runtime.block_on(async {tokio::time::timeout(Duration::from_secs(20),run_from_env()).await}).unwrap().unwrap_err();
+        assert!(format!("{error:#}").contains("out of bounds"),"{error:#}");
+        let after=now_timestamp_ns().unwrap()+60_000_000_000;
+        let reader=crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
+        let packets=reader.load_packets(&InstrumentId::from("HYPERLIQUID.MONUSDCP"),before as u64,after as u64).unwrap();
+        let books:Vec<_>=packets.iter().flat_map(|p|p.updates()).filter_map(|u|u.as_book_snapshot()).collect();
+        assert_eq!(books.len(),2);
+        assert_eq!(books[0].bids.len(),20);
+        assert_eq!(books[1].bids.len(),18,"duplicate diff corrupts the already-current snapshot");
+    });
+}
