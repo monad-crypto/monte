@@ -13,8 +13,52 @@ import json
 from pathlib import Path
 import time
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 MAX_INPUT_BYTES = 100 * 1024**2
+
+
+class NativeStrategyMetrics:
+    """Reuse the runtime's cumulative executed notional; never add snapshots."""
+    MAX_BYTES = 4 * 1024**2
+
+    def __init__(self, url, now=time.monotonic, fetch=urlopen):
+        self.url, self.now, self.fetch = url, now, fetch
+        self.next_read = 0
+        self.snapshots = []
+        self.error = None
+
+    def volume(self, session_id):
+        if self.now() >= self.next_read:
+            try:
+                with self.fetch(self.url, timeout=1) as response:
+                    body = response.read(self.MAX_BYTES + 1)
+                if len(body) > self.MAX_BYTES:
+                    raise ValueError('Native strategy status exceeds bounded response size')
+                payload = json.loads(body)
+                if not isinstance(payload, dict) or not isinstance(payload.get('strategies'), list):
+                    raise ValueError('Invalid native strategy status')
+                self.snapshots = [{key: s.get(key) for key in
+                    ('session_id', 'timestamp_ns', 'fills', 'fill_volume_quote')}
+                    for s in payload['strategies'] if isinstance(s, dict)]
+                self.error = None
+            except (OSError, ValueError, TypeError) as error:
+                self.error = str(error)
+            self.next_read = self.now() + 1
+        snapshot = next((s for s in self.snapshots if s.get('session_id') == session_id), None)
+        if self.error or snapshot is None:
+            return dict(volume_traded_usd=None, volume_traded_status='Native volume unavailable')
+        value = snapshot.get('fill_volume_quote')
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            return dict(volume_traded_usd=None, volume_traded_status='Invalid native volume')
+        stamp = snapshot.get('timestamp_ns')
+        if not isinstance(stamp, int) or stamp <= 0:
+            return dict(volume_traded_usd=None, volume_traded_status='Invalid native volume timestamp')
+        stale = time.time_ns() - stamp > 5_000_000_000
+        return dict(volume_traded_usd=value, volume_traded_asof_ns=stamp,
+            volume_traded_fill_count=snapshot.get('fills'),
+            volume_traded_status='Stale native volume' if stale else 'current',
+            volume_traded_source='native cumulative executed buy + sell notional')
 
 
 class Replay:
@@ -191,11 +235,12 @@ def sampled_order_lifetimes(orders):
 
 
 class LivePaper:
-    def __init__(self, directory: Path, storage_health=None, paper_health=None, feed_health=None):
+    def __init__(self, directory: Path, storage_health=None, paper_health=None, feed_health=None, native_metrics=None):
         self.directory=directory.resolve()
         self.storage_health=storage_health
         self.paper_health=paper_health
         self.feed_health=feed_health
+        self.native_metrics=native_metrics
         self.manifest=json.loads((self.directory/'manifest.json').read_text())
         self.history=[]
         self.telemetry_history=TelemetryHistory([a['instrument'] if isinstance(a,dict) else 'HYPERLIQUID.'+a+'USDCP' for a in self.manifest.get('parameters',{}).get('assets',[])] or None)
@@ -217,6 +262,8 @@ class LivePaper:
                 limitations=self.manifest['limitations'],run_id=self.manifest['run_id'],events=[],markets=[])
         state=json.loads(paths[-1].read_text())
         state['native_session_id']=paths[-1].name.removesuffix('-portfolio.latest.json')
+        if self.native_metrics:
+            state.update(self.native_metrics.volume(state['native_session_id']))
         age=(time.time_ns()-state['market_time_ns'])/1e9
         state.update(status='attention' if age>5 else ('stopped' if state.get('strategy_mode')=='Stopped' else ('running' if all(m.get('valid') for m in state.get('markets',[])) else ('warming up / partial' if state.get('open_order_count',0)>0 else 'warming up / paused'))),
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
@@ -396,8 +443,10 @@ def main():
     parser.add_argument("--storage-health", type=Path)
     parser.add_argument("--paper-health", type=Path)
     parser.add_argument("--feed-health", type=Path)
+    parser.add_argument("--strategy-state-url", default="http://127.0.0.1:8787/state.json?instruments=HYPERLIQUID.BTCUSDCP")
     args = parser.parse_args()
-    replay = LivePaper(args.run, args.storage_health, args.paper_health, args.feed_health) if args.live_paper else Replay(args.run, args.speed)
+    replay = LivePaper(args.run, args.storage_health, args.paper_health, args.feed_health,
+        NativeStrategyMetrics(args.strategy_state_url)) if args.live_paper else Replay(args.run, args.speed)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, replay=replay))
     print(f"Market Making V1 http://127.0.0.1:{args.port}; live paper={args.live_paper}; simulation only", flush=True)
     try:

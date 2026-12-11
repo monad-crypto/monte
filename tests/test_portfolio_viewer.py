@@ -11,6 +11,39 @@ spec.loader.exec_module(module)
 
 
 class PortfolioViewerTests(unittest.TestCase):
+    def test_native_volume_is_cumulative_cached_and_session_scoped(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        now = [0.0]
+        stamp = module.time.time_ns()
+        fetch = Mock(side_effect=lambda *a, **k: BytesIO(json.dumps(dict(book_padding='x' * (1100 * 1024), strategies=[
+            dict(session_id='old', timestamp_ns=stamp, fills=99, fill_volume_quote=9999),
+            dict(session_id='current', timestamp_ns=stamp, fills=3, fill_volume_quote=11),
+        ])).encode()))
+        metrics = module.NativeStrategyMetrics('http://local/status', now=lambda: now[0], fetch=fetch)
+        for _ in range(3):
+            result = metrics.volume('current')
+            self.assertEqual(result['volume_traded_usd'], 11)
+            self.assertEqual(result['volume_traded_fill_count'], 3)
+            self.assertEqual(result['volume_traded_asof_ns'], stamp)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertIsNone(metrics.volume('next-session')['volume_traded_usd'])
+        now[0] = 2
+        fetch.side_effect = lambda *a, **k: BytesIO(json.dumps(dict(strategies=[
+            dict(session_id='next-session', timestamp_ns=stamp, fills=0, fill_volume_quote=0),
+        ])).encode())
+        self.assertEqual(metrics.volume('next-session')['volume_traded_usd'], 0)
+
+    def test_native_volume_failure_and_size_limit_do_not_fake_zero(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        fetch = Mock(side_effect=OSError('viewer unavailable'))
+        metrics = module.NativeStrategyMetrics('http://local/status', fetch=fetch)
+        self.assertIsNone(metrics.volume('current')['volume_traded_usd'])
+        oversized = module.NativeStrategyMetrics('http://local/status',
+            fetch=lambda *a, **k: BytesIO(b'x' * (module.NativeStrategyMetrics.MAX_BYTES + 1)))
+        self.assertIsNone(oversized.volume('current')['volume_traded_usd'])
+
     def test_quote_policy_timeline_survives_rotated_history_and_reload(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

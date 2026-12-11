@@ -4706,12 +4706,12 @@ mod tests {
 
     #[test]
     fn order_event_diagnostics_count_applied_fills_and_rejects() {
-        let filled = |price: f64, quantity: f64| OrderEvent::Filled {
+        let filled = |price: f64, quantity: f64, side| OrderEvent::Filled {
             timestamp: 10,
             internal_order_id: "client-1".into(),
             fill_id: "fill-1".to_owned(),
             liquidity: monte_execution::FillLiquidity::Passive,
-            side: monte_core::Side::Buy,
+            side,
             price,
             quantity,
             fee_quote: 0.0,
@@ -4720,7 +4720,7 @@ mod tests {
         };
         let mut diagnostics = strategy_control::StrategyActionDiagnostics::default();
         for cycle in [
-            order_event_cycle(Some(filled(2.0, 3.0))),
+            order_event_cycle(Some(filled(2.0, 3.0, monte_core::Side::Buy))),
             order_event_cycle(None),
             order_event_cycle(Some(cancel_rejected("client-1"))),
             order_event_cycle(Some(OrderEvent::CancelRejected {
@@ -4729,7 +4729,8 @@ mod tests {
                 reason: RejectReason::BatchRolledBack,
                 transaction_hash: None,
             })),
-            order_event_cycle(Some(filled(4.0, 0.5))),
+            order_event_cycle(Some(filled(4.0, 0.5, monte_core::Side::Buy))),
+            order_event_cycle(Some(filled(12.0, 0.25, monte_core::Side::Sell))),
             order_event_cycle(Some(OrderEvent::Rejected {
                 timestamp: 10,
                 internal_order_id: "client-2".into(),
@@ -4739,8 +4740,9 @@ mod tests {
         ] {
             record_order_event_diagnostics(&mut diagnostics, &cycle);
         }
-        assert_eq!(diagnostics.fills, 2);
-        assert_eq!(diagnostics.fill_volume_quote, 8.0);
+        assert_eq!(diagnostics.fills, 3);
+        // Buys6+2 and partial sell3: gross executed notional11, never signed net5.
+        assert_eq!(diagnostics.fill_volume_quote, 11.0);
         // A cancel the venue refused is not a rejected order.
         assert_eq!(diagnostics.rejects, 1);
         // It is a cancel reject, unless its batch rolled back.
