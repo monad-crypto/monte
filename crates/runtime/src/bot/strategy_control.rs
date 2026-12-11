@@ -430,7 +430,19 @@ fn parse_control_message(payload: &[u8], expected_strategy_id: &str) -> ParsedCo
     if target_strategy_id != expected_strategy_id {
         return ParsedControlMessage::Ignore;
     }
-    match serde_json::from_value::<StrategyControlCommand>(value) {
+    // Internally tagged serde enums buffer arbitrary-precision JSON numbers.
+    // Decode alpha's nested floats directly, like ActorConfig, so valid small
+    // forecasts work in either decimal or scientific notation.
+    let command = match object.get("command").and_then(serde_json::Value::as_str) {
+        Some("set_portfolio_alpha_snapshot") => serde_json::from_value(
+            object.get("snapshot").cloned().unwrap_or(serde_json::Value::Null),
+        ).map(|snapshot| StrategyControlCommand::SetPortfolioAlphaSnapshot { snapshot }),
+        Some("set_portfolio_alpha_config") => serde_json::from_value(
+            object.get("policy").cloned().unwrap_or(serde_json::Value::Null),
+        ).map(|policy| StrategyControlCommand::SetPortfolioAlphaConfig { policy }),
+        _ => serde_json::from_value::<StrategyControlCommand>(value),
+    };
+    match command {
         Ok(command) => ParsedControlMessage::Dispatch(command),
         Err(error) => ParsedControlMessage::Reject(rejected_response(format!(
             "invalid control command: {error}"
@@ -632,6 +644,37 @@ fn now_unix_nanos() -> u128 {
 mod tests {
     use super::*;
     use log::{StrategyLogEntry, StrategyLogKind};
+
+    #[test]
+    fn alpha_control_preserves_small_optional_forecasts_on_the_wire() {
+        for forecast in ["-3.36002187931202e-7", "-3.36002187931202e-07", "-0.000000336002187931202", "0", "null"] {
+            let payload = format!(r#"{{"strategy_id":"Strategy:test","command":"set_portfolio_alpha_snapshot","snapshot":{{"network":"allora-testnet-1","topic_id":90,"nonce":100,"publication_height":106,"publication_hash":"{}","nonce_time_ns":100000000000,"publication_time_ns":106000000000,"received_ns":107000000000,"target_start_ns":60000000000,"expires_ns":240000000000,"anchor_source":"atlas_hl_1min_completed_close","assets":{{"HYPERLIQUID.ETHUSDCP":{{"total_log_return":{forecast},"anchor_price":1444.6,"anchor_open_ns":0,"anchor_observed_ns":108000000000,"off_reason":null}}}}}}}}"#, "A".repeat(64));
+            let ParsedControlMessage::Dispatch(StrategyControlCommand::SetPortfolioAlphaSnapshot { snapshot }) =
+                parse_control_message(payload.as_bytes(), "Strategy:test") else {
+                    panic!("valid forecast was rejected: {forecast}");
+                };
+            let asset = &snapshot.assets[&monte_core::InstrumentId::from("HYPERLIQUID.ETHUSDCP")];
+            let expected: Option<f64> = serde_json::from_str(forecast).unwrap();
+            assert_eq!(asset.total_log_return, expected);
+            assert_eq!(asset.anchor_price, Some(1444.6));
+            assert!(matches!(parse_control_message(payload.as_bytes(), "Strategy:other"), ParsedControlMessage::Ignore));
+        }
+    }
+
+    #[test]
+    fn alpha_control_preserves_small_config_values_and_rejects_bad_types() {
+        let payload = br#"{"strategy_id":"Strategy:test","command":"set_portfolio_alpha_config","policy":{"version":2,"enabled":true,"gain":1e-07,"max_bps":1.0,"base_fraction":0.25}}"#;
+        let ParsedControlMessage::Dispatch(StrategyControlCommand::SetPortfolioAlphaConfig { policy }) =
+            parse_control_message(payload, "Strategy:test") else { panic!("small gain rejected") };
+        assert_eq!(policy.gain, 1e-7);
+        assert!(policy.validate().is_ok());
+        for payload in [
+            br#"{"strategy_id":"Strategy:test","command":"set_portfolio_alpha_snapshot","snapshot":{}}"#.as_slice(),
+            br#"{"strategy_id":"Strategy:test","command":"set_portfolio_alpha_config","policy":{"version":2,"enabled":true,"gain":{},"max_bps":1,"base_fraction":0.25}}"#.as_slice(),
+        ] {
+            assert!(matches!(parse_control_message(payload, "Strategy:test"), ParsedControlMessage::Reject(_)));
+        }
+    }
 
     fn batch(sequence: u64, kind: StrategyLogKind) -> log::StrategyLogBatch {
         log::StrategyLogBatch {
