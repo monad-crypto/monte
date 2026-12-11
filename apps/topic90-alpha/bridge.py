@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from datetime import datetime, timezone
+from decimal import Decimal
 import json
 import math
 import os
@@ -14,6 +15,14 @@ MINUTE = 60_000_000_000
 NETWORK = 'allora-testnet-1'
 RPC = 'https://allora-rpc.testnet.allora.network'
 ATLAS = 'https://forge-data.allora.run/api'
+
+
+def control_payload(command):
+    # Tagged serde commands buffer exponent-form numbers as maps when Avro
+    # enables arbitrary_precision. Preserve their decimal value on the wire.
+    raw = json.dumps(command, allow_nan=False)
+    return re.sub(r'("(?:\\.|[^"\\])*")|(-?\d+(?:\.\d+)?[eE][+-]?\d+)',
+                  lambda match: match[1] if match[1] else format(Decimal(match[2]), 'f'), raw).encode()
 
 
 def timestamp_ns(value):
@@ -186,7 +195,7 @@ async def run(args):
     async def control(command):
         if nc is None:
             return dict(accepted=True, message='observe only; no native controls sent')
-        response = await nc.request(args.control_subject, json.dumps(dict(command,strategy_id=args.strategy_id), allow_nan=False).encode(), timeout=3)
+        response = await nc.request(args.control_subject, control_payload(dict(command,strategy_id=args.strategy_id)), timeout=3)
         result = json.loads(response.data)
         if not result.get('accepted'):
             raise ValueError('native control rejected: ' + result.get('message', 'unknown'))

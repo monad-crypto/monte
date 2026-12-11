@@ -21,6 +21,17 @@ def inputs():
 
 
 class Topic90BridgeTests(unittest.TestCase):
+    def test_control_wire_preserves_small_forecasts_without_exponents(self):
+        value = dict(snapshot=dict(assets={'BTC': dict(total_log_return=-1.234567890123456e-7,
+                                                      anchor_price=46581.0, off_reason=None)}),
+                     received_ns=1797027207382852446, strategy_id='literal1e-05')
+        wire = bridge.control_payload(value)
+        self.assertEqual(json.loads(wire), value)
+        self.assertIn(b'-0.0000001234567890123456', wire)
+        self.assertIn(b'"literal1e-05"', wire)
+        with self.assertRaises(ValueError):
+            bridge.control_payload(dict(value=float('nan')))
+
     def test_nanosecond_timestamp_preserves_chain_precision(self):
         self.assertEqual(bridge.timestamp_ns("2026-12-11T20:42:00.123456789Z"),T+123456789)
 
