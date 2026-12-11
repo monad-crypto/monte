@@ -135,5 +135,6 @@
 - Document it: a page under `docs/venues/market-data/`, written for someone
   learning what the venue publishes (instruments, book and trades, gaps and
   validity), with recorder setup, segment layout, and parser details in a
-  final Recording and Development section. Add it to that README's table
-  and to the venue table in `docs/README.md`.
+  final Recording and Development section. Add it to that README's table,
+  to the venue table in `docs/README.md`, and to the sidebar in
+  `apps/docs/.vitepress/config.mts`.
