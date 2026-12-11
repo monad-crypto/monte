@@ -14,12 +14,14 @@
 //!
 //! - a pool with hooks, whose hooks can change what a swap does, and so make
 //!   its curve a poor picture of what it trades;
-//! - a pool with a dynamic fee, which only hooks can set;
-//! - a pool `crate::clmm` refuses to name, whose `currency0` is a quote
-//!   currency and `currency1` is not.
+//! - a pool with a dynamic fee, which only hooks can set.
+//!
+//! A pool whose `currency0` is a quote currency and `currency1` is not is
+//! named with `currency1` as the base. The pool key stays in address order,
+//! and the book inverts the price.
 
 use super::{DYNAMIC_FEE_FLAG, PIPS_DENOMINATOR, PoolKey, Slot0, address_string, state_slot};
-use crate::clmm::pair_name;
+use crate::clmm::orient_pair;
 use crate::evm::hex::hash_hex;
 use crate::evm::market_definition::{MarketKind, Token, ViewCall, fetch_token, view};
 use serde::{Deserialize, Serialize};
@@ -44,13 +46,18 @@ pub struct MarketDefinition {
     /// The pool ID, lowercase hex.
     pub pool_id: String,
     pub kind: MarketKind,
-    /// `currency0`'s symbol, or `MON` for the native token or WMON.
+    /// The named base's symbol, or `MON` for the native token or WMON:
+    /// `currency0`'s, or `currency1`'s when `inverted`.
     pub base: String,
-    /// `currency0`: the zero address for the native token.
+    /// `currency0`, in key order whatever `inverted` says: the zero address
+    /// for the native token.
     pub base_token: String,
-    /// `currency1`'s symbol.
+    /// The named quote's symbol: `currency1`'s, or `currency0`'s when
+    /// `inverted`.
     pub quote: String,
+    /// `currency1`, in key order whatever `inverted` says.
     pub quote_token: String,
+    /// `base_token`'s and `quote_token`'s decimals, in key order.
     pub base_decimals: u32,
     pub quote_decimals: u32,
     /// The LP fee, in pips.
@@ -59,6 +66,16 @@ pub struct MarketDefinition {
     pub tick_spacing: i32,
     /// Always the zero address: a pool with hooks is refused.
     pub hooks: String,
+    /// `currency0` is a quote currency. `base_token` is still `currency0`,
+    /// so the pool key hashes, and the book inverts the price. Omitted when
+    /// false, so a straight pool's header still reads in older readers,
+    /// which deny unknown fields.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inverted: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl MarketDefinition {
@@ -111,7 +128,7 @@ pub fn resolve(
             key.tick_spacing
         ));
     }
-    let name = pair_name(VENUE, chain_id, &id, currency0, currency1, key.fee)?;
+    let name = orient_pair(VENUE, chain_id, currency0, currency1, key.fee)?;
     Ok(MarketDefinition {
         schema_version: DEFINITION_SCHEMA_VERSION,
         instrument: name.instrument,
@@ -128,6 +145,7 @@ pub fn resolve(
         fee: key.fee,
         tick_spacing: key.tick_spacing,
         hooks: address_string(&key.hooks),
+        inverted: name.inverted,
     })
 }
 

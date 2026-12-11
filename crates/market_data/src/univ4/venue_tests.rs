@@ -75,6 +75,7 @@ fn mon_usdc() -> Univ4Market {
         quote_decimals: 6,
         lp_fee: 500,
         tick_spacing: 10,
+        inverted: false,
     }
 }
 

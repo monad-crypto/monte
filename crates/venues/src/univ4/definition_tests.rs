@@ -178,23 +178,112 @@ fn a_dynamic_fee_is_refused() {
 }
 
 /// USDC sorts below WETH, so a USDC/WETH pool's `currency0` is the quote.
+/// The stock-side token is the base in the name; the key stays in address order.
 #[test]
-fn a_pool_quoted_in_currency0_is_refused() {
-    let weth = "0xee8c0e9f1bffb4eb878d8f15f368a02a35481242";
-    let key = PoolKey {
-        currency0: parse_address(USDC).unwrap(),
-        currency1: parse_address(weth).unwrap(),
-        ..mon_usdc_key()
-    };
-    let error = resolve(
+fn a_pool_quoted_in_currency0_is_named_with_the_base_first() {
+    let key = usdc_weth_key();
+    let definition = resolve(
         MONAD_CHAIN_ID,
         MONAD_POOL_MANAGER,
         &key,
         &token(USDC, "USDC", 6),
-        &token(weth, "WETH", 18),
+        &token(WETH, "WETH", 18),
+    )
+    .unwrap();
+    assert_eq!(definition.instrument, "UNIV4.143.WETHUSDC_500");
+    assert_eq!(definition.base, "WETH");
+    assert_eq!(definition.quote, "USDC");
+    assert!(definition.inverted);
+    assert_eq!(definition.base_token, USDC);
+    assert_eq!(definition.key().unwrap(), key);
+}
+
+const WETH: &str = "0xee8c0e9f1bffb4eb878d8f15f368a02a35481242";
+const WETH_SYMBOL: &str = "0x\
+    0000000000000000000000000000000000000000000000000000000000000020\
+    0000000000000000000000000000000000000000000000000000000000000004\
+    5745544800000000000000000000000000000000000000000000000000000000";
+const EIGHTEEN: &str = "0x0000000000000000000000000000000000000000000000000000000000000012";
+
+fn usdc_weth_key() -> PoolKey {
+    PoolKey {
+        currency0: parse_address(USDC).unwrap(),
+        currency1: parse_address(WETH).unwrap(),
+        ..mon_usdc_key()
+    }
+}
+
+/// A straight pool's header has no `inverted` key, so readers that deny
+/// unknown fields still read it; an inverted pool's says so.
+#[test]
+fn only_an_inverted_header_carries_inverted() {
+    let straight = block_on(fetch_definition(
+        &recorded(SLOT0),
+        MONAD_CHAIN_ID,
+        MONAD_POOL_MANAGER,
+        &mon_usdc_key(),
+    ))
+    .unwrap();
+    let json = serde_json::to_string(&straight).unwrap();
+    assert!(!json.contains("inverted"), "{json}");
+
+    let inverted = resolve(
+        MONAD_CHAIN_ID,
+        MONAD_POOL_MANAGER,
+        &usdc_weth_key(),
+        &token(USDC, "USDC", 6),
+        &token(WETH, "WETH", 18),
+    )
+    .unwrap();
+    let json = serde_json::to_string(&inverted).unwrap();
+    assert!(json.contains(r#""inverted":true"#), "{json}");
+    assert_eq!(
+        serde_json::from_str::<MarketDefinition>(&json).unwrap(),
+        inverted
+    );
+}
+
+/// `fetch_params` resolves the pool over RPC and refuses an inverted one,
+/// even under its own name: order entry would size and reconcile
+/// `currency0` as the named base.
+#[test]
+fn order_entry_refuses_an_inverted_pool() {
+    let executor = "0x00000000000000000000000000000000000000e1";
+    let reply = |result: &str| ("eth_call", serde_json::json!({ "result": result }));
+    let (url, server) = crate::mock_rpc::mock_rpc(vec![
+        reply(SLOT0),
+        reply(USDC_SYMBOL),
+        reply(SIX),
+        reply(WETH_SYMBOL),
+        reply(EIGHTEEN),
+    ]);
+    let error = crate::univ4::oe::fetch_params(
+        &url,
+        MONAD_POOL_MANAGER,
+        usdc_weth_key(),
+        executor,
+        "UNIV4.143.WETHUSDC_500".into(),
+        10,
     )
     .unwrap_err();
-    assert!(error.contains("wrong way"), "{error}");
+    assert!(error.to_string().contains("is inverted"), "{error}");
+    let params = server.join().unwrap();
+    assert_eq!(params.len(), 5);
+
+    // The same path builds a straight pool's parameters.
+    let (url, server) =
+        crate::mock_rpc::mock_rpc(vec![reply(SLOT0), reply(USDC_SYMBOL), reply(SIX)]);
+    let params = crate::univ4::oe::fetch_params(
+        &url,
+        MONAD_POOL_MANAGER,
+        mon_usdc_key(),
+        executor,
+        "UNIV4.143.MONUSDC_500".into(),
+        10,
+    )
+    .unwrap();
+    assert_eq!((params.base_decimals, params.quote_decimals), (18, 6));
+    server.join().unwrap();
 }
 
 /// A stable pair is named `currency0` first, as any other.

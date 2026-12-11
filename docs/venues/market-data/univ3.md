@@ -36,7 +36,7 @@ Shared on-chain recording behavior:
   both,
   `{"instruments": [{"chain_id": 143, "pool_address": "0x659b...", "comment": "UNIV3.143.MONUSDC_3000"}]}`.
 - **Naming**: `UNIV3.<chain ID>.<BASE><QUOTE>_<fee>`, by the rule UNIV4 uses
-  (`crates/venues/src/clmm.rs`): the chain ID from the RPC (`143` for Monad,
+  (`crates/venues/src/clmm/mod.rs`): the chain ID from the RPC (`143` for Monad,
   the only chain supported), `token0` the base, `token1` the quote, WMON
   `MON`, and the fee in pips (millionths; 0.3% = `3000`). The WMON/USDC 0.3%
   pool on Monad is `UNIV3.143.MONUSDC_3000` (about $0.9M/day in late November
@@ -46,8 +46,8 @@ Shared on-chain recording behavior:
   factory on Monad (`0x204faca1...`, from Uniswap's deployment list), and
   that factory's `getPool(token0, token1, fee)` must name the pool. A fork's
   pool, such as PancakeSwap v3's, is refused.
-- **Pools refused** for their naming, as on UNIV4: a pool whose `token0` is a
-  quote currency and `token1` is not (WMON/AUSD, where AUSD sorts first).
+- **Pools refused** for their naming: a pool whose `token0` is a quote
+  currency and `token1` is not (WMON/AUSD, where AUSD sorts first).
 - **Market definition**: every segment's header carries the factory, pool
   address, both tokens and their decimals, the fee, and the tick spacing.
 

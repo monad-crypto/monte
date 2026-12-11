@@ -11,6 +11,7 @@ pub(crate) fn mon_usdc() -> ClmmMarket {
         base_decimals: 18,
         quote_decimals: 6,
         fees: Fees::Univ4 { lp_fee: 500 },
+        inverted: false,
     }
 }
 
@@ -414,4 +415,212 @@ fn a_swap_to_max_tick_minus_one_does_not_panic() {
     book.apply(&event, &ctx(1, 0)).unwrap();
     assert!(book.bids().is_empty());
     assert!(book.asks().is_empty());
+}
+
+/// MON/USDC drawn as if `currency1` (USDC) were the named base.
+fn inverted_book() -> PoolBook {
+    let mut market = mon_usdc();
+    market.inverted = true;
+    PoolBook::new(market, pool_at(TICK, L)).unwrap()
+}
+
+/// An inverted pool's snapshot is best first on both sides, as serialized:
+/// bids by falling price, asks by rising price, and the book does not cross.
+#[test]
+fn an_inverted_snapshot_lists_best_first() {
+    let snapshot = inverted_book().book_snapshot(7);
+    assert!(snapshot.bids.len() > 100 && snapshot.asks.len() > 100);
+    assert!(snapshot.bids.windows(2).all(|w| w[0].price > w[1].price));
+    assert!(snapshot.asks.windows(2).all(|w| w[0].price < w[1].price));
+    assert!(snapshot.bids[0].price < snapshot.asks[0].price);
+    let curves = snapshot.curves.as_deref().unwrap();
+    assert!(curves.bids.windows(2).all(|w| w[0].price > w[1].price));
+    assert!(curves.asks.windows(2).all(|w| w[0].price < w[1].price));
+    // The touch is the straight book's touch, inverted.
+    let straight = book().book_snapshot(7);
+    assert!((snapshot.asks[0].price * straight.bids[0].price - 1.0).abs() < 1e-12);
+    assert!((snapshot.bids[0].price * straight.asks[0].price - 1.0).abs() < 1e-12);
+}
+
+/// Each inverted level holds the `currency1` the pool trades over its tick,
+/// from the pool's own math, not from the level's price: a straight bid's
+/// tick becomes an ask holding `L * (sqrt_upper - sqrt_lower)` with no fee,
+/// a straight ask's tick becomes a bid holding that grossed up by the fee.
+#[test]
+fn inverted_levels_hold_the_currency1_the_pool_trades() {
+    let book = inverted_book();
+    let keep = 0.9995;
+    for tick in [TICK - 40, TICK - 3, TICK + 3, TICK + 40] {
+        let lower = sqrt_price(&sqrt_price_x96_at_tick(tick));
+        let upper = sqrt_price(&sqrt_price_x96_at_tick(tick + 1));
+        let amount1 = L as f64 * (upper - lower) / 1e6;
+        let (level, expected) = if tick < TICK {
+            (book.asks()[&-tick], amount1)
+        } else {
+            (book.bids()[&-tick], amount1 / keep)
+        };
+        assert!(
+            (level.quantity / expected - 1.0).abs() < 1e-9,
+            "tick {tick}: {} vs {expected}",
+            level.quantity
+        );
+    }
+}
+
+/// Walking the inverted asks' curve ranges prices a buy of `currency1` as
+/// the pool would: base out moves sqrt(price) down by `quantity / L`, and
+/// the `currency0` in is `L * (1/end - 1/start)`, grossed up by the fee.
+#[test]
+fn inverted_curve_ranges_price_a_buy_exactly() {
+    let book = inverted_book();
+    let asks: Vec<Level> = book.asks().values().copied().collect();
+    assert!(asks.windows(2).all(|w| w[0].price < w[1].price));
+    let quantity: f64 =
+        asks[..3].iter().map(|level| level.quantity).sum::<f64>() + asks[3].quantity / 2.0;
+    let mut left = quantity;
+    let mut walked = 0.0;
+    for level in &asks {
+        let take = left.min(level.quantity);
+        walked += level
+            .curve
+            .notional_for_quantity(Side::Sell, level.price, level.quantity, take);
+        left -= take;
+        if left <= 0.0 {
+            break;
+        }
+    }
+    let start = sqrt_price(&book.pool().sqrt_price_x96);
+    let end = start - quantity * 1e6 / L as f64;
+    let exact = L as f64 * (1.0 / end - 1.0 / start) / 1e18 / 0.9995;
+    assert!((walked / exact - 1.0).abs() < 1e-8, "{walked} {exact}");
+}
+
+/// Applying an inverted book's changes to its snapshot gives the next
+/// snapshot, as a consumer's feed would.
+#[test]
+fn inverted_changes_take_one_snapshot_to_the_next() {
+    let mut book = inverted_book();
+    let seed = book.book_snapshot(0);
+    let mut feed = monte_feed::Feed::from_levels("UNIV4.143.USDCMON_500", seed.bids, seed.asks)
+        .with_curves(seed.curves.as_deref());
+    for (block, event) in [swap_to(TICK + 7, 5, -1), swap_to(TICK - 4, -5, 1)]
+        .iter()
+        .enumerate()
+    {
+        let updates = book.apply(event, &ctx(block as u64 + 1, 0)).unwrap();
+        // Each side's changes arrive best first: bids by falling price, asks
+        // by rising price.
+        let changes = level_changes(&updates);
+        let prices = |side: Side| -> Vec<f64> {
+            changes
+                .iter()
+                .filter(|change| change.side == side)
+                .map(|change| change.price)
+                .collect()
+        };
+        let (bids, asks) = (prices(Side::Buy), prices(Side::Sell));
+        assert!(bids.len() > 1 && asks.len() > 1, "{changes:?}");
+        assert!(bids.windows(2).all(|w| w[0] > w[1]), "bids {bids:?}");
+        assert!(asks.windows(2).all(|w| w[0] < w[1]), "asks {asks:?}");
+        for update in updates {
+            if let MarketDataUpdatePayload::Level(_) = &update.payload {
+                feed.apply_multi_level_book_update(update.as_multi_level_book_update().unwrap());
+            }
+        }
+        let snapshot = book.book_snapshot(0);
+        let expected =
+            monte_feed::Feed::from_levels("UNIV4.143.USDCMON_500", snapshot.bids, snapshot.asks);
+        let prices = |levels: &std::collections::VecDeque<FeedBookLevel>| -> Vec<(f64, f64)> {
+            levels
+                .iter()
+                .map(|level| (level.price, level.quantity()))
+                .collect()
+        };
+        assert_eq!(
+            prices(feed.buy_book().levels()),
+            prices(expected.buy_book().levels()),
+            "bids after {event:?}"
+        );
+        assert_eq!(
+            prices(feed.sell_book().levels()),
+            prices(expected.sell_book().levels()),
+            "asks after {event:?}"
+        );
+    }
+}
+
+/// An inverted swap prints from the named base's side: the swapper who got
+/// `currency1` bought. Its size is `|amount1|` in `currency1` units and its
+/// price `|amount0| / |amount1|`, both scaled by their own decimals.
+#[test]
+fn an_inverted_swap_prints_in_currency1() {
+    let mut book = inverted_book();
+    // Paid 9.1 USDC (currency1) for 1,000 MON (currency0): sold the base.
+    let updates = book
+        .apply(
+            &swap_to(TICK + 1, 1_000_000_000_000_000_000_000, -9_100_000),
+            &ctx(1, 0),
+        )
+        .unwrap();
+    let trade = updates[0].as_trade_update().unwrap();
+    assert_eq!((trade.side, trade.size), (Side::Sell, 9.1));
+    assert!(
+        (trade.price / (1_000.0 / 9.1) - 1.0).abs() < 1e-12,
+        "{}",
+        trade.price
+    );
+    // Paid 2 MON for 0.018 USDC: bought the base.
+    let updates = book
+        .apply(
+            &swap_to(TICK - 1, -2_000_000_000_000_000_000, 18_000),
+            &ctx(2, 0),
+        )
+        .unwrap();
+    let trade = updates[0].as_trade_update().unwrap();
+    assert_eq!((trade.side, trade.size), (Side::Buy, 0.018));
+    assert!(
+        (trade.price / (2.0 / 0.018) - 1.0).abs() < 1e-12,
+        "{}",
+        trade.price
+    );
+}
+
+/// A direction whose LP and protocol fees add up to the whole input trades
+/// nothing, so its side shows no levels; the other side stays finite.
+#[test]
+fn a_fee_that_takes_the_whole_input_empties_its_side() {
+    let lp_fee = 999_999;
+    // A one-pip protocol fee zero for one (low 12 bits) or one for zero.
+    for (protocol_fee, selling_currency0_blocked) in [(1, true), (1 << 12, false)] {
+        for inverted in [false, true] {
+            let market = ClmmMarket {
+                fees: Fees::Univ4 { lp_fee },
+                inverted,
+                ..mon_usdc()
+            };
+            let mut pool = pool_at(TICK, L);
+            pool.protocol_fee = protocol_fee;
+            let book = PoolBook::new(market, pool).unwrap();
+            // Selling currency0 straight is a bid; inverted, buying currency1
+            // is an ask.
+            let (blocked, open) = match (selling_currency0_blocked, inverted) {
+                (true, false) | (false, true) => (book.bids(), book.asks()),
+                (true, true) | (false, false) => (book.asks(), book.bids()),
+            };
+            assert!(blocked.is_empty(), "{protocol_fee} inverted={inverted}");
+            assert_eq!(open.len(), 501, "{protocol_fee} inverted={inverted}");
+            assert!(open.values().all(|level| level.price.is_finite()
+                && level.price > 0.0
+                && level.quantity.is_finite()
+                && level.quantity > 0.0));
+            let snapshot = book.book_snapshot(0);
+            assert!(
+                snapshot
+                    .bids
+                    .iter()
+                    .chain(&snapshot.asks)
+                    .all(|level| level.price.is_finite() && level.quantity().is_finite())
+            );
+        }
+    }
 }
