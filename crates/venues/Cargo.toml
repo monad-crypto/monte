@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 monte-core.workspace = true
 monte-execution.workspace = true
+monte-sui-chain.workspace = true
+monte-sui-exec.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true

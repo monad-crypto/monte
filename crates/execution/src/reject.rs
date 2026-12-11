@@ -36,7 +36,8 @@ pub enum RejectReason {
     ReplacedOrderGone,
     /// A cancel rolled back with the batch it was in, as when a replace's
     /// new order is refused: the order rests untouched and needs a cancel of
-    /// its own.
+    /// its own. Also a new order refused only because another order in its
+    /// atomic batch was, which carries the batch's real reason.
     BatchRolledBack,
     /// No free order slot or client order ID right now, while earlier
     /// orders are still leaving the book.

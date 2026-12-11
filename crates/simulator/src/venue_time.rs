@@ -45,7 +45,8 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
             .as_str()
             .split_once('.')
             .is_some_and(|(_, symbol)| is_perp_symbol(symbol)),
-        SourceExchange::Cdc
+        SourceExchange::AftermathPerps
+        | SourceExchange::Cdc
         | SourceExchange::Coinbase
         | SourceExchange::Gate
         | SourceExchange::Kraken
@@ -156,6 +157,7 @@ mod tests {
             "KRAKEN.BTCUSD",
             "LIGHTER.BTCUSDCP",
             "HELLOTRADE.BTCUSDCP",
+            "AFPERPS.BTCUSDCP",
             "PERPL.MONAUSDP",
             "KURU2.MONUSDC",
             "CRYSTAL.MONUSDC",

@@ -304,6 +304,28 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             cancel_all: true,
             ..NO_ADAPTER
         },
+        // Aftermath Perpetuals on Sui (mainnet v2 `clearing_house` Move ABI and
+        // `SimulateTransaction` proof, 2026-12-10): on-chain `cancel_orders`
+        // and `try_cancel_orders` take the venue's `u128` order IDs only
+        // (`client_order_ids: false`), though orders carry a `u64`
+        // `client_order_id` echoed in `PostedOrder`/`FilledMakerOrders`. A
+        // modify runs `cancel_orders` + `start_session` + `place_limit_order` +
+        // `end_session` + `share` in one atomic Sui PTB, so a refused new order
+        // reverts the whole transaction and leaves the parent resting
+        // (`rejected_modify_keeps_parent: true`). Supports post-only GTC,
+        // standard GTC, IOC, FOK, and market orders (`requires_post_only:
+        // false`), and every `FilledMakerOrders` / `FilledTakerOrder` event
+        // carries its signed 18-decimal fee (`fills_report_fees: true`). No
+        // on-chain cancel-all (`cancel_all: false`).
+        "AFPERPS" => VenueCapabilities {
+            client_order_ids: false,
+            modify: ModifySupport::Supported,
+            rejected_modify_keeps_parent: true,
+            modify_pipelining: ModifyPipelining::None,
+            requires_post_only: false,
+            fills_report_fees: true,
+            cancel_all: false,
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -325,6 +347,16 @@ mod tests {
     #[test]
     fn each_venue_has_its_rules() {
         let table = [
+            (
+                "AFPERPS",
+                false,
+                ModifySupport::Supported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
+            ),
             (
                 "KURU1",
                 false,

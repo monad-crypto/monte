@@ -26,6 +26,7 @@ pub struct WalletBalance {
 
 #[derive(Clone)]
 pub enum BalanceSource {
+    AftermathPerps(crate::aftermath_perps::balances::AftermathBalanceSource),
     Kuru2 {
         market: String,
         account_id: Option<u64>,
@@ -176,6 +177,9 @@ impl BalanceReader {
                     EvmError::new(format!("Hyperliquid balance request: {}", e.without_url()))
                 })?;
             return hyperliquid_balances(&response, coin);
+        }
+        if let BalanceSource::AftermathPerps(source) = &self.source {
+            return crate::aftermath_perps::balances::read_aftermath_perps_balances(source);
         }
         if let BalanceSource::Kraken {
             rest_url,
@@ -440,7 +444,8 @@ impl BalanceReader {
                     },
                 ])
             }
-            BalanceSource::HelloTrade { .. }
+            BalanceSource::AftermathPerps(_)
+            | BalanceSource::HelloTrade { .. }
             | BalanceSource::Hyperliquid { .. }
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }

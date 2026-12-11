@@ -17,6 +17,8 @@ members = [
     "crates/market_data_backfill",
     "crates/signal_sampling",
     "crates/runtime",
+    "crates/sui_chain",
+    "crates/sui_exec",
 ]
 resolver = "3"
 
@@ -44,6 +46,8 @@ monte-market-data-recorder = { path = "crates/market_data_recorder" }
 monte-market-data-backfill = { path = "crates/market_data_backfill" }
 monte-signal-sampling = { path = "crates/signal_sampling" }
 monte-runtime = { path = "crates/runtime" }
+monte-sui-chain = { path = "crates/sui_chain" }
+monte-sui-exec = { path = "crates/sui_exec" }
 anyhow = "1"
 apache-avro = { version = "0.18", features = ["zstandard"] }
 base64 = "0.22"

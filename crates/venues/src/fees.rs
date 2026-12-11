@@ -75,6 +75,11 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // (docs.crystal.exchange/spot-trading/fees.md), 2026-11. Stable
         // pairs pay 0 / 1: give those in the simulation spec.
         crystal::definition::VENUE => bps(-0.5, 3.5),
+        // Aftermath Perpetuals on Sui: -0.5 bps maker rebate and 4.5 bps taker
+        // fee, read from `POST /api/perpetuals/markets` and BTCUSD
+        // `ClearingHouse.market_params.fees_params` on Sui mainnet, 2026-12-10.
+        // Priority taker fee (10 bps) applies only when `gas_price > epoch_RGP`.
+        crate::aftermath_perps::definition::VENUE => bps(-0.5, 4.5),
         // Tier 1, under $5M over 14 days (docs.perpl.xyz/exchange/fees),
         // 2026-11.
         perpl::definition::VENUE => bps(0.45, 3.45),
@@ -150,6 +155,7 @@ mod tests {
             ("LIGHTER.BTCUSDCP", (0.4, 2.8)),
             ("KURU2.MONUSDC", (1.0, 2.0)),
             ("CRYSTAL.MONUSDC", (-0.5, 3.5)),
+            ("AFPERPS.BTCUSDCP", (-0.5, 4.5)),
             ("PERPL.MONAUSDP", (0.45, 3.45)),
             ("HELLOTRADE.BTCUSDCP", (0.0, 2.0)),
             ("UNIV3.143.MONUSDC_3000", (-30.0, 30.0)),

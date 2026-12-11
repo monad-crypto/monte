@@ -51,6 +51,7 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     # A strategy's HelloTrade venue block names the same symbol `native_id`.
     "hellotrade_recorder": {"native_id": str},
     "kuru_recorder": {"market_address": str},
+    "aftermath_perps_recorder": {"clearing_house_id": str},
     "kuru2_recorder": {"market_address": str},
     "crystal_recorder": {"market_address": str},
     "perpl_recorder": {"market_id": int},

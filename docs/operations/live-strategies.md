@@ -87,7 +87,7 @@ Key guarantees:
   path; only the execution client differs.
 - All start in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
-  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`,
+  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `AftermathPerps`, `HelloTrade`, `Hyperliquid`,
   `Kraken`, `Lighter`, `Okx`, `Binance`, `Bybit`, or `Coinbase`). Retired KURU1
   (`Kuru1` / `Kuru`) configs are refused.
 
@@ -239,7 +239,7 @@ are uniform across venues:
 
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
-| `STRATEGY_PRIVATE_KEY` | Kuru2, Crystal, Perpl (`direct`), HelloTrade, Hyperliquid, Lighter, Kraken, Coinbase | Yes, or each venue's `private_key_env` | |
+| `STRATEGY_PRIVATE_KEY` | Kuru2, Crystal, Perpl (`direct`), Aftermath Perps, HelloTrade, Hyperliquid, Lighter, Kraken, Coinbase | Yes, or each venue's `private_key_env` (Aftermath Perps accepts Ed25519 or ML-DSA-65 `suiprivkey1...` / Base64 / 32-byte hex, plus optional `pq_private_key_env` for Hybrid multisig) | |
 | `KRAKEN_API_KEY` | Kraken | Yes, or `api_key_env` | |
 | `COINBASE_API_KEY_NAME` | Coinbase | Yes, or `api_key_name_env` | |
 | `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE` | OKX | Yes, or `api_*_env` | |
@@ -318,7 +318,7 @@ are uniform across venues:
 
 A run that terminates without landing its cancels (for example, a fatal venue
 error while RPC is down) can leave orders resting on the book. Before trading on
-KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance,
+KURU2, Crystal, Perpl, Aftermath Perps, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance,
 Bybit, or Coinbase, startup:
 
 - cancels every order its account rests in the strategy's market;
@@ -365,7 +365,7 @@ account read would quote as if flat. After clearing resting orders, startup
 reads the account and initializes position from it (feeding the Quoter's
 position limits, skew, and PnL starting position):
 
-- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter, OKX perps, Binance perps,
+- **Perps** (Perpl, Aftermath Perps, HelloTrade, Hyperliquid, Lighter, OKX perps, Binance perps,
   Bybit linear): account position in the instrument.
 - **Spot** (KURU2, Crystal, Kraken, OKX spot, Binance spot, Bybit spot,
   Coinbase): account base balance minus `target_base_quantity` in `runtime.json`
@@ -385,7 +385,7 @@ The read uses the same venue queries as wallet balances (HelloTrade
 `account_summary`, Hyperliquid `clearinghouseState`, Kraken `Balance`, Lighter
 `account`, OKX `balance` / `positions`, Binance `/api/v3/account` or
 `/fapi/v2/account`, Bybit `wallet-balance` and `position/list`, Coinbase
-`accounts`, Perpl `getPosition`, KURU2 AccountCore balances, Crystal
+`accounts`, Perpl `getPosition`, Aftermath Perps `/api/perpetuals/accounts/positions`, KURU2 AccountCore balances, Crystal
 deposited/wallet balances) and logs the result:
 
 ```text

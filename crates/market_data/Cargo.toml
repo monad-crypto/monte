@@ -13,6 +13,7 @@ monte-core.workspace = true
 monte-engine.workspace = true
 monte-feed.workspace = true
 monte-signals.workspace = true
+monte-sui-chain.workspace = true
 monte-venues.workspace = true
 anyhow.workspace = true
 apache-avro.workspace = true

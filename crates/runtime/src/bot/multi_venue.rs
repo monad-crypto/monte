@@ -508,7 +508,8 @@ pub(super) fn live_runtime(
                     Some((primary_rpc, chain_id)),
                 )
             }
-            VenueConfig::Crystal(_)
+            VenueConfig::AftermathPerps(_)
+            | VenueConfig::Crystal(_)
             | VenueConfig::Perpl(_)
             | VenueConfig::HelloTrade(_)
             | VenueConfig::Hyperliquid(_)
@@ -588,6 +589,11 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                 let key = strategy_key::from_env_named(bybit.api_key_env())
                     .map_err(|error| CliError::Live(format!("Bybit: {error}")))?;
                 format!("bybit:{}", strategy_key::api_key_fingerprint(&key))
+            }
+            VenueConfig::AftermathPerps(af) => {
+                let (signer, _) = crate::aftermath_perps::load_sui_signer_for_venue(venue, af)
+                    .map_err(|error| CliError::Live(format!("AftermathPerps: {error}")))?;
+                format!("sui:{}", monte_sui_exec::Signer::address(&signer))
             }
             VenueConfig::Coinbase(cb) => {
                 strategy_key::from_env_named(venue.private_key_env())
