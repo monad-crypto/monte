@@ -212,6 +212,7 @@ class MarketChartHistory {
     // instrument -> { samples: [{ t, bid, ask, fvs }], orders: Map<strategyId, { active: Map<id, rec>, history: rec[] }> }
     this.byInstrument = new Map();
     this.retentionMs = MAX_MARKET_HISTORY_MS;
+    this.fullSessionInstruments = null;
   }
 
   ensure(instrument) {
@@ -247,7 +248,6 @@ class MarketChartHistory {
 
   recordSnapshot(nowMs, books, strategies, helpers) {
     const { canonicalInstrument, strategyTelemetryStatus, finiteOrNull } = helpers;
-    const cutoff = nowMs - this.retentionMs;
 
     // Gather per-instrument fair values, active orders, and recently filled orders from online strategies
     const fvByInst = new Map();       // inst -> { [strategyId]: number | null }
@@ -296,13 +296,24 @@ class MarketChartHistory {
     for (const [instrument, book] of books.entries()) {
       const inst = canonicalInstrument(instrument);
       const entry = this.ensure(inst);
+      const cutoff = nowMs - (this.fullSessionInstruments && !this.fullSessionInstruments.has(inst) ? MAX_MARKET_HISTORY_MS : this.retentionMs);
       this.updateTickSize(entry, book);
-      const bid = book.valid === false ? null : finiteOrNull(book.bids?.[0]?.price);
-      const ask = book.valid === false ? null : finiteOrNull(book.asks?.[0]?.price);
-      const fvs = fvByInst.get(inst) || {};
-      if (this.retentionMs === Infinity && entry.samples.length && nowMs-entry.samples[entry.samples.length-1].t < 1000) {
-        entry.samples[entry.samples.length-1]={t:nowMs,bid,ask,fvs};
-      } else entry.samples.push({ t: nowMs, bid, ask, fvs });
+      const sourceNs = Number(book.last_update_ns);
+      const stale = this.retentionMs === Infinity && Number.isFinite(sourceNs) && sourceNs > 0 && nowMs-sourceNs/1e6 > 3000;
+      const bid = book.valid === false || stale ? null : finiteOrNull(book.bids?.[0]?.price);
+      const ask = book.valid === false || stale ? null : finiteOrNull(book.asks?.[0]?.price);
+      const fvs = stale ? {} : (fvByInst.get(inst) || {});
+      const bidQty = Number(book.bids?.[0]?.quantity), askQty = Number(book.asks?.[0]?.quantity);
+      const mark = this.retentionMs === Infinity && bid != null && ask != null
+        && Number.isFinite(bidQty) && Number.isFinite(askQty) && bidQty >= 0 && askQty >= 0 && bidQty+askQty > 0
+        ? (bid*askQty+ask*bidQty)/(bidQty+askQty) : null;
+      const sample = {t:nowMs,bid,ask,fvs,mark};
+      entry.liveSample = sample;
+      // The sampled-history clock stays anchored. Replacing its timestamp
+      // on every sub-second update would prevent the next append forever.
+      if (this.retentionMs !== Infinity || !entry.samples.length || nowMs-entry.samples[entry.samples.length-1].t >= 1000) {
+        entry.samples.push(sample);
+      }
       while (entry.samples.length > 0 && entry.samples[0].t < cutoff) {
         entry.samples.shift();
       }
@@ -515,7 +526,9 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
 
   const t1 = nowMs;
   const t0 = nowMs - windowMs;
-  const samples = entry.samples;
+  const lastSample = entry.samples[entry.samples.length-1];
+  const samples = entry.liveSample && (!lastSample || entry.liveSample.t > lastSample.t)
+    ? entry.samples.concat([entry.liveSample]) : entry.samples;
   let startIdx = 0;
   while (startIdx < samples.length && samples[startIdx].t < t0) startIdx++;
   const visStart = Math.max(0, startIdx - 1);
@@ -696,7 +709,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
     }
     if (started && samples.length > 0) {
       const last = samples[samples.length - 1];
-      if (accessor(last) != null) ctx.lineTo(xOf(t1), prevY);
+      if (accessor(last) != null && t1-last.t <= 3000) ctx.lineTo(xOf(t1), prevY);
     }
     ctx.stroke();
   }

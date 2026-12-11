@@ -24,3 +24,53 @@ test('all-history grid can render before its first book arrives',()=>{
  vm.runInContext(viewer.slice(viewer.indexOf('function drawVisibleMarketCharts('),viewer.indexOf('function removeLadderFromEvent(')),context);
  context.drawVisibleMarketCharts();assert.equal(calls,1);
 });
+
+test('sub-second live updates advance anchored history and keep a current provisional point',()=>{
+ const context=vm.createContext({window:{}});vm.runInContext(source,context);
+ const history=new context.window.MarketChartHistory();history.retentionMs=Infinity;
+ const book={valid:true,bids:[{price:100,quantity:3}],asks:[{price:101,quantity:1}]};
+ const books=new Map([['TEST.USD',book]]),helpers={canonicalInstrument:s=>s,finiteOrNull:v=>Number.isFinite(v)?v:null,strategyTelemetryStatus:()=>({label:'Online'})};
+ for(let t=0;t<=10000;t+=100){book.bids[0].price=100+t/10000;book.asks[0].price=101+t/10000;history.recordSnapshot(t,books,new Map(),helpers)}
+ const entry=history.byInstrument.get('TEST.USD');assert.equal(entry.samples.length,11);
+ assert.equal(entry.samples[1].t,1000);assert.equal(entry.samples[10].t,10000);
+ history.recordSnapshot(10100,books,new Map(),helpers);
+ assert.equal(entry.samples.length,11);assert.equal(entry.samples[10].t,10000);
+ assert.equal(entry.liveSample.t,10100);assert.equal(entry.liveSample.mark,101.75);
+});
+
+test('stale books cannot extend historical prices as current live marks',()=>{
+ const context=vm.createContext({window:{}});vm.runInContext(source,context);
+ const history=new context.window.MarketChartHistory();history.retentionMs=Infinity;
+ const books=new Map([['TEST.USD',{valid:true,last_update_ns:1000000,bids:[{price:100,quantity:3}],asks:[{price:101,quantity:1}]}]]);
+ const helpers={canonicalInstrument:s=>s,finiteOrNull:v=>Number.isFinite(v)?v:null,strategyTelemetryStatus:()=>({label:'Online'})};
+ history.recordSnapshot(5000,books,new Map(),helpers);
+ const live=history.byInstrument.get('TEST.USD').liveSample;
+ assert.equal(live.bid,null);assert.equal(live.ask,null);assert.equal(live.mark,null);
+});
+
+test('full paper history does not retain unrelated public-market charts forever',()=>{
+ const context=vm.createContext({window:{}});vm.runInContext(source,context);
+ const history=new context.window.MarketChartHistory();history.retentionMs=Infinity;
+ history.fullSessionInstruments=new Set(['PAPER.USD']);
+ const book={valid:true,bids:[{price:100,quantity:1}],asks:[{price:101,quantity:1}]};
+ const books=new Map([['PAPER.USD',book],['OTHER.USD',book]]);
+ const helpers={canonicalInstrument:s=>s,finiteOrNull:v=>Number.isFinite(v)?v:null,strategyTelemetryStatus:()=>({label:'Online'})};
+ history.recordSnapshot(0,books,new Map(),helpers);history.recordSnapshot(3600000,books,new Map(),helpers);
+ assert.equal(history.byInstrument.get('PAPER.USD').samples[0].t,0);
+ assert.equal(history.byInstrument.get('OTHER.USD').samples.length,1);
+ assert.equal(history.byInstrument.get('OTHER.USD').samples[0].t,3600000);
+});
+
+
+test('native grids draw visible charts while retaining offscreen history',()=>{
+ const viewer=readFileSync(new URL('../../../crates/live_viewer/src/ui/viewer.js',import.meta.url),'utf8');
+ let calls=0;
+ const canvas=top=>({dataset:{marketCanvas:'TEST.USD'},closest:()=>null,
+   getBoundingClientRect:()=>({top,bottom:top+100,left:0,right:200})});
+ const context=vm.createContext({currentViewerUnixMs:()=>1000,marketView:'grid',marketWindowMs:0,marketShowOrders:true,
+   marketChartHistory:{byInstrument:new Map()},marketChartHover:new Map(),canonicalInstrument:s=>s,chosenStrategyIdForInstrument:()=>'',formatPrice:String,
+   els:{ladders:{querySelectorAll:()=>[canvas(10),canvas(2000)]}},
+   window:{innerHeight:900,innerWidth:1600,addEventListener:()=>{},drawMarketCanvas:()=>calls++}});
+ vm.runInContext(viewer.slice(viewer.indexOf('function drawVisibleMarketCharts('),viewer.indexOf('function removeLadderFromEvent(')),context);
+ context.drawVisibleMarketCharts();assert.equal(calls,1);
+});

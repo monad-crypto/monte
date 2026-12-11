@@ -11,6 +11,54 @@ spec.loader.exec_module(module)
 
 
 class PortfolioViewerTests(unittest.TestCase):
+    def test_sixteen_asset_history_preserves_columns_and_full_extent(self):
+        assets=['HYPERLIQUID.A'+str(i)+'USDCP' for i in range(16)]
+        with TemporaryDirectory() as directory:
+            root=Path(directory);latest=root/'session-portfolio.latest.json'
+            rows=[dict(market_time_ns=t*10**9,pnl_after_fees=t,net_exposure=120,
+                gross_exposure=120,markets=[dict(instrument=a,valid=True,
+                position_usd=i,pnl_mark_price=100+i,fair_value=101+i)
+                for i,a in enumerate(assets)]) for t in range(1,2002)]
+            (root/'session-portfolio.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            history=module.TelemetryHistory(assets);pnl,exposure=history.read(latest)
+            self.assertEqual(len(history.values),51)
+            self.assertEqual(history.metadata['total_samples'],2001)
+            self.assertEqual(exposure[0]['timestamp_ns'],10**9)
+            self.assertEqual(exposure[-1]['timestamp_ns'],2001*10**9)
+            self.assertEqual(exposure[-1]['assets'][assets[-1]],15)
+            self.assertLessEqual(len(exposure),1792)
+            self.assertEqual(history.values[3+16+2*15][-1],115)
+
+    def test_order_rendering_keeps_full_extent_extrema_and_exact_filled_open_orders(self):
+        orders=[dict(id=i,startMs=i,endMs=i+1,price=100,filledQty=0) for i in range(10000)]
+        orders[1301]['price']=900;orders[1302]['price']=1
+        orders[5101]['filledQty']=0.1;orders[6101]['endMs']=None
+        shown=module.sampled_order_lifetimes(orders)
+        ids={order['id'] for order in shown}
+        self.assertTrue({0,9999,1301,1302,5101,6101}.issubset(ids))
+        self.assertLessEqual(len(shown),2260)
+        self.assertEqual(len(orders),10000)
+        self.assertEqual(shown,sorted(shown,key=lambda o:o['startMs']))
+
+    def test_history_appends_exact_live_tail_without_rescanning_old_columns(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as directory:
+            root=Path(directory);base=root/'session-portfolio.jsonl';latest=root/'session-portfolio.latest.json'
+            def row(t,value):
+                return dict(market_time_ns=t*10**9,pnl_after_fees=value,net_exposure=value,
+                    gross_exposure=abs(value),markets=[dict(instrument='HYPERLIQUID.'+a+'USDCP',
+                    valid=True,position_usd=value if a=='BTC' else 0) for a in ('BTC','ETH','SOL')])
+            base.write_text(''.join(json.dumps(row(t,0))+'\n' for t in range(1,10001)))
+            history=module.TelemetryHistory();history.read(latest)
+            with base.open('a') as stream:stream.write(json.dumps(row(10001,-999))+'\n')
+            with patch.object(module.math,'isfinite',wraps=module.math.isfinite) as finite:
+                _,shown=history.read(latest)
+                self.assertLess(finite.call_count,5000)
+            self.assertEqual(shown[0]['timestamp_ns'],10**9)
+            self.assertEqual(shown[-1]['timestamp_ns'],10001*10**9)
+            self.assertEqual(shown[-1]['net'],-999)
+            self.assertLessEqual(len(shown),1792)
+
     def test_playback_is_causal_and_holds_final_state(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -48,6 +96,16 @@ class PortfolioViewerTests(unittest.TestCase):
                 self.assertEqual(paper.state()['status'], 'warming up / paused')
             with patch.object(module.time, 'time_ns', return_value=7*10**9):
                 self.assertEqual(paper.state()['status'], 'attention')
+
+    def test_fresh_final_snapshot_does_not_make_stopped_strategy_look_running(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            (root/'manifest.json').write_text(json.dumps(dict(run_id='stopped',parameters={},assumptions='',limitations='')))
+            (root/'session-portfolio.latest.json').write_text(json.dumps(dict(
+                market_time_ns=10**9,strategy_mode='Stopped',markets=[dict(valid=True)])))
+            with patch.object(module.time,'time_ns',return_value=2*10**9):
+                self.assertEqual(module.LivePaper(root).state()['status'],'stopped')
 
     def test_native_history_keeps_sample_marks_across_segments_and_gaps(self):
         def sample(t, btc, eth, valid=True):

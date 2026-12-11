@@ -68,9 +68,11 @@ class Replay:
 class TelemetryHistory:
     """All session samples in bounded compact columns; extrema-preserving output."""
     ASSETS = ('HYPERLIQUID.BTCUSDCP', 'HYPERLIQUID.ETHUSDCP', 'HYPERLIQUID.SOLUSDCP')
-    MAX_SAMPLES = 1_048_576  # <160MiB compact cache; never silently drop history.
+    MAX_SAMPLES = 1_048_576  # Compact cache: <160MiB for3 assets, about620MiB for16. Never crop.
 
-    def __init__(self):
+    def __init__(self, assets=None):
+        self.ASSETS = tuple(assets or self.ASSETS)
+        self.columns = 3 + 3 * len(self.ASSETS)
         self.session = None
         self.offsets = {}
         self.lock = Lock()
@@ -79,9 +81,11 @@ class TelemetryHistory:
 
     def _reset(self):
         self.times = array('q')
-        self.values = [array('d') for _ in range(12)]
-        self.gaps = [array('I') for _ in range(12)]
+        self.values = [array('d') for _ in range(self.columns)]
+        self.gaps = [array('I') for _ in range(self.columns)]
         self.offsets.clear()
+        self.cached_selected=[]
+        self.cached_count=0
 
     def _append(self, row):
         stamp = row['market_time_ns']
@@ -128,18 +132,24 @@ class TelemetryHistory:
             if not files:
                 self._append(json.loads(latest.read_text()))
             count = bisect_right(self.times, cutoff) if cutoff is not None else len(self.times)
-            indices = set()
-            # Keep both ends and every metric's minimum/maximum in64 buckets.
-            width = max(1, math.ceil(count/64))
-            for start in range(0, count, width):
-                end = min(count, start+width)
-                indices.update((start, end-1))
-                for values in self.values:
-                    candidates = [i for i in range(start, end) if math.isfinite(values[i])]
-                    if candidates:
-                        indices.add(min(candidates, key=values.__getitem__))
-                        indices.add(max(candidates, key=values.__getitem__))
-            selected = sorted(indices)
+            # Rebuild historical extrema once per minute of samples, rather
+            # than rescanning days of columns on every dashboard request.
+            # Keep every new sample in the exact live tail between rebuilds.
+            if not self.cached_selected or count < self.cached_count or count-self.cached_count >= 60:
+                indices = set()
+                buckets = min(64, max(1, 1728 // (2 + 2*self.columns)))
+                width = max(1, math.ceil(count/buckets))
+                for start in range(0, count, width):
+                    end = min(count, start+width)
+                    indices.update((start, end-1))
+                    for values in self.values:
+                        candidates = [i for i in range(start, end) if math.isfinite(values[i])]
+                        if candidates:
+                            indices.add(min(candidates, key=values.__getitem__))
+                            indices.add(max(candidates, key=values.__getitem__))
+                self.cached_selected=sorted(indices)
+                self.cached_count=count
+            selected=sorted(set(self.cached_selected).union(range(self.cached_count,count)))
             self.selected = selected
             pnl, exposure = [], []
             previous = None
@@ -148,22 +158,40 @@ class TelemetryHistory:
                 breaks = [previous is None or gaps[i] != gaps[previous] for gaps in self.gaps]
                 pnl.append([self.times[i], values[0], breaks[0]])
                 exposure.append(dict(timestamp_ns=self.times[i], net=values[1], gross=values[2],
-                    assets=dict(zip(self.ASSETS, values[3:6])),
-                    breaks=dict(net=breaks[1], gross=breaks[2], assets=dict(zip(self.ASSETS, breaks[3:6])))))
+                    assets=dict(zip(self.ASSETS, values[3:3+len(self.ASSETS)])),
+                    breaks=dict(net=breaks[1], gross=breaks[2], assets=dict(zip(self.ASSETS, breaks[3:3+len(self.ASSETS)])))))
                 previous = i
             self.metadata = dict(scope='full current session', total_samples=count,
                 rendered_samples=len(selected), downsampled=len(selected)<count,
                 start_ns=self.times[0] if count else None, end_ns=self.times[count-1] if count else None,
-                method='64 buckets; first/last and each metric min/max; underlying gaps preserved')
+                method='Cached full-session extrema buckets plus exact recent tail; endpoints and underlying gaps preserved')
             return pnl, exposure
 
 
+def sampled_order_lifetimes(orders):
+    """Keep the whole time extent, price extrema, and every filled/open order."""
+    orders=sorted(orders,key=lambda order:order['startMs'])
+    stride=max(1,math.ceil(len(orders)/2000))
+    selected=set(range(0,len(orders),stride))
+    if orders:selected.add(len(orders)-1)
+    width=max(1,math.ceil(len(orders)/128))
+    for start in range(0,len(orders),width):
+        bucket=range(start,min(len(orders),start+width))
+        selected.add(min(bucket,key=lambda i:orders[i]['price']))
+        selected.add(max(bucket,key=lambda i:orders[i]['price']))
+    return [order for i,order in enumerate(orders)
+        if i in selected or order['endMs'] is None or order['filledQty']>0]
+
+
 class LivePaper:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, storage_health=None, paper_health=None, feed_health=None):
         self.directory=directory.resolve()
+        self.storage_health=storage_health
+        self.paper_health=paper_health
+        self.feed_health=feed_health
         self.manifest=json.loads((self.directory/'manifest.json').read_text())
         self.history=[]
-        self.telemetry_history=TelemetryHistory()
+        self.telemetry_history=TelemetryHistory([a['instrument'] if isinstance(a,dict) else 'HYPERLIQUID.'+a+'USDCP' for a in self.manifest.get('parameters',{}).get('assets',[])] or None)
         self.audit_offsets={}
         self.audit_orders={}
         self.audit_fills=[]
@@ -183,10 +211,22 @@ class LivePaper:
         state=json.loads(paths[-1].read_text())
         state['native_session_id']=paths[-1].name.removesuffix('-portfolio.latest.json')
         age=(time.time_ns()-state['market_time_ns'])/1e9
-        state.update(status='attention' if age>5 else ('running' if all(m.get('valid') for m in state.get('markets',[])) else 'warming up / paused'),
+        state.update(status='attention' if age>5 else ('stopped' if state.get('strategy_mode')=='Stopped' else ('running' if all(m.get('valid') for m in state.get('markets',[])) else 'warming up / paused')),
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
             snapshot_time_ns=state['market_time_ns'],run_id=self.manifest['run_id'],
             parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],limitations=self.manifest['limitations'],progress=0)
+        if self.feed_health:
+            try:
+                health=json.loads(self.feed_health.read_text())
+                state['recorder_health']=f"{health.get('present',0)}/{health.get('expected',0)} present · {len(health.get('stale',[]))} stale · {len(health.get('invalid_books',[]))} invalid · {health.get('at_utc','unknown check time')}"
+                state['recorder_health_details']=health
+            except (OSError,ValueError):state['recorder_health']='monitor unavailable'
+        state['storage']={}
+        for name,path in [('raw',self.storage_health),('paper',self.paper_health)]:
+            if path:
+                try:state['storage'][name]=json.loads(path.read_text())
+                except (OSError,ValueError):state['storage'][name]={'status':'unknown'}
+        state['pause_reason']='; '.join(v.get('reason','storage guard stopped') for v in state['storage'].values() if v.get('reason'))
         state['cached_strategy_mode'] = state.get('strategy_mode')
         if age > 5:
             state['strategy_mode'] = 'Unknown · stale snapshot'
@@ -228,9 +268,9 @@ class LivePaper:
             entries = {}
             for k, instrument in enumerate(history.ASSETS):
                 entries[instrument] = dict(samples=[dict(t=history.times[i]/1e6,bid=None,ask=None,
-                    mark=history.values[6+2*k][i] if math.isfinite(history.values[6+2*k][i]) else None,
-                    fvs={strategy:history.values[7+2*k][i] if math.isfinite(history.values[7+2*k][i]) else None},
-                    breakBefore=any(history.gaps[c][i]!=history.gaps[c][selected[n-1]] for c in (6+2*k,7+2*k)) if n else True)
+                    mark=history.values[3+len(history.ASSETS)+2*k][i] if math.isfinite(history.values[3+len(history.ASSETS)+2*k][i]) else None,
+                    fvs={strategy:history.values[4+len(history.ASSETS)+2*k][i] if math.isfinite(history.values[4+len(history.ASSETS)+2*k][i]) else None},
+                    breakBefore=any(history.gaps[c][i]!=history.gaps[c][selected[n-1]] for c in (3+len(history.ASSETS)+2*k,4+len(history.ASSETS)+2*k)) if n else True)
                     for n,i in enumerate(selected)], orders=[], fills=[])
         for kind in ('actions','responses'):
             path=self.directory/(prefix+'-'+kind+'.csv')
@@ -248,7 +288,7 @@ class LivePaper:
                     if instrument not in entries:continue
                     numeric=row['internal_order_id'];oid='|'.join((strategy,row['actor_id'],row['side'],numeric))
                     if oid not in self.audit_orders:
-                        if len(self.audit_orders)>=200000:raise ValueError('Recorded order history limit reached; no history silently cropped')
+                        if len(self.audit_orders)>=2000000:raise ValueError('Recorded order history limit reached; no history silently cropped')
                         self.audit_orders[oid]=dict(id=oid,instrument=instrument,side=row['side'],price=float(row.get('price') or 0),qty=float(row.get('quantity') or 0),filledQty=0,startMs=None,endMs=None,outcome='pending')
                     order=self.audit_orders[oid];stamp=int(row['timestamp'])/1e6
                     event=row.get('action_type') or row.get('response_type')
@@ -257,12 +297,21 @@ class LivePaper:
                     elif event=='accepted':order.update(startMs=stamp,outcome='active',price=float(row['price']),qty=float(row['remaining_quantity']))
                     elif event=='fill':
                         quantity=float(row['quantity']);order['filledQty']+=quantity;order['qty']=float(row['remaining_quantity'])
-                        if len(self.audit_fills)>=200000:raise ValueError('Recorded fill history limit reached; no history silently cropped')
+                        if len(self.audit_fills)>=500000:raise ValueError('Recorded fill history limit reached; no history silently cropped')
                         self.audit_fills.append(dict(t=stamp,side=row['side'],price=float(row['price']),qty=quantity,orderId=oid,instrument=instrument))
                         if float(row['remaining_quantity'])<=0:order.update(endMs=stamp,outcome='filled')
                     elif event in ('cancel_accepted','expired','rejected'):
                         order.update(endMs=stamp,outcome=event)
+        # Retain exact source audits. Bound browser lifetimes over the ENTIRE
+        # session while always displaying filled and currently open orders.
+        grouped = {instrument: [] for instrument in entries}
         for order in self.audit_orders.values():
+            if order['startMs'] is not None:
+                grouped[order['instrument']].append(order)
+        visible_orders=[]
+        for orders in grouped.values():
+            visible_orders.extend(sampled_order_lifetimes(orders))
+        for order in visible_orders:
             if order['startMs'] is not None and order['startMs']<=state['market_time_ns']/1e6:
                 copy=dict(order)
                 if copy['endMs'] is not None and copy['endMs']>state['market_time_ns']/1e6:copy.update(endMs=None,outcome='active')
@@ -271,7 +320,9 @@ class LivePaper:
             if fill['t']<=state['market_time_ns']/1e6:entries[fill['instrument']]['fills'].append(fill)
         return dict(session_id=prefix,strategy_id=strategy,start_ms=state['history_metadata']['start_ns']/1e6,
             end_ms=state['history_metadata']['end_ns']/1e6,entries=entries,
-            label='Sampled historical prices (1s native microprice / fair value; extrema-preserving display), recorded order events',
+            order_history_metadata=dict(total_orders=len(self.audit_orders), displayed_orders=len(visible_orders),
+                method='Full-session sampled closed lifetimes with bucket price extrema; every filled/open order and every fill retained; complete source audits preserved'),
+            label='Sampled historical prices (1s native microprice / fair value); full-session sampled closed order lifetimes, all filled/open orders and exact fill events',
             history_metadata=state['history_metadata'])
 
 
@@ -324,8 +375,11 @@ def main():
     parser.add_argument("--port", type=int, default=8788)
     parser.add_argument("--speed", type=float, default=1)
     parser.add_argument("--live-paper", action="store_true")
+    parser.add_argument("--storage-health", type=Path)
+    parser.add_argument("--paper-health", type=Path)
+    parser.add_argument("--feed-health", type=Path)
     args = parser.parse_args()
-    replay = LivePaper(args.run) if args.live_paper else Replay(args.run, args.speed)
+    replay = LivePaper(args.run, args.storage_health, args.paper_health, args.feed_health) if args.live_paper else Replay(args.run, args.speed)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), partial(Handler, replay=replay))
     print(f"Market Making V1 http://127.0.0.1:{args.port}; live paper={args.live_paper}; simulation only", flush=True)
     try:

@@ -1771,6 +1771,9 @@ function drawVisibleMarketCharts() {
   const nowMs = currentViewerUnixMs();
   const compact = marketView === "grid";
   els.ladders.querySelectorAll("canvas[data-market-canvas]").forEach(canvas => {
+    const bounds = canvas.getBoundingClientRect?.();
+    if (bounds && (bounds.bottom <= 0 || bounds.top >= window.innerHeight ||
+        bounds.right <= 0 || bounds.left >= window.innerWidth)) return;
     const inst = canvas.dataset.marketCanvas;
     const canonical = canonicalInstrument(inst);
     const entry = marketChartHistory.byInstrument.get(canonical);
@@ -2462,11 +2465,11 @@ renderChartPanel();
 // Optional local paper-audit bootstrap. Historical mark prices are sampled,
 // never fabricated bid/ask ticks; order lifetimes/fills come from native CSV.
 const paperHistoryEnabled = new URLSearchParams(location.search).get('paper_history') === '1';
-let paperHistorySession = '', paperHistoryLoading = false;
+let paperHistorySession = '', paperHistoryLoading = false, paperHistoryLoadedAt = 0;
 async function loadPaperMarketHistory() {
   if (!paperHistoryEnabled || paperHistoryLoading) return;
   const strategy = Array.from(strategies.values()).find(s => s.strategy_id === 'MarketMakingV1:paper');
-  if (!strategy || strategy.session_id === paperHistorySession) return;
+  if (!strategy || (strategy.session_id === paperHistorySession && Date.now()-paperHistoryLoadedAt<300000)) return;
   paperHistoryLoading = true;
   let banner = document.getElementById('paper-history-status');
   if (!banner) { banner=document.createElement('div');banner.id='paper-history-status';banner.style.cssText='padding:8px 12px;color:var(--secondary);font-size:12px';document.body.prepend(banner); }
@@ -2477,6 +2480,7 @@ async function loadPaperMarketHistory() {
     const data=await response.json();
     if (data.session_id!==strategy.session_id) throw Error('History session differs from live strategy; waiting for matching status');
     marketChartHistory.retentionMs=Infinity;
+    marketChartHistory.fullSessionInstruments=new Set(Object.keys(data.entries));
     for (const [instrument,source] of Object.entries(data.entries)) {
       const entry=marketChartHistory.ensure(instrument),live=entry.samples.filter(s=>s.t>data.end_ms);
       entry.samples=source.samples.concat(live);
@@ -2488,6 +2492,7 @@ async function loadPaperMarketHistory() {
       entry.fills.set(data.strategy_id,{events,seenFilledQty:new Map(history.map(r=>[r.id,r.filledQty]))});
     }
     paperHistorySession=data.session_id;
+    paperHistoryLoadedAt=Date.now();
     const stamp=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',dateStyle:'medium',timeStyle:'long'}).format(new Date(t));
     banner.textContent=`${data.label}. Full session ${stamp(data.start_ms)} → ${stamp(data.end_ms)} (Toronto). Purple = sampled native microprice; green = fair value; blue/red = live bid/ask. Historical orders/fills use recorded event times.`;
     window.paperHistoryBootstrap={session_id:data.session_id,start_ms:data.start_ms,end_ms:data.end_ms,orders:Object.values(data.entries).reduce((n,e)=>n+e.orders.length,0),fills:Object.values(data.entries).reduce((n,e)=>n+e.fills.length,0)};
@@ -2496,3 +2501,12 @@ async function loadPaperMarketHistory() {
   finally { paperHistoryLoading=false; }
 }
 if(paperHistoryEnabled) { loadPaperMarketHistory();window.setInterval(loadPaperMarketHistory,3000); }
+
+let marketScrollFrame = null;
+window.addEventListener("scroll", () => {
+  if (marketScrollFrame !== null) return;
+  marketScrollFrame = window.requestAnimationFrame(() => {
+    marketScrollFrame = null;
+    drawVisibleMarketCharts();
+  });
+}, {passive:true, capture:true});
