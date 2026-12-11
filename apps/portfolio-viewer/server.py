@@ -288,7 +288,7 @@ class LivePaper:
                     if instrument not in entries:continue
                     numeric=row['internal_order_id'];oid='|'.join((strategy,row['actor_id'],row['side'],numeric))
                     if oid not in self.audit_orders:
-                        if len(self.audit_orders)>=2000000:raise ValueError('Recorded order history limit reached; no history silently cropped')
+                        if len(self.audit_orders)>=4000000:raise ValueError('Recorded order history limit reached; no history silently cropped')
                         self.audit_orders[oid]=dict(id=oid,instrument=instrument,side=row['side'],price=float(row.get('price') or 0),qty=float(row.get('quantity') or 0),filledQty=0,startMs=None,endMs=None,outcome='pending')
                     order=self.audit_orders[oid];stamp=int(row['timestamp'])/1e6
                     event=row.get('action_type') or row.get('response_type')
