@@ -2,6 +2,26 @@
 use super::*;
 
 impl StrategyEngine {
+    /// The same question against the engine actually applying the updates,
+    /// which for a strategy in a batch run is the one it shares with the
+    /// others. Only this strategy's own feeds are considered.
+    pub(super) fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
+        if self.strategy.portfolio_policy.is_some() {
+            // Traded books always gate the shared portfolio. Reference age,
+            // outliers and minimum venue count gate each actor's fair value.
+            return self
+                .strategy
+                .actors()
+                .iter()
+                .all(|slot| market_data.feed_is_valid(&slot.instrument));
+        }
+        self.feed_indices
+            .in_engine(market_data)
+            .iter()
+            .all(|index| index.is_some_and(|index| market_data.feeds.is_valid_at(index)))
+    }
+
+
     pub(super) fn observe_portfolio_packet(&mut self, packet: &MarketDataPacket) {
         if let Some(policy) = &mut self.strategy.portfolio_policy {
             for update in packet.updates() {
@@ -16,10 +36,14 @@ impl StrategyEngine {
         if self.strategy.portfolio_policy.is_none() {
             return;
         }
-        let books = self.actor_books();
         let valid = self.feeds_valid();
+        let market_data = &self.market_data;
         if let Some(policy) = &mut self.strategy.portfolio_policy {
-            policy.update(timestamp, &books, valid);
+            policy.update_midpoints(timestamp, valid, |instrument| {
+                let feed = market_data.feeds.get(instrument)?;
+                let (bid, ask) = (feed.best_bid()?, feed.best_ask()?);
+                (bid.price > 0.0 && ask.price >= bid.price).then_some((bid.price + ask.price) * 0.5)
+            });
         }
     }
 

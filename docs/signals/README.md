@@ -215,3 +215,5 @@ reasons:
 - The behavior is reusable enough to deserve a named validated config type.
 
 Then follow [Writing A New Signal](../core-workflow/writing-a-new-signal.md).
+
+- [MarketDataTimestamp](market-data-timestamp.md): last source update time in the native graph clock.

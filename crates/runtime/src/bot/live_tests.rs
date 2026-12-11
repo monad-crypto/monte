@@ -815,3 +815,36 @@ fn a_venue_wake_ends_the_wait_for_market_data() {
         assert!(start.elapsed() < Duration::from_secs(2), "{busy_poll}");
     }
 }
+
+#[test]
+fn paper_timers_have_bounded_priority_without_changing_real_venue_ordering() {
+    assert!(!paper_timer_priority(
+        true,
+        Some(1_000_000_000),
+        1_099_999_999
+    ));
+    assert!(paper_timer_priority(
+        true,
+        Some(1_000_000_000),
+        1_100_000_000
+    ));
+    assert!(!paper_timer_priority(
+        false,
+        Some(1_000_000_000),
+        2_000_000_000
+    ));
+    assert!(!paper_timer_priority(true, None, 2_000_000_000));
+    assert!(!paper_timer_priority(
+        true,
+        Some(3_000_000_000),
+        2_000_000_000
+    ));
+}
+
+#[test]
+fn paper_rejects_stale_delivery_before_applying_a_packet() {
+    assert!(!paper_delivery_is_stale(1_000_000_000, 3_000_000_000, 2.0));
+    assert!(paper_delivery_is_stale(1_000_000_000, 3_000_000_001, 2.0));
+    assert!(paper_delivery_is_stale(0, 1, 2.0));
+    assert!(!paper_delivery_is_stale(4_000_000_000, 3_000_000_000, 2.0));
+}

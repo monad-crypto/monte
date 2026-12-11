@@ -1,7 +1,7 @@
 """Causal, equal-venue references built entirely from native signals."""
 from dataclasses import dataclass
 from typing import Mapping, Sequence
-from monte.signals import Constant, Cond, EMA, Expression, Hold, Invalid, MarketDataCounter, Midpoint, Now, PreviousPacket, Signal, TimeClock
+from monte.signals import Constant, Cond, EMA, Expression, Hold, Invalid, MarketDataTimestamp, Midpoint, Now, PreviousPacket, Signal, TimeClock
 
 
 @dataclass(frozen=True)
@@ -12,7 +12,8 @@ class ReferenceSignals:
 
 def basis_adjusted_reference(traded: str, venues: Mapping[str, Sequence[str]], *,
     basis_seconds: float = 60, max_age_seconds: float = 2, outlier_bps: float = 50,
-    min_venues: int = 3, max_shift_bps: float = 20) -> ReferenceSignals:
+    min_venues: int = 3, max_shift_bps: float = 20,
+    asset_aliases: Mapping[str, str] | None = None) -> ReferenceSignals:
     """Normalize USD-family references by prior causal basis; not an FX conversion.
 
     Average categories within each venue, then use an exact eligible-venue
@@ -26,7 +27,7 @@ def basis_adjusted_reference(traded: str, venues: Mapping[str, Sequence[str]], *
     def base(instrument):
         symbol=instrument.split('.',1)[-1]
         for suffix in ('USDTP','USDCP','USDP','USDT','USDC','USD'):
-            if symbol.endswith(suffix):return symbol[:-len(suffix)]
+            if symbol.endswith(suffix):return (asset_aliases or {}).get(instrument,symbol[:-len(suffix)])
         raise ValueError('only USD/USDT/USDC reference quotes are supported')
     traded_base=base(traded)
     for venue, instruments in venues.items():
@@ -34,6 +35,10 @@ def basis_adjusted_reference(traded: str, venues: Mapping[str, Sequence[str]], *
             raise ValueError("reference IDs must match venue and use USD-family quotes")
     anchor = Midpoint(traded)
     clock = TimeClock(1)
+    # Refresh expiry at 10Hz, conservatively subtracting two clock intervals (including paper timer fairness).
+    # Raw Now would invalidate every venue rank graph on every unrelated packet.
+    freshness_interval = min(0.1, max_age_seconds / 4)
+    freshness_now = Hold(Now(), TimeClock(freshness_interval))
     values, eligible, feed_flags = [], [], []
     for _, instruments in sorted(venues.items()):
         weighted, flags = [], []
@@ -42,10 +47,11 @@ def basis_adjusted_reference(traded: str, venues: Mapping[str, Sequence[str]], *
             ratio = Expression('s0/s1', [mid, anchor])
             basis = PreviousPacket(EMA(ratio, clock, Constant(2 * basis_seconds - 1)))
             adjusted = Expression('s0/s1', [mid, basis])
-            counter = MarketDataCounter(instrument, 'packets')
-            changed = Expression('s0>s1', [counter, PreviousPacket(counter)])
-            last_packet = Hold(Now(), changed)
-            flag = Expression(f'((s0-s1)<={max_age_seconds*1e9})*(abs(s2/s3-1)*10000<={outlier_bps})', [Now(), last_packet, adjusted, anchor])
+            last_packet = MarketDataTimestamp(instrument)
+            has_packets = Expression('s0>0', [last_packet])
+            fresh = Expression(f's0*((s1-s2)<={(max_age_seconds-2*freshness_interval)*1e9})', [has_packets, freshness_now, last_packet])
+            outlier_ok = Expression(f'abs(s0/s1-1)*10000<={outlier_bps}', [adjusted, anchor])
+            flag = Cond(fresh, outlier_ok, Constant(0))
             flags.append(flag); feed_flags.append(flag)
             weighted.append(Cond(flag, adjusted, Constant(0)))
         count = Expression('+'.join(f's{i}' for i in range(len(flags))), flags)

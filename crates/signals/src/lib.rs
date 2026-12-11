@@ -47,7 +47,8 @@ use signals::{
     build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
     build_bollinger_band_signal, build_book_field_signal, build_cond_signal, build_constant_signal,
     build_ema_signal, build_expression_signal, build_hold_signal, build_invalid_signal,
-    build_linear_combination_signal, build_market_data_counter_signal, build_microprice_signal,
+    build_linear_combination_signal, build_market_data_counter_signal,
+    build_market_data_timestamp_signal, build_microprice_signal,
     build_midpoint_signal, build_now_signal, build_passive_ofi_impulse_signal,
     build_previous_packet_signal,
     build_price_for_notional_signal, build_price_for_resting_quantity_signal,
@@ -218,6 +219,7 @@ impl SignalRegistry {
             build_trade_packet_accumulator_impulse_signal,
         );
         registry.register("MarketDataCounter", build_market_data_counter_signal);
+        registry.register("MarketDataTimestamp", build_market_data_timestamp_signal);
         registry.register("Now", build_now_signal);
         registry.register("TreeEnsemble", build_tree_ensemble_signal);
         registry

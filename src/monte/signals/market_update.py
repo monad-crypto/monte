@@ -68,7 +68,27 @@ class MarketDataCounter(Signal):
         return {self.instrument}
 
 
+@dataclass(frozen=True)
+class MarketDataTimestamp(Signal):
+    """Last source book/trade callback time in the native graph's clock; zero until observed."""
+
+    def __init__(self, instrument: str) -> None:
+        super().__init__(name="MarketDataTimestamp", params={"instrument": instrument})
+
+    def _readable_str(self) -> str:
+        return f"MarketDataTimestamp({self.instrument})"
+
+    @property
+    def instrument(self) -> str:
+        return str(self.params["instrument"])
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return {self.instrument}
+
+
 __all__ = [
     "BlockchainAttr",
     "MarketDataCounter",
+    "MarketDataTimestamp",
 ]

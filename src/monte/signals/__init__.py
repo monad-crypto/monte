@@ -27,7 +27,7 @@ from .component import (
     VolumeClockedEMA,
     WeightedEMA,
 )
-from .market_update import BlockchainAttr, MarketDataCounter
+from .market_update import BlockchainAttr, MarketDataCounter, MarketDataTimestamp
 from .serde import (
     SIGNAL_MODULES_ENV,
     deserialize_signal,
@@ -54,6 +54,7 @@ __all__ = [
     "JsonObject",
     "LinearCombination",
     "MarketDataCounter",
+    "MarketDataTimestamp",
     "Microprice",
     "Midpoint",
     "Now",

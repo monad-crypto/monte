@@ -7,6 +7,14 @@ use super::*;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 
+fn paper_timer_priority(paper: bool, next_event: Option<u64>, now: u64) -> bool {
+    paper && next_event.is_some_and(|next| now.saturating_sub(next) >= 100_000_000)
+}
+
+fn paper_delivery_is_stale(published: u64, received: u64, max_age_seconds: f64) -> bool {
+    published == 0 || received.saturating_sub(published) as f64 > max_age_seconds * 1_000_000_000.0
+}
+
 /// What the live loop needs from a venue beyond [`ExecutionVenue`].
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the venue in startup logs, e.g. `kuru`.
@@ -28,7 +36,20 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Publish strategy positions and open orders to venues with background reconciliation.
     fn sync_positions(&mut self, _engine: &StrategyEngine) {}
     /// A paper venue can persist a bounded read-only state snapshot.
-    fn observe_state(&mut self, _engine: &StrategyEngine, _cancels: u64) -> Result<(),ExecutionError> { Ok(()) }
+    fn observe_state(
+        &mut self,
+        _engine: &StrategyEngine,
+        _cancels: u64,
+    ) -> Result<(), ExecutionError> {
+        Ok(())
+    }
+    fn observe_shutdown(
+        &mut self,
+        engine: &StrategyEngine,
+        cancels: u64,
+    ) -> Result<(), ExecutionError> {
+        self.observe_state(engine, cancels)
+    }
 
     /// Called as graceful shutdown starts, before its cancels.
     fn begin_shutdown(&mut self) {}
@@ -90,7 +111,13 @@ pub(super) fn run_live<V: LiveVenue>(
              loop's wake ({error})"
         );
     }
-    let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output, !runtime.runner.venue.is_paper())?;
+    let comms = start_strategy_comms(
+        config,
+        prod_strategy_id,
+        &settings,
+        &output,
+        !runtime.runner.venue.is_paper(),
+    )?;
     drive_live(&mut runtime, &mut client, &comms, &settings, &startup_line)
 }
 
@@ -181,14 +208,17 @@ fn live_loop<V: LiveVenue>(
             return Ok(summary);
         }
 
-        // A timed event that has come due runs only once no packet is
-        // waiting: packets always go first.
+        // Paper expiry, latency and risk timers must not starve behind a
+        // continuously busy public feed. A clock sees only consumed data;
+        // the next packet receives its later local receive timestamp.
         let now = now_timestamp_ns();
-        let event_runs = live_event_due(runtime.next_timed_event_ns(), now)
-            && match feed.has_pending_data() {
-                Ok(waiting) => !waiting,
-                Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
-            };
+        let next_event = runtime.next_timed_event_ns();
+        let event_runs = live_event_due(next_event, now)
+            && (paper_timer_priority(runtime.runner.venue.is_paper(), next_event, now)
+                || match feed.has_pending_data() {
+                    Ok(waiting) => !waiting,
+                    Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
+                });
         if event_runs {
             let cycles = match runtime.on_timed_event(now) {
                 Ok(cycles) => cycles,
@@ -239,6 +269,29 @@ fn live_loop<V: LiveVenue>(
 
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
+                if runtime.runner.venue.is_paper() {
+                    let max_age = runtime
+                        .runner
+                        .engine
+                        .strategy
+                        .portfolio_policy
+                        .as_ref()
+                        .map_or(2.0, |p| p.config.max_feed_age_seconds);
+                    if paper_delivery_is_stale(
+                        envelope.meta.published_ts_ns.unwrap_or(0),
+                        packet_receive_ts,
+                        max_age,
+                    ) {
+                        return Err(stop_after_error(
+                            runtime,
+                            stats,
+                            "stale_paper_delivery",
+                            CliError::Live(format!(
+                                "paper feed delivery exceeds {max_age}s; refusing stale simulated decisions"
+                            )),
+                        ));
+                    }
+                }
                 stats.record_meta(&envelope.meta);
                 stats
                     .delivery_timings
@@ -446,6 +499,14 @@ fn graceful_shutdown<V: LiveVenue>(
     // last cycle made before the exit that brought us here.
     runtime.log_mode_changes(now_timestamp_ns());
     runtime.strategy_log.flush();
+    runtime
+        .runner
+        .venue
+        .observe_shutdown(
+            &runtime.runner.engine,
+            runtime.action_diagnostics.cancel_actions_sent,
+        )
+        .map_err(|error| CliError::Live(format!("final state telemetry: {error}")))?;
     shutdown_outcome(result, sweep)
 }
 
@@ -814,11 +875,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
             );
             self.record_market_cycles(&cycles);
         }
-        self.feed_silence.heard_envelope(
-            &self.runner.engine.market_data,
-            &envelope,
-            now,
-        );
+        self.feed_silence
+            .heard_envelope(&self.runner.engine.market_data, &envelope, now);
         let Some(packet) = envelope.packet else {
             return Ok(cycles);
         };
@@ -995,8 +1053,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
     }
 
     fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
-        self.runner.venue.observe_state(&self.runner.engine,self.action_diagnostics.cancel_actions_sent)
-            .map_err(|e|CliError::Live(e.to_string()))?;
+        self.runner
+            .venue
+            .observe_state(
+                &self.runner.engine,
+                self.action_diagnostics.cancel_actions_sent,
+            )
+            .map_err(|e| CliError::Live(e.to_string()))?;
         self.runner
             .poll_venue()
             .inspect(|cycles| {
@@ -1157,9 +1220,9 @@ impl<V: LiveVenue> LiveRuntime<V> {
         let orders = &self.runner.engine.order_manager;
         self.cancel_reject_policy
             .check_filled_unconfirmed(instant_now(), |internal_order_id| {
-                orders.live_order(internal_order_id).is_some_and(|order| {
-                    order.status == monte_execution::OrderStatus::PendingFill
-                })
+                orders
+                    .live_order(internal_order_id)
+                    .is_some_and(|order| order.status == monte_execution::OrderStatus::PendingFill)
             });
         self.cancel_reject_policy.take_shutdown_reason()
     }

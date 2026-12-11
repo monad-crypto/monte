@@ -99,16 +99,26 @@ impl PortfolioPolicy {
         books: &BTreeMap<InstrumentId, BookEvent>,
         valid: bool,
     ) {
+        self.update_midpoints(timestamp, valid, |instrument| {
+            let book = books.get(instrument)?;
+            let (bid, ask) = (book.best_bid()?, book.best_ask()?);
+            (bid.price > 0.0 && ask.price >= bid.price).then_some((bid.price + ask.price) * 0.5)
+        });
+    }
+
+    pub fn update_midpoints(
+        &mut self,
+        timestamp: Timestamp,
+        valid: bool,
+        mut midpoint: impl FnMut(&InstrumentId) -> Option<f64>,
+    ) {
         self.now = self.now.max(timestamp);
         self.books_valid = valid;
         let cutoff = self
             .now
             .saturating_sub((self.config.lookback_seconds * SECOND) as u64);
         for (instrument, history) in &mut self.histories {
-            let mid = books.get(instrument).and_then(|b| {
-                let (bid, ask) = (b.best_bid()?, b.best_ask()?);
-                (bid.price > 0.0 && ask.price >= bid.price).then_some((bid.price + ask.price) * 0.5)
-            });
+            let mid = midpoint(instrument);
             if let Some(mid) = mid.filter(|p| p.is_finite()) {
                 self.marks.insert(instrument.clone(), mid);
                 self.first_seen
@@ -143,6 +153,43 @@ impl PortfolioPolicy {
                             <= self.config.max_feed_age_seconds * SECOND
                     })
             })
+    }
+
+    /// Hyperliquid permits five significant price figures, or integer prices.
+    /// Keep the grid valid through the full maintained ask band as well.
+    pub fn quote_with_tick(
+        &self,
+        instrument: &InstrumentId,
+        configured_tick: f64,
+        rules: OrderSizeRules,
+        positions: &BTreeMap<InstrumentId, f64>,
+    ) -> (f64, PortfolioQuote) {
+        let mut tick = configured_tick;
+        if instrument.as_str().starts_with("HYPERLIQUID.") {
+            if let (Some(units), Some(&mark)) = (rules.size_units, self.marks.get(instrument)) {
+                let decimal_tick = units / 1_000_000.0;
+                for _ in 0..8 {
+                    let quote = self.quote(instrument, tick, rules, positions);
+                    let upper = mark * 1.002 + quote.ask_outer_ticks * tick;
+                    if !upper.is_finite() || upper <= 0.0 {
+                        break;
+                    }
+                    // Exact decimal thresholds avoid platform-dependent log/pow rounding.
+                    // Hyperliquid permits at most six price decimals (szDecimals >= 0).
+                    let significant_tick = [
+                        (10_000.0, 1.0), (1_000.0, 0.1), (100.0, 0.01),
+                        (10.0, 0.001), (1.0, 0.0001), (0.1, 0.00001),
+                    ].into_iter().find(|(threshold, _)| upper >= *threshold)
+                        .map_or(0.000001, |(_, tick)| tick);
+                    let required = decimal_tick.max(significant_tick);
+                    if required <= tick * (1.0 + 1e-10) {
+                        break;
+                    }
+                    tick = required;
+                }
+            }
+        }
+        (tick, self.quote(instrument, tick, rules, positions))
     }
 
     pub fn quote(
@@ -343,6 +390,66 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn hyperliquid_grid_respects_significant_figures_and_quantity_decimals() {
+        let mut policy = PortfolioPolicy::new(config(), ["A".into()].into_iter()).unwrap();
+        let instrument: InstrumentId = "HYPERLIQUID.TESTUSDCP".into();
+        let rules = OrderSizeRules {
+            size_units: Some(100.0),
+            ..OrderSizeRules::default()
+        };
+        let positions = BTreeMap::new();
+        for (price, expected) in [
+            (0.12345, 0.0001),
+            (57.98, 0.001),
+            (1452.0, 0.1),
+            (46900.0, 1.0),
+            (100000.0, 1.0),
+        ] {
+            policy.marks.insert(instrument.clone(), price);
+            let (tick, _) = policy.quote_with_tick(&instrument, 0.0001, rules, &positions);
+            assert!((tick - expected).abs() < 1e-10, "price {price}: {tick}");
+        }
+        policy.marks.insert(instrument.clone(), 999.0);
+        assert_eq!(
+            policy
+                .quote_with_tick(&instrument, 0.01, rules, &positions)
+                .0,
+            0.1
+        );
+    }
+
+    #[test]
+    fn midpoint_only_refresh_preserves_full_book_policy_state() {
+        let mut full =
+            PortfolioPolicy::new(config(), ["A".into(), "B".into()].into_iter()).unwrap();
+        let mut top = PortfolioPolicy::new(config(), ["A".into(), "B".into()].into_iter()).unwrap();
+        for (t, a, b, valid) in [
+            (0, 100.0, 10.0, true),
+            (60_000_000_000, 101.0, 9.0, true),
+            (61_000_000_000, 99.0, 11.0, false),
+            (122_000_000_000, 103.0, 12.0, true),
+        ] {
+            let books = books(a, b);
+            for i in ["A", "B"] {
+                full.observe_book_packet(&i.into(), t);
+                top.observe_book_packet(&i.into(), t);
+            }
+            full.update(t, &books, valid);
+            top.update_midpoints(t, valid, |i| {
+                books.get(i).and_then(|b| {
+                    let (bid, ask) = (b.best_bid()?, b.best_ask()?);
+                    (bid.price > 0.0 && ask.price >= bid.price)
+                        .then_some((bid.price + ask.price) * 0.5)
+                })
+            });
+            assert_eq!(full.marks, top.marks);
+            assert_eq!(full.histories, top.histories);
+            assert_eq!(full.ready(), top.ready());
+            assert_eq!(full.now, top.now);
+        }
+    }
+
     fn ready() -> PortfolioPolicy {
         let mut p = PortfolioPolicy::new(config(), ["A".into(), "B".into()].into_iter()).unwrap();
         for t in [0, 60_000_000_000] {

@@ -32,6 +32,18 @@ impl PortfolioOutput {
             max_segments: 16,
         })
     }
+    pub(crate) fn with_max_segments(mut self, max_segments: usize) -> io::Result<Self> {
+        if !(1..=1024).contains(&max_segments) {
+            return Err(io::Error::other(
+                "telemetry_max_segments must be between 1 and 1024",
+            ));
+        }
+        self.max_segments = max_segments;
+        Ok(self)
+    }
+    pub(crate) fn force_next_sample(&mut self) {
+        self.next_ns = 0;
+    }
     pub(crate) fn write(
         &mut self,
         timestamp: Timestamp,
@@ -61,7 +73,7 @@ impl PortfolioOutput {
                 .sum::<f64>();
         let markets: Vec<_> = engine.strategy.actors().iter().map(|slot| {
             let position = engine.strategy.position_for_instrument(&slot.instrument);
-            let q = policy.quote(&slot.instrument,slot.tick_size,slot.order_rules,positions);
+            let (tick, q) = policy.quote_with_tick(&slot.instrument,slot.tick_size,slot.order_rules,positions);
             let fv = engine.market_data.signal_snapshot(&slot.valuation)
                 .filter(|s| s.is_valid).and_then(|s| s.value.as_f64());
             let price = |side| engine.order_manager.orders().values()
@@ -71,7 +83,7 @@ impl PortfolioOutput {
                 "pnl_mark_price":pnl_marks.get(&slot.instrument).copied(),
                 "position_usd":position * policy.marks.get(&slot.instrument).copied().unwrap_or(0.0),
                 "valid":policy.ready(),"reason":if policy.ready(){"valid · portfolio pressure + causal range"}else{"warming up / stale or invalid feed"},
-                "quantity":q.quantity,"tick_size":slot.tick_size,"references":references,
+                "quantity":q.quantity,"tick_size":tick,"references":references,
                 "bid":{"price":price(Side::Buy),"target_ticks":q.bid_target_ticks,"inner_ticks":q.bid_inner_ticks,"outer_ticks":q.bid_outer_ticks},
                 "ask":{"price":price(Side::Sell),"target_ticks":q.ask_target_ticks,"inner_ticks":q.ask_inner_ticks,"outer_ticks":q.ask_outer_ticks}})
         }).collect();
@@ -136,9 +148,11 @@ mod tests {
             std::env::temp_dir().join(format!("monte-telemetry-rotation-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("session-portfolio.jsonl");
-        let mut output = PortfolioOutput::create(&path).unwrap();
+        let mut output = PortfolioOutput::create(&path)
+            .unwrap()
+            .with_max_segments(2)
+            .unwrap();
         output.segment_limit = 4;
-        output.max_segments = 2;
         for row in [b"1\n", b"2\n", b"3\n", b"4\n"] {
             output.write_bytes(row).unwrap();
         }
@@ -158,5 +172,27 @@ mod tests {
         assert!(!root.join("session-portfolio.0002.jsonl").exists());
         drop(output);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn segment_configuration_stays_finite() {
+        let path = std::env::temp_dir().join(format!(
+            "monte-telemetry-limits-{}.jsonl",
+            std::process::id()
+        ));
+        for limit in [0, 1025, usize::MAX] {
+            assert!(
+                PortfolioOutput::create(&path)
+                    .unwrap()
+                    .with_max_segments(limit)
+                    .is_err()
+            );
+        }
+        assert!(
+            PortfolioOutput::create(&path)
+                .unwrap()
+                .with_max_segments(1024)
+                .is_ok()
+        );
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -682,15 +682,16 @@ impl StrategyRuntime {
                     })
                 })
             };
+            let portfolio = self.portfolio_policy.as_ref().map(|p| {
+                p.quote_with_tick(
+                    &slot.instrument,
+                    slot.tick_size,
+                    slot.order_rules,
+                    &self.positions_by_instrument,
+                )
+            });
             let ctx = ActorContext {
-                portfolio_quote: self.portfolio_policy.as_ref().map(|p| {
-                    p.quote(
-                        &slot.instrument,
-                        slot.tick_size,
-                        slot.order_rules,
-                        &self.positions_by_instrument,
-                    )
-                }),
+                portfolio_quote: portfolio.as_ref().map(|(_, quote)| *quote),
                 instrument_position: self.position_for_instrument(&slot.instrument),
                 global_position: self.global_position_for_slot(slot),
                 mode: self.state.mode,
@@ -698,7 +699,7 @@ impl StrategyRuntime {
                 bid_fair_value: side_fair_value(&slot.bid_valuation),
                 ask_fair_value: side_fair_value(&slot.ask_valuation),
                 book,
-                tick_size: slot.tick_size,
+                tick_size: portfolio.as_ref().map_or(slot.tick_size, |(tick, _)| *tick),
                 order_rules: slot.order_rules,
                 can_cancel_pending_submit: slot.can_cancel_pending_submit,
                 resting_orders: Cow::Borrowed(&slot.resting_orders),

@@ -242,22 +242,12 @@ impl StrategyEngine {
         })
     }
 
-    /// Whether every feed in this strategy's config has been seeded by a
-    /// snapshot. A book built from incremental updates alone is missing
+    /// Whether execution feeds (all configured feeds for legacy policies)
+    /// have been seeded by a snapshot. A book built from incremental updates alone is missing
     /// whatever was already resting when the consumer connected, which is the
     /// depth nearest the touch, so it is too thin and usually too wide.
     pub fn feeds_valid(&self) -> bool {
         self.feeds_valid_with(&self.market_data)
-    }
-
-    /// The same question against the engine actually applying the updates,
-    /// which for a strategy in a batch run is the one it shares with the
-    /// others. Only this strategy's own feeds are considered.
-    fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
-        self.feed_indices
-            .in_engine(market_data)
-            .iter()
-            .all(|index| index.is_some_and(|index| market_data.feeds.is_valid_at(index)))
     }
 
     /// Map this strategy's feeds into the engine it shares with the others in

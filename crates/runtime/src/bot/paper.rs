@@ -16,6 +16,12 @@ struct PaperSettings {
     fill_notification_latency_ms: i64,
     maker_fee_bps: f64,
     taker_fee_bps: f64,
+    #[serde(default = "default_telemetry_max_segments")]
+    telemetry_max_segments: usize,
+}
+
+fn default_telemetry_max_segments() -> usize {
+    16
 }
 
 pub(super) fn run(
@@ -104,7 +110,8 @@ pub(super) fn run(
                 instruments,
                 telemetry: crate::strategy_simulation::portfolio_output::PortfolioOutput::create(
                     &telemetry_path,
-                )?,
+                )?
+                .with_max_segments(paper.telemetry_max_segments)?,
                 fees: 0.0,
                 fills: 0,
             };
@@ -174,6 +181,14 @@ impl LiveVenue for PaperVenue {
                 cancels as usize,
             )
             .map_err(|e| ExecutionError::new(format!("paper telemetry failed: {e}")))
+    }
+    fn observe_shutdown(
+        &mut self,
+        engine: &StrategyEngine,
+        cancels: u64,
+    ) -> Result<(), ExecutionError> {
+        self.telemetry.force_next_sample();
+        self.observe_state(engine, cancels)
     }
     fn on_market_data_packet(
         runner: &mut LiveRunner<Self>,
