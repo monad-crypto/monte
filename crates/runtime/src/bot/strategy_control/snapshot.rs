@@ -50,6 +50,10 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) control_subject: String,
     pub(crate) timestamp_ns: Timestamp,
     pub(crate) sequence: u64,
+    #[serde(default)]
+    pub(crate) quote_policy: Option<monte_config::ContinuousQuoteConfig>,
+    #[serde(default)]
+    pub(crate) quote_policy_updated_at: Option<Timestamp>,
     /// The first venue's wallet: what a viewer that knows one wallet shows.
     #[serde(default)]
     pub(crate) wallet: Option<crate::wallet_telemetry::WalletSnapshot>,
@@ -122,6 +126,10 @@ pub(crate) fn build_status_snapshot(
         control_subject: context.control_subject.clone(),
         timestamp_ns,
         sequence,
+        quote_policy: engine.strategy.portfolio_policy.as_ref()
+            .and_then(|p| p.config.continuous.clone()),
+        quote_policy_updated_at: engine.strategy.portfolio_policy.as_ref()
+            .and_then(|p| p.policy_updated_at),
         wallet: wallets.first().cloned(),
         wallets,
         mode: strategy_mode_text(engine.strategy.state.mode).to_owned(),

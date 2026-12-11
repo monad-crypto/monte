@@ -18,6 +18,7 @@ pub struct PortfolioPolicy {
     last_book: BTreeMap<InstrumentId, Timestamp>,
     pub rejected_orders: u64,
     pub last_gate_reason: String,
+    pub policy_updated_at: Option<Timestamp>,
     history_overflow: bool,
     books_valid: bool,
 }
@@ -29,6 +30,19 @@ pub struct Exposure {
     pub reserved_net: f64,
     pub reserved_gross: f64,
     pub asset_worst: BTreeMap<InstrumentId, f64>,
+}
+
+/// Distances before venue rounding. Dollar exposures use the same contemporaneous
+/// midpoint marks as portfolio risk; no per-asset tick sensitivity enters pressure.
+#[derive(Clone, Debug)]
+pub struct ContinuousQuoteDiagnostics {
+    pub net_pressure: f64,
+    pub asset_pressure: f64,
+    pub pressure: f64,
+    pub minimum_bps: f64,
+    pub base_bps: f64,
+    pub bid_bps: f64,
+    pub ask_bps: f64,
 }
 
 #[derive(Clone, Default)]
@@ -62,6 +76,68 @@ impl Reachable {
 }
 
 impl PortfolioPolicy {
+    /// Validate first; a rejected update changes neither policy nor portfolio.
+    pub fn update_continuous_policy(
+        &mut self,
+        policy: monte_config::ContinuousQuoteConfig,
+    ) -> Result<(), String> {
+        policy.validate()?;
+        if self
+            .config
+            .continuous
+            .as_ref()
+            .is_some_and(|old| policy.version <= old.version)
+        {
+            return Err("quote policy version must increase".into());
+        }
+        self.config.continuous = Some(policy);
+        self.policy_updated_at = Some(self.now);
+        Ok(())
+    }
+    pub fn continuous_diagnostics(
+        &self,
+        instrument: &InstrumentId,
+        tick: f64,
+        positions: &BTreeMap<InstrumentId, f64>,
+    ) -> Option<ContinuousQuoteDiagnostics> {
+        let c = self.config.continuous.as_ref()?;
+        let mid = *self.marks.get(instrument)?;
+        if !mid.is_finite() || mid <= 0.0 || !tick.is_finite() || tick <= 0.0 {
+            return None;
+        }
+        let history = self.histories.get(instrument)?;
+        let low = history.iter().map(|(_, p)| *p).fold(mid, f64::min);
+        let high = history.iter().map(|(_, p)| *p).fold(mid, f64::max);
+        let tick_bps = tick / mid * 10_000.0;
+        let range_bps = (high - low) / mid
+            * 10_000.0
+            * (self.config.horizon_seconds / self.config.lookback_seconds).sqrt()
+            * self.config.range_multiplier;
+        let minimum_bps =
+            (self.config.min_ticks * tick_bps).max(self.config.maker_fee_bps + tick_bps);
+        let base_bps = c.base_bps.max(range_bps);
+        let net_pressure = c.net_gain * self.net(positions) / self.config.gross_budget_usd;
+        let asset_pressure = c.gross_gain * positions.get(instrument).copied().unwrap_or(0.0) * mid
+            / self.config.gross_budget_usd;
+        let pressure = (net_pressure + asset_pressure).clamp(-c.pressure_limit, c.pressure_limit);
+        let bid_bps = minimum_bps + base_bps * libm::exp(pressure);
+        let ask_bps = minimum_bps + base_bps * libm::exp(-pressure);
+        // Extreme/invalid market moves invalidate quoting rather than overflow or
+        // silently reduce a requested distance. The emergency risk gate remains.
+        if !bid_bps.is_finite() || !ask_bps.is_finite() || bid_bps.max(ask_bps) >= 5_000.0 {
+            return None;
+        }
+        Some(ContinuousQuoteDiagnostics {
+            net_pressure,
+            asset_pressure,
+            pressure,
+            minimum_bps,
+            base_bps,
+            bid_bps,
+            ask_bps,
+        })
+    }
+
     pub fn new(
         config: PortfolioPolicyConfig,
         instruments: impl Iterator<Item = InstrumentId>,
@@ -75,6 +151,7 @@ impl PortfolioPolicy {
             })?;
         Ok(Self {
             config,
+            policy_updated_at: None,
             now: 0,
             marks: BTreeMap::new(),
             histories: instruments.map(|i| (i, VecDeque::new())).collect(),
@@ -177,10 +254,16 @@ impl PortfolioPolicy {
                     // Exact decimal thresholds avoid platform-dependent log/pow rounding.
                     // Hyperliquid permits at most six price decimals (szDecimals >= 0).
                     let significant_tick = [
-                        (10_000.0, 1.0), (1_000.0, 0.1), (100.0, 0.01),
-                        (10.0, 0.001), (1.0, 0.0001), (0.1, 0.00001),
-                    ].into_iter().find(|(threshold, _)| upper >= *threshold)
-                        .map_or(0.000001, |(_, tick)| tick);
+                        (10_000.0, 1.0),
+                        (1_000.0, 0.1),
+                        (100.0, 0.01),
+                        (10.0, 0.001),
+                        (1.0, 0.0001),
+                        (0.1, 0.00001),
+                    ]
+                    .into_iter()
+                    .find(|(threshold, _)| upper >= *threshold)
+                    .map_or(0.000001, |(_, tick)| tick);
                     let required = decimal_tick.max(significant_tick);
                     if required <= tick * (1.0 + 1e-10) {
                         break;
@@ -214,20 +297,32 @@ impl PortfolioPolicy {
             || positions.iter().any(|(i, q)| {
                 (q * self.marks.get(i).copied().unwrap_or(0.0)).abs() > c.asset_limit_usd
             });
-        let history = &self.histories[instrument];
-        let low = history.iter().map(|(_, p)| *p).fold(mid, f64::min);
-        let high = history.iter().map(|(_, p)| *p).fold(mid, f64::max);
-        let range_ticks = (high - low) / tick
-            * (c.horizon_seconds / c.lookback_seconds).sqrt()
-            * c.range_multiplier;
-        // Never knowingly quote inside the maker fee plus one tick; no profit prediction.
-        let fee_floor = mid * c.maker_fee_bps / 10_000.0 / tick + 1.0;
-        let base = c.target_ticks.max(range_ticks).max(fee_floor).ceil();
-        let portfolio_pressure = net / c.net_limit_usd * c.net_pressure_ticks;
-        let local_pressure = position * mid / c.asset_limit_usd * c.asset_pressure_ticks;
-        let bid = base + portfolio_pressure.max(0.0) + local_pressure.max(0.0);
-        let ask = base + (-portfolio_pressure).max(0.0) + (-local_pressure).max(0.0);
-        let half = c.band_half_ticks.max(base * 0.4).ceil();
+        let (bid, ask, bid_half, ask_half, minimum) = if let Some(continuous) = &c.continuous {
+            let Some(d) = self.continuous_diagnostics(instrument, tick, positions) else {
+                return PortfolioQuote::default();
+            };
+            let ticks_per_bps = mid / 10_000.0 / tick;
+            let bid = d.bid_bps * ticks_per_bps;
+            let ask = d.ask_bps * ticks_per_bps;
+            let minimum = d.minimum_bps * ticks_per_bps;
+            // Hysteresis follows each shifted side, independent of signed pressure.
+            (bid, ask, ((bid-minimum)*continuous.band_fraction).max(1.0),
+                ((ask-minimum)*continuous.band_fraction).max(1.0), minimum)
+        } else {
+            let history = &self.histories[instrument];
+            let low = history.iter().map(|(_, p)| *p).fold(mid, f64::min);
+            let high = history.iter().map(|(_, p)| *p).fold(mid, f64::max);
+            let range_ticks = (high - low) / tick
+                * (c.horizon_seconds / c.lookback_seconds).sqrt() * c.range_multiplier;
+            let fee_floor = mid * c.maker_fee_bps / 10_000.0 / tick + 1.0;
+            let base = c.target_ticks.max(range_ticks).max(fee_floor).ceil();
+            let portfolio_pressure = net / c.net_limit_usd * c.net_pressure_ticks;
+            let local_pressure = position * mid / c.asset_limit_usd * c.asset_pressure_ticks;
+            let half = c.band_half_ticks.max(base * 0.4).ceil();
+            (base + portfolio_pressure.max(0.0) + local_pressure.max(0.0),
+                base + (-portfolio_pressure).max(0.0) + (-local_pressure).max(0.0),
+                half, half, c.min_ticks)
+        };
         let quantity = rules.on_grid((0.01 * c.gross_budget_usd / mid).min(if breach {
             position.abs()
         } else {
@@ -240,10 +335,10 @@ impl PortfolioPolicy {
             sell_allowed: !breach || position > 0.0,
             bid_target_ticks: bid,
             ask_target_ticks: ask,
-            bid_inner_ticks: (bid - half).max(c.min_ticks),
-            ask_inner_ticks: (ask - half).max(c.min_ticks),
-            bid_outer_ticks: bid + half,
-            ask_outer_ticks: ask + half,
+            bid_inner_ticks: (bid - bid_half).max(minimum),
+            ask_inner_ticks: (ask - ask_half).max(minimum),
+            bid_outer_ticks: bid + bid_half,
+            ask_outer_ticks: ask + ask_half,
         }
     }
 
@@ -460,6 +555,104 @@ mod tests {
         }
         assert!(p.ready());
         p
+    }
+    fn continuous() -> monte_config::ContinuousQuoteConfig {
+        monte_config::ContinuousQuoteConfig {
+            version: 1,
+            base_bps: 1.0,
+            net_gain: 8.0,
+            gross_gain: 3.0,
+            pressure_limit: 4.0,
+            band_fraction: 0.4,
+        }
+    }
+    #[test]
+    fn continuous_pressure_reduces_gross_from_first_dollar_and_is_symmetric() {
+        let mut p = ready();
+        p.update_continuous_policy(continuous()).unwrap();
+        let flat = p
+            .continuous_diagnostics(&"A".into(), 0.001, &BTreeMap::new())
+            .unwrap();
+        assert_eq!(flat.bid_bps, flat.ask_bps);
+        // Net-flat offsetting inventory still favors reducing each asset.
+        let positions = BTreeMap::from([("A".into(), 1.0), ("B".into(), -10.0)]);
+        let d = p
+            .continuous_diagnostics(&"A".into(), 0.001, &positions)
+            .unwrap();
+        assert_eq!(d.net_pressure, 0.0);
+        assert!(d.bid_bps > flat.bid_bps && d.ask_bps < flat.ask_bps);
+        let short = positions.into_iter().map(|(i, q)| (i, -q)).collect();
+        let opposite = p
+            .continuous_diagnostics(&"A".into(), 0.001, &short)
+            .unwrap();
+        assert_eq!(d.bid_bps, opposite.ask_bps);
+        assert_eq!(d.ask_bps, opposite.bid_bps);
+        assert!(d.ask_bps > d.minimum_bps);
+    }
+    #[test]
+    fn continuous_net_priority_combines_opposing_pressures_instead_of_widening_both() {
+        let mut p = ready();
+        p.update_continuous_policy(continuous()).unwrap();
+        let positions = BTreeMap::from([("A".into(), -1.0), ("B".into(), 20.0)]);
+        let d = p
+            .continuous_diagnostics(&"A".into(), 0.001, &positions)
+            .unwrap();
+        assert!(d.net_pressure > -d.asset_pressure);
+        assert!(d.pressure > 0.0 && d.bid_bps > d.ask_bps);
+    }
+    #[test]
+    fn continuous_bps_invariant_under_price_and_quantity_rescaling() {
+        let mut p = ready();
+        p.update_continuous_policy(continuous()).unwrap();
+        let positions = BTreeMap::from([("A".into(), 1.0)]);
+        let d = p
+            .continuous_diagnostics(&"A".into(), 0.001, &positions)
+            .unwrap();
+        let mut scaled = ready();
+        scaled.update_continuous_policy(continuous()).unwrap();
+        scaled.marks.insert("A".into(), 10_000.0);
+        scaled
+            .histories
+            .insert("A".into(), VecDeque::from([(0, 10_000.0)]));
+        let e = scaled
+            .continuous_diagnostics(&"A".into(), 0.1, &BTreeMap::from([("A".into(), 0.01)]))
+            .unwrap();
+        assert_eq!(d.bid_bps, e.bid_bps);
+        assert_eq!(d.ask_bps, e.ask_bps);
+    }
+    #[test]
+    fn continuous_updates_are_atomic_monotonic_and_keep_inventory_history() {
+        let mut p = ready();
+        let marks = p.marks.clone();
+        let histories = p.histories.clone();
+        p.update_continuous_policy(continuous()).unwrap();
+        let mut invalid = continuous();
+        invalid.version = 2;
+        invalid.net_gain = f64::NAN;
+        assert!(p.update_continuous_policy(invalid).is_err());
+        assert!(p.update_continuous_policy(continuous()).is_err());
+        assert_eq!(p.config.continuous, Some(continuous()));
+        assert_eq!(p.marks, marks);
+        assert_eq!(p.histories, histories);
+        let mut next = continuous();
+        next.version = 2;
+        p.update_continuous_policy(next).unwrap();
+        assert_eq!(p.policy_updated_at, Some(p.now));
+    }
+    #[test]
+    fn continuous_floor_and_bands_remain_feasible_under_extreme_pressure() {
+        let mut p = ready();
+        p.config.maker_fee_bps = 1.5;
+        p.update_continuous_policy(continuous()).unwrap();
+        let positions = BTreeMap::from([("A".into(), 1_000.0)]);
+        let d = p.continuous_diagnostics(&"A".into(), 0.001, &positions).unwrap();
+        assert_eq!(d.pressure, 4.0);
+        assert!(d.ask_bps > 1.6 && d.bid_bps.is_finite());
+        let q = p.quote(&"A".into(), 0.001, OrderSizeRules::default(), &positions);
+        assert!(q.valid && !q.buy_allowed && q.sell_allowed);
+        assert!(q.bid_inner_ticks >= 16.0 && q.ask_inner_ticks >= 16.0);
+        assert!(q.bid_inner_ticks < q.bid_target_ticks && q.bid_target_ticks < q.bid_outer_ticks);
+        assert!(q.ask_inner_ticks < q.ask_target_ticks && q.ask_target_ticks < q.ask_outer_ticks);
     }
     fn submit(i: &str, quantity: f64, side: Side) -> OrderIntent {
         OrderIntent::SubmitLimit {

@@ -18,6 +18,7 @@ pub(crate) struct PortfolioOutput {
     segment_limit: usize,
     max_segments: usize,
     recovery: Option<(usize, u64, u64, bool)>,
+    last_policy_version: Option<u64>,
 }
 
 impl PortfolioOutput {
@@ -32,6 +33,7 @@ impl PortfolioOutput {
             segment_limit: 64 * 1024 * 1024,
             max_segments: 16,
             recovery: None,
+            last_policy_version: None,
         })
     }
     pub(crate) fn with_max_segments(mut self, max_segments: usize) -> io::Result<Self> {
@@ -43,8 +45,17 @@ impl PortfolioOutput {
         self.max_segments = max_segments;
         Ok(self)
     }
-    pub(crate) fn set_recovery(&mut self, waiting: usize, discarded: u64, episodes: u64, draining: bool) {
-        if self.recovery.is_none_or(|old| old.0 != waiting || old.2 != episodes || old.3 != draining) {
+    pub(crate) fn set_recovery(
+        &mut self,
+        waiting: usize,
+        discarded: u64,
+        episodes: u64,
+        draining: bool,
+    ) {
+        if self
+            .recovery
+            .is_none_or(|old| old.0 != waiting || old.2 != episodes || old.3 != draining)
+        {
             self.force_next_sample();
         }
         self.recovery = Some((waiting, discarded, episodes, draining));
@@ -60,15 +71,19 @@ impl PortfolioOutput {
         fills: usize,
         cancels: usize,
     ) -> io::Result<()> {
-        if timestamp < self.next_ns {
-            return Ok(());
-        }
-        self.next_ns = timestamp.saturating_add(1_000_000_000);
         let policy = engine
             .strategy
             .portfolio_policy
             .as_ref()
             .ok_or_else(|| io::Error::other("portfolio telemetry requires portfolio policy"))?;
+        let version = policy.config.continuous.as_ref().map(|p| p.version);
+        // Every accepted version is synchronously retained, even when several
+        // controls arrive inside one ordinary one-second sample interval.
+        if timestamp < self.next_ns && version == self.last_policy_version {
+            return Ok(());
+        }
+        self.last_policy_version = version;
+        self.next_ns = timestamp.saturating_add(1_000_000_000);
         let positions = engine.strategy.positions_by_instrument();
         let exposure = policy.exposure(positions, &engine.order_manager);
         let pnl_marks = engine
@@ -87,12 +102,19 @@ impl PortfolioOutput {
             let price = |side| engine.order_manager.orders().values()
                 .find(|o| o.is_open() && o.instrument == slot.instrument && o.side == side).map(|o|o.price);
             let references: std::collections::BTreeMap<_,_> = policy.config.reference_diagnostics.get(&slot.instrument).into_iter().flat_map(|m|m.iter()).map(|(key,id)| (key,engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()))).collect();
-            let valid = policy.ready() && engine.market_data.feed_is_valid(&slot.instrument) && fv.is_some();
+            let valid = q.valid && engine.market_data.feed_is_valid(&slot.instrument) && fv.is_some();
+            let pressure = policy.continuous_diagnostics(&slot.instrument, tick, positions);
             json!({"instrument":slot.instrument.as_str(),"fair_value":fv,"position":position,
                 "pnl_mark_price":pnl_marks.get(&slot.instrument).copied(),
+                "midpoint":policy.marks.get(&slot.instrument).copied(),
+                "fair_offset_bps":fv.zip(policy.marks.get(&slot.instrument)).map(|(fair,mid)|(fair/mid-1.0)*10_000.0),
                 "position_usd":position * policy.marks.get(&slot.instrument).copied().unwrap_or(0.0),
-                "valid":valid,"reason":if valid{"valid · portfolio pressure + causal range"}else{"warming up / stale or invalid feed"},
+                "valid":valid,"reason":if valid{"valid · portfolio pressure + causal range"}else if !q.valid && policy.ready(){"invalid quote distance; quoting canceled"}else{"warming up / stale or invalid feed"},
                 "quantity":q.quantity,"tick_size":tick,"references":references,
+                "quote_control":pressure.map(|d|json!({"net_pressure":d.net_pressure,
+                    "asset_pressure":d.asset_pressure,"pressure":d.pressure,
+                    "minimum_bps":d.minimum_bps,"adaptive_base_bps":d.base_bps,
+                    "bid_distance_bps":d.bid_bps,"ask_distance_bps":d.ask_bps})),
                 "bid":{"price":price(Side::Buy),"target_ticks":q.bid_target_ticks,"inner_ticks":q.bid_inner_ticks,"outer_ticks":q.bid_outer_ticks},
                 "ask":{"price":price(Side::Sell),"target_ticks":q.ask_target_ticks,"inner_ticks":q.ask_inner_ticks,"outer_ticks":q.ask_outer_ticks}})
         }).collect();
@@ -101,6 +123,7 @@ impl PortfolioOutput {
             "price":o.price,"remaining_quantity":o.remaining_quantity,"status":format!("{:?}",o.status),"post_only":o.post_only})).collect();
         let feed_health:Vec<_>=engine.market_data.feeds.keys().map(|i|json!({"instrument":i.as_str(),"valid":engine.market_data.feed_is_valid(i),"stale":engine.market_data.feed_is_stale(i),"gapped":engine.market_data.feed_is_gapped(i),"crossed":engine.market_data.feed_is_crossed(i)})).collect();
         let row = json!({"market_time_ns":timestamp,"pnl_after_fees":pnl,"fees_paid":fees,
+            "quote_policy":policy.config.continuous,"quote_policy_updated_at":policy.policy_updated_at,
             "net_exposure":exposure.net,"gross_exposure":exposure.gross,
             "reserved_net":exposure.reserved_net,"reserved_gross":exposure.reserved_gross,
             "high_water_mark":engine.strategy.state.high_water_mark,

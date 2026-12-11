@@ -9,7 +9,7 @@ mod clmm_validation;
 mod iteration_validation;
 mod portfolio;
 mod price_collar;
-pub use portfolio::PortfolioPolicyConfig;
+pub use portfolio::{ContinuousQuoteConfig, PortfolioPolicyConfig};
 mod trading_hours;
 mod validation;
 
@@ -1512,7 +1512,9 @@ impl StrategyConfig {
         );
         validate_pnl_monitor_params(&self.pnl_monitor_params, &mut errors);
         if let Some(policy) = &self.portfolio_policy {
-            if let Err(message) = policy.validate() { errors.push(ValidationError::new("portfolio_policy", message)); }
+            if let Err(message) = policy.validate() {
+                errors.push(ValidationError::new("portfolio_policy", message));
+            }
         }
         finish_validation(errors)
     }

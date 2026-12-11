@@ -13,6 +13,7 @@ path = "src/lib.rs"
 profiling = ["monte-engine/profiling", "monte-signals/profiling"]
 
 [dependencies]
+libm.workspace = true
 monte-actors.workspace = true
 monte-config.workspace = true
 monte-core.workspace = true

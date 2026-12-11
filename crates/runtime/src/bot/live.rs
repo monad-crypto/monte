@@ -1174,6 +1174,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
             self.last_metrics,
             &command,
         )?;
+        if let strategy_control::StrategyControlCommand::SetPortfolioQuotePolicy { policy } = &command {
+            if let Some(portfolio) = self.runner.engine.strategy.portfolio_policy.as_mut() {
+                portfolio.policy_updated_at = Some(timestamp);
+            }
+            self.strategy_log.info(timestamp, format!("quote_policy_updated {}",
+                serde_json::to_string(policy).map_err(|error| error.to_string())?));
+        }
         let cycle = self
             .runner
             .on_manual_control(timestamp)

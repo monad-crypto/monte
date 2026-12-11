@@ -67,6 +67,9 @@ pub(crate) struct PendingControlCommand {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub(crate) enum StrategyControlCommand {
+    SetPortfolioQuotePolicy {
+        policy: monte_config::ContinuousQuoteConfig,
+    },
     SetMode {
         mode: String,
     },
@@ -212,6 +215,15 @@ pub(crate) fn apply_control_command(
     command: &StrategyControlCommand,
 ) -> Result<&'static str, String> {
     match command {
+        StrategyControlCommand::SetPortfolioQuotePolicy { policy } => {
+            engine
+                .strategy
+                .portfolio_policy
+                .as_mut()
+                .ok_or_else(|| "strategy has no portfolio policy".to_owned())?
+                .update_continuous_policy(policy.clone())?;
+            Ok("portfolio quote policy updated")
+        }
         StrategyControlCommand::SetMode { mode } => {
             engine
                 .strategy

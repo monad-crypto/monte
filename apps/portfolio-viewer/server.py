@@ -80,6 +80,7 @@ class TelemetryHistory:
         self._reset()
 
     def _reset(self):
+        self.quote_policies = []
         self.times = array('q')
         self.values = [array('d') for _ in range(self.columns)]
         self.gaps = [array('I') for _ in range(self.columns)]
@@ -93,6 +94,12 @@ class TelemetryHistory:
             return
         if len(self.times) >= self.MAX_SAMPLES:
             raise ValueError('Full-session history cache limit reached; history was not truncated')
+        policy = row.get('quote_policy')
+        if policy and (not self.quote_policies or policy != self.quote_policies[-1]['parameters']):
+            if len(self.quote_policies) >= 10_000:
+                raise ValueError('Quote-policy history cache limit reached; history was not truncated')
+            self.quote_policies.append(dict(timestamp_ns=row.get('quote_policy_updated_at') or stamp,
+                parameters=policy))
         markets = {m.get('instrument'): m for m in row.get('markets', [])}
         assets = [markets.get(i, {}) for i in self.ASSETS]
         vals = [m.get('position_usd') if m.get('valid') else None for m in assets]
@@ -215,6 +222,11 @@ class LivePaper:
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
             snapshot_time_ns=state['market_time_ns'],run_id=self.manifest['run_id'],
             parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],limitations=self.manifest['limitations'],progress=0)
+        if state.get('quote_policy'):
+            state['parameters'] = dict(state['parameters'], continuous=state['quote_policy'])
+            state['parameters']['inactive_legacy_tick_parameters'] = {
+                key: state['parameters'].pop(key) for key in ('target_ticks', 'band_half_ticks',
+                    'net_pressure_ticks', 'asset_pressure_ticks') if key in state['parameters']}
         if self.feed_health:
             try:
                 health=json.loads(self.feed_health.read_text())
@@ -238,6 +250,8 @@ class LivePaper:
         state['pnl_history'] = pnl
         state['exposure_history'] = exposure
         state['history_metadata'] = dict(self.telemetry_history.metadata)
+        state['quote_policy_history'] = [p for p in self.telemetry_history.quote_policies
+            if p['timestamp_ns'] <= state['market_time_ns']]
         events=[]
         for path in sorted(self.directory.glob('*-actions.csv'))+sorted(self.directory.glob('*-responses.csv')):
             import csv,io
@@ -347,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(self.replay.state(), allow_nan=False).encode()
             kind = "application/json"
         elif path == "/api/parameters":
-            body = json.dumps(self.replay.manifest["parameters"], allow_nan=False).encode()
+            body = json.dumps(self.replay.state()["parameters"], allow_nan=False).encode()
             kind = "application/json"
         elif path == "/api/health":
             state = self.replay.state()

@@ -1,9 +1,47 @@
 //! Optional experimental dollar portfolio policy. No defaults silently enable it.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+/// Optional experimental bps policy; absence preserves the original tick policy.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContinuousQuoteConfig {
+    pub version: u64,
+    pub base_bps: f64,
+    pub net_gain: f64,
+    pub gross_gain: f64,
+    pub pressure_limit: f64,
+    pub band_fraction: f64,
+}
+
+impl ContinuousQuoteConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version == 0
+            || [
+                self.base_bps,
+                self.net_gain,
+                self.gross_gain,
+                self.pressure_limit,
+                self.band_fraction,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0)
+            || self.net_gain <= self.gross_gain
+            || self.net_gain > 100.0
+            || self.base_bps > 100.0
+            || self.pressure_limit > 4.0
+            || self.band_fraction >= 1.0
+        {
+            return Err("continuous quote policy requires version>0, finite positive values, 100>=net_gain>gross_gain, base_bps<=100, pressure_limit<=4, band_fraction<1".into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortfolioPolicyConfig {
+    #[serde(default)]
+    pub continuous: Option<ContinuousQuoteConfig>,
     #[serde(default)]
     pub reference_diagnostics: std::collections::BTreeMap<
         monte_core::InstrumentId,
@@ -26,6 +64,9 @@ pub struct PortfolioPolicyConfig {
 
 impl PortfolioPolicyConfig {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(policy) = &self.continuous {
+            policy.validate()?;
+        }
         let positive = [
             self.gross_budget_usd,
             self.net_limit_usd,

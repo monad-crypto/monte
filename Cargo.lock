@@ -1460,6 +1460,7 @@ dependencies = [
 name = "monte-strategy"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "monte-actors",
  "monte-config",
  "monte-core",

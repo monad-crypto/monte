@@ -11,6 +11,23 @@ spec.loader.exec_module(module)
 
 
 class PortfolioViewerTests(unittest.TestCase):
+    def test_quote_policy_timeline_survives_rotated_history_and_reload(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            latest = root / 'session-portfolio.latest.json'
+            rows = [dict(market_time_ns=t, markets=[], quote_policy=dict(version=v),
+                         quote_policy_updated_at=effective)
+                    for t, v, effective in [(10, 1, None), (20, 1, None), (30, 2, 25), (40, 2, 25)]]
+            (root / 'session-portfolio.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows[:2]))
+            (root / 'session-portfolio.0001.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows[2:]))
+            latest.write_text(json.dumps(rows[-1]))
+            for history in (module.TelemetryHistory(), module.TelemetryHistory()):
+                history.read(latest)
+                self.assertEqual(history.quote_policies, [dict(timestamp_ns=10, parameters=dict(version=1)),
+                                                         dict(timestamp_ns=25, parameters=dict(version=2))])
+                history.read(latest)
+                self.assertEqual(len(history.quote_policies), 2)
+
     def test_backlog_recovery_is_paused_even_when_cached_policy_marks_are_valid(self):
         from unittest.mock import patch
         with TemporaryDirectory() as directory:
