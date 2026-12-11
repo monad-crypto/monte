@@ -18,18 +18,26 @@ def read_avro_metadata(path: Path) -> dict[str, bytes]:
     with path.open("rb") as handle:
         if handle.read(4) != MAGIC:
             raise ValueError(f"not an Avro object container file: {path}")
-        metadata: dict[str, bytes] = {}
-        while True:
-            count = _read_long(handle)
-            if count == 0:
-                return metadata
-            if count < 0:
-                count = -count
-                _read_long(handle)  # the block's byte size
-            for _ in range(count):
-                key = _read_bytes(handle).decode("utf-8")
-                metadata[key] = _read_bytes(handle)
+        return _read_metadata(handle)
 
+def read_avro_metadata_stream(handle: BinaryIO) -> dict[str, bytes]:
+    """Read an already-open container; caller owns its bounds and lifetime."""
+    if handle.read(4) != MAGIC:
+        raise ValueError("not an Avro object container file")
+    return _read_metadata(handle)
+
+def _read_metadata(handle: BinaryIO) -> dict[str, bytes]:
+    metadata: dict[str, bytes] = {}
+    while True:
+        count = _read_long(handle)
+        if count == 0:
+            return metadata
+        if count < 0:
+            count = -count
+            _read_long(handle)  # the block's byte size
+        for _ in range(count):
+            key = _read_bytes(handle).decode("utf-8")
+            metadata[key] = _read_bytes(handle)
 
 def _read_long(handle: BinaryIO) -> int:
     value = 0
