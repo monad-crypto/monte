@@ -318,7 +318,7 @@ A live strategy has three independent properties. Never collapse them into
 "running" or "stopped".
 
 - **Execution mode** (CLI, fixed for the process): `--validate-only`,
-  `--dry-run`, `--shadow-live`, or `--live`. Only `--live` sends real orders.
+  `--dry-run`, `--shadow-live`, `--live-sim`, or `--live`. Only `--live` sends real orders.
 - **Strategy mode** (`StrategyMode`, changes at runtime): `Normal`,
   `ReducePosition`, and:
   - their `*Paused` variants: entered automatically while a PnL mark signal is

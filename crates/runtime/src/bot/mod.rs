@@ -61,6 +61,7 @@ mod feed_silence;
 mod kuru_live;
 mod live;
 mod paper;
+mod live_sim;
 mod multi_venue;
 mod strategy_control;
 
@@ -198,6 +199,28 @@ fn run_with_registry(
             registry,
             extension,
         ),
+        CliMode::LiveSim {
+            settings,
+            sim_config,
+        } => {
+            let sim_runtime_config = live_sim::isolate_live_sim_config(&config)?;
+            run_live(
+                &sim_runtime_config,
+                &args.config_path,
+                0,
+                settings,
+                run_output(&sim_runtime_config, args.output_dir.as_deref())?,
+                extension,
+                |sink| {
+                    live_sim::live_sim_runtime(
+                        &sim_runtime_config,
+                        sink,
+                        sim_config.as_deref(),
+                        registry,
+                    )
+                },
+            )
+        }
         // The config names the venues, so it alone picks order entry and fill
         // handling; the command line only says "trade".
         CliMode::Live(settings) => run_live(
@@ -713,7 +736,7 @@ fn start_strategy_comms(
     prod_strategy_id: u64,
     settings: &ShadowLiveSettings,
     output: &RunOutput,
-    monitor_wallets: bool,
+    start_wallet_monitors: bool,
 ) -> Result<strategy_control::StrategyComms, CliError> {
     let mut comms = strategy_control::StrategyComms::start(
         settings.nats_addr.clone(),
@@ -724,11 +747,13 @@ fn start_strategy_comms(
         settings.strategy_control_subject.clone(),
         output.strategy_log(),
     );
-    if monitor_wallets { comms.context.wallet_monitors = config
-        .venues
-        .iter()
-        .filter_map(crate::wallet_telemetry::WalletMonitor::start)
-        .collect(); }
+    if start_wallet_monitors {
+        comms.context.wallet_monitors = config
+            .venues
+            .iter()
+            .filter_map(crate::wallet_telemetry::WalletMonitor::start)
+            .collect();
+    }
     Ok(comms)
 }
 

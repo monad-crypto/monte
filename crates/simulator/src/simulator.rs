@@ -525,6 +525,14 @@ impl OrderBookExchangeSimulator {
         !self.events.is_empty()
     }
 
+    /// Earliest pending request or event timestamp, or `Some(0)` if events are queued.
+    pub fn next_event_timestamp(&self) -> Option<Timestamp> {
+        if !self.events.is_empty() {
+            return Some(0);
+        }
+        self.next_due_action(Timestamp::MAX).map(|(_, (ts, _))| ts)
+    }
+
     /// The events the strategy has received by `timestamp`, each stamped
     /// when it was received: on venue time, `response_latency_ms` after the
     /// venue stamped it.
@@ -545,39 +553,24 @@ impl OrderBookExchangeSimulator {
     }
 
     pub fn advance_to(&mut self, timestamp: Timestamp) {
-        loop {
-            let submit = self.next_due_submission(timestamp);
-            let cancel = self.next_due_cancel(timestamp);
-            let replace = self.next_due_replace(timestamp);
-            let event = self.next_due_order_event(timestamp);
-            let due = [
-                submit.map(|(index, key)| (DueAction::Submission(index), key)),
-                cancel.map(|(index, key)| (DueAction::Cancel(index), key)),
-                replace.map(|(index, key)| (DueAction::Replace(index), key)),
-                event.map(|(index, key)| (DueAction::OrderEvent(index), key)),
-            ]
-            .into_iter()
-            .flatten()
-            .min_by_key(|(_, key)| *key);
-
+        while let Some((due, _)) = self.next_due_action(timestamp) {
             match due {
-                Some((DueAction::Submission(submit_index), _)) => {
+                DueAction::Submission(submit_index) => {
                     let pending = self.pending_submissions.remove(submit_index);
                     self.activate_submission(pending);
                 }
-                Some((DueAction::Cancel(cancel_index), _)) => {
+                DueAction::Cancel(cancel_index) => {
                     let pending = self.pending_cancels.remove(cancel_index);
                     self.activate_cancel(pending);
                 }
-                Some((DueAction::Replace(replace_index), _)) => {
+                DueAction::Replace(replace_index) => {
                     let pending = self.pending_replaces.remove(replace_index);
                     self.activate_replace(pending);
                 }
-                Some((DueAction::OrderEvent(event_index), _)) => {
+                DueAction::OrderEvent(event_index) => {
                     let pending = self.pending_order_events.remove(event_index);
                     self.events.push_back(pending.event);
                 }
-                None => break,
             }
         }
     }
@@ -1755,40 +1748,28 @@ impl OrderBookExchangeSimulator {
         });
     }
 
-    fn next_due_submission(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
-        self.pending_submissions
-            .iter()
-            .enumerate()
-            .filter(|(_, pending)| pending.visible_timestamp <= timestamp)
-            .map(|(index, pending)| (index, (pending.visible_timestamp, pending.sequence)))
-            .min_by_key(|(_, key)| *key)
-    }
-
-    fn next_due_replace(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
-        self.pending_replaces
-            .iter()
-            .enumerate()
-            .filter(|(_, pending)| pending.visible_timestamp <= timestamp)
-            .map(|(index, pending)| (index, (pending.visible_timestamp, pending.sequence)))
-            .min_by_key(|(_, key)| *key)
-    }
-
-    fn next_due_cancel(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
-        self.pending_cancels
-            .iter()
-            .enumerate()
-            .filter(|(_, pending)| pending.visible_timestamp <= timestamp)
-            .map(|(index, pending)| (index, (pending.visible_timestamp, pending.sequence)))
-            .min_by_key(|(_, key)| *key)
-    }
-
-    fn next_due_order_event(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
-        self.pending_order_events
-            .iter()
-            .enumerate()
-            .filter(|(_, pending)| pending.visible_timestamp <= timestamp)
-            .map(|(index, pending)| (index, (pending.visible_timestamp, pending.sequence)))
-            .min_by_key(|(_, key)| *key)
+    fn next_due_action(&self, timestamp: Timestamp) -> Option<(DueAction, (Timestamp, u64))> {
+        [
+            next_due(&self.pending_submissions, timestamp, |p| {
+                (p.visible_timestamp, p.sequence)
+            })
+            .map(|(i, k)| (DueAction::Submission(i), k)),
+            next_due(&self.pending_cancels, timestamp, |p| {
+                (p.visible_timestamp, p.sequence)
+            })
+            .map(|(i, k)| (DueAction::Cancel(i), k)),
+            next_due(&self.pending_replaces, timestamp, |p| {
+                (p.visible_timestamp, p.sequence)
+            })
+            .map(|(i, k)| (DueAction::Replace(i), k)),
+            next_due(&self.pending_order_events, timestamp, |p| {
+                (p.visible_timestamp, p.sequence)
+            })
+            .map(|(i, k)| (DueAction::OrderEvent(i), k)),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(_, key)| *key)
     }
 
     fn can_cancel(&self, local_order_id: &InternalOrderId) -> bool {
@@ -1861,6 +1842,19 @@ impl OrderBookExchangeSimulator {
         self.next_fill_sequence += 1;
         format!("sim-fill-{sequence}")
     }
+}
+
+fn next_due<T>(
+    items: &[T],
+    timestamp: Timestamp,
+    key: impl Fn(&T) -> (Timestamp, u64),
+) -> Option<(usize, (Timestamp, u64))> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (index, key(item)))
+        .filter(|(_, (visible, _))| *visible <= timestamp)
+        .min_by_key(|(_, key)| *key)
 }
 
 fn received_after(mut event: OrderEvent, delay: Timestamp) -> OrderEvent {

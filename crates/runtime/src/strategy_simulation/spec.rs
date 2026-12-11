@@ -108,7 +108,7 @@ pub(crate) struct SimulationSpec {
 /// instrument's default.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FeeBpsSpec {
+pub(crate) struct FeeBpsSpec {
     #[serde(default)]
     maker: Option<f64>,
     #[serde(default)]
@@ -195,22 +195,16 @@ impl SimulationSpec {
             let recorded = recorded_size_rules(&self.market_data_root, instrument.as_str())
                 .with_context(|| format!("failed to read {instrument}'s recorded size rules"))?
                 .unwrap_or_default();
-            let instrument_rules = OrderSizeRules {
-                size_units: self
-                    .size_steps
+            let mut instrument_rules = build_order_rules(
+                instrument,
+                self.size_steps.get(instrument).copied(),
+                self.min_order_notionals
                     .get(instrument)
                     .copied()
-                    .and_then(size_units)
-                    .or(recorded.size_units),
-                min_notional: self
-                    .min_order_notionals
-                    .get(instrument)
-                    .copied()
-                    .or(recorded.min_notional)
-                    .or_else(|| hyperliquid::min_order_notional(instrument.as_str()))
-                    .unwrap_or(0.0),
-                min_quantity: recorded.min_quantity.unwrap_or(0.0),
-            };
+                    .or(recorded.min_notional),
+            );
+            instrument_rules.size_units = instrument_rules.size_units.or(recorded.size_units);
+            instrument_rules.min_quantity = recorded.min_quantity.unwrap_or(0.0);
             if instrument_rules != OrderSizeRules::default() {
                 rules.insert(instrument.clone(), instrument_rules);
             }
@@ -259,20 +253,7 @@ impl SimulationSpec {
         if self.instruments.is_empty() {
             bail!("simulation requires at least one feed instrument");
         }
-        for (instrument, step) in &self.size_steps {
-            if size_units(*step).is_none() {
-                bail!("size_steps.{instrument} must be one over a whole number, not {step}");
-            }
-        }
-        if let Some((instrument, minimum)) = self
-            .min_order_notionals
-            .iter()
-            .find(|(_, minimum)| !(minimum.is_finite() && **minimum >= 0.0))
-        {
-            bail!(
-                "min_order_notionals.{instrument} must be finite and not negative, not {minimum}"
-            );
-        }
+        validate_order_size_inputs(&self.size_steps, &self.min_order_notionals)?;
         if self.start_ns >= self.end_ns {
             bail!("start_ns must be less than end_ns");
         }
@@ -329,10 +310,33 @@ fn resolve_fees(
     simulators: &[SimulatorSpec],
     overrides: &BTreeMap<InstrumentId, FeeBpsSpec>,
 ) -> Result<BTreeMap<InstrumentId, FeeBps>> {
-    let simulated: BTreeMap<&InstrumentId, Option<AccountTypeSpec>> = simulators
-        .iter()
-        .map(|simulator| (&simulator.instrument, simulator.account_type))
-        .collect();
+    resolve_fees_by_instrument(
+        simulators
+            .iter()
+            .map(|simulator| (&simulator.instrument, simulator.account_type)),
+        overrides,
+    )
+}
+
+/// Every simulated instrument's fees, each side from `overrides` if it gives
+/// it, else from the instrument's default. An instrument with no default must
+/// give both: simulating it at zero fees would overstate its PnL unnoticed.
+pub(crate) fn resolve_fees_for_instruments<'a>(
+    instruments: impl IntoIterator<Item = &'a InstrumentId>,
+    overrides: &BTreeMap<InstrumentId, FeeBpsSpec>,
+) -> Result<BTreeMap<InstrumentId, FeeBps>> {
+    resolve_fees_by_instrument(
+        instruments.into_iter().map(|instrument| (instrument, None)),
+        overrides,
+    )
+}
+
+fn resolve_fees_by_instrument<'a>(
+    instruments: impl IntoIterator<Item = (&'a InstrumentId, Option<AccountTypeSpec>)>,
+    overrides: &BTreeMap<InstrumentId, FeeBpsSpec>,
+) -> Result<BTreeMap<InstrumentId, FeeBps>> {
+    let simulated: BTreeMap<&InstrumentId, Option<AccountTypeSpec>> =
+        instruments.into_iter().collect();
     if let Some(instrument) = overrides.keys().find(|key| !simulated.contains_key(key)) {
         bail!("fees_bps.{instrument} is not a simulated instrument");
     }
@@ -551,6 +555,40 @@ impl OutputSpec {
         ]
         .into_iter()
         .flatten()
+    }
+}
+
+/// Validate per-instrument `size_steps` and `min_order_notionals` overrides.
+pub(crate) fn validate_order_size_inputs(
+    size_steps: &BTreeMap<InstrumentId, f64>,
+    min_order_notionals: &BTreeMap<InstrumentId, f64>,
+) -> Result<()> {
+    for (instrument, step) in size_steps {
+        if size_units(*step).is_none() {
+            bail!("size_steps.{instrument} must be one over a whole number, not {step}");
+        }
+    }
+    if let Some((instrument, minimum)) = min_order_notionals
+        .iter()
+        .find(|(_, minimum)| !(minimum.is_finite() && **minimum >= 0.0))
+    {
+        bail!("min_order_notionals.{instrument} must be finite and not negative, not {minimum}");
+    }
+    Ok(())
+}
+
+/// Build an instrument's [`OrderSizeRules`] from explicit overrides and venue defaults.
+pub(crate) fn build_order_rules(
+    instrument: &InstrumentId,
+    size_step: Option<f64>,
+    min_notional: Option<f64>,
+) -> OrderSizeRules {
+    OrderSizeRules {
+        size_units: size_step.and_then(size_units),
+        min_notional: min_notional
+            .or_else(|| hyperliquid::min_order_notional(instrument.as_str()))
+            .unwrap_or(0.0),
+        min_quantity: 0.0,
     }
 }
 

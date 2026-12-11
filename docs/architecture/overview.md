@@ -22,8 +22,9 @@ Key invariants:
   segments; live runs on the time the strategy process received each packet.
 - **Execution differs by mode.** Simulation sends orders to an exchange
   simulator that models latency; shadow live acknowledges them locally
-  without fills; live signs them for the venue. Live strategies start in
-  `Stopped` mode unless told otherwise.
+  without fills; live sim runs the exchange simulator on the live NATS stream
+  without keys or real orders; live signs them for the venue. Live strategies
+  start in `Stopped` mode unless told otherwise.
 
 Deeper: [Packet Lifecycle](packet-lifecycle.md),
 [Object Configuration](object-configuration.md),
@@ -197,6 +198,7 @@ before `t`, then all packets at `t`, then clock events at exactly `t`. A
 | Signal sampling | Segments | `SignalSamplingProcess` | None | Advances lookaheads, writes rows, adds `ClockSampler` timer clocks |
 | Strategy simulation | Segments | `StrategyEngine` | Exchange simulator | Polls simulated order events, records actions and responses |
 | Shadow live | Core NATS | `StrategyEngine` | Local acknowledgements without fills | |
+| Live simulation | Core NATS | `StrategyEngine` | Exchange simulator (`--live-sim`) | Restamps traded-venue packets onto the local receive clock, isolates `strategy_id` (`_sim`), and wakes on latency expiry |
 | Live | Core NATS | `StrategyEngine` | Signed orders to each configured venue (KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Lighter, Kraken, OKX, Binance, Bybit, or Coinbase; Kuru is retired) | Routes order requests through each venue's live adapter |
 
 - **Simulation runs many cases at once.** Batch cases share data decoding and
@@ -219,7 +221,7 @@ Which clock each venue's timestamps come from:
 | Same-timestamp packets | Grouped before that timestamp's clock event | Not grouped; one packet per call. A recorder publishes the rows of one receive time as one envelope per market, so one instrument's rows reach the strategy as the one packet replay builds |
 | Clock events | Emitted between packets in timestamp order | Fired on the wall clock via `VenueEventLoop::process_live_clock`, one per call, only when no packet is waiting, so packets always go first. Each runs at the time it fired |
 | Deadlines | Run in time order with packets and clock events | Scheduled by the live runtime alongside clock events and the cycle a released feed hold is owed |
-| Execution | Exchange simulator, or none | Live venue adapter, or shadow |
+| Execution | Exchange simulator, or none | Live venue adapter, exchange simulator (`--live-sim`), or shadow |
 
 - **Warm-up.** `init_ns` defaults to 10 s before `start_ns`; packets and
   clock events before `start_ns` warm Feed and signal state without orders.

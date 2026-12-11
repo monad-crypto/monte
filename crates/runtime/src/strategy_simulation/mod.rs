@@ -16,6 +16,10 @@ mod run;
 mod spec;
 mod summary;
 
+pub(crate) use spec::{
+    FeeBpsSpec, build_order_rules, resolve_fees_for_instruments, validate_order_size_inputs,
+};
+
 use anyhow::Result;
 use cli::CliArgs;
 use monte_core::build_info::{ExtensionBuildInfo, startup_line_with_extension};

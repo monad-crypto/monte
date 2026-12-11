@@ -848,3 +848,45 @@ fn paper_rejects_stale_delivery_before_applying_a_packet() {
     assert!(paper_delivery_is_stale(0, 1, 2.0));
     assert!(!paper_delivery_is_stale(4_000_000_000, 3_000_000_000, 2.0));
 }
+
+/// A runtime on `venue` for the strategy in `config_json`, trading in
+/// `Normal`, after a two-sided book has seeded each of `seeded` feeds: by then
+/// the strategy has sent its first quotes, not yet acknowledged.
+pub(in crate::bot) fn quoting_strategy_runtime<V: LiveVenue>(
+    config_json: &str,
+    venue: V,
+    seeded: &[&str],
+) -> LiveRuntime<V> {
+    use monte_engine::MarketDataUpdate;
+    let mut config = RuntimeConfig::from_json(config_json).unwrap();
+    config
+        .strategy
+        .pnl_monitor_params
+        .pnl_mark_resume_delay_seconds = Some(0.0);
+    let engine =
+        build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
+            .unwrap();
+    let sink = open_post_trade_sink(&config, &crate::bot::tests::test_output()).unwrap();
+    let runner = StrategyRunner::new(engine, venue, sink);
+    let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
+    runtime.apply_initial_mode(Some(StrategyMode::Normal));
+    for instrument in seeded {
+        let snapshot = MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+            monte_engine::BookSnapshot::new(
+                now_timestamp_ns(),
+                *instrument,
+                vec![monte_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                vec![monte_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+            ),
+        ));
+        runtime
+            .on_market_data_packet(
+                snapshot,
+                now_timestamp_ns(),
+                ActionLifecycleTimestamps::default(),
+                None,
+            )
+            .unwrap();
+    }
+    runtime
+}

@@ -536,8 +536,47 @@ pub fn build_strategy_engine_starting_at(
     starting_positions: BTreeMap<InstrumentId, f64>,
     order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
+    build_strategy_engine_inner(
+        config,
+        signal_registry,
+        prod_strategy_id,
+        starting_positions,
+        order_rules,
+        true,
+    )
+}
+
+/// Same as [`build_strategy_engine_starting_at`], for `--live-sim`: public
+/// market data feeds do not contain simulated orders, so
+/// `feeds_show_own_orders` is disabled.
+pub(crate) fn build_live_sim_strategy_engine(
+    config: &RuntimeConfig,
+    signal_registry: &SignalRegistry,
+    prod_strategy_id: u64,
+    starting_positions: BTreeMap<InstrumentId, f64>,
+    order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
+) -> Result<StrategyEngine, RuntimeBuildError> {
+    build_strategy_engine_inner(
+        config,
+        signal_registry,
+        prod_strategy_id,
+        starting_positions,
+        order_rules,
+        false,
+    )
+}
+
+fn build_strategy_engine_inner(
+    config: &RuntimeConfig,
+    signal_registry: &SignalRegistry,
+    prod_strategy_id: u64,
+    starting_positions: BTreeMap<InstrumentId, f64>,
+    order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
+    feeds_show_own_orders: bool,
+) -> Result<StrategyEngine, RuntimeBuildError> {
     config.validate_with_registry(&signal_registry.validation_registry())?;
-    let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
+    let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?
+        .with_feeds_show_own_orders(feeds_show_own_orders);
     options.starting_positions = starting_positions;
     for (instrument, rules) in order_rules {
         options = options.with_order_rules(instrument, rules);

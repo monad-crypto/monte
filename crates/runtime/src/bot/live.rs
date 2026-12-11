@@ -51,6 +51,16 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
         self.observe_state(engine, cancels)
     }
 
+    /// Earliest timestamp (ns) of a scheduled internal venue event, if any.
+    fn next_event_ns(&self) -> Option<u64> {
+        None
+    }
+
+    /// Whether live telemetry should start wallet monitors for configured venues.
+    fn starts_wallet_monitors(&self) -> bool {
+        true
+    }
+
     /// Called as graceful shutdown starts, before its cancels.
     fn begin_shutdown(&mut self) {}
     /// Added to the shutdown line when shutdown left something undone, such
@@ -116,7 +126,7 @@ pub(super) fn run_live<V: LiveVenue>(
         prod_strategy_id,
         &settings,
         &output,
-        !runtime.runner.venue.is_paper(),
+        runtime.runner.venue.starts_wallet_monitors() && !runtime.runner.venue.is_paper(),
     )?;
     drive_live(&mut runtime, &mut client, &comms, &settings, &startup_line)
 }
@@ -380,6 +390,10 @@ fn after_strategy_cycles<V: LiveVenue>(
     cycles: &[StrategyEngineCycle],
 ) -> Result<Option<String>, CliError> {
     stats.record_market_cycles(cycles);
+    let packet_order_events = runtime.take_packet_order_event_cycles();
+    if !packet_order_events.is_empty() {
+        stats.record_order_event_cycles(&packet_order_events);
+    }
     if let Err(error) = drain_venue(runtime, stats) {
         return Err(stop_after_error(runtime, stats, "venue_error", error));
     }
@@ -694,7 +708,7 @@ pub(super) type LiveRunner<V> = StrategyRunner<V, RuntimePostTradeSink>;
 /// The strategy runner plus what the live loop tracks around it: the clock-
 /// driven event loop, status publishing, and the cancel-reject policy.
 pub(super) struct LiveRuntime<V: LiveVenue> {
-    runner: LiveRunner<V>,
+    pub(super) runner: LiveRunner<V>,
     event_loop: VenueEventLoop,
     last_metrics: Option<StrategyMetrics>,
     status_sequence: u64,
@@ -709,6 +723,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     pub(super) strategy_log: strategy_control::StrategyLog,
     feed_sequences: FeedSequences,
     feed_silence: FeedSilence,
+    packet_order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -747,6 +762,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             strategy_log: strategy_control::StrategyLog::disabled(),
             feed_sequences: FeedSequences::default(),
             feed_silence: FeedSilence::from_config(config),
+            packet_order_event_cycles: Vec::new(),
         })
     }
 
@@ -889,7 +905,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         Ok(cycles)
     }
 
-    fn on_market_data_packet(
+    pub(super) fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
         received_ns: u64,
@@ -957,6 +973,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             let order_event_cycles = handler.order_event_cycles;
             cycles.extend(handler.cycles);
             self.record_order_event_cycles(&order_event_cycles);
+            self.packet_order_event_cycles.extend(order_event_cycles);
         } else if fresh_again {
             // The recorder snapshot that made its feed fresh again is not
             // applied, so no cycle priced against the feed: owe one, as a
@@ -990,11 +1007,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
     }
 
     /// When the loop has to wake even with no message: its next timed event,
-    /// or a feed hold running out, which the next pass releases.
+    /// a feed hold running out, or a scheduled venue event coming due.
     fn next_wakeup_ns(&self) -> Option<u64> {
         earliest_ns([
             self.next_timed_event_ns(),
             self.feed_sequences.next_hold_expiry_ns(),
+            self.runner.venue.next_event_ns(),
         ])
     }
 
@@ -1052,6 +1070,10 @@ impl<V: LiveVenue> LiveRuntime<V> {
         Ok(cycles)
     }
 
+    pub(super) fn take_packet_order_event_cycles(&mut self) -> Vec<StrategyEngineOrderEventCycle> {
+        std::mem::take(&mut self.packet_order_event_cycles)
+    }
+
     fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         self.runner
             .venue
@@ -1094,7 +1116,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         self.runner.post_trade_sink.metrics()
     }
 
-    fn apply_initial_mode(&mut self, mode: Option<StrategyMode>) {
+    pub(super) fn apply_initial_mode(&mut self, mode: Option<StrategyMode>) {
         if let Some(mode) = mode {
             self.runner
                 .engine
@@ -1276,52 +1298,9 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
     }
 }
 
-/// A runtime on `venue` for the strategy in `config_json`, trading in
-/// `Normal`, after a two-sided book has seeded each of `seeded` feeds: by then
-/// the strategy has sent its first quotes, not yet acknowledged.
-#[cfg(test)]
-pub(super) fn quoting_strategy_runtime<V: LiveVenue>(
-    config_json: &str,
-    venue: V,
-    seeded: &[&str],
-) -> LiveRuntime<V> {
-    use monte_engine::MarketDataUpdate;
-    let mut config = RuntimeConfig::from_json(config_json).unwrap();
-    config
-        .strategy
-        .pnl_monitor_params
-        .pnl_mark_resume_delay_seconds = Some(0.0);
-    let engine =
-        build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
-            .unwrap();
-    let sink = open_post_trade_sink(&config, &super::tests::test_output()).unwrap();
-    let runner = StrategyRunner::new(engine, venue, sink);
-    let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
-    runtime.apply_initial_mode(Some(StrategyMode::Normal));
-    for instrument in seeded {
-        let snapshot = MarketDataPacket::single(MarketDataUpdate::book_snapshot(
-            monte_engine::BookSnapshot::new(
-                now_timestamp_ns(),
-                *instrument,
-                vec![monte_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
-                vec![monte_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
-            ),
-        ));
-        runtime
-            .on_market_data_packet(
-                snapshot,
-                now_timestamp_ns(),
-                ActionLifecycleTimestamps::default(),
-                None,
-            )
-            .unwrap();
-    }
-    runtime
-}
-
 #[cfg(test)]
 #[path = "live_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "feed_silence_tests.rs"]

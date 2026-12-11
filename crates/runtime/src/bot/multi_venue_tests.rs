@@ -1,5 +1,5 @@
 use super::*;
-use super::live::{between_messages, quoting_strategy_runtime};
+use super::live::{between_messages, tests::quoting_strategy_runtime};
 use std::sync::{Arc, Mutex};
 
 const KURU2: &str = "KURU2.CBBTCUSDC";

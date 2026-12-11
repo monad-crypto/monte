@@ -22,6 +22,7 @@ Related docs:
   - [Run](#run)
   - [Smoke Test](#smoke-test)
   - [Records](#records)
+- [Live Simulation Mode](#live-simulation-mode)
 - [Live Mode](#live-mode)
   - [Strategy Directory](#strategy-directory)
   - [Secrets](#secrets)
@@ -48,9 +49,10 @@ config:
 ```mermaid
 flowchart LR
     Dry["1. --dry-run (offline config check)"] --> Shadow["2. --shadow-live (live NATS, local acks)"]
-    Shadow --> Pre["3. --live --max-messages 0 (venue startup checks)"]
-    Pre --> Live["4. --live (starts Stopped)"]
-    Live -->|enable in LiveViewer| Normal["5. Normal (quoting live)"]
+    Shadow --> Sim["3. --live-sim (live NATS, simulated fills & PnL)"]
+    Sim --> Pre["4. --live --max-messages 0 (venue startup checks)"]
+    Pre --> Live["5. --live (starts Stopped)"]
+    Live -->|enable in LiveViewer| Normal["6. Normal (quoting live)"]
 ```
 
 | Step | Command flags | Connects to NATS? | Touches venue? | Sends real orders? |
@@ -58,8 +60,9 @@ flowchart LR
 | 1. Offline check | `--dry-run` | No | No | No |
 | 2. Shadow smoke test | `--shadow-live --max-messages 0` | No | No | No |
 | 3. Shadow run | `--shadow-live` | Yes | No | No (local acks, no fills) |
-| 4. Venue pre-check | `--live --max-messages 0` | No | Yes (wallet lock, cancels resting orders, reads position) | No |
-| 5. Live run | `--live` | Yes | Yes | Only after setting mode to `Normal` in LiveViewer |
+| 4. Live simulation | `--live-sim` | Yes | No | No (queue-simulated fills, latencies & fees) |
+| 5. Venue pre-check | `--live --max-messages 0` | No | Yes (wallet lock, cancels resting orders, reads position) | No |
+| 6. Live run | `--live` | Yes | Yes | Only after setting mode to `Normal` in LiveViewer |
 
 Key guarantees:
 - **Loads `Stopped` by default** and sends nothing until an operator enables
@@ -76,12 +79,13 @@ Key guarantees:
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
+| Live simulation | `--live-sim` | Never sent. Executed locally against the live NATS order book by `MultiInstrumentOrderBookExchangeSimulator` with queue modeling, latencies, and venue fees. |
 | Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's, Hyperliquid's, Kraken's, OKX's, Binance's, or Bybit's websocket, or over Coinbase's or Lighter's REST API. |
 
-- Both modes share the runtime config, signal graph, actor logic, post-trade
-  action records, and `VenueEventLoop::process_live_packet` path; only the
-  execution client differs.
-- Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
+- All three live-stream modes share the runtime config, signal graph, actor
+  logic, post-trade action records, and `VenueEventLoop::process_live_packet`
+  path; only the execution client differs.
+- All start in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
   `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`,
   `Kraken`, `Lighter`, `Okx`, `Binance`, `Bybit`, or `Coinbase`). Retired KURU1
@@ -147,6 +151,56 @@ subjects such as `md.okx.>` alongside `md.*.*.default`.
 
 Action records go to the run's [output files](#output-files). Fill records stay
 empty because shadow mode creates no fills.
+
+## Live Simulation Mode
+
+Runs a strategy through the full live loop (`LiveRuntime`, feed validity checks,
+LiveViewer telemetry, operator controls, fill markouts, and post-trade logs)
+against live NATS market data while executing orders in Monte's order-book
+exchange simulator (`MultiInstrumentOrderBookExchangeSimulator`). No signing
+keys, wallet locks, or exchange connections are used.
+
+```sh
+target/release/monte_bot \
+  --config /path/to/runtime.json \
+  --strategy /path/to/strategy.json \
+  --live-sim \
+  --sim-config /path/to/sim.json \
+  --nats-url nats://127.0.0.1:4222 \
+  --initial-strategy-mode normal
+```
+
+Optional `--sim-config` JSON (defaults to `50 ms` latencies and each venue's
+default maker/taker fees from `monte_venues::fees` when omitted):
+
+```json
+{
+  "default_submit_latency_to_md_ms": 60,
+  "default_cancel_latency_to_md_ms": 60,
+  "default_modify_latency_to_md_ms": 60,
+  "simulators": [
+    {
+      "instrument": "LIGHTER.ETHUSDCP",
+      "submit_latency_to_md_ms": 60,
+      "cancel_latency_to_md_ms": 60
+    }
+  ],
+  "fees_bps": { "LIGHTER.ETHUSDCP": { "maker": 0.4, "taker": 2.8 } },
+  "starting_positions": { "LIGHTER.ETHUSDCP": 0.0 },
+  "size_steps": { "LIGHTER.ETHUSDCP": 0.0001 },
+  "min_order_notionals": { "LIGHTER.ETHUSDCP": 10.0 }
+}
+```
+
+- **Isolation from live bots:** `--live-sim` appends `_sim` to `strategy_id`,
+  giving it separate default NATS status/control/log subjects and a separate
+  default `/data/post_trade/<strategy_name>` directory so paper-trading
+  commands and simulated fills cannot collide with a live run. Non-zero
+  `--prod-strategy-id` values are refused under `--live-sim`.
+- **Known limits:** simulated orders never impact the real order book, on-chain
+  KURU2 gas is not metered in live-sim, and venue order size rules are not
+  queried from exchange APIs (pass `size_steps` / `min_order_notionals` in
+  `--sim-config` to enforce them).
 
 ## Live Mode
 
