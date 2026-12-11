@@ -43,10 +43,6 @@ pub fn fetch_params(
         .now_or_never()
         .ok_or_else(|| ExecutionError::new("UNIV4 pool definition did not resolve"))?
         .map_err(ExecutionError::new)?;
-    // An inverted pool names `currency1` its base, but execution sizes,
-    // prices, and reconciles in `currency0` units. Trading one would size the
-    // wrong token, so it is recorded only.
-    refuse_inverted(&def, &key)?;
     if def.instrument != instrument.as_str() {
         return Err(ExecutionError::new(format!(
             "UNIV4 pool {} resolves to {}, not configured {instrument}",
@@ -63,6 +59,7 @@ pub fn fetch_params(
         fee_pips: def.fee,
         tick_spacing: def.tick_spacing,
         range_tick_spacings,
+        inverted: def.inverted,
     };
     params.validate()?;
     Ok(params)
@@ -70,21 +67,6 @@ pub fn fetch_params(
 
 pub fn default_pool_manager() -> &'static str {
     MONAD_POOL_MANAGER
-}
-
-/// Order entry trades a pool only when its named base is `currency0`.
-pub(crate) fn refuse_inverted(
-    def: &definition::MarketDefinition,
-    key: &PoolKey,
-) -> Result<(), ExecutionError> {
-    if def.inverted {
-        return Err(ExecutionError::new(format!(
-            "UNIV4 pool {} ({}) is inverted: its base is currency1, which order entry does not support",
-            key.id_hex(),
-            def.instrument
-        )));
-    }
-    Ok(())
 }
 
 pub fn connect_univ4(

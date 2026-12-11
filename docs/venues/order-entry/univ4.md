@@ -36,19 +36,27 @@ Market data: [Uniswap v4 Market Data](../market-data/univ4.md).
 ## Orders
 
 - **IOC swaps**: `Side::Buy` runs `exactOutput` (`amountSpecified > 0` in v4)
-  for `quantity` of `currency0`; `Side::Sell` runs `exactInput`
-  (`amountSpecified < 0` in v4) for `quantity` of `currency0`. Both cap
+  for `quantity` of the named base; `Side::Sell` runs `exactInput`
+  (`amountSpecified < 0` in v4) for `quantity` of the named base. Both cap
   execution at `sqrtPriceLimitX96` converted from `limit_price` net of the
-  pool's fee.
+  pool's fee. For inverted pools (`currency0` is named quote, `currency1` is
+  named base), `zeroForOne` flips (`Buy` is `zeroForOne = true`, `Sell` is
+  `zeroForOne = false`) and `sqrtPriceLimitX96` uses the reciprocal raw price.
 - **Limit orders (add-liquidity)**: native Uniswap v4 `modifyLiquidity` has no
   `postOnly` flag, so `MonteClmmExecutor` enforces atomic on-chain post-only
   inside `unlockCallback` by reading `slot0().tick` immediately before adding
   liquidity. Every `Quoter` must set `post_only: true`, and quotes are priced
   on the **pre-fee** pool price grid:
-  - `Side::Buy` snaps `tickUpper <= price_tick` on `tick_spacing`, requires
-    `tickUpper <= currentTick`, and deposits 100% `currency1`.
-  - `Side::Sell` snaps `tickLower >= price_tick` on `tick_spacing`, requires
-    `tickLower > currentTick`, and deposits 100% `currency0`.
+  - On straight pools, `Side::Buy` snaps `tickUpper <= price_tick` and deposits
+    100% `currency1` (quote), while `Side::Sell` snaps `tickLower >= price_tick`
+    and deposits 100% `currency0` (base).
+  - On inverted pools, the tick direction reverses: `Side::Buy` rests above
+    `currentTick` (`tickLower > currentTick`, depositing 100% `currency0`
+    quote), `Side::Sell` rests below `currentTick` (`tickUpper <= currentTick`,
+    depositing 100% `currency1` base), liquidity is sized in `currency1`,
+    auto-burn triggers on the flipped far edge, and executor balance reads
+    return `[named_base, named_quote]` so `venue_starting_positions` tracks the
+    named base.
   - If `currentTick` has already moved inside or across the range when the
     transaction executes, `MonteClmmExecutor` skips the mint and emits
     `LimitRejected(..., REJECT_POST_ONLY_WOULD_CROSS)` on a confirmed receipt

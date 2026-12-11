@@ -31,13 +31,13 @@ pub(crate) fn read_clmm_executor_balances(
         ClmmBalanceSource::Univ3 { pool, executor } => {
             let token0 = call_address(rpc, pool, "token0()")?;
             let token1 = call_address(rpc, pool, "token1()")?;
-            read_pair_balances(rpc, &token0, &token1, executor)
+            read_pair_balances(rpc, &token0, &token1, executor, false)
         }
         ClmmBalanceSource::Univ4 {
             currency0,
             currency1,
             executor,
-        } => read_pair_balances(rpc, currency0, currency1, executor),
+        } => read_pair_balances(rpc, currency0, currency1, executor, true),
     }
 }
 
@@ -46,6 +46,7 @@ fn read_pair_balances(
     token0: &str,
     token1: &str,
     executor: &str,
+    reorder_if_inverted: bool,
 ) -> Result<Vec<WalletBalance>, EvmError> {
     let exec_word = address_word(&parse_address(executor)?);
     let mut balances = Vec::with_capacity(2);
@@ -74,6 +75,18 @@ fn read_pair_balances(
                 kind: "deposited".to_owned(),
             });
         }
+    }
+    if reorder_if_inverted
+        && balances.len() == 2
+        && crate::clmm::is_inverted_symbols(
+            crate::univ4::definition::VENUE,
+            token0,
+            &balances[0].asset,
+            token1,
+            &balances[1].asset,
+        )
+    {
+        balances.swap(0, 1);
     }
     Ok(balances)
 }
@@ -105,4 +118,57 @@ fn read_symbol(rpc: &JsonRpc, token: &str) -> Result<String, EvmError> {
 
 fn format_decimal(amount: BigUint, decimals: u32) -> String {
     crate::units::format_biguint_decimal(&amount, decimals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const USDC: &str = "0x754704bc059f8c67012fed69bc8a327a5aafb603";
+    const CBBTC: &str = "0xd18b7ec58cdf4876f6afebd3ed1730e4ce10414b";
+    const EXECUTOR: &str = "0x00000000000000000000000000000000000000e1";
+
+    const USDC_SYMBOL: &str = "0x\
+        0000000000000000000000000000000000000000000000000000000000000020\
+        0000000000000000000000000000000000000000000000000000000000000004\
+        5553444300000000000000000000000000000000000000000000000000000000";
+    const CBBTC_SYMBOL: &str = "0x\
+        0000000000000000000000000000000000000000000000000000000000000020\
+        0000000000000000000000000000000000000000000000000000000000000005\
+        6362425443000000000000000000000000000000000000000000000000000000";
+    const SIX: &str = "0x0000000000000000000000000000000000000000000000000000000000000006";
+    const EIGHT: &str = "0x0000000000000000000000000000000000000000000000000000000000000008";
+    // 50,000 USDC = 50_000_000_000 = 0xba43b7400
+    const USDC_BAL: &str = "0x0000000000000000000000000000000000000000000000000000000ba43b7400";
+    // 0.5 cbBTC = 50_000_000 = 0x2faf080
+    const CBBTC_BAL: &str = "0x0000000000000000000000000000000000000000000000000000000002faf080";
+
+    #[test]
+    fn inverted_univ4_balances_return_named_base_first() {
+        let reply = |result: &str| ("eth_call", serde_json::json!({ "result": result }));
+        let (url, server) = crate::mock_rpc::mock_rpc(vec![
+            reply(USDC_BAL),
+            reply(SIX),
+            reply(USDC_SYMBOL),
+            reply(CBBTC_BAL),
+            reply(EIGHT),
+            reply(CBBTC_SYMBOL),
+        ]);
+        let rpc = JsonRpc::new(&url, None).unwrap();
+        let balances = read_clmm_executor_balances(
+            &rpc,
+            &ClmmBalanceSource::Univ4 {
+                currency0: USDC.to_owned(),
+                currency1: CBBTC.to_owned(),
+                executor: EXECUTOR.to_owned(),
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(balances.len(), 2);
+        assert_eq!(balances[0].asset, "cbBTC");
+        assert_eq!(balances[0].amount, "0.5");
+        assert_eq!(balances[1].asset, "USDC");
+        assert_eq!(balances[1].amount, "50000");
+    }
 }

@@ -59,6 +59,7 @@ pub fn fetch_params(
         fee_pips: def.fee,
         tick_spacing: def.tick_spacing,
         range_tick_spacings,
+        inverted: false,
     };
     params.validate()?;
     Ok(params)

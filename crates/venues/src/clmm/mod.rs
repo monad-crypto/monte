@@ -37,9 +37,27 @@ pub fn ensure_known_chain(venue: &str, chain_id: u64) -> Result<(), String> {
     ))
 }
 
-/// Currencies a pair is quoted in. A pool with one of these as `currency0`
-/// and a non-quote as `currency1` is named with the non-quote as the base.
-const QUOTE_CURRENCIES: &[&str] = &["USDC", "AUSD", "USDT", "USDT0"];
+/// Highest-priority quote currencies (USD stables).
+const STABLE_QUOTE_CURRENCIES: &[&str] = &["USDC", "AUSD", "USDT", "USDT0"];
+
+/// Quote currency priority tier:
+/// - Tier 2: USD stablecoins (`USDC`, `AUSD`, `USDT`, `USDT0`)
+/// - Tier 1: chain native (`MON`, including `WMON`)
+/// - Tier 0: everything else
+///
+/// A pool is inverted when `currency0` has strictly higher quote priority than
+/// `currency1`, so `MON/USDC` stays `MONUSDC`, `USDC/MON` inverts to `MONUSDC`,
+/// `MON/MEME` inverts to `MEMEMON`, and same-tier pairs (`USDC/USDT0`) stay in
+/// pool key order.
+fn quote_priority(part: &str) -> u8 {
+    if STABLE_QUOTE_CURRENCIES.contains(&part) {
+        2
+    } else if part == NATIVE_SYMBOL {
+        1
+    } else {
+        0
+    }
+}
 
 /// What a pool's two currencies are called.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,18 +67,42 @@ pub struct PairName {
     pub quote: String,
     /// The instrument ID: `<venue>.<chain ID>.<BASE><QUOTE>_<fee>`.
     pub instrument: String,
-    /// `currency0` is a quote currency and `currency1` is the base. The pool's
-    /// own price is then base per quote, so the book inverts it.
+    /// `currency0` has higher quote priority than `currency1`, so `currency1`
+    /// is the named base. The pool's own price is then base per quote, so the
+    /// book and order entry invert it.
     pub inverted: bool,
 }
 
 /// The name a token goes by.
-fn display(token: &Token) -> String {
-    if token.address.eq_ignore_ascii_case(MONAD_WRAPPED_NATIVE) {
+fn display_symbol(address: &str, symbol: &str) -> String {
+    if address.eq_ignore_ascii_case(MONAD_WRAPPED_NATIVE) {
         NATIVE_SYMBOL.to_owned()
     } else {
-        token.symbol.clone()
+        symbol.to_owned()
     }
+}
+
+/// The name a token goes by.
+fn display(token: &Token) -> String {
+    display_symbol(&token.address, &token.symbol)
+}
+
+/// Whether a pair of tokens in pool key order `(token0, token1)` is inverted
+/// by the 2-tier quote priority rule.
+pub(crate) fn is_inverted_symbols(
+    venue: &str,
+    addr0: &str,
+    sym0: &str,
+    addr1: &str,
+    sym1: &str,
+) -> bool {
+    let left = display_symbol(addr0, sym0);
+    let right = display_symbol(addr1, sym1);
+    let (Ok(left_part), Ok(right_part)) = (symbol_part(venue, &left), symbol_part(venue, &right))
+    else {
+        return false;
+    };
+    quote_priority(&left_part) > quote_priority(&right_part)
 }
 
 /// The name of `pool` on `venue` on chain `chain_id`, trading `currency0`
@@ -101,8 +143,7 @@ pub fn orient_pair(
     let right = display(currency1);
     let left_part = symbol_part(venue, &left)?;
     let right_part = symbol_part(venue, &right)?;
-    let inverted = QUOTE_CURRENCIES.contains(&left_part.as_str())
-        && !QUOTE_CURRENCIES.contains(&right_part.as_str());
+    let inverted = quote_priority(&left_part) > quote_priority(&right_part);
     let (base, quote, base_part, quote_part) = if inverted {
         (right, left, right_part, left_part)
     } else {

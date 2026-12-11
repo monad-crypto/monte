@@ -243,13 +243,34 @@ fn only_an_inverted_header_carries_inverted() {
     );
 }
 
-/// `fetch_params` resolves the pool over RPC and refuses an inverted one,
-/// even under its own name: order entry would size and reconcile
-/// `currency0` as the named base.
+/// `fetch_params` resolves both inverted and straight pools over RPC and
+/// populates `ClmmPoolParams.inverted` accordingly.
 #[test]
-fn order_entry_refuses_an_inverted_pool() {
+fn order_entry_resolves_inverted_and_straight_pools() {
     let executor = "0x00000000000000000000000000000000000000e1";
     let reply = |result: &str| ("eth_call", serde_json::json!({ "result": result }));
+    let (url, server) = crate::mock_rpc::mock_rpc(vec![
+        reply(SLOT0),
+        reply(USDC_SYMBOL),
+        reply(SIX),
+        reply(WETH_SYMBOL),
+        reply(EIGHTEEN),
+    ]);
+    let params = crate::univ4::oe::fetch_params(
+        &url,
+        MONAD_POOL_MANAGER,
+        usdc_weth_key(),
+        executor,
+        "UNIV4.143.WETHUSDC_500".into(),
+        10,
+    )
+    .unwrap();
+    assert!(params.inverted);
+    assert_eq!((params.base_decimals, params.quote_decimals), (6, 18));
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 5);
+
+    // Mismatched configured instrument on an inverted pool is still refused.
     let (url, server) = crate::mock_rpc::mock_rpc(vec![
         reply(SLOT0),
         reply(USDC_SYMBOL),
@@ -262,13 +283,15 @@ fn order_entry_refuses_an_inverted_pool() {
         MONAD_POOL_MANAGER,
         usdc_weth_key(),
         executor,
-        "UNIV4.143.WETHUSDC_500".into(),
+        "UNIV4.143.USDCWETH_500".into(),
         10,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("is inverted"), "{error}");
-    let params = server.join().unwrap();
-    assert_eq!(params.len(), 5);
+    assert!(
+        error.to_string().contains("resolves to UNIV4.143.WETHUSDC_500"),
+        "{error}"
+    );
+    server.join().unwrap();
 
     // The same path builds a straight pool's parameters.
     let (url, server) =
@@ -282,8 +305,77 @@ fn order_entry_refuses_an_inverted_pool() {
         10,
     )
     .unwrap();
+    assert!(!params.inverted);
     assert_eq!((params.base_decimals, params.quote_decimals), (18, 6));
     server.join().unwrap();
+}
+
+/// Two-tier quote priority: USD stables (tier 2) > MON/WMON (tier 1) > other (tier 0).
+#[test]
+fn mon_is_tier_two_quote_currency() {
+    let meme = "0x9999999999999999999999999999999999999999";
+    let wmon = crate::clmm::MONAD_WRAPPED_NATIVE;
+    let ausd = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
+
+    // Native MON (0x0000...) / MEME: MON is tier 1 > MEME tier 0 -> inverted MEMEMON.
+    let native_meme_key = PoolKey {
+        currency0: [0; 20],
+        currency1: parse_address(meme).unwrap(),
+        fee: 3000,
+        tick_spacing: 60,
+        hooks: [0; 20],
+    };
+    let native_meme = resolve(
+        MONAD_CHAIN_ID,
+        MONAD_POOL_MANAGER,
+        &native_meme_key,
+        &Token::native(),
+        &token(meme, "MEME", 18),
+    )
+    .unwrap();
+    assert_eq!(native_meme.instrument, "UNIV4.143.MEMEMON_3000");
+    assert_eq!((native_meme.base.as_str(), native_meme.quote.as_str()), ("MEME", "MON"));
+    assert!(native_meme.inverted);
+
+    // WMON / MEME: WMON displays as MON (tier 1) > MEME (tier 0) -> inverted MEMEMON.
+    let wmon_meme_key = PoolKey {
+        currency0: parse_address(wmon).unwrap(),
+        currency1: parse_address(meme).unwrap(),
+        fee: 3000,
+        tick_spacing: 60,
+        hooks: [0; 20],
+    };
+    let wmon_meme = resolve(
+        MONAD_CHAIN_ID,
+        MONAD_POOL_MANAGER,
+        &wmon_meme_key,
+        &token(wmon, "WMON", 18),
+        &token(meme, "MEME", 18),
+    )
+    .unwrap();
+    assert_eq!(wmon_meme.instrument, "UNIV4.143.MEMEMON_3000");
+    assert!(wmon_meme.inverted);
+
+    // AUSD / WMON: AUSD (tier 2) > MON (tier 1) -> inverted MONAUSD.
+    let ausd_wmon_key = PoolKey {
+        currency0: parse_address(ausd).unwrap(),
+        currency1: parse_address(wmon).unwrap(),
+        fee: 500,
+        tick_spacing: 10,
+        hooks: [0; 20],
+    };
+    let ausd_wmon = resolve(
+        MONAD_CHAIN_ID,
+        MONAD_POOL_MANAGER,
+        &ausd_wmon_key,
+        &token(ausd, "AUSD", 6),
+        &token(wmon, "WMON", 18),
+    )
+    .unwrap();
+    assert_eq!(ausd_wmon.instrument, "UNIV4.143.MONAUSD_500");
+    assert_eq!((ausd_wmon.base.as_str(), ausd_wmon.quote.as_str()), ("MON", "AUSD"));
+    assert!(ausd_wmon.inverted);
+    assert_eq!((ausd_wmon.base_decimals, ausd_wmon.quote_decimals), (6, 18));
 }
 
 /// A stable pair is named `currency0` first, as any other.
@@ -306,6 +398,7 @@ fn a_pool_of_two_quote_currencies_is_named_in_key_order() {
     )
     .unwrap();
     assert_eq!(definition.instrument, "UNIV4.143.AUSDUSDC_9");
+    assert!(!definition.inverted);
 }
 
 /// The chain ID is the namespace, and only Monad's tokens are known.

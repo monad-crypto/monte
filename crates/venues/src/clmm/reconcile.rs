@@ -57,9 +57,10 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
                     && !o.ioc
                     && !o.auto_burning
                     && !self.has_pending_action(id)
-                    && match o.side {
-                        Side::Buy => pool_tick < o.tick_lower,
-                        Side::Sell => pool_tick >= o.tick_upper,
+                    && if self.params.rests_below_tick(o.side) {
+                        pool_tick < o.tick_lower
+                    } else {
+                        pool_tick >= o.tick_upper
                     }
             })
             .map(|(id, o)| (id.clone(), o.cloid))
@@ -193,8 +194,17 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
                     venue_order_id,
                     transaction_hash: Some(tx_hash.clone()),
                 });
-                let base = raw_to_human(a0.unsigned_abs(), self.params.base_decimals);
-                let quote = raw_to_human(a1.unsigned_abs(), self.params.quote_decimals);
+                let (base, quote) = if self.params.inverted {
+                    (
+                        raw_to_human(a1.unsigned_abs(), self.params.quote_decimals),
+                        raw_to_human(a0.unsigned_abs(), self.params.base_decimals),
+                    )
+                } else {
+                    (
+                        raw_to_human(a0.unsigned_abs(), self.params.base_decimals),
+                        raw_to_human(a1.unsigned_abs(), self.params.quote_decimals),
+                    )
+                };
                 if base > QTY_EPSILON && quote > QTY_EPSILON {
                     let reported_base = base.min(order_qty);
                     let fee_rate = f64::from(self.params.fee_pips)
@@ -432,14 +442,22 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
         let dep1 = order.deposited1;
 
         let (a0, a1, f0, f1) = burn;
-        let (raw_filled_base, quote_delta) = match side {
-            Side::Buy => (
+        let (raw_filled_base, quote_delta) = match (self.params.inverted, side) {
+            (false, Side::Buy) => (
                 raw_to_human(a0, self.params.base_decimals),
                 raw_to_human(dep1.saturating_sub(a1), self.params.quote_decimals),
             ),
-            Side::Sell => (
+            (false, Side::Sell) => (
                 raw_to_human(dep0.saturating_sub(a0), self.params.base_decimals),
                 raw_to_human(a1, self.params.quote_decimals),
+            ),
+            (true, Side::Buy) => (
+                raw_to_human(a1, self.params.quote_decimals),
+                raw_to_human(dep0.saturating_sub(a0), self.params.base_decimals),
+            ),
+            (true, Side::Sell) => (
+                raw_to_human(dep1.saturating_sub(a1), self.params.quote_decimals),
+                raw_to_human(a0, self.params.base_decimals),
             ),
         };
 
@@ -451,8 +469,13 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
         } else {
             fallback_price
         };
-        let rebate = raw_to_human(f1, self.params.quote_decimals)
-            + raw_to_human(f0, self.params.base_decimals) * fill_price;
+        let rebate = if self.params.inverted {
+            raw_to_human(f0, self.params.base_decimals)
+                + raw_to_human(f1, self.params.quote_decimals) * fill_price
+        } else {
+            raw_to_human(f1, self.params.quote_decimals)
+                + raw_to_human(f0, self.params.base_decimals) * fill_price
+        };
         let fee_quote = -rebate;
 
         let fully_filled = reported_qty >= order_qty - QTY_EPSILON;

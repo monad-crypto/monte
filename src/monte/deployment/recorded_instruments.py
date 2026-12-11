@@ -97,6 +97,10 @@ def _valid_native_id(value: Any, kind: type) -> bool:
 # An entry may name its market for a reader, such as ``"KURU2.MONUSDC"`` beside
 # an address. Recorders ignore it; it is never checked against the market.
 COMMENT_KEY = "comment"
+# A UNIV4 entry may assert the instrument ID the recorder resolves on chain,
+# failing startup if the naming rule produces anything else.
+EXPECTED_INSTRUMENT_KEY = "expected_instrument"
+_EXPECTED_INSTRUMENT_RECORDERS = {"univ4_recorder"}
 
 
 def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
@@ -114,18 +118,28 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
             f"recorder {name}: instruments is required and must be a non-empty list, "
             f"such as [{entry_shape}]; there is no all"
         )
+    optional_keys = {COMMENT_KEY}
+    if binary in _EXPECTED_INSTRUMENT_RECORDERS:
+        optional_keys.add(EXPECTED_INSTRUMENT_KEY)
     instruments: list[Any] = []
     seen: list[dict[str, Any]] = []
     for item in value:
         if (
             not isinstance(item, dict)
-            or set(item) - {COMMENT_KEY} != set(native_keys)
+            or set(item) - optional_keys != set(native_keys)
             or not isinstance(item.get(COMMENT_KEY, ""), str)
+            or (
+                EXPECTED_INSTRUMENT_KEY in item
+                and not _valid_native_id(item[EXPECTED_INSTRUMENT_KEY], str)
+            )
             or not all(_valid_native_id(item[key], kind) for key, kind in native_keys.items())
         ):
+            optional_desc = f'a "{COMMENT_KEY}" string'
+            if EXPECTED_INSTRUMENT_KEY in optional_keys:
+                optional_desc += f' and/or "{EXPECTED_INSTRUMENT_KEY}" string'
             raise ValueError(
                 f"recorder {name}: invalid instrument {item!r}; {binary} takes "
-                f"{entry_shape} entries, each optionally with a \"{COMMENT_KEY}\" string"
+                f"{entry_shape} entries, each optionally with {optional_desc}"
             )
         if binary == "univ4_recorder":
             _check_univ4_pool_id(name, item)

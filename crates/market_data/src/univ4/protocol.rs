@@ -33,7 +33,8 @@ pub(crate) struct Univ4;
 /// One entry of the recorded instruments file: a chain, a pool ID on it, and
 /// the pool's key, which must hash to the ID. The instrument ID comes from
 /// the naming rule in `monte_venues::univ4::definition`, never from the
-/// host.
+/// host. An optional `expected_instrument` asserts the resolved instrument ID
+/// at startup and refuses to record if it disagrees.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordedPool {
@@ -44,6 +45,29 @@ pub(crate) struct RecordedPool {
     fee: u32,
     tick_spacing: i32,
     hooks: String,
+    #[serde(default)]
+    expected_instrument: Option<String>,
+}
+
+pub(crate) fn check_expected_instrument(
+    pool_id: &str,
+    resolved: &str,
+    expected: Option<&str>,
+) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if expected.is_empty() || expected != expected.trim() {
+        return Err(anyhow!(
+            "UNIV4 pool {pool_id} has invalid expected_instrument {expected:?}"
+        ));
+    }
+    if resolved != expected {
+        return Err(anyhow!(
+            "UNIV4 pool {pool_id} resolved to {resolved}, not expected_instrument {expected}"
+        ));
+    }
+    Ok(())
 }
 
 impl RecordedPool {
@@ -129,14 +153,16 @@ impl ClmmProtocol for Univ4 {
             .map(RecordedPool::key)
             .collect::<Result<Vec<_>>>()?;
         let mut definitions = Vec::with_capacity(keys.len());
-        for key in &keys {
-            let what = format!("UNIV4 pool {}", key.id_hex());
-            definitions.push(
-                at.resolve(rpc, &what, move |views| async move {
+        for (entry, key) in entries.iter().zip(&keys) {
+            let pool_id = key.id_hex();
+            let what = format!("UNIV4 pool {pool_id}");
+            let def = at
+                .resolve(rpc, &what, move |views| async move {
                     definition::fetch_definition(&views, chain_id, manager, key).await
                 })
-                .await?,
-            );
+                .await?;
+            check_expected_instrument(&pool_id, &def.instrument, entry.expected_instrument.as_deref())?;
+            definitions.push(def);
         }
         Ok(definitions)
     }

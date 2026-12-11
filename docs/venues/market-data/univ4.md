@@ -57,13 +57,16 @@ finalized blocks, the proposed channel):
    "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
    "fee": 500, "tick_spacing": 10,
    "hooks": "0x0000000000000000000000000000000000000000",
+   "expected_instrument": "UNIV4.143.MONUSDC_500",
    "comment": "UNIV4.143.MONUSDC_500"}
   ```
 
   Deployment validation and the recorder both refuse a key that does not
   hash to its pool ID, so a field copied wrong fails before anything
-  records. A pool's key is in the `Initialize` event the pool manager logged
-  when the pool was created.
+  records. An optional `expected_instrument` asserts the instrument ID the
+  recorder resolves on chain and refuses to start if it disagrees. A pool's
+  key is in the `Initialize` event the pool manager logged when the pool was
+  created.
 - **Naming**: `UNIV4.<chain ID>.<BASE><QUOTE>_<fee>`, by the rule in
   `crates/venues/src/clmm/mod.rs`, shared with [UNIV3](univ3.md). The base is
   `currency0` and the quote `currency1`, unless the pool is inverted (below),
@@ -85,17 +88,20 @@ finalized blocks, the proposed channel):
   supported:
   - a pool with hooks, whose hooks can change what a swap does;
   - a pool with a dynamic fee, which only hooks can set.
-- **An inverted pool is recorded.** When `currency0` is a quote currency
-  (USDC, AUSD, USDT, USDT0) and `currency1` is not, the name still puts the
-  non-quote first (`WETHUSDC`, not `USDCWETH`). The pool key stays in
-  address order. The book inverts the price so the named base is
-  `currency1`: each level's price is the reciprocal, its quantity is the
-  `currency1` the pool trades over that tick, and both sides stay best
-  first. Order entry refuses an inverted pool. Uniswap v3 still refuses that
-  pool.
+- **An inverted pool is recorded and tradeable.** Quote currencies have two
+  priority tiers: USD stables (`USDC`, `AUSD`, `USDT`, `USDT0`) above `MON`
+  (native and WMON), above everything else. When `currency0` has strictly
+  higher quote priority than `currency1` (for example `USDC`/`cbBTC` or
+  `MON`/memecoin, while `MON`/`USDC` stays straight), the name puts
+  `currency1` first (`CBBTCUSDC`, `MEMEMON`). The pool key stays in address
+  order. The book inverts the price so the named base is `currency1`: each
+  level's price is the reciprocal, its quantity is the `currency1` the pool
+  trades over that tick, and both sides stay best first. Uniswap v3 still
+  refuses inverted pools.
 - **Market definition**: every segment's header carries the definition under
   `market_definition`: the pool manager, pool ID, both tokens and their
-  decimals, the fee, the tick spacing, and the hooks address.
+  decimals (kept in pool key order), the fee, the tick spacing, the hooks
+  address, and `inverted` (omitted when false).
 - **Quantities are in units of the named base**: `currency0`, or `currency1`
   for an inverted pool. UNIV4 needs no `instrument-metadata.json` entry.
 

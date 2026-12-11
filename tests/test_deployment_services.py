@@ -707,6 +707,46 @@ class DeploymentServicesTests(unittest.TestCase):
                     }
                 )
 
+    def test_univ4_expected_instrument_validation(self) -> None:
+        valid = {**UNIV4_MON_USDC, "expected_instrument": "UNIV4.143.MONUSDC_500"}
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte", "colo": "fal",
+                "recorders": [{"name": "univ4", "binary": "univ4_recorder", "instruments": [valid]}],
+            }
+        )
+        self.assertEqual(config.recorders[0].instruments, (valid,))
+        for bad in ("", " UNIV4.143.MONUSDC_500", 123):
+            with self.assertRaisesRegex(ValueError, "recorder univ4: invalid instrument"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/monte", "colo": "fal",
+                        "recorders": [
+                            {
+                                "name": "univ4",
+                                "binary": "univ4_recorder",
+                                "instruments": [{**UNIV4_MON_USDC, "expected_instrument": bad}],
+                            }
+                        ],
+                    }
+                )
+        # Other recorders do not accept expected_instrument.
+        with self.assertRaisesRegex(ValueError, "recorder kuru2: invalid instrument"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/monte", "colo": "fal",
+                    "recorders": [
+                        {
+                            "name": "kuru2",
+                            "binary": "kuru2_recorder",
+                            "instruments": [
+                                {"market_address": "0xc9de", "expected_instrument": "KURU2.MONUSDC"}
+                            ],
+                        }
+                    ],
+                }
+            )
+
     def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
         with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):
             DeploymentConfig.from_dict(
