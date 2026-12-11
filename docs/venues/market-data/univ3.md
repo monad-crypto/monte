@@ -46,8 +46,10 @@ Shared on-chain recording behavior:
   factory on Monad (`0x204faca1...`, from Uniswap's deployment list), and
   that factory's `getPool(token0, token1, fee)` must name the pool. A fork's
   pool, such as PancakeSwap v3's, is refused.
-- **Pools refused** for their naming: a pool whose `token0` is a quote
-  currency and `token1` is not (WMON/AUSD, where AUSD sorts first).
+- **Pools refused** for their naming: any inverted pool where `token0` has
+  strictly higher quote priority than `token1` under the two-tier rule (USD
+  stables above `MON`/WMON, above other tokens — for example `AUSD/WMON` or
+  `WMON/MEME`).
 - **Market definition**: every segment's header carries the factory, pool
   address, both tokens and their decimals, the fee, and the tick spacing.
 

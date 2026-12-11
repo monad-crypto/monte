@@ -67,7 +67,7 @@ fn read_pair_balances(
                 )));
             }
             let decimals = read_decimals(rpc, token)?;
-            let symbol = read_symbol(rpc, token).unwrap_or_else(|_| token.to_owned());
+            let symbol = read_symbol(rpc, token)?;
             let amount = BigUint::from_bytes_be(&raw[..32]);
             balances.push(WalletBalance {
                 asset: symbol,
@@ -85,6 +85,7 @@ fn read_pair_balances(
             token1,
             &balances[1].asset,
         )
+        .map_err(EvmError::new)?
     {
         balances.swap(0, 1);
     }
@@ -124,8 +125,10 @@ fn format_decimal(amount: BigUint, decimals: u32) -> String {
 mod tests {
     use super::*;
 
+    const NATIVE: &str = "0x0000000000000000000000000000000000000000";
     const USDC: &str = "0x754704bc059f8c67012fed69bc8a327a5aafb603";
     const CBBTC: &str = "0xd18b7ec58cdf4876f6afebd3ed1730e4ce10414b";
+    const MEME: &str = "0x9999999999999999999999999999999999999999";
     const EXECUTOR: &str = "0x00000000000000000000000000000000000000e1";
 
     const USDC_SYMBOL: &str = "0x\
@@ -136,12 +139,21 @@ mod tests {
         0000000000000000000000000000000000000000000000000000000000000020\
         0000000000000000000000000000000000000000000000000000000000000005\
         6362425443000000000000000000000000000000000000000000000000000000";
+    const MEME_SYMBOL: &str = "0x\
+        0000000000000000000000000000000000000000000000000000000000000020\
+        0000000000000000000000000000000000000000000000000000000000000004\
+        4d454d4500000000000000000000000000000000000000000000000000000000";
     const SIX: &str = "0x0000000000000000000000000000000000000000000000000000000000000006";
     const EIGHT: &str = "0x0000000000000000000000000000000000000000000000000000000000000008";
+    const EIGHTEEN: &str = "0x0000000000000000000000000000000000000000000000000000000000000012";
     // 50,000 USDC = 50_000_000_000 = 0xba43b7400
     const USDC_BAL: &str = "0x0000000000000000000000000000000000000000000000000000000ba43b7400";
     // 0.5 cbBTC = 50_000_000 = 0x2faf080
     const CBBTC_BAL: &str = "0x0000000000000000000000000000000000000000000000000000000002faf080";
+    // 100 tokens (18 decimals) = 100e18 = 0x56bc75e2d63100000
+    const HUNDRED_18: &str = "0x0000000000000000000000000000000000000000000000056bc75e2d63100000";
+    // 25 MON (18 decimals) = 25e18 = 0x15af1d78b58c40000
+    const TWENTY_FIVE_MON_HEX: &str = "0x15af1d78b58c40000";
 
     #[test]
     fn inverted_univ4_balances_return_named_base_first() {
@@ -170,5 +182,75 @@ mod tests {
         assert_eq!(balances[0].amount, "0.5");
         assert_eq!(balances[1].asset, "USDC");
         assert_eq!(balances[1].amount, "50000");
+    }
+
+    #[test]
+    fn straight_mon_usdc_keeps_mon_first_and_inverted_mon_meme_puts_meme_first() {
+        let call = |result: &str| ("eth_call", serde_json::json!({ "result": result }));
+
+        // Straight native MON/USDC: MON stays first.
+        let (url, server) = crate::mock_rpc::mock_rpc(vec![
+            ("eth_getBalance", serde_json::json!({ "result": TWENTY_FIVE_MON_HEX })),
+            call(USDC_BAL),
+            call(SIX),
+            call(USDC_SYMBOL),
+        ]);
+        let rpc = JsonRpc::new(&url, None).unwrap();
+        let straight = read_clmm_executor_balances(
+            &rpc,
+            &ClmmBalanceSource::Univ4 {
+                currency0: NATIVE.to_owned(),
+                currency1: USDC.to_owned(),
+                executor: EXECUTOR.to_owned(),
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!((straight[0].asset.as_str(), straight[0].amount.as_str()), ("MON", "25"));
+        assert_eq!((straight[1].asset.as_str(), straight[1].amount.as_str()), ("USDC", "50000"));
+
+        // Inverted native MON/MEME: MEME is named base so it is swapped to index 0.
+        let (url, server) = crate::mock_rpc::mock_rpc(vec![
+            ("eth_getBalance", serde_json::json!({ "result": TWENTY_FIVE_MON_HEX })),
+            call(HUNDRED_18),
+            call(EIGHTEEN),
+            call(MEME_SYMBOL),
+        ]);
+        let rpc = JsonRpc::new(&url, None).unwrap();
+        let inverted = read_clmm_executor_balances(
+            &rpc,
+            &ClmmBalanceSource::Univ4 {
+                currency0: NATIVE.to_owned(),
+                currency1: MEME.to_owned(),
+                executor: EXECUTOR.to_owned(),
+            },
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!((inverted[0].asset.as_str(), inverted[0].amount.as_str()), ("MEME", "100"));
+        assert_eq!((inverted[1].asset.as_str(), inverted[1].amount.as_str()), ("MON", "25"));
+    }
+
+    #[test]
+    fn symbol_rpc_failure_errors_instead_of_silently_misordering_balances() {
+        let call = |result: &str| ("eth_call", serde_json::json!({ "result": result }));
+        let (url, server) = crate::mock_rpc::mock_rpc(vec![
+            ("eth_getBalance", serde_json::json!({ "result": TWENTY_FIVE_MON_HEX })),
+            call(USDC_BAL),
+            call(SIX),
+            ("eth_call", serde_json::json!({ "error": { "code": -32000, "message": "rpc failed" } })),
+        ]);
+        let rpc = JsonRpc::new(&url, None).unwrap();
+        let err = read_clmm_executor_balances(
+            &rpc,
+            &ClmmBalanceSource::Univ4 {
+                currency0: NATIVE.to_owned(),
+                currency1: USDC.to_owned(),
+                executor: EXECUTOR.to_owned(),
+            },
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(err.to_string().contains("rpc failed"), "{err}");
     }
 }

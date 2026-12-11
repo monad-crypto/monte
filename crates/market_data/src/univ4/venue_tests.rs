@@ -350,6 +350,20 @@ fn expected_instrument_is_parsed_and_enforced() {
         check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", Some(" UNIV4.143.MONUSDC_500"))
             .is_err()
     );
+
+    let null_json = format!(
+        r#"{{
+            "chain_id": 143,
+            "pool_id": "{POOL}",
+            "currency0": "0x0000000000000000000000000000000000000000",
+            "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+            "fee": 500,
+            "tick_spacing": 10,
+            "hooks": "0x0000000000000000000000000000000000000000",
+            "expected_instrument": null
+        }}"#
+    );
+    assert!(serde_json::from_str::<RecordedPool>(&null_json).is_err());
 }
 
 #[test]

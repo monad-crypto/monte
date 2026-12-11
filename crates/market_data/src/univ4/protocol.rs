@@ -45,8 +45,15 @@ pub(crate) struct RecordedPool {
     fee: u32,
     tick_spacing: i32,
     hooks: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_non_null_string")]
     expected_instrument: Option<String>,
+}
+
+fn deserialize_non_null_string<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
 }
 
 pub(crate) fn check_expected_instrument(

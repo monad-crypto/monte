@@ -2,7 +2,8 @@
 
 - **Uniswap v4 is an on-chain AMM on Monad.** A pool has no orders, only a
   price and the liquidity positions around it. We record its pools for their
-  prices and depth; nothing trades them.
+  prices and depth; live trading is documented in
+  [UNIV4 Order Entry](../order-entry/univ4.md).
 - **Levels, drawn from the pool.** The book has one level per tick (one basis
   point of price) out to 500 ticks (about 5%) either side of the price. Each
   level holds what the pool would trade across that tick, priced at the

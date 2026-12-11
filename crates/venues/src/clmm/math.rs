@@ -393,5 +393,16 @@ mod tests {
         let actual = BigUint::from_bytes_be(&word);
         let ratio = actual.to_f64().unwrap() / expected.to_f64().unwrap();
         assert!((ratio - 1.0).abs() < 1e-9, "{ratio}");
+
+        // Fractional tick straddling a tick_spacing multiple:
+        // raw tick = -69_080 + 0.3 -> inverted Buy snaps lower UP to -69_070 (lower human price),
+        // inverted Sell snaps upper DOWN to -69_080 (higher human price).
+        let k_tick = -69_080;
+        let raw_frac = 1.0001_f64.powf(k_tick as f64 + 0.3);
+        let human_frac = raw_price_scale(6, 8) / raw_frac;
+        let (bl, bu) = snap_limit_range(Side::Buy, human_frac, 10, 1, 6, 8, true).unwrap();
+        assert_eq!((bl, bu), (k_tick + 10, k_tick + 20));
+        let (sl, su) = snap_limit_range(Side::Sell, human_frac, 10, 1, 6, 8, true).unwrap();
+        assert_eq!((sl, su), (k_tick - 10, k_tick));
     }
 }

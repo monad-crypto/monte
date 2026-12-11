@@ -1,9 +1,11 @@
 //! Shared concentrated-liquidity (Uniswap v3 and v4) naming, math, ABI, and
 //! on-chain order entry on Monad.
 //!
-//! Naming rule: `<VENUE>.<chain ID>.<BASE><QUOTE>_<fee>`. The base is the
-//! non-quote currency. When that currency is `currency1`, the name still
-//! puts it first and the book inverts the pool's price.
+//! Naming rule: `<VENUE>.<chain ID>.<BASE><QUOTE>_<fee>`. Quote priority has
+//! two tiers: USD stables (`USDC`, `AUSD`, `USDT`, `USDT0`) above `MON`
+//! (native and WMON), above everything else. When `currency0` has strictly
+//! higher quote priority than `currency1`, `currency1` is named first as the
+//! base and both the book and order entry invert the pool's price.
 
 pub mod abi;
 pub mod balances;
@@ -95,14 +97,12 @@ pub(crate) fn is_inverted_symbols(
     sym0: &str,
     addr1: &str,
     sym1: &str,
-) -> bool {
+) -> Result<bool, String> {
     let left = display_symbol(addr0, sym0);
     let right = display_symbol(addr1, sym1);
-    let (Ok(left_part), Ok(right_part)) = (symbol_part(venue, &left), symbol_part(venue, &right))
-    else {
-        return false;
-    };
-    quote_priority(&left_part) > quote_priority(&right_part)
+    let left_part = symbol_part(venue, &left)?;
+    let right_part = symbol_part(venue, &right)?;
+    Ok(quote_priority(&left_part) > quote_priority(&right_part))
 }
 
 /// The name of `pool` on `venue` on chain `chain_id`, trading `currency0`

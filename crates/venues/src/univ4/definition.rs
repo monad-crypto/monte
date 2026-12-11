@@ -16,9 +16,10 @@
 //!   its curve a poor picture of what it trades;
 //! - a pool with a dynamic fee, which only hooks can set.
 //!
-//! A pool whose `currency0` is a quote currency and `currency1` is not is
-//! named with `currency1` as the base. The pool key stays in address order,
-//! and the book inverts the price.
+//! A pool whose `currency0` has strictly higher quote priority than
+//! `currency1` (USD stables above `MON`, above other tokens) is named with
+//! `currency1` as the base. The pool key stays in address order, and both the
+//! book and order entry invert the price.
 
 use super::{DYNAMIC_FEE_FLAG, PIPS_DENOMINATOR, PoolKey, Slot0, address_string, state_slot};
 use crate::clmm::orient_pair;
@@ -66,10 +67,11 @@ pub struct MarketDefinition {
     pub tick_spacing: i32,
     /// Always the zero address: a pool with hooks is refused.
     pub hooks: String,
-    /// `currency0` is a quote currency. `base_token` is still `currency0`,
-    /// so the pool key hashes, and the book inverts the price. Omitted when
-    /// false, so a straight pool's header still reads in older readers,
-    /// which deny unknown fields.
+    /// `currency0` has strictly higher quote priority than `currency1`.
+    /// `base_token` is still `currency0`, so the pool key hashes, and both
+    /// the book and order entry invert the price. Omitted when false, so a
+    /// straight pool's header still reads in older readers, which deny
+    /// unknown fields.
     #[serde(default, skip_serializing_if = "is_false")]
     pub inverted: bool,
 }

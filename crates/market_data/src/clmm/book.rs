@@ -171,8 +171,9 @@ impl PoolBook {
         })
     }
 
-    /// A swap's trade, from the swapper's side: a swapper who got `currency0`
-    /// bought it. `None` for a swap that moved nothing of one side.
+    /// A swap's trade, from the swapper's side: a swapper who got the named
+    /// base (`currency0`, or `currency1` when inverted) bought it. `None` for
+    /// a swap that moved nothing of one side.
     fn trade(&self, amount0: i128, amount1: i128, timestamp_ns: u64) -> Option<TradeUpdate> {
         if amount0 == 0 || amount1 == 0 {
             return None;
@@ -277,9 +278,9 @@ impl PoolBook {
 
     /// A pool whose base is `currency1` is drawn with that token as the base.
     /// The pool's own price is base per quote, so each level's price flips
-    /// and the two sides swap. Keys are negated so each side's map still
-    /// runs from its worst price to its best, as a straight pool's does: the
-    /// snapshot and [`diff`] read the maps in key order.
+    /// and the two sides swap. Keys are negated so both maps still run in
+    /// ascending price order (bids worst-to-best, asks best-to-worst), as
+    /// `book_snapshot` expects.
     fn orient(&self, bids: Levels, asks: Levels) -> (Levels, Levels) {
         if !self.market.inverted {
             return (bids, asks);

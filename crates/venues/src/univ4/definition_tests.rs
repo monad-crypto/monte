@@ -312,7 +312,7 @@ fn order_entry_resolves_inverted_and_straight_pools() {
 
 /// Two-tier quote priority: USD stables (tier 2) > MON/WMON (tier 1) > other (tier 0).
 #[test]
-fn mon_is_tier_two_quote_currency() {
+fn mon_is_secondary_quote_currency() {
     let meme = "0x9999999999999999999999999999999999999999";
     let wmon = crate::clmm::MONAD_WRAPPED_NATIVE;
     let ausd = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";
