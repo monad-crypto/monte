@@ -230,7 +230,13 @@ MONTE_PAPER_SETTINGS=paper-run/paper.json cargo run --release --bin monte_bot --
 The read-only portfolio portal defaults to `http://127.0.0.1:8788`, with
 `/api/state`, `/api/parameters` and `/api/health`. Its native price/order grid uses
 the existing LiveViewer on port8787. Forward both ports when using SSH. Parameters
-are displayed, not interactive controls. Review generated fee, grid, latency,
+are displayed, not interactive controls. Portfolio charts default to the full
+current session, including rotated telemetry segments, with bounded min/max
+rendering, labeled gaps, Toronto date/time axes and timestamp tooltips. The
+portal's native grid uses `paper_history=1&window=all` to bootstrap sampled
+historical native microprice/fair value and recorded order lifetimes/fills from
+`/api/market-history`; refreshing does not restart the simulated strategy.
+Historical prices are sampled, not recovered tick data. Review generated fee, grid, latency,
 virtual budget and range assumptions before use; they are not optimized values.
 
 The optional portfolio policy reserves all pending order exposure, including

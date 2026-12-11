@@ -78,6 +78,52 @@ class PortfolioViewerTests(unittest.TestCase):
             other=root/'new-portfolio.latest.json'
             (root/'new-portfolio.jsonl').write_text(''.join(json.dumps(sample(t,0,0))+'\n' for t in range(1,1803)))
             pnl,exposure=history.read(other)
-            self.assertEqual(len(exposure),1800)
-            self.assertEqual(exposure[0]['timestamp_ns'],3*10**9)
+            self.assertEqual(history.metadata['total_samples'],1802)
+            self.assertLessEqual(len(exposure),1792)
+            self.assertEqual(exposure[0]['timestamp_ns'],1*10**9)
+            self.assertEqual(exposure[-1]['timestamp_ns'],1802*10**9)
             self.assertEqual(exposure[-1]['assets']['HYPERLIQUID.BTCUSDCP'],0)
+
+    def test_full_history_keeps_both_extrema_and_underlying_gap(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory);base=root/'session-portfolio.jsonl';latest=root/'session-portfolio.latest.json'
+            rows=[]
+            for i in range(5000):
+                value=9000 if i==2345 else -8000 if i==2346 else 10
+                rows.append(dict(market_time_ns=(i+1)*10**9,pnl_after_fees=value,
+                    net_exposure=value,gross_exposure=abs(value),markets=[dict(
+                    instrument='HYPERLIQUID.'+asset+'USDCP',position_usd=value if asset=='BTC' else 0,
+                    valid=i!=2617) for asset in ('BTC','ETH','SOL')]))
+            base.write_text(''.join(json.dumps(r)+'\n' for r in rows[:2500]))
+            (root/'session-portfolio.0001.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows[2500:]))
+            history=module.TelemetryHistory();pnl,exposure=history.read(latest)
+            self.assertEqual(history.metadata['total_samples'],5000)
+            self.assertEqual((pnl[0][0],pnl[-1][0]),(10**9,5000*10**9))
+            self.assertIn(9000,[p[1] for p in pnl]);self.assertIn(-8000,[p[1] for p in pnl])
+            self.assertLessEqual(len(pnl),1792)
+            self.assertTrue(any(p['breaks']['net'] for p in exposure if 2618*10**9<p['timestamp_ns']<2700*10**9))
+
+    def test_market_bootstrap_reconstructs_recorded_partial_fill_and_cancel(self):
+        import csv
+        with TemporaryDirectory() as directory:
+            root=Path(directory);prefix='paper-session';instrument='HYPERLIQUID.BTCUSDCP'
+            (root/'manifest.json').write_text(json.dumps(dict(run_id='run',parameters={},assumptions='',limitations='')))
+            (root/'runtime.json').write_text(json.dumps(dict(strategy_id='MarketMakingV1:paper')))
+            row=dict(market_time_ns=4*10**9,pnl_after_fees=1,net_exposure=40,gross_exposure=40,
+                markets=[dict(instrument='HYPERLIQUID.'+a+'USDCP',valid=True,position_usd=40 if a=='BTC' else 0,pnl_mark_price=100,fair_value=101) for a in ('BTC','ETH','SOL')])
+            (root/(prefix+'-portfolio.jsonl')).write_text(json.dumps(row)+'\n')
+            (root/(prefix+'-portfolio.latest.json')).write_text(json.dumps(row))
+            fields=['timestamp','action_type','response_type','internal_order_id','actor_id','instrument','side','price','quantity','remaining_quantity']
+            for kind,events in [('actions',[(1e9,'submit',1,1),(3e9,'cancel',1,1)]),('responses',[(1.1e9,'accepted',1,1),(2e9,'fill',.4,.6),(3.1e9,'cancel_accepted',.6,.6)])]:
+                with (root/(prefix+'-'+kind+'.csv')).open('w') as stream:
+                    writer=csv.DictWriter(stream,fieldnames=fields);writer.writeheader()
+                    for stamp,event,qty,remaining in events:
+                        writer.writerow(dict(timestamp=int(stamp),**{('action_type' if kind=='actions' else 'response_type'):event},internal_order_id='1',actor_id='q',instrument=instrument,side='buy',price=100,quantity=qty,remaining_quantity=remaining))
+            paper=module.LivePaper(root);data=paper.market_history();entry=data['entries'][instrument]
+            self.assertEqual((data['start_ms'],data['end_ms']),(4000,4000))
+            self.assertEqual(entry['samples'][0]['mark'],100)
+            order=entry['orders'][0]
+            self.assertEqual((order['submitMs'],order['startMs'],order['cancelRequestedMs'],order['endMs']),(1000,1100,3000,3100))
+            self.assertEqual(order['filledQty'],.4)
+            self.assertEqual(entry['fills'][0]['t'],2000)
+            self.assertEqual(len(paper.market_history()['entries'][instrument]['fills']),1)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
+from array import array
 import math
 from threading import Lock
 from bisect import bisect_right
@@ -66,12 +66,42 @@ class Replay:
 
 
 class TelemetryHistory:
-    """Last1,800 actual native samples; read append-only segments incrementally."""
+    """All session samples in bounded compact columns; extrema-preserving output."""
+    ASSETS = ('HYPERLIQUID.BTCUSDCP', 'HYPERLIQUID.ETHUSDCP', 'HYPERLIQUID.SOLUSDCP')
+    MAX_SAMPLES = 1_048_576  # <160MiB compact cache; never silently drop history.
+
     def __init__(self):
         self.session = None
         self.offsets = {}
-        self.rows = deque(maxlen=1800)
         self.lock = Lock()
+        self.metadata = {}
+        self._reset()
+
+    def _reset(self):
+        self.times = array('q')
+        self.values = [array('d') for _ in range(12)]
+        self.gaps = [array('I') for _ in range(12)]
+        self.offsets.clear()
+
+    def _append(self, row):
+        stamp = row['market_time_ns']
+        if self.times and stamp <= self.times[-1]:
+            return
+        if len(self.times) >= self.MAX_SAMPLES:
+            raise ValueError('Full-session history cache limit reached; history was not truncated')
+        markets = {m.get('instrument'): m for m in row.get('markets', [])}
+        assets = [markets.get(i, {}) for i in self.ASSETS]
+        vals = [m.get('position_usd') if m.get('valid') else None for m in assets]
+        valid = all(isinstance(v, (int, float)) and math.isfinite(v) for v in vals)
+        vals = [row.get('pnl_after_fees') if valid else None, row.get('net_exposure') if valid else None,
+                row.get('gross_exposure') if valid else None] + vals
+        vals += [v for m in assets for v in (m.get('pnl_mark_price') if m.get('valid') else None, m.get('fair_value') if m.get('valid') else None)]
+        hole = bool(self.times and stamp-self.times[-1] > 3_000_000_000)
+        self.times.append(stamp)
+        for column, gaps, value in zip(self.values, self.gaps, vals):
+            value = value if isinstance(value, (int, float)) and math.isfinite(value) else math.nan
+            column.append(value)
+            gaps.append((gaps[-1] if gaps else 0) + int(hole or math.isnan(value)))
 
     def read(self, latest, cutoff=None):
         with self.lock:
@@ -81,53 +111,50 @@ class TelemetryHistory:
             files = [p for p in files if p.exists()]
             if self.session != prefix:
                 self.session = prefix
-                self.rows.clear()
-                self.offsets.clear()
-                budget = 32 * 1024**2
-                for path in reversed(files):
-                    size = path.stat().st_size
-                    start = max(0, size-budget)
-                    self.offsets[path] = start
-                    budget = max(0, budget-size)
-                    if start and start < size:
-                        with path.open('rb') as stream:
-                            stream.seek(start)
-                            stream.readline()
-                            self.offsets[path] = stream.tell()
+                self._reset()
             for path in files:
                 with path.open('rb') as stream:
                     stream.seek(self.offsets.get(path, 0))
                     while True:
                         line = stream.readline(1024**2)
                         if not line.endswith(b'\n'):
-                            break  # Keep a partial append for the next poll.
+                            break
                         self.offsets[path] = stream.tell()
                         try:
-                            row = json.loads(line)
-                            stamp = row['market_time_ns']
-                        except (ValueError, KeyError):
-                            continue
-                        if not self.rows or stamp > self.rows[-1]['market_time_ns']:
-                            self.rows.append(row)
+                            self._append(json.loads(line))
+                        except (ValueError, KeyError) as error:
+                            if 'cache limit' in str(error):
+                                raise
             if not files:
-                row = json.loads(latest.read_text())
-                if not self.rows or row['market_time_ns'] != self.rows[-1]['market_time_ns']:
-                    self.rows.append(row)
+                self._append(json.loads(latest.read_text()))
+            count = bisect_right(self.times, cutoff) if cutoff is not None else len(self.times)
+            indices = set()
+            # Keep both ends and every metric's minimum/maximum in64 buckets.
+            width = max(1, math.ceil(count/64))
+            for start in range(0, count, width):
+                end = min(count, start+width)
+                indices.update((start, end-1))
+                for values in self.values:
+                    candidates = [i for i in range(start, end) if math.isfinite(values[i])]
+                    if candidates:
+                        indices.add(min(candidates, key=values.__getitem__))
+                        indices.add(max(candidates, key=values.__getitem__))
+            selected = sorted(indices)
+            self.selected = selected
             pnl, exposure = [], []
-            for row in self.rows:
-                if cutoff is not None and row['market_time_ns'] > cutoff:
-                    continue
-                assets = {}
-                for market in row.get('markets', []):
-                    if not market.get('instrument'):
-                        continue
-                    value = market.get('position_usd')
-                    assets[market['instrument']] = value if market.get('valid') and isinstance(value, (float, int)) and math.isfinite(value) else None
-                valid = len(assets) == 3 and all(v is not None for v in assets.values())
-                exposure.append(dict(timestamp_ns=row['market_time_ns'],
-                    net=row.get('net_exposure') if valid else None,
-                    gross=row.get('gross_exposure') if valid else None, assets=assets))
-                pnl.append([row['market_time_ns'], row.get('pnl_after_fees')])
+            previous = None
+            for i in selected:
+                values = [column[i] if math.isfinite(column[i]) else None for column in self.values]
+                breaks = [previous is None or gaps[i] != gaps[previous] for gaps in self.gaps]
+                pnl.append([self.times[i], values[0], breaks[0]])
+                exposure.append(dict(timestamp_ns=self.times[i], net=values[1], gross=values[2],
+                    assets=dict(zip(self.ASSETS, values[3:6])),
+                    breaks=dict(net=breaks[1], gross=breaks[2], assets=dict(zip(self.ASSETS, breaks[3:6])))))
+                previous = i
+            self.metadata = dict(scope='full current session', total_samples=count,
+                rendered_samples=len(selected), downsampled=len(selected)<count,
+                start_ns=self.times[0] if count else None, end_ns=self.times[count-1] if count else None,
+                method='64 buckets; first/last and each metric min/max; underlying gaps preserved')
             return pnl, exposure
 
 
@@ -137,14 +164,24 @@ class LivePaper:
         self.manifest=json.loads((self.directory/'manifest.json').read_text())
         self.history=[]
         self.telemetry_history=TelemetryHistory()
+        self.audit_offsets={}
+        self.audit_orders={}
+        self.audit_fills=[]
+        self.audit_lock=Lock()
+        self.state_lock=Lock()
 
     def state(self):
+        with self.state_lock:
+            return self._state()
+
+    def _state(self):
         paths=sorted(self.directory.glob('*-portfolio.latest.json'))
         if not paths:
             return dict(status='warming up',execution_mode='LIVE PAPER · real incoming feeds · simulated execution',
                 market_time_ns=time.time_ns(),snapshot_time_ns=0,parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],
                 limitations=self.manifest['limitations'],run_id=self.manifest['run_id'],events=[],markets=[])
         state=json.loads(paths[-1].read_text())
+        state['native_session_id']=paths[-1].name.removesuffix('-portfolio.latest.json')
         age=(time.time_ns()-state['market_time_ns'])/1e9
         state.update(status='attention' if age>5 else ('running' if all(m.get('valid') for m in state.get('markets',[])) else 'warming up / paused'),
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
@@ -156,7 +193,7 @@ class LivePaper:
         pnl, exposure = self.telemetry_history.read(paths[-1], state['market_time_ns'])
         state['pnl_history'] = pnl
         state['exposure_history'] = exposure
-        state['history_retention_samples'] = 1800
+        state['history_metadata'] = dict(self.telemetry_history.metadata)
         events=[]
         for path in sorted(self.directory.glob('*-actions.csv'))+sorted(self.directory.glob('*-responses.csv')):
             import csv,io
@@ -173,6 +210,71 @@ class LivePaper:
         return state
 
 
+    def market_history(self):
+        with self.audit_lock:
+            return self._market_history()
+
+    def _market_history(self):
+        import csv
+        import io
+        state = self.state()
+        latest = sorted(self.directory.glob('*-portfolio.latest.json'))[-1]
+        prefix = latest.name.removesuffix('-portfolio.latest.json')
+        strategy = json.loads((self.directory/'runtime.json').read_text())['strategy_id']
+        history = self.telemetry_history
+        with history.lock:
+            count=bisect_right(history.times,state['market_time_ns'])
+            selected=sorted(set([i for i in history.selected if i<count]+([count-1] if count else [])))
+            entries = {}
+            for k, instrument in enumerate(history.ASSETS):
+                entries[instrument] = dict(samples=[dict(t=history.times[i]/1e6,bid=None,ask=None,
+                    mark=history.values[6+2*k][i] if math.isfinite(history.values[6+2*k][i]) else None,
+                    fvs={strategy:history.values[7+2*k][i] if math.isfinite(history.values[7+2*k][i]) else None},
+                    breakBefore=any(history.gaps[c][i]!=history.gaps[c][selected[n-1]] for c in (6+2*k,7+2*k)) if n else True)
+                    for n,i in enumerate(selected)], orders=[], fills=[])
+        for kind in ('actions','responses'):
+            path=self.directory/(prefix+'-'+kind+'.csv')
+            if not path.exists():continue
+            with path.open() as stream:
+                header=stream.readline()
+                stream.seek(self.audit_offsets.get(path,stream.tell()))
+                while True:
+                    line=stream.readline()
+                    if not line.endswith('\n'):break
+                    row=next(csv.DictReader(io.StringIO(header+line)))
+                    if int(row['timestamp'])>state['market_time_ns']:break
+                    self.audit_offsets[path]=stream.tell()
+                    instrument=row.get('instrument')
+                    if instrument not in entries:continue
+                    numeric=row['internal_order_id'];oid='|'.join((strategy,row['actor_id'],row['side'],numeric))
+                    if oid not in self.audit_orders:
+                        if len(self.audit_orders)>=200000:raise ValueError('Recorded order history limit reached; no history silently cropped')
+                        self.audit_orders[oid]=dict(id=oid,instrument=instrument,side=row['side'],price=float(row.get('price') or 0),qty=float(row.get('quantity') or 0),filledQty=0,startMs=None,endMs=None,outcome='pending')
+                    order=self.audit_orders[oid];stamp=int(row['timestamp'])/1e6
+                    event=row.get('action_type') or row.get('response_type')
+                    if event=='submit':order['submitMs']=stamp
+                    elif event=='cancel':order['cancelRequestedMs']=stamp
+                    elif event=='accepted':order.update(startMs=stamp,outcome='active',price=float(row['price']),qty=float(row['remaining_quantity']))
+                    elif event=='fill':
+                        quantity=float(row['quantity']);order['filledQty']+=quantity;order['qty']=float(row['remaining_quantity'])
+                        if len(self.audit_fills)>=200000:raise ValueError('Recorded fill history limit reached; no history silently cropped')
+                        self.audit_fills.append(dict(t=stamp,side=row['side'],price=float(row['price']),qty=quantity,orderId=oid,instrument=instrument))
+                        if float(row['remaining_quantity'])<=0:order.update(endMs=stamp,outcome='filled')
+                    elif event in ('cancel_accepted','expired','rejected'):
+                        order.update(endMs=stamp,outcome=event)
+        for order in self.audit_orders.values():
+            if order['startMs'] is not None and order['startMs']<=state['market_time_ns']/1e6:
+                copy=dict(order)
+                if copy['endMs'] is not None and copy['endMs']>state['market_time_ns']/1e6:copy.update(endMs=None,outcome='active')
+                entries[order['instrument']]['orders'].append(copy)
+        for fill in self.audit_fills:
+            if fill['t']<=state['market_time_ns']/1e6:entries[fill['instrument']]['fills'].append(fill)
+        return dict(session_id=prefix,strategy_id=strategy,start_ms=state['history_metadata']['start_ns']/1e6,
+            end_ms=state['history_metadata']['end_ns']/1e6,entries=entries,
+            label='Sampled historical prices (1s native microprice / fair value; extrema-preserving display), recorded order events',
+            history_metadata=state['history_metadata'])
+
+
 class Handler(BaseHTTPRequestHandler):
     def __init__(self, *args, replay: Replay, **kwargs):
         self.replay = replay
@@ -183,6 +285,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             body = Path(__file__).with_name("index.html").read_bytes()
             kind = "text/html; charset=utf-8"
+        elif path == "/api/market-history":
+            body = json.dumps(self.replay.market_history(), allow_nan=False).encode()
+            kind = "application/json"
         elif path == "/api/state":
             body = json.dumps(self.replay.state(), allow_nan=False).encode()
             kind = "application/json"
@@ -200,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if self.headers.get("Origin") in ("http://127.0.0.1:8787", "http://localhost:8787"):
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         try:

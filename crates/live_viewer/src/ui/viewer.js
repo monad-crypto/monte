@@ -12,7 +12,7 @@ const URL_PARAM_VIEW = "view";
 const URL_PARAM_WINDOW = "window";
 const URL_PARAM_EXPANDED = "expanded";
 const URL_PARAM_ORDERS = "orders";
-const MARKET_WINDOWS = { "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000 };
+const MARKET_WINDOWS = { "all": 0, "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000 };
 const marketChartHistory = new window.MarketChartHistory();
 const expandedLadders = new Set(initialListParam(URL_PARAM_EXPANDED));
 const selectedMarketStrategy = new Map();
@@ -28,7 +28,7 @@ const LADDER_DENSITIES = [
 const manualLadderDensity = new Map(); // canonicalInstrument -> index in LADDER_DENSITIES
 const initialViewParam = new URLSearchParams(window.location.search).get(URL_PARAM_VIEW);
 let marketView = (initialViewParam === "grid" || initialViewParam === "both") ? initialViewParam : "ladders";
-let marketWindowMs = MARKET_WINDOWS[new URLSearchParams(window.location.search).get(URL_PARAM_WINDOW)] || 300000;
+let marketWindowMs = MARKET_WINDOWS[new URLSearchParams(window.location.search).get(URL_PARAM_WINDOW)] ?? 300000;
 let marketShowOrders = new URLSearchParams(window.location.search).get(URL_PARAM_ORDERS) !== "0";
 function initialListParam(name) {
   const raw = new URLSearchParams(window.location.search).get(name) || "";
@@ -601,7 +601,7 @@ document.addEventListener("click", event => {
   const winBtn = event.target.closest("[data-market-window]");
   if (winBtn) {
     const ms = Number(winBtn.dataset.marketWindow);
-    if (Number.isFinite(ms) && ms > 0) {
+    if (Number.isFinite(ms) && ms >= 0) {
       marketWindowMs = ms;
       syncMarketToolbarState();
       syncUrlParams();
@@ -1209,9 +1209,11 @@ async function loadChartHistory() {
   const strategyId = chartStrategyId;
   const token = ++chartRequestToken;
   try {
-    const response = await fetch(`/strategy-history?strategy_id=${encodeURIComponent(strategyId)}`);
+    const paperMode = new URLSearchParams(location.search).get('paper_history') === '1' && strategyId === 'MarketMakingV1:paper';
+    const response = await fetch(paperMode ? `${location.protocol}//${location.hostname}:8788/api/state` : `/strategy-history?strategy_id=${encodeURIComponent(strategyId)}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.json();
+    const data = await response.json();
+    const body = paperMode ? {strategy_id:strategyId,session_id:data.native_session_id,sample_interval_ms:1000,capacity:5000,horizons_seconds:[],points:data.pnl_history.map(p=>({timestamp_ns:p[0],pnl:p[1],drawdown:null,markouts:[]}))} : data;
     if (token !== chartRequestToken || strategyId !== chartStrategyId) return;
     chartHistory = body;
     chartLatest = null;
@@ -1784,7 +1786,7 @@ function drawVisibleMarketCharts() {
     window.drawMarketCanvas(canvas, tip, {
       entry,
       stratId,
-      windowMs: marketWindowMs,
+      windowMs: marketWindowMs === 0 ? Math.max(1000, nowMs-(entry?.samples[0]?.t ?? nowMs)) : marketWindowMs,
       nowMs,
       compact,
       hover: marketChartHover.get(inst) || null,
@@ -2456,3 +2458,41 @@ updatePanelVisibility();
 render();
 renderLog();
 renderChartPanel();
+
+// Optional local paper-audit bootstrap. Historical mark prices are sampled,
+// never fabricated bid/ask ticks; order lifetimes/fills come from native CSV.
+const paperHistoryEnabled = new URLSearchParams(location.search).get('paper_history') === '1';
+let paperHistorySession = '', paperHistoryLoading = false;
+async function loadPaperMarketHistory() {
+  if (!paperHistoryEnabled || paperHistoryLoading) return;
+  const strategy = Array.from(strategies.values()).find(s => s.strategy_id === 'MarketMakingV1:paper');
+  if (!strategy || strategy.session_id === paperHistorySession) return;
+  paperHistoryLoading = true;
+  let banner = document.getElementById('paper-history-status');
+  if (!banner) { banner=document.createElement('div');banner.id='paper-history-status';banner.style.cssText='padding:8px 12px;color:var(--secondary);font-size:12px';document.body.prepend(banner); }
+  banner.textContent='Loading full-session recorded paper history…';
+  try {
+    const response=await fetch(`${location.protocol}//${location.hostname}:8788/api/market-history`);
+    if (!response.ok) throw Error(`history HTTP ${response.status}`);
+    const data=await response.json();
+    if (data.session_id!==strategy.session_id) throw Error('History session differs from live strategy; waiting for matching status');
+    marketChartHistory.retentionMs=Infinity;
+    for (const [instrument,source] of Object.entries(data.entries)) {
+      const entry=marketChartHistory.ensure(instrument),live=entry.samples.filter(s=>s.t>data.end_ms);
+      entry.samples=source.samples.concat(live);
+      const previous=entry.orders.get(data.strategy_id),records=new Map(source.orders.map(r=>[r.id,r]));
+      for(const record of previous?.history||[]) if(record.startMs>data.end_ms&&!records.has(record.id))records.set(record.id,record);
+      const history=Array.from(records.values()).sort((a,b)=>a.startMs-b.startMs);
+      entry.orders.set(data.strategy_id,{history,active:new Map(history.filter(r=>r.endMs==null).map(r=>[r.id,r]))});
+      const oldFills=entry.fills.get(data.strategy_id),events=source.fills.concat((oldFills?.events||[]).filter(f=>f.t>data.end_ms)).sort((a,b)=>a.t-b.t);
+      entry.fills.set(data.strategy_id,{events,seenFilledQty:new Map(history.map(r=>[r.id,r.filledQty]))});
+    }
+    paperHistorySession=data.session_id;
+    const stamp=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',dateStyle:'medium',timeStyle:'long'}).format(new Date(t));
+    banner.textContent=`${data.label}. Full session ${stamp(data.start_ms)} → ${stamp(data.end_ms)} (Toronto). Purple = sampled native microprice; green = fair value; blue/red = live bid/ask. Historical orders/fills use recorded event times.`;
+    window.paperHistoryBootstrap={session_id:data.session_id,start_ms:data.start_ms,end_ms:data.end_ms,orders:Object.values(data.entries).reduce((n,e)=>n+e.orders.length,0),fills:Object.values(data.entries).reduce((n,e)=>n+e.fills.length,0)};
+    drawVisibleMarketCharts();
+  } catch(error) { banner.textContent=`Recorded history unavailable: ${error.message}. Live strategy has not restarted.`; }
+  finally { paperHistoryLoading=false; }
+}
+if(paperHistoryEnabled) { loadPaperMarketHistory();window.setInterval(loadPaperMarketHistory,3000); }

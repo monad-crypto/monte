@@ -211,6 +211,7 @@ class MarketChartHistory {
   constructor() {
     // instrument -> { samples: [{ t, bid, ask, fvs }], orders: Map<strategyId, { active: Map<id, rec>, history: rec[] }> }
     this.byInstrument = new Map();
+    this.retentionMs = MAX_MARKET_HISTORY_MS;
   }
 
   ensure(instrument) {
@@ -246,7 +247,7 @@ class MarketChartHistory {
 
   recordSnapshot(nowMs, books, strategies, helpers) {
     const { canonicalInstrument, strategyTelemetryStatus, finiteOrNull } = helpers;
-    const cutoff = nowMs - MAX_MARKET_HISTORY_MS;
+    const cutoff = nowMs - this.retentionMs;
 
     // Gather per-instrument fair values, active orders, and recently filled orders from online strategies
     const fvByInst = new Map();       // inst -> { [strategyId]: number | null }
@@ -299,7 +300,9 @@ class MarketChartHistory {
       const bid = book.valid === false ? null : finiteOrNull(book.bids?.[0]?.price);
       const ask = book.valid === false ? null : finiteOrNull(book.asks?.[0]?.price);
       const fvs = fvByInst.get(inst) || {};
-      entry.samples.push({ t: nowMs, bid, ask, fvs });
+      if (this.retentionMs === Infinity && entry.samples.length && nowMs-entry.samples[entry.samples.length-1].t < 1000) {
+        entry.samples[entry.samples.length-1]={t:nowMs,bid,ask,fvs};
+      } else entry.samples.push({ t: nowMs, bid, ask, fvs });
       while (entry.samples.length > 0 && entry.samples[0].t < cutoff) {
         entry.samples.shift();
       }
@@ -528,6 +531,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
   } else {
     for (let i = visStart; i < samples.length; i++) {
       const s = samples[i];
+      if (s.mark != null) { yMin=Math.min(yMin,s.mark); yMax=Math.max(yMax,s.mark); }
       if (s.bid != null && s.bid < yMin) yMin = s.bid;
       if (s.bid != null && s.bid > yMax) yMax = s.bid;
       if (s.ask != null && s.ask < yMin) yMin = s.ask;
@@ -622,7 +626,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
     }
   }
 
-  const xSteps = compact ? 3 : 4;
+  const xSteps = compact ? 1 : 2;
   for (let i = 0; i <= xSteps; i++) {
     const t = t0 + ((t1 - t0) * i) / xSteps;
     const x = Math.round(xOf(t)) + 0.5;
@@ -630,9 +634,10 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
     ctx.moveTo(x, pad.top);
     ctx.lineTo(x, pad.top + plotH);
     ctx.stroke();
-    const label = new Date(t).toTimeString().slice(0, 5);
-    const lx = Math.min(width - 34, Math.max(pad.left, x - 14));
-    ctx.fillText(label, lx, pad.top + plotH + 14);
+    const label = new Intl.DateTimeFormat("en-CA",{timeZone:"America/Toronto",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false,timeZoneName:"short"}).format(new Date(t));
+    ctx.textAlign = i === 0 ? "left" : i === xSteps ? "right" : "center";
+    ctx.fillText(label, x, pad.top + plotH + 14);
+    ctx.textAlign = "left";
   }
 
   ctx.save();
@@ -681,6 +686,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
     for (let i = visStart; i < samples.length; i++) {
       const s = samples[i];
       const v = accessor(s);
+      if (s.breakBefore) started=false;
       if (v == null) { started = false; continue; }
       const x = xOf(s.t);
       const y = yOf(v);
@@ -695,6 +701,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
     ctx.stroke();
   }
 
+  drawStep(s => s.mark, "#c6a1ff", 1.5);
   drawStep(s => s.bid, colors.bid, 1.5);
   drawStep(s => s.ask, colors.ask, 1.5);
   if (stratId) drawStep(s => s.fvs[stratId], colors.fv, 1.75);
@@ -747,7 +754,8 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
       if (diff < bestDiff) { bestDiff = diff; nearest = samples[i]; }
     }
     if (nearest && tooltipEl) {
-      const lines = [new Date(nearest.t).toTimeString().slice(0, 8)];
+      const lines = [new Intl.DateTimeFormat("en-CA",{timeZone:"America/Toronto",dateStyle:"medium",timeStyle:"long"}).format(new Date(nearest.t)),new Date(nearest.t).toISOString()];
+      if (nearest.mark != null) lines.push(`Sampled native microprice: ${formatPrice(nearest.mark)}`);
       if (nearest.ask != null) lines.push(`Ask: ${formatPrice(nearest.ask)}`);
       if (nearest.bid != null) {
         const spr = nearest.ask != null && nearest.bid > 0
