@@ -211,7 +211,7 @@ class LivePaper:
         state=json.loads(paths[-1].read_text())
         state['native_session_id']=paths[-1].name.removesuffix('-portfolio.latest.json')
         age=(time.time_ns()-state['market_time_ns'])/1e9
-        state.update(status='attention' if age>5 else ('stopped' if state.get('strategy_mode')=='Stopped' else ('running' if all(m.get('valid') for m in state.get('markets',[])) else 'warming up / paused')),
+        state.update(status='attention' if age>5 else ('stopped' if state.get('strategy_mode')=='Stopped' else ('running' if all(m.get('valid') for m in state.get('markets',[])) else ('warming up / partial' if state.get('open_order_count',0)>0 else 'warming up / paused'))),
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
             snapshot_time_ns=state['market_time_ns'],run_id=self.manifest['run_id'],
             parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],limitations=self.manifest['limitations'],progress=0)
@@ -229,7 +229,7 @@ class LivePaper:
         state['pause_reason']='; '.join(v.get('reason','storage guard stopped') for v in state['storage'].values() if v.get('reason'))
         recovery=state.get('data_recovery') or {}
         if age <= 5 and state.get('strategy_mode') != 'Stopped' and (recovery.get('draining_backlog') or (recovery.get('awaiting_snapshots',0) and not all(m.get('valid') for m in state.get('markets',[])))):
-            state['status']='warming up / paused'
+            state['status']='warming up / partial' if state.get('open_order_count',0)>0 and not recovery.get('draining_backlog') else 'warming up / paused'
             state['pause_reason']=f"Delivery backlog recovery: {recovery.get('awaiting_snapshots',0)} feeds awaiting fresh full snapshots; portfolio preserved"
         state['cached_strategy_mode'] = state.get('strategy_mode')
         if age > 5:

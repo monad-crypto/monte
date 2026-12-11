@@ -21,6 +21,11 @@ class PortfolioViewerTests(unittest.TestCase):
                 state=module.LivePaper(root).state()
             self.assertEqual(state['status'],'warming up / paused')
             self.assertIn('8 feeds awaiting fresh full snapshots',state['pause_reason'])
+            snapshot=json.loads((root/'session-portfolio.latest.json').read_text());snapshot['markets']=[dict(valid=True),dict(valid=False)];snapshot['open_order_count']=2;snapshot['data_recovery']['draining_backlog']=False
+            (root/'session-portfolio.latest.json').write_text(json.dumps(snapshot))
+            with patch.object(module.time,'time_ns',return_value=2*10**9):
+                self.assertEqual(module.LivePaper(root).state()['status'],'warming up / partial')
+            snapshot['markets']=[dict(valid=True)];(root/'session-portfolio.latest.json').write_text(json.dumps(snapshot))
             snapshot=json.loads((root/'session-portfolio.latest.json').read_text());snapshot['data_recovery']['draining_backlog']=False
             (root/'session-portfolio.latest.json').write_text(json.dumps(snapshot))
             with patch.object(module.time,'time_ns',return_value=2*10**9):

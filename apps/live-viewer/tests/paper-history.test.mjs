@@ -105,3 +105,16 @@ test('offline paper strategy keeps recorded orders and fills selected without be
  history.fullSessionInstruments=null;
  assert.equal(context.chosenStrategyIdForInstrument('TEST.USD'),null);
 });
+
+test('persisted paper history bootstraps after a viewer restart without cached NATS strategy status',async()=>{
+ const viewer=readFileSync(new URL('../../../crates/live_viewer/src/ui/viewer.js',import.meta.url),'utf8');
+ const banner={textContent:''},data={session_id:'archived-session',strategy_id:'MarketMakingV1:paper',start_ms:1000,end_ms:2000,label:'Recorded paper',entries:{'TEST.USD':{samples:[{t:1000,mark:100,fvs:{}}],orders:[{id:'filled-old-order',startMs:1000,endMs:2000,filledQty:1}],fills:[{t:1500,orderId:'filled-old-order'}]}}};
+ const context=vm.createContext({window:{},strategies:new Map(),paperHistoryEnabled:true,paperHistoryLoading:false,paperHistoryLoadedAt:0,paperHistorySession:'',paperHistoryCaption:'',
+  document:{getElementById:()=>banner},location:{protocol:'http:',hostname:'127.0.0.1'},fetch:async()=>({ok:true,json:async()=>data}),drawVisibleMarketCharts:()=>{}});
+ vm.runInContext(source,context);context.marketChartHistory=new context.window.MarketChartHistory();
+ vm.runInContext(viewer.slice(viewer.indexOf('async function loadPaperMarketHistory('),viewer.indexOf('if(paperHistoryEnabled) {')),context);
+ await context.loadPaperMarketHistory();
+ assert.equal(context.window.paperHistoryBootstrap.session_id,'archived-session');
+ assert.equal(context.marketChartHistory.byInstrument.get('TEST.USD').orders.get('MarketMakingV1:paper').history[0].id,'filled-old-order');
+ assert.equal(context.window.paperHistoryBootstrap.fills,1);assert.match(banner.textContent,/No live paper telemetry/);
+});

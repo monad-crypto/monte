@@ -2470,20 +2470,24 @@ renderChartPanel();
 // Optional local paper-audit bootstrap. Historical mark prices are sampled,
 // never fabricated bid/ask ticks; order lifetimes/fills come from native CSV.
 const paperHistoryEnabled = new URLSearchParams(location.search).get('paper_history') === '1';
-let paperHistorySession = '', paperHistoryLoading = false, paperHistoryLoadedAt = 0;
+let paperHistorySession = '', paperHistoryLoading = false, paperHistoryLoadedAt = 0, paperHistoryCaption = '';
 async function loadPaperMarketHistory() {
   if (!paperHistoryEnabled || paperHistoryLoading) return;
   const strategy = Array.from(strategies.values()).find(s => s.strategy_id === 'MarketMakingV1:paper');
-  if (!strategy || (strategy.session_id === paperHistorySession && Date.now()-paperHistoryLoadedAt<300000)) return;
-  paperHistoryLoading = true;
   let banner = document.getElementById('paper-history-status');
   if (!banner) { banner=document.createElement('div');banner.id='paper-history-status';banner.style.cssText='padding:8px 12px;color:var(--secondary);font-size:12px';document.body.prepend(banner); }
+  const telemetry=()=>strategy ? strategyTelemetryStatus(strategy).label : 'No live paper telemetry';
+  if (paperHistoryLoadedAt && (!strategy || strategy.session_id===paperHistorySession) && Date.now()-paperHistoryLoadedAt<300000) {
+    banner.textContent=paperHistoryCaption+' Paper telemetry: '+telemetry()+'.';return;
+  }
+  paperHistoryLoading = true;
   banner.textContent='Loading full-session recorded paper history…';
   try {
     const response=await fetch(`${location.protocol}//${location.hostname}:8788/api/market-history`);
     if (!response.ok) throw Error(`history HTTP ${response.status}`);
     const data=await response.json();
-    if (data.session_id!==strategy.session_id) throw Error('History session differs from live strategy; waiting for matching status');
+    const latestStrategy=Array.from(strategies.values()).find(s=>s.strategy_id==='MarketMakingV1:paper');
+    if (latestStrategy && data.session_id!==latestStrategy.session_id) throw Error('History session differs from live strategy; waiting for matching status');
     marketChartHistory.retentionMs=Infinity;
     marketChartHistory.fullSessionInstruments=new Set(Object.keys(data.entries));
     for (const [instrument,source] of Object.entries(data.entries)) {
@@ -2499,7 +2503,8 @@ async function loadPaperMarketHistory() {
     paperHistorySession=data.session_id;
     paperHistoryLoadedAt=Date.now();
     const stamp=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',dateStyle:'medium',timeStyle:'long'}).format(new Date(t));
-    banner.textContent=`${data.label}. Full session ${stamp(data.start_ms)} → ${stamp(data.end_ms)} (Toronto). Purple = sampled native microprice; green = fair value; blue/red = live bid/ask. Historical orders/fills use recorded event times. Strategy ${strategyTelemetryStatus(strategy).label}; live market prices can continue independently after the paper sample ends.`;
+    paperHistoryCaption=`${data.label}. Paper audit ${stamp(data.start_ms)} → ${stamp(data.end_ms)} (Toronto). Purple = sampled native microprice; green = fair value; blue/red = live bid/ask. Recorded orders/fills keep actual event times; live market prices continue independently across explicit gaps.`;
+    banner.textContent=paperHistoryCaption+' Paper telemetry: '+telemetry()+'.';
     window.paperHistoryBootstrap={session_id:data.session_id,start_ms:data.start_ms,end_ms:data.end_ms,orders:Object.values(data.entries).reduce((n,e)=>n+e.orders.length,0),fills:Object.values(data.entries).reduce((n,e)=>n+e.fills.length,0)};
     drawVisibleMarketCharts();
   } catch(error) { banner.textContent=`Recorded history unavailable: ${error.message}. Live strategy has not restarted.`; }
