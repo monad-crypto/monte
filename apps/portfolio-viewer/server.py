@@ -227,6 +227,10 @@ class LivePaper:
                 try:state['storage'][name]=json.loads(path.read_text())
                 except (OSError,ValueError):state['storage'][name]={'status':'unknown'}
         state['pause_reason']='; '.join(v.get('reason','storage guard stopped') for v in state['storage'].values() if v.get('reason'))
+        recovery=state.get('data_recovery') or {}
+        if age <= 5 and state.get('strategy_mode') != 'Stopped' and (recovery.get('draining_backlog') or recovery.get('awaiting_snapshots',0)):
+            state['status']='warming up / paused'
+            state['pause_reason']=f"Delivery backlog recovery: {recovery.get('awaiting_snapshots',0)} feeds awaiting fresh full snapshots; portfolio preserved"
         state['cached_strategy_mode'] = state.get('strategy_mode')
         if age > 5:
             state['strategy_mode'] = 'Unknown · stale snapshot'

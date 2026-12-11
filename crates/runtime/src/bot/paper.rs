@@ -182,6 +182,9 @@ impl LiveVenue for PaperVenue {
             )
             .map_err(|e| ExecutionError::new(format!("paper telemetry failed: {e}")))
     }
+    fn observe_recovery(&mut self, waiting: usize, discarded: u64, episodes: u64, draining: bool) {
+        self.telemetry.set_recovery(waiting, discarded, episodes, draining);
+    }
     fn observe_shutdown(
         &mut self,
         engine: &StrategyEngine,

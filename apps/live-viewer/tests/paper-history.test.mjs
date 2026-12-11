@@ -74,3 +74,34 @@ test('native grids draw visible charts while retaining offscreen history',()=>{
  vm.runInContext(viewer.slice(viewer.indexOf('function drawVisibleMarketCharts('),viewer.indexOf('function removeLadderFromEvent(')),context);
  context.drawVisibleMarketCharts();assert.equal(calls,1);
 });
+
+test('paper reload leaves a visible gap before a later browser-only live tail',()=>{
+ const context=vm.createContext({window:{}});vm.runInContext(source,context);
+ const history=new context.window.MarketChartHistory();history.retentionMs=Infinity;
+ const entry=history.ensure('TEST.USD');entry.samples=[{t:3600000,mark:200,fvs:{}}];
+ history.seedPaperSamples('TEST.USD',[{t:1000,mark:100,fvs:{}}],1000);
+ assert.equal(entry.samples.length,2);assert.equal(entry.samples[0].t,1000);
+ assert.equal(entry.samples[1].t,3600000);assert.equal(entry.samples[1].breakBefore,true);
+});
+
+test('a disconnected browser never interpolates a live mark across its missing interval',()=>{
+ const context=vm.createContext({window:{}});vm.runInContext(source,context);
+ const history=new context.window.MarketChartHistory();history.retentionMs=Infinity;
+ const books=new Map([['TEST.USD',{valid:true,bids:[{price:100,quantity:1}],asks:[{price:101,quantity:1}]}]]);
+ const helpers={canonicalInstrument:s=>s,finiteOrNull:v=>Number.isFinite(v)?v:null,strategyTelemetryStatus:()=>({label:'Online'})};
+ history.recordSnapshot(1000,books,new Map(),helpers);history.recordSnapshot(10000,books,new Map(),helpers);
+ assert.equal(history.byInstrument.get('TEST.USD').samples[1].breakBefore,true);
+});
+
+
+test('offline paper strategy keeps recorded orders and fills selected without becoming live',()=>{
+ const viewer=readFileSync(new URL('../../../crates/live_viewer/src/ui/viewer.js',import.meta.url),'utf8');
+ const entry={orders:new Map([['MarketMakingV1:paper',{history:[{id:'old-fill'}]}]])};
+ const history={fullSessionInstruments:new Set(['TEST.USD']),byInstrument:new Map([['TEST.USD',entry]])};
+ const context=vm.createContext({marketChartHistory:history,strategiesForInstrument:()=>[],canonicalInstrument:s=>s});
+ vm.runInContext(viewer.slice(viewer.indexOf('function chosenStrategyIdForInstrument('),viewer.indexOf('function renderStrategySelector(')),context);
+ assert.equal(context.chosenStrategyIdForInstrument('TEST.USD'),'MarketMakingV1:paper');
+ assert.equal(context.chosenStrategyIdForInstrument('OTHER.USD'),null);
+ history.fullSessionInstruments=null;
+ assert.equal(context.chosenStrategyIdForInstrument('TEST.USD'),null);
+});

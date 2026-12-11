@@ -224,6 +224,13 @@ class MarketChartHistory {
     return entry;
   }
 
+  seedPaperSamples(instrument, samples, endMs) {
+    const entry = this.ensure(instrument);
+    const live = entry.samples.filter(sample => sample.t > endMs);
+    if (live.length && live[0].t - endMs > 3000) live[0] = {...live[0], breakBefore:true};
+    entry.samples = samples.concat(live);
+  }
+
   updateTickSize(entry, book) {
     const prices = [];
     for (const lvl of book.asks || []) {
@@ -307,7 +314,8 @@ class MarketChartHistory {
       const mark = this.retentionMs === Infinity && bid != null && ask != null
         && Number.isFinite(bidQty) && Number.isFinite(askQty) && bidQty >= 0 && askQty >= 0 && bidQty+askQty > 0
         ? (bid*askQty+ask*bidQty)/(bidQty+askQty) : null;
-      const sample = {t:nowMs,bid,ask,fvs,mark};
+      const last = entry.samples[entry.samples.length-1];
+      const sample = {t:nowMs,bid,ask,fvs,mark,breakBefore:this.retentionMs===Infinity && !!last && nowMs-last.t>3000};
       entry.liveSample = sample;
       // The sampled-history clock stays anchored. Replacing its timestamp
       // on every sub-second update would prevent the next append forever.

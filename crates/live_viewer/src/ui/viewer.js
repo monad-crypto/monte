@@ -1684,7 +1684,12 @@ function strategiesForInstrument(instrument) {
 
 function chosenStrategyIdForInstrument(instrument) {
   const matching = strategiesForInstrument(instrument);
-  if (matching.length === 0) return null;
+  if (matching.length === 0) {
+    const canonical=canonicalInstrument(instrument);
+    if (marketChartHistory.fullSessionInstruments?.has(canonical)
+        && marketChartHistory.byInstrument.get(canonical)?.orders.has('MarketMakingV1:paper')) return 'MarketMakingV1:paper';
+    return null;
+  }
   const saved = selectedMarketStrategy.get(instrument);
   if (saved && matching.some(s => s.strategy_id === saved)) return saved;
   return matching[0].strategy_id;
@@ -2482,8 +2487,8 @@ async function loadPaperMarketHistory() {
     marketChartHistory.retentionMs=Infinity;
     marketChartHistory.fullSessionInstruments=new Set(Object.keys(data.entries));
     for (const [instrument,source] of Object.entries(data.entries)) {
-      const entry=marketChartHistory.ensure(instrument),live=entry.samples.filter(s=>s.t>data.end_ms);
-      entry.samples=source.samples.concat(live);
+      const entry=marketChartHistory.ensure(instrument);
+      marketChartHistory.seedPaperSamples(instrument,source.samples,data.end_ms);
       const previous=entry.orders.get(data.strategy_id),records=new Map(source.orders.map(r=>[r.id,r]));
       for(const record of previous?.history||[]) if(record.startMs>data.end_ms&&!records.has(record.id))records.set(record.id,record);
       const history=Array.from(records.values()).sort((a,b)=>a.startMs-b.startMs);
@@ -2494,7 +2499,7 @@ async function loadPaperMarketHistory() {
     paperHistorySession=data.session_id;
     paperHistoryLoadedAt=Date.now();
     const stamp=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',dateStyle:'medium',timeStyle:'long'}).format(new Date(t));
-    banner.textContent=`${data.label}. Full session ${stamp(data.start_ms)} → ${stamp(data.end_ms)} (Toronto). Purple = sampled native microprice; green = fair value; blue/red = live bid/ask. Historical orders/fills use recorded event times.`;
+    banner.textContent=`${data.label}. Full session ${stamp(data.start_ms)} → ${stamp(data.end_ms)} (Toronto). Purple = sampled native microprice; green = fair value; blue/red = live bid/ask. Historical orders/fills use recorded event times. Strategy ${strategyTelemetryStatus(strategy).label}; live market prices can continue independently after the paper sample ends.`;
     window.paperHistoryBootstrap={session_id:data.session_id,start_ms:data.start_ms,end_ms:data.end_ms,orders:Object.values(data.entries).reduce((n,e)=>n+e.orders.length,0),fills:Object.values(data.entries).reduce((n,e)=>n+e.fills.length,0)};
     drawVisibleMarketCharts();
   } catch(error) { banner.textContent=`Recorded history unavailable: ${error.message}. Live strategy has not restarted.`; }

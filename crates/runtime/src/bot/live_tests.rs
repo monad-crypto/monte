@@ -10,6 +10,7 @@ struct ThreadedVenue(Arc<Mutex<ThreadedVenueState>>);
 
 #[derive(Default)]
 struct ThreadedVenueState {
+    paper: bool,
     submitted: Vec<InternalOrderId>,
     canceled: Vec<InternalOrderId>,
     events: Vec<OrderEvent>,
@@ -61,6 +62,7 @@ impl ExecutionVenue for ThreadedVenue {
 }
 
 impl LiveVenue for ThreadedVenue {
+    fn is_paper(&self) -> bool { self.state().paper }
     fn venue_label(&self) -> String {
         "threaded".to_owned()
     }
@@ -889,4 +891,206 @@ pub(in crate::bot) fn quoting_strategy_runtime<V: LiveVenue>(
             .unwrap();
     }
     runtime
+}
+
+
+fn recovery_envelope(
+    instrument: &str,
+    packet_time: u64,
+    publish_time: u64,
+    snapshot: bool,
+) -> ParsedEnvelope {
+    use monte_engine::{BookSnapshot, MarketDataUpdate};
+    let packet = if snapshot {
+        MarketDataPacket::single(MarketDataUpdate::recorder_book_snapshot(BookSnapshot::new(
+            packet_time,
+            instrument,
+            vec![monte_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+            vec![monte_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+        )))
+    } else {
+        MarketDataPacket::single(MarketDataUpdate::trade_update(
+            instrument,
+            monte_feed::TradeUpdate::new(packet_time, monte_core::Side::Buy, 2400.0, 1.0),
+        ))
+    };
+    ParsedEnvelope {
+        meta: EnvelopeMeta {
+            feed_id: instrument.to_owned(),
+            exchange: instrument.split('.').next().unwrap().to_owned(),
+            instrument: InstrumentId::from(instrument),
+            channel: "default".into(),
+            publisher_sequence: Some(100),
+            publisher_session_id: Some("resync-test".into()),
+            event_ts_ns: Some(packet_time),
+            received_ts_ns: Some(packet_time),
+            normalized_ts_ns: None,
+            published_ts_ns: Some(publish_time),
+        },
+        packet: Some(packet),
+    }
+}
+
+#[test]
+fn paper_backlog_cancels_preserves_positions_and_requires_fresh_full_snapshots() {
+    let venue = ThreadedVenue::default();
+    venue.state().paper = true;
+    let mut runtime = quoting_runtime(&venue);
+    let now = now_timestamp_ns();
+    let submitted = venue.state().submitted.clone();
+    venue.state().events = submitted
+        .into_iter()
+        .map(|id| OrderEvent::Accepted {
+            timestamp: now,
+            internal_order_id: id.clone(),
+            venue_order_id: VenueOrderId::from(id.as_str()),
+            transaction_hash: None,
+        })
+        .collect();
+    runtime.poll_venue().unwrap();
+    runtime.runner.engine.strategy.apply_fill(
+        &InstrumentId::from("KURU2.XAUT0USDC"),
+        monte_strategy::Fill {
+            side: monte_core::Side::Buy,
+            price: 2400.0,
+            quantity: 12.0,
+            fee_quote: 0.0,
+        },
+    );
+    runtime.runner.engine.strategy.state.quote_pnl = 42.0;
+    let positions = runtime
+        .runner
+        .engine
+        .strategy
+        .positions_by_instrument()
+        .clone();
+    let stale = recovery_envelope(
+        "OKX.XAUUSDTP",
+        now - 3_000_000_000,
+        now - 3_000_000_000,
+        true,
+    );
+    assert!(runtime.paper_delivery_gate(&stale, now).unwrap().is_some());
+    for i in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
+        assert!(
+            runtime
+                .runner
+                .engine
+                .market_data
+                .feed_is_gapped(&InstrumentId::from(i))
+        );
+    }
+    let fresh = recovery_envelope("OKX.XAUUSDTP", now, now, true);
+    assert!(
+        runtime.paper_delivery_gate(&fresh, now).unwrap().is_some(),
+        "cancel acknowledgments are still pending"
+    );
+    runtime.poll_venue().unwrap();
+    assert_eq!(runtime.open_order_count(), 0);
+    let delta = recovery_envelope("OKX.XAUUSDTP", now, now, false);
+    assert!(
+        runtime.paper_delivery_gate(&delta, now).unwrap().is_some(),
+        "deltas cannot seed a discarded book"
+    );
+    let old_snapshot = recovery_envelope("OKX.XAUUSDTP", now - 3_000_000_000, now, true);
+    assert!(
+        runtime
+            .paper_delivery_gate(&old_snapshot, now)
+            .unwrap()
+            .is_some(),
+        "fresh publication cannot refresh an old book"
+    );
+    runtime.release_expired_feed_holds(now + 60_000_000_000);
+    assert!(
+        runtime
+            .runner
+            .engine
+            .market_data
+            .feed_is_gapped(&InstrumentId::from("OKX.XAUUSDTP")),
+        "no timer can release a resync hold"
+    );
+    let now = now + 61_000_000_000;
+    for i in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
+        let envelope = recovery_envelope(i, now, now, true);
+        assert!(
+            runtime
+                .paper_delivery_gate(&envelope, now)
+                .unwrap()
+                .is_none()
+        );
+        runtime.on_envelope(envelope, now).unwrap();
+        assert!(
+            runtime
+                .runner
+                .engine
+                .market_data
+                .feed_is_valid(&InstrumentId::from(i))
+        );
+    }
+    assert_eq!(
+        runtime.runner.engine.strategy.positions_by_instrument(),
+        &positions
+    );
+    assert_eq!(runtime.runner.engine.strategy.state.quote_pnl, 42.0);
+    assert_ne!(
+        runtime.runner.engine.strategy.state.mode,
+        StrategyMode::Stopped
+    );
+}
+
+#[test]
+fn stale_delivery_recovery_does_not_change_real_venue_behavior() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let now = now_timestamp_ns();
+    let stale = recovery_envelope(
+        "OKX.XAUUSDTP",
+        now - 3_000_000_000,
+        now - 3_000_000_000,
+        true,
+    );
+    assert!(runtime.paper_delivery_gate(&stale, now).unwrap().is_none());
+    assert!(venue.state().canceled.is_empty());
+    assert!(
+        !runtime
+            .runner
+            .engine
+            .market_data
+            .feed_is_gapped(&InstrumentId::from("OKX.XAUUSDTP"))
+    );
+}
+
+#[test]
+fn paper_backlog_waits_for_inflight_submit_then_cancel_acknowledgments() {
+    let venue = ThreadedVenue::default();
+    venue.state().paper = true;
+    let mut runtime = quoting_runtime(&venue);
+    let now = now_timestamp_ns();
+    let stale = recovery_envelope(
+        "OKX.XAUUSDTP",
+        now - 3_000_000_000,
+        now - 3_000_000_000,
+        true,
+    );
+    runtime.paper_delivery_gate(&stale, now).unwrap();
+    let fresh = recovery_envelope("OKX.XAUUSDTP", now, now, true);
+    assert!(runtime.paper_delivery_gate(&fresh, now).unwrap().is_some());
+    let submitted = venue.state().submitted.clone();
+    venue.state().events = submitted
+        .into_iter()
+        .map(|id| OrderEvent::Accepted {
+            timestamp: now,
+            internal_order_id: id.clone(),
+            venue_order_id: VenueOrderId::from(id.as_str()),
+            transaction_hash: None,
+        })
+        .collect();
+    runtime.poll_venue().unwrap();
+    runtime.poll_venue().unwrap();
+    assert_eq!(
+        runtime.open_order_count(),
+        0,
+        "late accepted orders must also be canceled before reseeding"
+    );
+    assert!(runtime.paper_delivery_gate(&fresh, now).unwrap().is_none());
 }

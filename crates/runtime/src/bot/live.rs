@@ -6,6 +6,9 @@
 use super::*;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
+#[path = "paper_recovery.rs"]
+mod paper_recovery;
+use paper_recovery::PaperRecovery;
 
 fn paper_timer_priority(paper: bool, next_event: Option<u64>, now: u64) -> bool {
     paper && next_event.is_some_and(|next| now.saturating_sub(next) >= 100_000_000)
@@ -50,6 +53,9 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
     ) -> Result<(), ExecutionError> {
         self.observe_state(engine, cancels)
     }
+
+    /// Paper telemetry reports recovery without mutating portfolio state.
+    fn observe_recovery(&mut self, _waiting: usize, _discarded: u64, _episodes: u64, _draining: bool) {}
 
     /// Earliest timestamp (ns) of a scheduled internal venue event, if any.
     fn next_event_ns(&self) -> Option<u64> {
@@ -279,28 +285,15 @@ fn live_loop<V: LiveVenue>(
 
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
-                if runtime.runner.venue.is_paper() {
-                    let max_age = runtime
-                        .runner
-                        .engine
-                        .strategy
-                        .portfolio_policy
-                        .as_ref()
-                        .map_or(2.0, |p| p.config.max_feed_age_seconds);
-                    if paper_delivery_is_stale(
-                        envelope.meta.published_ts_ns.unwrap_or(0),
-                        packet_receive_ts,
-                        max_age,
-                    ) {
-                        return Err(stop_after_error(
-                            runtime,
-                            stats,
-                            "stale_paper_delivery",
-                            CliError::Live(format!(
-                                "paper feed delivery exceeds {max_age}s; refusing stale simulated decisions"
-                            )),
-                        ));
+                let recovery = match runtime.paper_delivery_gate(&envelope, packet_receive_ts) {
+                    Ok(recovery) => recovery,
+                    Err(error) => return Err(stop_after_error(runtime, stats, "paper_recovery_error", error)),
+                };
+                if let Some(cycles) = recovery {
+                    if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
+                        return Ok(summary);
                     }
+                    continue;
                 }
                 stats.record_meta(&envelope.meta);
                 stats
@@ -724,6 +717,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     feed_sequences: FeedSequences,
     feed_silence: FeedSilence,
     packet_order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
+    paper_recovery: PaperRecovery,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -763,6 +757,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             feed_sequences: FeedSequences::default(),
             feed_silence: FeedSilence::from_config(config),
             packet_order_event_cycles: Vec::new(),
+            paper_recovery: PaperRecovery::default(),
         })
     }
 

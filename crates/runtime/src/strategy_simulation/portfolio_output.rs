@@ -17,6 +17,7 @@ pub(crate) struct PortfolioOutput {
     segment: usize,
     segment_limit: usize,
     max_segments: usize,
+    recovery: Option<(usize, u64, u64, bool)>,
 }
 
 impl PortfolioOutput {
@@ -30,6 +31,7 @@ impl PortfolioOutput {
             segment: 0,
             segment_limit: 64 * 1024 * 1024,
             max_segments: 16,
+            recovery: None,
         })
     }
     pub(crate) fn with_max_segments(mut self, max_segments: usize) -> io::Result<Self> {
@@ -40,6 +42,12 @@ impl PortfolioOutput {
         }
         self.max_segments = max_segments;
         Ok(self)
+    }
+    pub(crate) fn set_recovery(&mut self, waiting: usize, discarded: u64, episodes: u64, draining: bool) {
+        if self.recovery.is_none_or(|old| old.0 != waiting || old.2 != episodes || old.3 != draining) {
+            self.force_next_sample();
+        }
+        self.recovery = Some((waiting, discarded, episodes, draining));
     }
     pub(crate) fn force_next_sample(&mut self) {
         self.next_ns = 0;
@@ -79,10 +87,11 @@ impl PortfolioOutput {
             let price = |side| engine.order_manager.orders().values()
                 .find(|o| o.is_open() && o.instrument == slot.instrument && o.side == side).map(|o|o.price);
             let references: std::collections::BTreeMap<_,_> = policy.config.reference_diagnostics.get(&slot.instrument).into_iter().flat_map(|m|m.iter()).map(|(key,id)| (key,engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()))).collect();
+            let valid = policy.ready() && engine.market_data.feed_is_valid(&slot.instrument) && fv.is_some();
             json!({"instrument":slot.instrument.as_str(),"fair_value":fv,"position":position,
                 "pnl_mark_price":pnl_marks.get(&slot.instrument).copied(),
                 "position_usd":position * policy.marks.get(&slot.instrument).copied().unwrap_or(0.0),
-                "valid":policy.ready(),"reason":if policy.ready(){"valid · portfolio pressure + causal range"}else{"warming up / stale or invalid feed"},
+                "valid":valid,"reason":if valid{"valid · portfolio pressure + causal range"}else{"warming up / stale or invalid feed"},
                 "quantity":q.quantity,"tick_size":tick,"references":references,
                 "bid":{"price":price(Side::Buy),"target_ticks":q.bid_target_ticks,"inner_ticks":q.bid_inner_ticks,"outer_ticks":q.bid_outer_ticks},
                 "ask":{"price":price(Side::Sell),"target_ticks":q.ask_target_ticks,"inner_ticks":q.ask_inner_ticks,"outer_ticks":q.ask_outer_ticks}})
@@ -98,6 +107,7 @@ impl PortfolioOutput {
             "drawdown":(engine.strategy.state.high_water_mark-pnl).max(0.0),
             "fill_count":fills,"cancel_count":cancels,"open_order_count":open_orders.len(),
             "open_orders":open_orders,"markets":markets,"feed_health":feed_health,"risk_rejections":policy.rejected_orders,
+            "data_recovery":self.recovery.map(|(waiting,discarded,episodes,draining)|json!({"awaiting_snapshots":waiting,"discarded_envelopes":discarded,"episodes":episodes,"draining_backlog":draining})),
             "risk_reason":policy.last_gate_reason,"strategy_mode":format!("{:?}",engine.strategy.state.mode)});
         let mut bytes = serde_json::to_vec(&row)?;
         bytes.push(b'\n');

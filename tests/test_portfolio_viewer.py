@@ -11,6 +11,17 @@ spec.loader.exec_module(module)
 
 
 class PortfolioViewerTests(unittest.TestCase):
+    def test_backlog_recovery_is_paused_even_when_cached_policy_marks_are_valid(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            (root/'manifest.json').write_text(json.dumps(dict(run_id='test',parameters={},assumptions='',limitations='')))
+            (root/'session-portfolio.latest.json').write_text(json.dumps(dict(market_time_ns=10**9,markets=[dict(valid=True)],strategy_mode='Normal',data_recovery=dict(awaiting_snapshots=8,draining_backlog=False))))
+            with patch.object(module.time,'time_ns',return_value=2*10**9):
+                state=module.LivePaper(root).state()
+            self.assertEqual(state['status'],'warming up / paused')
+            self.assertIn('8 feeds awaiting fresh full snapshots',state['pause_reason'])
+
     def test_sixteen_asset_history_preserves_columns_and_full_extent(self):
         assets=['HYPERLIQUID.A'+str(i)+'USDCP' for i in range(16)]
         with TemporaryDirectory() as directory:
