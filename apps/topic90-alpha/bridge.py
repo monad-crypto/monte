@@ -239,10 +239,10 @@ async def run(args):
             state['header_seen'] = 0
             audit.write(dict(kind='gap', reason='bounded publication queue full', received_ns=time.time_ns()))
 
-    async def request(http, route, max_bytes=4 * 1024**2, **kwargs):
+    async def request(http, route, max_bytes=4 * 1024**2, method='GET', **kwargs):
         for attempt in range(3):
             try:
-                async with http.stream('GET', route, **kwargs) as response:
+                async with http.stream(method, route, **kwargs) as response:
                     response.raise_for_status()
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
@@ -317,7 +317,9 @@ async def run(args):
             query = 'emissions.v10.EventNetworkInferenceBundle.topic_id=\'"90"\''
             if state['last_height']:
                 query += ' AND block.height>' + str(state['last_height'])
-            data = await request(http, RPC + '/block_search', max_bytes=16 * 1024**2, params={'query': json.dumps(query), 'per_page': 1, 'order_by': json.dumps('desc')})
+            data = await request(http, RPC, method='POST', max_bytes=16 * 1024**2,
+                                 json=dict(jsonrpc='2.0', id=time.time_ns(), method='block_search',
+                                           params=dict(query=query, per_page='1', order_by='desc')))
             found = data['result']
             audit.write(dict(kind='catchup', received_ns=time.time_ns(), after_height=state['last_height'],
                              available=int(found['total_count']), bounded_blocks=len(found['blocks']),
@@ -345,7 +347,11 @@ async def run(args):
                 healthy = (stream_healthy or now - state['poll_proven_at'] < 15) and not state['ingestion_failed']
                 if bootstrap or (not stream_healthy and now >= next_poll):
                     try:
-                        head = (await request(http, RPC + '/header'))['result']['header']
+                        # Gateway GET caches can lag a minute. POST reads with unique IDs
+                        # keep the same strict timestamp proof, without using cached latest.
+                        head = (await request(http, RPC, method='POST',
+                                              json=dict(jsonrpc='2.0', id=time.time_ns(),
+                                                        method='header', params={})))['result']['header']
                         healthy = fresh_header(head, time.time_ns())
                         audit.write(dict(kind='poll_header', received_ns=time.time_ns(), header=head, healthy=healthy))
                         if healthy:
