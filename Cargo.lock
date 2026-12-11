@@ -1470,6 +1470,7 @@ dependencies = [
  "monte-post-trade",
  "monte-signals",
  "proptest",
+ "serde",
  "serde_json",
 ]
 

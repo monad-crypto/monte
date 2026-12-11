@@ -1006,6 +1006,7 @@ impl StrategyEngine {
         #[cfg(feature = "profiling")]
         let cycle_start = profile_start(self.profile.enabled());
         self.refresh_portfolio(timestamp);
+        let alpha_clock_transition=self.strategy.portfolio_policy.as_mut().is_some_and(|p|p.alpha_clock_transition());
         let feeds_valid = feeds_valid
             && self
                 .strategy
@@ -1057,7 +1058,7 @@ impl StrategyEngine {
         }
         // Releasing the hold evaluates every Actor rather than waiting for a
         // Signal to move, which a quiet reference feed need not do soon.
-        let force_all = (self.strategy.portfolio_policy.is_some()
+        let force_all = alpha_clock_transition || (self.strategy.portfolio_policy.is_some()
             && self.pnl_mark_signal_notifications_changed(notifications))
             || force_actor_evaluation
             || rate_limit_released
@@ -1708,7 +1709,12 @@ impl StrategyEngine {
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<DecisionContextRecord> {
         let slot = self.strategy.actor_slot(actor_id, instrument)?;
-        let fair_value = fair_values.get(&slot.valuation)?;
+        let reference_fair = fair_values.get(&slot.valuation)?;
+        let mut effective_fair = reference_fair.clone();
+        if effective_fair.is_valid && let (Some(policy),Some(fair))=(&self.strategy.portfolio_policy,effective_fair.value.as_f64()) {
+                effective_fair.value=monte_signals::SignalValue::Number(policy.alpha_fair_value(instrument,slot.tick_size,self.strategy.positions_by_instrument(),fair));
+        }
+        let fair_value=&effective_fair;
         let book = books.get(instrument)?;
         Some(
             DecisionContextRecord::new(
@@ -1723,7 +1729,7 @@ impl StrategyEngine {
             )
             .with_top_level_signals(vec![SignalRecord::from_snapshot(
                 slot.valuation.clone(),
-                fair_value,
+                reference_fair,
             )]),
         )
     }

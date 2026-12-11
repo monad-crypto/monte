@@ -19,6 +19,7 @@ pub(crate) struct PortfolioOutput {
     max_segments: usize,
     recovery: Option<(usize, u64, u64, bool)>,
     last_policy_version: Option<u64>,
+    last_alpha_revision: u64,
 }
 
 impl PortfolioOutput {
@@ -34,6 +35,7 @@ impl PortfolioOutput {
             max_segments: 16,
             recovery: None,
             last_policy_version: None,
+            last_alpha_revision: 0,
         })
     }
     pub(crate) fn with_max_segments(mut self, max_segments: usize) -> io::Result<Self> {
@@ -77,12 +79,14 @@ impl PortfolioOutput {
             .as_ref()
             .ok_or_else(|| io::Error::other("portfolio telemetry requires portfolio policy"))?;
         let version = policy.config.continuous.as_ref().map(|p| p.version);
+        let alpha_changed=policy.alpha_revision!=self.last_alpha_revision;
         // Every accepted version is synchronously retained, even when several
         // controls arrive inside one ordinary one-second sample interval.
-        if timestamp < self.next_ns && version == self.last_policy_version {
+        if timestamp < self.next_ns && version == self.last_policy_version && policy.alpha_revision == self.last_alpha_revision {
             return Ok(());
         }
         self.last_policy_version = version;
+        self.last_alpha_revision = policy.alpha_revision;
         self.next_ns = timestamp.saturating_add(1_000_000_000);
         let positions = engine.strategy.positions_by_instrument();
         let exposure = policy.exposure(positions, &engine.order_manager);
@@ -102,8 +106,11 @@ impl PortfolioOutput {
                 Some(id) => engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()),
                 None => fv,
             };
-            let bid_fv=side_fair(&slot.bid_valuation);
-            let ask_fv=side_fair(&slot.ask_valuation);
+            let alpha = policy.alpha_diagnostics(&slot.instrument,slot.tick_size,positions);
+            let adjust=|fair|policy.alpha_fair_value(&slot.instrument,slot.tick_size,positions,fair);
+            let bid_fv=side_fair(&slot.bid_valuation).map(adjust);
+            let ask_fv=side_fair(&slot.ask_valuation).map(adjust);
+            let effective_fv=fv.map(adjust);
             let (tick, q) = policy.quote_with_fair_values(&slot.instrument,slot.tick_size,slot.order_rules,positions,bid_fv,ask_fv);
             let mid=policy.marks.get(&slot.instrument).copied();
             let bid_target=bid_fv.map(|fair|fair-q.bid_target_ticks*tick);
@@ -113,7 +120,7 @@ impl PortfolioOutput {
             let references: std::collections::BTreeMap<_,_> = policy.config.reference_diagnostics.get(&slot.instrument).into_iter().flat_map(|m|m.iter()).map(|(key,id)| (key,engine.market_data.signal_snapshot(id).filter(|s|s.is_valid).and_then(|s|s.value.as_f64()))).collect();
             let valid = q.valid && engine.market_data.feed_is_valid(&slot.instrument) && fv.is_some();
             let pressure = policy.continuous_diagnostics(&slot.instrument, tick, positions);
-            json!({"instrument":slot.instrument.as_str(),"fair_value":fv,"position":position,
+            json!({"instrument":slot.instrument.as_str(),"fair_value":effective_fv,"reference_fair_value":fv,"alpha":alpha,"position":position,
                 "pnl_mark_price":pnl_marks.get(&slot.instrument).copied(),
                 "midpoint":policy.marks.get(&slot.instrument).copied(),
                 "fair_offset_bps":fv.zip(policy.marks.get(&slot.instrument)).map(|(fair,mid)|(fair/mid-1.0)*10_000.0),
@@ -132,6 +139,8 @@ impl PortfolioOutput {
             "price":o.price,"remaining_quantity":o.remaining_quantity,"status":format!("{:?}",o.status),"post_only":o.post_only})).collect();
         let feed_health:Vec<_>=engine.market_data.feeds.keys().map(|i|json!({"instrument":i.as_str(),"valid":engine.market_data.feed_is_valid(i),"stale":engine.market_data.feed_is_stale(i),"gapped":engine.market_data.feed_is_gapped(i),"crossed":engine.market_data.feed_is_crossed(i)})).collect();
         let row = json!({"market_time_ns":timestamp,"pnl_after_fees":pnl,"fees_paid":fees,
+            "alpha_policy_updated_at":policy.alpha_policy_updated_at,"alpha_policy":policy.config.alpha,"alpha_revision":policy.alpha_revision,
+            "alpha_snapshot":policy.alpha_snapshot,
             "quote_policy":policy.config.continuous,"quote_policy_updated_at":policy.policy_updated_at,
             "net_exposure":exposure.net,"gross_exposure":exposure.gross,
             "reserved_net":exposure.reserved_net,"reserved_gross":exposure.reserved_gross,
@@ -143,7 +152,9 @@ impl PortfolioOutput {
             "risk_reason":policy.last_gate_reason,"strategy_mode":format!("{:?}",engine.strategy.state.mode)});
         let mut bytes = serde_json::to_vec(&row)?;
         bytes.push(b'\n');
-        self.write_bytes(&bytes)
+        self.write_bytes(&bytes)?;
+        if alpha_changed { self.writer.get_ref().sync_data()?; }
+        Ok(())
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {

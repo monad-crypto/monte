@@ -12,6 +12,7 @@ license = { file = "LICENSE" }
 dependencies = []
 
 [project.optional-dependencies]
+alpha = ["allora-sdk==1.4.0rc4", "httpx>=0.28,<1", "nats-py>=2.17,<3"]
 research = [
     "numpy",
     "pandas",

@@ -44,6 +44,27 @@ class PortfolioViewerTests(unittest.TestCase):
             fetch=lambda *a, **k: BytesIO(b'x' * (module.NativeStrategyMetrics.MAX_BYTES + 1)))
         self.assertIsNone(oversized.volume('current')['volume_traded_usd'])
 
+    def test_live_alpha_parameters_use_effective_version_without_rewriting_manifest(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory);manifest=dict(run_id='test',parameters=dict(alpha_policy=dict(version=1)),assumptions='',limitations='')
+            (root/'manifest.json').write_text(json.dumps(manifest))
+            (root/'s-portfolio.latest.json').write_text(json.dumps(dict(market_time_ns=module.time.time_ns(),markets=[],alpha_policy=dict(version=3,enabled=False))))
+            state=module.LivePaper(root).state()
+            self.assertEqual(state['parameters']['alpha_policy']['version'],3)
+            self.assertFalse(state['parameters']['alpha_policy']['enabled'])
+            self.assertEqual(json.loads((root/'manifest.json').read_text())['parameters']['alpha_policy']['version'],1)
+
+    def test_alpha_policy_history_keeps_effective_times_across_rotation(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory);latest=root/'s-portfolio.latest.json'
+            rows=[dict(market_time_ns=t,markets=[],alpha_policy=dict(version=v,enabled=enabled),alpha_policy_updated_at=effective)
+                  for t,v,enabled,effective in [(10,1,True,None),(20,2,False,19),(30,3,True,29)]]
+            (root/'s-portfolio.jsonl').write_text(json.dumps(rows[0])+'\n')
+            (root/'s-portfolio.0001.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows[1:]))
+            latest.write_text(json.dumps(rows[-1]));history=module.TelemetryHistory();history.read(latest)
+            self.assertEqual([p['timestamp_ns'] for p in history.alpha_policies],[10,19,29])
+            self.assertEqual([p['parameters']['enabled'] for p in history.alpha_policies],[True,False,True])
+
     def test_quote_policy_timeline_survives_rotated_history_and_reload(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

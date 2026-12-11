@@ -11,9 +11,14 @@ const MAX_HISTORY: usize = 200_000;
 
 pub struct PortfolioPolicy {
     pub config: PortfolioPolicyConfig,
+    pub alpha_snapshot: Option<monte_config::AlphaSnapshot>,
+    pub alpha_revision: u64,
+    pub alpha_policy_updated_at: Option<Timestamp>,
+    pub alpha_source_health: Option<(u64,bool)>,
+    pub(crate) alpha_last_clock_active: bool,
     pub now: Timestamp,
     pub marks: BTreeMap<InstrumentId, f64>,
-    histories: BTreeMap<InstrumentId, VecDeque<(Timestamp, f64)>>,
+    pub(crate) histories: BTreeMap<InstrumentId, VecDeque<(Timestamp, f64)>>,
     first_seen: BTreeMap<InstrumentId, Timestamp>,
     last_book: BTreeMap<InstrumentId, Timestamp>,
     pub rejected_orders: u64,
@@ -185,6 +190,11 @@ impl PortfolioPolicy {
             })?;
         Ok(Self {
             config,
+            alpha_snapshot: None,
+            alpha_revision: 0,
+            alpha_policy_updated_at: None,
+            alpha_source_health: None,
+            alpha_last_clock_active: false,
             policy_updated_at: None,
             now: 0,
             marks: BTreeMap::new(),

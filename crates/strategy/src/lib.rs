@@ -6,6 +6,7 @@ mod feed_indices;
 mod flat;
 mod order_minimum;
 pub mod portfolio;
+pub mod alpha;
 mod price_collar;
 #[cfg(feature = "profiling")]
 mod profile;

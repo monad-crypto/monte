@@ -1181,6 +1181,16 @@ impl<V: LiveVenue> LiveRuntime<V> {
             self.strategy_log.info(timestamp, format!("quote_policy_updated {}",
                 serde_json::to_string(policy).map_err(|error| error.to_string())?));
         }
+        if matches!(&command,strategy_control::StrategyControlCommand::SetPortfolioAlphaConfig {..}) {
+            if let Some(policy)=self.runner.engine.strategy.portfolio_policy.as_mut() {policy.alpha_policy_updated_at=Some(timestamp);}
+        }
+        match &command {
+            strategy_control::StrategyControlCommand::SetPortfolioAlphaConfig { policy } =>
+                self.strategy_log.info(timestamp, format!("alpha_policy_updated {}", serde_json::to_string(policy).map_err(|e|e.to_string())?)),
+            strategy_control::StrategyControlCommand::SetPortfolioAlphaSnapshot { snapshot } =>
+                self.strategy_log.info(timestamp, format!("alpha_snapshot_updated {}", serde_json::to_string(snapshot).map_err(|e|e.to_string())?)),
+            _ => {}
+        }
         let cycle = self
             .runner
             .on_manual_control(timestamp)

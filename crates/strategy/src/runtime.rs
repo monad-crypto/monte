@@ -682,8 +682,20 @@ impl StrategyRuntime {
                     })
                 })
             };
-            let bid_fair_value = side_fair_value(&slot.bid_valuation);
-            let ask_fair_value = side_fair_value(&slot.ask_valuation);
+            let mut fair_value = fair_value;
+            let mut bid_fair_value = side_fair_value(&slot.bid_valuation);
+            let mut ask_fair_value = side_fair_value(&slot.ask_valuation);
+            if let Some(policy) = &self.portfolio_policy {
+                let adjust = |value: &mut SignalSnapshot| {
+                    if value.is_valid && let Some(fair) = value.value.as_f64() {
+                            value.value = monte_signals::SignalValue::Number(policy.alpha_fair_value(
+                                &slot.instrument, slot.tick_size, &self.positions_by_instrument, fair));
+                    }
+                };
+                adjust(&mut fair_value);
+                if let Some(value) = &mut bid_fair_value { adjust(value); }
+                if let Some(value) = &mut ask_fair_value { adjust(value); }
+            }
             let number = |snapshot: &SignalSnapshot| {
                 snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
             };

@@ -125,6 +125,7 @@ class TelemetryHistory:
 
     def _reset(self):
         self.quote_policies = []
+        self.alpha_policies = []
         self.times = array('q')
         self.values = [array('d') for _ in range(self.columns)]
         self.gaps = [array('I') for _ in range(self.columns)]
@@ -144,6 +145,11 @@ class TelemetryHistory:
                 raise ValueError('Quote-policy history cache limit reached; history was not truncated')
             self.quote_policies.append(dict(timestamp_ns=row.get('quote_policy_updated_at') or stamp,
                 parameters=policy))
+        alpha = row.get('alpha_policy')
+        if alpha and (not self.alpha_policies or alpha != self.alpha_policies[-1]['parameters']):
+            if len(self.alpha_policies) >= 10_000:
+                raise ValueError('Alpha-policy history cache limit reached; history was not truncated')
+            self.alpha_policies.append(dict(timestamp_ns=row.get('alpha_policy_updated_at') or stamp,parameters=alpha))
         markets = {m.get('instrument'): m for m in row.get('markets', [])}
         assets = [markets.get(i, {}) for i in self.ASSETS]
         vals = [m.get('position_usd') if m.get('valid') else None for m in assets]
@@ -264,13 +270,22 @@ class LivePaper:
         state['native_session_id']=paths[-1].name.removesuffix('-portfolio.latest.json')
         if self.native_metrics:
             state.update(self.native_metrics.volume(state['native_session_id']))
-        age=(time.time_ns()-state['market_time_ns'])/1e9
+        wall_ns=time.time_ns()
+        for market in state.get('markets',[]):
+            alpha=market.get('alpha')
+            if alpha:
+                alpha['receipt_age_seconds']=(wall_ns-alpha['received_ns'])/1e9 if alpha.get('received_ns') else None
+                alpha['wall_expired']=bool(alpha.get('expires_ns') and wall_ns>=alpha['expires_ns'])
+                alpha['snapshot_stale']=wall_ns-state['market_time_ns']>5_000_000_000
+        age=(wall_ns-state['market_time_ns'])/1e9
         state.update(status='attention' if age>5 else ('stopped' if state.get('strategy_mode')=='Stopped' else ('running' if all(m.get('valid') for m in state.get('markets',[])) else ('warming up / partial' if state.get('open_order_count',0)>0 else 'warming up / paused'))),
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
             snapshot_time_ns=state['market_time_ns'],run_id=self.manifest['run_id'],
             parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],limitations=self.manifest['limitations'],progress=0)
         if state.get('quote_policy'):
             state['parameters'] = dict(state['parameters'], continuous=state['quote_policy'])
+        if state.get('alpha_policy'):
+            state['parameters'] = dict(state['parameters'], alpha_policy=state['alpha_policy'])
             state['parameters']['inactive_legacy_tick_parameters'] = {
                 key: state['parameters'].pop(key) for key in ('target_ticks', 'band_half_ticks',
                     'net_pressure_ticks', 'asset_pressure_ticks') if key in state['parameters']}
@@ -297,6 +312,7 @@ class LivePaper:
         state['pnl_history'] = pnl
         state['exposure_history'] = exposure
         state['history_metadata'] = dict(self.telemetry_history.metadata)
+        state['alpha_policy_history'] = [p for p in self.telemetry_history.alpha_policies if p['timestamp_ns'] <= state['market_time_ns']]
         state['quote_policy_history'] = [p for p in self.telemetry_history.quote_policies
             if p['timestamp_ns'] <= state['market_time_ns']]
         events=[]

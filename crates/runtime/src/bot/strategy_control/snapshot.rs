@@ -211,7 +211,11 @@ fn actor_snapshots(engine: &StrategyEngine) -> Vec<StrategyActorSnapshot> {
         .actors()
         .iter()
         .map(|slot| {
-            let snapshot = engine.market_data.signal_snapshot(&slot.valuation);
+            let mut snapshot = engine.market_data.signal_snapshot(&slot.valuation);
+            if let (Some(policy),Some(value))=(&engine.strategy.portfolio_policy,&mut snapshot)
+                && value.is_valid && let Some(fair)=value.value.as_f64() {
+                        value.value=SignalValue::Number(policy.alpha_fair_value(&slot.instrument,slot.tick_size,engine.strategy.positions_by_instrument(),fair));
+            }
             StrategyActorSnapshot {
                 actor_id: slot.actor.id().to_string(),
                 actor_type: slot.actor_type.clone(),

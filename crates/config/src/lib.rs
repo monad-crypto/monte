@@ -9,7 +9,7 @@ mod clmm_validation;
 mod iteration_validation;
 mod portfolio;
 mod price_collar;
-pub use portfolio::{ContinuousQuoteConfig, PortfolioPolicyConfig};
+pub use portfolio::{AlphaAsset, AlphaConfig, AlphaSnapshot, ContinuousQuoteConfig, PortfolioPolicyConfig};
 mod trading_hours;
 mod validation;
 

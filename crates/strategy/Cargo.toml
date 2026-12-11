@@ -23,6 +23,7 @@ monte-feed.workspace = true
 monte-post-trade.workspace = true
 monte-signals.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

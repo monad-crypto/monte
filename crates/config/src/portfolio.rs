@@ -1,4 +1,7 @@
-//! Optional experimental dollar portfolio policy. No defaults silently enable it.
+#[path = "alpha.rs"]
+mod alpha;
+pub use alpha::{AlphaAsset, AlphaConfig, AlphaSnapshot};
+// Optional experimental dollar portfolio policy. No defaults silently enable it.
 use serde::{Deserialize, Serialize};
 
 /// Optional experimental bps policy; absence preserves the original tick policy.
@@ -41,6 +44,8 @@ impl ContinuousQuoteConfig {
 #[serde(deny_unknown_fields)]
 pub struct PortfolioPolicyConfig {
     #[serde(default)]
+    pub alpha: Option<crate::AlphaConfig>,
+    #[serde(default)]
     pub continuous: Option<ContinuousQuoteConfig>,
     #[serde(default)]
     pub reference_diagnostics: std::collections::BTreeMap<
@@ -64,6 +69,8 @@ pub struct PortfolioPolicyConfig {
 
 impl PortfolioPolicyConfig {
     pub fn validate(&self) -> Result<(), String> {
+        if self.alpha.is_some() && self.continuous.is_none() { return Err("alpha requires continuous quote policy".into()); }
+        if let Some(alpha) = &self.alpha { alpha.validate()?; }
         if let Some(policy) = &self.continuous {
             policy.validate()?;
         }

@@ -239,6 +239,36 @@ historical native microprice/fair value and recorded order lifetimes/fills from
 Historical prices are sampled, not recovered tick data. Review generated fee, grid, latency,
 virtual budget and range assumptions before use; they are not optimized values.
 
+An optional Topic90 alpha overlay can be configured under `portfolio_policy.alpha`:
+`{"version":1,"enabled":true,"gain":0.1,"max_bps":1.0,"base_fraction":0.25}`.
+It subtracts the realized log move from the original forecast, shrinks the residual,
+and caps the fair-price shift by both one basis point and a quarter of the causal
+pre-inventory discretionary base distance. It applies the shift once; inventory
+pressure, midpoint minimums and risk/PnL marks stay unchanged. These are experimental
+settings, not fitted returns or confidence probabilities.
+
+The optional bridge uses public Allora testnet publication events and authenticated
+Atlas native Hyperliquid completed-minute anchors. It does not create a wallet or
+submit on-chain transactions. Install `.[alpha]` in the project virtual environment.
+With no control subject it only observes and records bounded receipts:
+
+```sh
+.venv/bin/python apps/topic90-alpha/bridge.py --manifest paper-run/manifest.json \
+  --output paper-run/alpha-receipts --key-file /path/to/authorized-local.env
+```
+
+For native paper delivery, also pass its exact `--control-subject` and `--strategy-id`;
+only loopback NATS is supported for this bridge. It matches registry dataset IDs and
+exact candle openings, rejects future/expired/reordered rounds, and records the
+publication, local receipt and anchor receipt. Missing anchors or a stale source
+produce zero alpha. A renewed source-health lease lasts15 seconds; forecasts expire
+at their original three-minute endpoint, with no age fade. Receipts rotate16MiB
+segments with a1GiB preserved-total limit and20GiB-free floor; reaching either stops
+ingestion rather than deleting audits. Source failure falls back to baseline quoting.
+The dashboard separates reference/effective fair values, alpha diagnostics and
+version history. New executable code requires a deliberate session transition;
+versioned alpha controls supported by that executable preserve inventory.
+
 The optional portfolio policy reserves all pending order exposure, including
 cancel races, and adds stronger signed net-exposure pressure plus weaker local
 position pressure to passive quote bands. References use equal-venue median

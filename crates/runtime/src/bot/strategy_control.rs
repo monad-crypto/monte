@@ -67,6 +67,9 @@ pub(crate) struct PendingControlCommand {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub(crate) enum StrategyControlCommand {
+    SetPortfolioAlphaSourceHealth { received_ns:u64, healthy:bool },
+    SetPortfolioAlphaConfig { policy: monte_config::AlphaConfig },
+    SetPortfolioAlphaSnapshot { snapshot: monte_config::AlphaSnapshot },
     SetPortfolioQuotePolicy {
         policy: monte_config::ContinuousQuoteConfig,
     },
@@ -215,6 +218,21 @@ pub(crate) fn apply_control_command(
     command: &StrategyControlCommand,
 ) -> Result<&'static str, String> {
     match command {
+        StrategyControlCommand::SetPortfolioAlphaSourceHealth { received_ns,healthy } => {
+            engine.strategy.portfolio_policy.as_mut().ok_or("strategy has no portfolio policy")?
+                .update_alpha_source_health(*received_ns,*healthy)?;
+            Ok("portfolio alpha source health updated")
+        }
+        StrategyControlCommand::SetPortfolioAlphaConfig { policy } => {
+            engine.strategy.portfolio_policy.as_mut().ok_or("strategy has no portfolio policy")?
+                .update_alpha_config(policy.clone())?;
+            Ok("portfolio alpha policy updated")
+        }
+        StrategyControlCommand::SetPortfolioAlphaSnapshot { snapshot } => {
+            engine.strategy.portfolio_policy.as_mut().ok_or("strategy has no portfolio policy")?
+                .update_alpha_snapshot(snapshot.clone())?;
+            Ok("portfolio alpha snapshot updated")
+        }
         StrategyControlCommand::SetPortfolioQuotePolicy { policy } => {
             engine
                 .strategy
