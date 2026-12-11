@@ -71,6 +71,7 @@ Book:
   always match the prior `l2` message) and emits each update as a full `L2Book`
   row for both the live stream and Avro archive. On BTC, levels are whole
   dollars.
+- **Duplicate/older `l2` states are ignored.** A subscription can send its initial snapshot and then the diff that already produced the same venue timestamp. Applying that diff twice corrupts positional removal indexes. Only strictly newer `l2` diffs advance the raw book; BBO timestamps remain independent.
 - **`bbo` rows** are top-of-book corrections between `l2` updates.
 - **Book data options (measured live against `api.hyperliquid.xyz` on 2026-12-09
   across `BTC`, `MON`, `@107`, and `xyz:NVDA`):**
