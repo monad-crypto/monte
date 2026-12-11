@@ -207,6 +207,10 @@ function renderChartHover(svg, t, values) {
 // ============================================================================
 const MAX_MARKET_HISTORY_MS = 30 * 60 * 1000;
 
+function marketOrderEndMs(order, store, nowMs) {
+  return order.endMs ?? Math.min(nowMs, store.observedThroughMs ?? nowMs);
+}
+
 class MarketChartHistory {
   constructor() {
     // instrument -> { samples: [{ t, bid, ask, fvs }], orders: Map<strategyId, { active: Map<id, rec>, history: rec[] }> }
@@ -344,6 +348,9 @@ class MarketChartHistory {
           fillStore = { seenFilledQty: new Map(), events: [] };
           entry.fills.set(sId, fillStore);
         }
+        const auditedPaper = this.fullSessionInstruments?.has(inst) && sId === 'MarketMakingV1:paper';
+        if (auditedPaper && !stratMeta.has(sId)) continue; // Missing telemetry is not a cancellation.
+        if (auditedPaper) store.observedThroughMs = Math.min(nowMs, Number(stratMeta.get(sId).timestampNs)/1e6);
         const liveMap = activeByInst.get(inst)?.get(sId) || new Map();
         const filledMap = filledByInst.get(inst)?.get(sId) || new Map();
         const stratTsNs = stratMeta.get(sId)?.timestampNs;
@@ -565,7 +572,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
     }
     if (showOrders && orderStore) {
       for (const o of orderStore.history) {
-        if (o.endMs != null && o.endMs < t0) continue;
+        if (marketOrderEndMs(o, orderStore, t1) < t0) continue;
         if (o.price < yMin) yMin = o.price;
         if (o.price > yMax) yMax = o.price;
       }
@@ -669,12 +676,12 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
   // Resting order lifetimes + fill dots
   if (showOrders && orderStore) {
     for (const o of orderStore.history) {
-      const endT = o.endMs == null ? t1 : o.endMs;
+      const endT = marketOrderEndMs(o, orderStore, t1);
       if (endT < t0) continue;
       const x1 = xOf(Math.max(o.startMs, t0));
       const x2 = xOf(endT);
       const y = yOf(o.price);
-      const isActive = o.endMs == null;
+      const isActive = o.endMs == null && t1-endT <= 3000;
 
       ctx.strokeStyle = o.side === "buy" ? colors.bid : colors.ask;
       ctx.globalAlpha = isActive ? 0.92 : 0.45;
@@ -796,7 +803,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
       }
       if (showOrders && orderStore) {
         const activeAtT = orderStore.history.filter(
-          o => o.startMs <= nearest.t && (o.endMs == null || o.endMs >= nearest.t)
+          o => o.startMs <= nearest.t && marketOrderEndMs(o, orderStore, t1) >= nearest.t
         );
         if (activeAtT.length > 0) {
           lines.push(`Orders: ${activeAtT.map(o => `${o.side[0].toUpperCase()}@${formatPrice(o.price)}`).join(", ")}`);

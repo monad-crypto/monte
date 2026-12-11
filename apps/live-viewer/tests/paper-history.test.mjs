@@ -118,3 +118,14 @@ test('persisted paper history bootstraps after a viewer restart without cached N
  assert.equal(context.marketChartHistory.byInstrument.get('TEST.USD').orders.get('MarketMakingV1:paper').history[0].id,'filled-old-order');
  assert.equal(context.window.paperHistoryBootstrap.fills,1);assert.match(banner.textContent,/No live paper telemetry/);
 });
+
+test('lost paper telemetry neither invents cancellations nor extends unverified resting orders',()=>{
+ const context=vm.createContext({window:{}});vm.runInContext(source,context);
+ const history=new context.window.MarketChartHistory();history.retentionMs=Infinity;history.fullSessionInstruments=new Set(['TEST.USD']);
+ const entry=history.ensure('TEST.USD'),order={id:'known-order',startMs:1000,endMs:null,side:'buy',price:100,filledQty:0,outcome:'active'};
+ const store={history:[order],active:new Map([[order.id,order]]),observedThroughMs:2000};entry.orders.set('MarketMakingV1:paper',store);
+ const books=new Map([['TEST.USD',{valid:true,bids:[{price:100,quantity:1}],asks:[{price:101,quantity:1}]}]]);
+ history.recordSnapshot(10000,books,new Map(),{canonicalInstrument:s=>s,finiteOrNull:v=>Number.isFinite(v)?v:null,strategyTelemetryStatus:()=>({label:'Offline'})});
+ assert.equal(order.endMs,null);assert.equal(order.outcome,'active');assert.equal(store.active.size,1);
+ assert.equal(context.marketOrderEndMs(order,store,10000),2000);
+});

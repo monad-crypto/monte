@@ -2496,7 +2496,7 @@ async function loadPaperMarketHistory() {
       const previous=entry.orders.get(data.strategy_id),records=new Map(source.orders.map(r=>[r.id,r]));
       for(const record of previous?.history||[]) if(record.startMs>data.end_ms&&!records.has(record.id))records.set(record.id,record);
       const history=Array.from(records.values()).sort((a,b)=>a.startMs-b.startMs);
-      entry.orders.set(data.strategy_id,{history,active:new Map(history.filter(r=>r.endMs==null).map(r=>[r.id,r]))});
+      entry.orders.set(data.strategy_id,{history,observedThroughMs:data.end_ms,active:new Map(history.filter(r=>r.endMs==null).map(r=>[r.id,r]))});
       const oldFills=entry.fills.get(data.strategy_id),events=source.fills.concat((oldFills?.events||[]).filter(f=>f.t>data.end_ms)).sort((a,b)=>a.t-b.t);
       entry.fills.set(data.strategy_id,{events,seenFilledQty:new Map(history.map(r=>[r.id,r.filledQty]))});
     }
