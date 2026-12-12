@@ -13,7 +13,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 /// Live stream channel name for opt-in Binance `@bookTicker` BBO updates.
-pub(super) const BBO_CHANNEL: &str = "bbo";
+pub(super) use crate::live_consume::BBO_CHANNEL;
 
 /// Every field Binance Spot and USD-M Futures `@bookTicker` payloads carry.
 pub(super) const BOOK_TICKER_FIELDS: &[&str] = &[

@@ -375,6 +375,7 @@ fn capturing_nats_subjects() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(St
         let (stream, _) = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         writer.write_all(b"INFO {}\r\n").unwrap();
+        writer.flush().unwrap();
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         loop {
@@ -383,7 +384,8 @@ fn capturing_nats_subjects() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(St
                 return;
             }
             if line.starts_with("PING") {
-                let _ = writer.write_all(b"PONG\r\n");
+                writer.write_all(b"PONG\r\n").unwrap();
+                writer.flush().unwrap();
             }
             let Some(rest) = line.strip_prefix("PUB ") else {
                 continue;
@@ -727,7 +729,7 @@ fn book_ticker_publishes_bbo_channel_without_touching_default_or_archive() {
 }
 
 #[test]
-fn refresh_config_handles_book_ticker_subscribe_and_unsubscribe() {
+fn refresh_config_is_add_only_and_toggles_book_ticker_with_fresh_session() {
     use futures_util::sink;
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -749,6 +751,7 @@ fn refresh_config_handles_book_ticker_subscribe_and_unsubscribe() {
             assert_eq!(apps.len(), 1);
             let mut app = apps.pop().unwrap();
             assert!(app.markets["BTCUSDT"].bbo_live.is_none());
+            let initial_bbo_session = app.bbo_publisher_session_id.clone();
 
             let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<JsonValue>::new()));
             let sent_sink = sent.clone();
@@ -766,6 +769,7 @@ fn refresh_config_handles_book_ticker_subscribe_and_unsubscribe() {
             }));
 
             // 1. Enable bookTicker and hot-add DOGEUSDT.
+            std::thread::sleep(std::time::Duration::from_millis(2));
             crate::test_env::write_recorded_instruments(
                 root,
                 &entries(&[("perp", "BTCUSDT"), ("perp", "DOGEUSDT")]),
@@ -777,6 +781,11 @@ fn refresh_config_handles_book_ticker_subscribe_and_unsubscribe() {
                 .unwrap();
 
             assert!(app.record_book_ticker);
+            assert_ne!(
+                app.bbo_publisher_session_id, initial_bbo_session,
+                "enabling bookTicker must rotate bbo_publisher_session_id"
+            );
+            let first_bbo_session = app.bbo_publisher_session_id.clone();
             assert_eq!(
                 app.markets["BTCUSDT"].bbo_live.as_ref().unwrap().subject(),
                 "md.binance.btcusdtp.bbo"
@@ -802,7 +811,31 @@ fn refresh_config_handles_book_ticker_subscribe_and_unsubscribe() {
             }
             sent.lock().unwrap().clear();
 
-            // 2. Disable bookTicker and remove DOGEUSDT.
+            // Advance DOGEUSDT's default-channel publisher sequence so we can verify
+            // hot-reload never removes the market or resets its sequence.
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let doge_depth = json!({
+                "stream": "dogeusdt@depth20@100ms",
+                "data": {
+                    "e": "depthUpdate",
+                    "E": now_ms,
+                    "T": now_ms,
+                    "s": "DOGEUSDT",
+                    "U": 10,
+                    "u": 11,
+                    "pu": 9,
+                    "b": [["0.2", "5"]],
+                    "a": [["0.2001", "6"]]
+                }
+            })
+            .to_string();
+            app.handle_text(&doge_depth, now_ms * 1_000_000).unwrap();
+            app.flush_live().unwrap();
+            assert_eq!(app.markets["DOGEUSDT"].live.sequences_taken(), 1);
+
+            // 2. Omit DOGEUSDT from refreshed config and disable bookTicker:
+            // market hot-reload is add-only, so DOGEUSDT keeps running and keeps
+            // its sequence while `@bookTicker` unsubscribes cleanly.
             crate::test_env::write_recorded_instruments(root, &entries(&[("perp", "BTCUSDT")]));
             let mut disabled_config = runtime.block_on(Config::from_env()).unwrap();
             disabled_config.record_book_ticker = false;
@@ -811,22 +844,64 @@ fn refresh_config_handles_book_ticker_subscribe_and_unsubscribe() {
                 .unwrap();
 
             assert!(!app.record_book_ticker);
-            assert!(!app.markets.contains_key("DOGEUSDT"));
+            assert!(
+                app.markets.contains_key("DOGEUSDT"),
+                "omitting a symbol on refresh must not hot-remove an existing market"
+            );
+            assert_eq!(
+                app.markets["DOGEUSDT"].live.sequences_taken(),
+                1,
+                "existing market sequence must not reset on refresh"
+            );
             assert!(app.markets["BTCUSDT"].bbo_live.is_none());
+            assert!(app.markets["DOGEUSDT"].bbo_live.is_none());
             {
                 let frames = sent.lock().unwrap();
-                assert_eq!(frames.len(), 2, "{frames:?}");
+                assert_eq!(frames.len(), 1, "{frames:?}");
                 assert_eq!(frames[0]["method"], "UNSUBSCRIBE");
                 assert_eq!(
                     frames[0]["params"],
-                    json!([
-                        "dogeusdt@depth20@100ms",
-                        "dogeusdt@trade",
-                        "dogeusdt@bookTicker"
-                    ])
+                    json!(["btcusdt@bookTicker", "dogeusdt@bookTicker"])
                 );
-                assert_eq!(frames[1]["method"], "UNSUBSCRIBE");
-                assert_eq!(frames[1]["params"], json!(["btcusdt@bookTicker"]));
+            }
+            sent.lock().unwrap().clear();
+
+            // 3. Re-list DOGEUSDT and re-enable bookTicker: DOGEUSDT keeps its
+            // existing default sequence (no duplicate subscribe or sequence reset),
+            // and `@bookTicker` re-subscribes under a fresh bbo_publisher_session_id.
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            crate::test_env::write_recorded_instruments(
+                root,
+                &entries(&[("perp", "BTCUSDT"), ("perp", "DOGEUSDT")]),
+            );
+            let mut reenabled_config = runtime.block_on(Config::from_env()).unwrap();
+            reenabled_config.record_book_ticker = true;
+            runtime
+                .block_on(app.refresh_config(&mut ws_sink, reenabled_config))
+                .unwrap();
+
+            assert!(app.record_book_ticker);
+            assert_ne!(
+                app.bbo_publisher_session_id, first_bbo_session,
+                "re-enabling bookTicker must mint a fresh bbo_publisher_session_id"
+            );
+            assert_eq!(app.markets["DOGEUSDT"].live.sequences_taken(), 1);
+            assert_eq!(
+                app.markets["BTCUSDT"].bbo_live.as_ref().unwrap().subject(),
+                "md.binance.btcusdtp.bbo"
+            );
+            assert_eq!(
+                app.markets["DOGEUSDT"].bbo_live.as_ref().unwrap().subject(),
+                "md.binance.dogeusdtp.bbo"
+            );
+            {
+                let frames = sent.lock().unwrap();
+                assert_eq!(frames.len(), 1, "{frames:?}");
+                assert_eq!(frames[0]["method"], "SUBSCRIBE");
+                assert_eq!(
+                    frames[0]["params"],
+                    json!(["btcusdt@bookTicker", "dogeusdt@bookTicker"])
+                );
             }
 
             // Control ack from Binance after SUBSCRIBE/UNSUBSCRIBE is ignored cleanly.

@@ -588,14 +588,20 @@ fn is_timeout_error(error: &std::io::Error) -> bool {
 pub const DEFAULT_CHANNEL: &str = "default";
 /// The channel an on-chain recorder also publishes proposed blocks on.
 pub const PROPOSED_CHANNEL: &str = "proposed";
+/// The channel the Binance recorder also publishes `@bookTicker` BBO updates on.
+pub const BBO_CHANNEL: &str = "bbo";
 
 /// Every live stream channel `instrument`'s recorder publishes on. Each
 /// carries the whole feed under its own publisher session, so a consumer
 /// reads one of them per instrument.
 pub fn live_channels(instrument: &InstrumentId) -> &'static [&'static str] {
-    match SourceExchange::from_instrument(instrument).is_onchain() {
-        true => &[DEFAULT_CHANNEL, PROPOSED_CHANNEL],
-        false => &[DEFAULT_CHANNEL],
+    let exchange = SourceExchange::from_instrument(instrument);
+    if exchange.is_onchain() {
+        &[DEFAULT_CHANNEL, PROPOSED_CHANNEL]
+    } else if matches!(exchange, SourceExchange::Binance) {
+        &[DEFAULT_CHANNEL, BBO_CHANNEL]
+    } else {
+        &[DEFAULT_CHANNEL]
     }
 }
 
@@ -1702,13 +1708,21 @@ mod tests {
     }
 
     #[test]
-    fn only_onchain_instruments_publish_proposed() {
+    fn live_channels_reports_per_venue_channels() {
         assert_eq!(
             live_channels(&InstrumentId::from("KURU2.MONUSDC")),
             [DEFAULT_CHANNEL, PROPOSED_CHANNEL]
         );
         assert_eq!(
             live_channels(&InstrumentId::from("BINANCE.BTCUSDTP")),
+            [DEFAULT_CHANNEL, BBO_CHANNEL]
+        );
+        assert_eq!(
+            live_channels(&InstrumentId::from("BINANCE.BTCUSDT")),
+            [DEFAULT_CHANNEL, BBO_CHANNEL]
+        );
+        assert_eq!(
+            live_channels(&InstrumentId::from("OKX.BTCUSDTP")),
             [DEFAULT_CHANNEL]
         );
     }

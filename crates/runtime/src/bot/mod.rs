@@ -3659,10 +3659,24 @@ mod tests {
             shadow_subjects(&config, &subjects).map_err(|error| error.to_string())
         };
 
-        // Off-chain venues publish only `default`, so a wildcard is fine.
-        let allowed = ["md.kuru2.xaut0usdc.proposed", "md.binance.*.*", "md.okx.>"];
+        // Single-channel off-chain venues (like OKX) publish only `default`, so a
+        // wildcard is fine; multi-channel venues (on-chain and Binance) must name
+        // their channel.
+        let allowed = [
+            "md.kuru2.xaut0usdc.proposed",
+            "md.binance.*.default",
+            "md.okx.>",
+        ];
         assert_eq!(subjects(&allowed).unwrap(), allowed);
         assert!(subjects(&["md.*.*.default"]).is_ok());
+        assert!(
+            subjects(&[
+                "md.kuru2.xaut0usdc.proposed",
+                "md.binance.*.bbo",
+                "md.okx.>",
+            ])
+            .is_ok()
+        );
 
         for both in [
             &["md.>"][..],
@@ -3670,7 +3684,7 @@ mod tests {
             &[
                 "md.kuru2.xaut0usdc.default",
                 "md.kuru2.xaut0usdc.proposed",
-                "md.binance.*.*",
+                "md.binance.*.default",
                 "md.okx.*.*",
             ],
         ] {
@@ -3681,6 +3695,33 @@ mod tests {
                      (md.kuru2.xaut0usdc.default, md.kuru2.xaut0usdc.proposed)"
                 ),
                 "{both:?}: {error}"
+            );
+        }
+
+        // Binance publishes both `default` and `bbo`, so wildcards spanning the
+        // channel token mix two publisher sessions into one feed and are rejected.
+        for binance_both in [
+            &["md.kuru2.xaut0usdc.proposed", "md.binance.*.*", "md.okx.>"][..],
+            &[
+                "md.kuru2.xaut0usdc.proposed",
+                "md.binance.xautusdtp.*",
+                "md.okx.>",
+            ],
+            &["md.kuru2.xaut0usdc.proposed", "md.binance.>", "md.okx.>"],
+            &[
+                "md.kuru2.xaut0usdc.proposed",
+                "md.binance.xautusdtp.default",
+                "md.binance.xautusdtp.bbo",
+                "md.okx.>",
+            ],
+        ] {
+            let error = subjects(binance_both).unwrap_err();
+            assert!(
+                error.contains(
+                    "feed BINANCE.XAUTUSDTP on more than one channel \
+                     (md.binance.xautusdtp.default, md.binance.xautusdtp.bbo)"
+                ),
+                "{binance_both:?}: {error}"
             );
         }
 
@@ -3700,8 +3741,8 @@ mod tests {
                 &[
                     "md.kuru2.*.proposed",
                     "md.okx.*.*",
-                    "md.binance.*.*",
-                    "md.binance.*.*",
+                    "md.binance.*.default",
+                    "md.binance.*.default",
                 ],
                 "BINANCE.XAUTUSDTP",
                 "md.binance.xautusdtp.default",

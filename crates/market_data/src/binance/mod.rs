@@ -342,43 +342,10 @@ impl CategoryApp {
             return Ok(());
         }
 
-        let desired_symbols: HashSet<&str> = new_config
-            .markets
-            .iter()
-            .filter(|market| market.category == self.category)
-            .map(|market| market.symbol.as_str())
-            .collect();
-        let mut removed_symbols: Vec<String> = self
-            .markets
-            .keys()
-            .filter(|symbol| !desired_symbols.contains(symbol.as_str()))
-            .cloned()
-            .collect();
-        removed_symbols.sort();
-        for symbol in removed_symbols {
-            let streams = self.market_streams(&symbol);
-            self.send_subscription_command(ws, "UNSUBSCRIBE", &streams, &symbol)
-                .await?;
-            self.diff_books.remove(&symbol);
-            if let Some(mut runtime) = self.markets.remove(&symbol) {
-                runtime.live.flush();
-                if let Some(bbo) = runtime.bbo_live.as_mut() {
-                    bbo.flush();
-                }
-                runtime.writer.release()?;
-                runtime.writer.close()?;
-            }
-            eprintln!(
-                "hot-removed Binance {} market {}",
-                self.category.as_str(),
-                symbol
-            );
-        }
-
         if new_config.record_book_ticker != self.record_book_ticker {
-            let mut retained: Vec<String> = self.markets.keys().cloned().collect();
-            retained.sort();
-            let bbo_streams: Vec<String> = retained
+            let mut existing: Vec<String> = self.markets.keys().cloned().collect();
+            existing.sort();
+            let bbo_streams: Vec<String> = existing
                 .iter()
                 .map(|symbol| book_ticker_stream(symbol))
                 .collect();
@@ -388,7 +355,7 @@ impl CategoryApp {
                     self.send_subscription_command(ws, "SUBSCRIBE", &bbo_streams, "bookTicker")
                         .await?;
                 }
-                for symbol in &retained {
+                for symbol in &existing {
                     if let Some(market) = self.markets.get_mut(symbol) {
                         market.bbo_live = Some(new_bbo_batcher(
                             &self.publisher,
@@ -403,7 +370,7 @@ impl CategoryApp {
                     self.send_subscription_command(ws, "UNSUBSCRIBE", &bbo_streams, "bookTicker")
                         .await?;
                 }
-                for symbol in &retained {
+                for symbol in &existing {
                     if let Some(market) = self.markets.get_mut(symbol)
                         && let Some(mut bbo) = market.bbo_live.take()
                     {
