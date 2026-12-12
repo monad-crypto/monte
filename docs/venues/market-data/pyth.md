@@ -1,303 +1,161 @@
-# Pyth Pro
+# Pyth Pro Market Data
 
-- **Pyth Pro (formerly Pyth Lazer) is a price feed, not a venue.** Pyth
-  aggregates prices that first-party publishers (exchanges, market makers)
-  contribute, and streams one aggregate per feed per channel tick. Venue ID
-  `PYTH`. Its feeds include spot metals (`Metal.XAU/USD`), FX, US equities
-  and indices.
-- **What is recorded:** for each feed, Pyth's aggregate `price`, best bid,
-  best ask, confidence, publisher count and market session, on one channel
-  (default `fixed_rate@200ms`). There are no sizes, no depth and no trades.
-- **The book is a top-of-book image** built from the best bid and ask, each
-  at a fixed nominal quantity, so book-based Signals (`Midpoint`,
-  `Microprice`, spread) work on it. `price` and `confidence` are archived but
-  do not reach the Engine.
-- **Engine handling:** resolves to `SourceExchange::Other("PYTH")`, like
-  Databento `EQUS.MINI`: every book update is a full image, the Feed is valid
-  from the first fresh quote, and it is neither capped by `max_book_depth_bps`
-  nor adjusted for trades.
-- **Backfillable** from Pyth Pro's REST history (`price/range`).
-- **Not simulatable.** Pyth Pro is not a place to trade; the simulation spec
-  refuses a simulator on its instruments.
-- **Getting started:** get [an API key](#api-key), then
-  record. Coding agents can follow
-  [`skills/using-pyth-pro-market-data`](../../../skills/using-pyth-pro-market-data/SKILL.md).
+Aggregate top-of-book price feed from Pyth Pro (formerly Pyth Lazer), venue ID `PYTH`, covering spot metals (`Metal.XAU/USD`), FX, US equities, crypto, and indices with no sizes or trades.
 
-## Contents
+| | |
+| --- | --- |
+| **Products & IDs** | Cross-asset price feeds (`PYTH.METAL.XAUUSD`, `PYTH.EQUITY.US.SPYUSD`, `PYTH.FX.EURUSD`) |
+| **Book** | Synthetic top-of-book `BookSnapshot` from best bid and ask at nominal quantity `1.0` (default channel `fixed_rate@200ms`); not depth-capped |
+| **Trades vs. book** | **No trades** — Pyth publishes aggregate prices, not prints |
+| **Clock** | Replay and live envelopes run on `tsUpdateNs` (Pyth's channel tick clock); `tsFeedNs` is `venue_timestamp_ns`; `tsLocalRecvNs` archived; `supports_venue_time`: **no** |
+| **Seeding & backfill** | Valid on the first fresh quote (no seeding step); **backfillable** from Pyth Pro REST history (`price/range`) |
+| **Simulation & trading** | **Signals only** — not a trading venue; simulation refuses orders on `PYTH.*` |
+| **Units** | Quote currency (`BASE_UNIT_VENUES`; no sizes published, no `instrument-metadata.json` entry needed) |
+| **Config hot-reload** | No — restart `monte-recorder-pyth` after editing `instruments` |
 
-- [Instruments](#instruments)
-- [Book and Trades](#book-and-trades)
-- [Gaps and Validity](#gaps-and-validity)
-- [Recording and Development](#recording-and-development)
+::: warning Watch out
+- **Live trading caveat on closed/stale feeds:** when a market session is `closed` or a quote is > 30 s old, the normalizer clears the book (unseeding the feed), while carried-forward ticks still emit empty envelopes that keep `FeedSilence` from firing `stale_feed`. A live strategy quoting a 24/7 venue against a Pyth reference will **not** auto-cancel resting orders on a market close or stale quote until the runtime cancels on seeded-to-unseeded transitions.
+- **No sizes, depth, or trades:** bid and ask are emitted at fixed `NOMINAL_QUANTITY = 1.0`, so `Microprice` equals `Midpoint`. `price` and `confidence` are archived only and do not reach the Engine; Pyth also marks `bestBidPrice`, `bestAskPrice`, and `confidence` as experimental.
+- **Channel is locked per archived feed:** a feed already archived on one `PYTH_PRO_CHANNEL` (e.g. `fixed_rate@200ms`) is refused on any other channel so replay never mixes two tick rates in one market directory.
+:::
 
-## Instruments
+Getting started: acquire [an API key](#api-key), then record. Coding agents can follow [`skills/using-pyth-pro-market-data`](../../../skills/using-pyth-pro-market-data/SKILL.md).
 
-- **Native ID: the feed's `pyth_lazer_id`,** an integer that Pyth never
-  reuses (for example `346` for `Metal.XAU/USD`).
-- **Instrument ID:** `PYTH.<dotted symbol>`, from the naming rule in
-  `crates/venues/src/pyth.rs`. Each dot-separated part of the Pyth symbol is
-  kept, uppercase, letters and digits only, as every monte instrument
-  symbol is; `+` is spelled `PLUS` and `*` `STAR`, and other punctuation
-  (`/`, `-`, `_`) is dropped, as Databento drops the dot of `BRK.B`. For
-  example:
+## How the Feed Works
+
+### Instruments
+
+- **Native ID:** the feed's integer `pyth_lazer_id`, which Pyth never reuses (e.g. `{"pyth_lazer_id": 346, "comment": "PYTH.METAL.XAUUSD"}`).
+- **Instrument ID:** `PYTH.<dotted symbol>`, defined in `crates/venues/src/pyth.rs`. Each dot-separated segment is uppercased keeping letters and digits only (`+` → `PLUS`, `*` → `STAR`; `/`, `-`, `_` dropped). The asset class stays in the name so tickers in different classes stay distinct:
 
   | `pyth_lazer_id` | Pyth symbol | Instrument |
   | --- | --- | --- |
-  | 346 | `Metal.XAU/USD` | `PYTH.METAL.XAUUSD` |
-  | 172 | `Crypto.XAUT/USD` | `PYTH.CRYPTO.XAUTUSD` |
-  | 3153 | `Metal.Index.GOLD/USD` | `PYTH.METAL.INDEX.GOLDUSD` |
-  | 1398 | `Equity.US.SPY/USD` | `PYTH.EQUITY.US.SPYUSD` |
-  | 327 | `FX.EUR/USD` | `PYTH.FX.EURUSD` |
-  | 1 | `Crypto.BTC/USD` | `PYTH.CRYPTO.BTCUSD` |
+  | `346` | `Metal.XAU/USD` | `PYTH.METAL.XAUUSD` |
+  | `172` | `Crypto.XAUT/USD` | `PYTH.CRYPTO.XAUTUSD` |
+  | `3153` | `Metal.Index.GOLD/USD` | `PYTH.METAL.INDEX.GOLDUSD` |
+  | `1398` | `Equity.US.SPY/USD` | `PYTH.EQUITY.US.SPYUSD` |
+  | `327` | `FX.EUR/USD` | `PYTH.FX.EURUSD` |
+  | `1` | `Crypto.BTC/USD` | `PYTH.CRYPTO.BTCUSD` |
 
-  The asset class stays in the name, because Pyth lists the same ticker in
-  several classes (`Metal.XAU/USD` and `Crypto.XAUT/USD` are different
-  prices). Dropping punctuation could give two feeds one name (`BRK-B` and a
-  later `BRKB`). Every feed in today's catalogue gets its own name, which a
-  test checks against a checked-in sample and an ignored test against the
-  live `/symbols`. The recorder refuses to start if two recorded feeds would
-  share a name, and the recorder and backfill refuse to archive a feed under
-  a name another feed already holds in the archive, so replay never has to
-  choose between two.
-- **Refused feeds.** The recorder refuses a feed that is not `stable`
-  (`coming_soon`, `inactive`; the backfill also takes `inactive` feeds, for
-  the time they were live), a `funding-rate` feed, a feed whose name would
-  read as a perpetual (`monte_core::is_perp_symbol`), and a channel faster
-  than the feed's `min_channel`.
-- **Market definition:** resolved at startup from `GET /v1/symbols` (no key
-  needed), and written to each segment's header under `market_definition`:
-  instrument, `pyth_lazer_id`, symbol, name, description, asset and instrument
-  type, exponent, quote currency, minimum and recorded channel, minimum
-  publishers, schedule, and corporate actions when Pyth lists any. So any
-  feed an installation recorded replays and registers without a catalogue
-  lookup. See [Market Definitions](../../architecture/market-definitions.md).
-- **Units:** prices are in the quote currency (USD for every feed above).
-  Pyth publishes no size, so the venue is in `BASE_UNIT_VENUES` and needs no
-  `instrument-metadata.json` entry.
+- **Collision and feed checks:** the recorder refuses startup if two feeds would share a name or if another feed already holds that instrument ID in the archive. It also refuses non-`stable` feeds (`coming_soon`, `inactive` — though backfill accepts `inactive` feeds for when they were live), `funding-rate` feeds, names that look like perpetuals (`monte_core::is_perp_symbol`), and channels faster than the feed's `min_channel`.
+- **Market definitions:** resolved at startup from `GET /v1/symbols` (no key required) and embedded in each segment header under `market_definition` (instrument, `pyth_lazer_id`, symbol, name, description, asset/instrument type, exponent, quote currency, minimum/recorded channel, minimum publishers, schedule, and corporate actions). See [Market Definitions](../../architecture/market-definitions.md).
 
-## Book and Trades
+### Book
 
-### The book
+- **One fresh quote → one `BookSnapshot`:** best bid and best ask, each at `NOMINAL_QUANTITY` (`1.0`). Resolves to `SourceExchange::Other("PYTH")`, so it is valid on the first fresh quote and never capped by `max_book_depth_bps`; see [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps).
+- **Carried-forward ticks add nothing:** every channel tick repeats every feed; a tick is fresh only if `tsFeedNs` advanced (or if bid/ask/price changed when Pyth reported no feed time). Carried-forward ticks are still archived and published as empty envelopes (consuming a sequence number) without firing Engine updates.
+- **Closed, stale, or unusable quotes clear the book:**
+  - The first tick with `marketSession == "closed"` or `tsUpdateNs - tsFeedNs > 30 s` (`STALE_QUOTE_AGE_NS`) emits an empty `BookSnapshot`, unseeding the feed until a fresh in-session quote arrives. Pre-market, post-market, and overnight sessions stay valid while quotes are fresh.
+  - A fresh tick with a missing/non-positive side or `bid >= ask` also emits an empty `BookSnapshot`.
+- **Price scaling:** prices are integer mantissas scaled by the row's `exponent` (e.g. `-8`). If a feed's exponent changes from its definition, the recorder warns once and records the new exponent.
 
-- **One fresh quote is one book snapshot:** a bid and an ask level, each at
-  `NOMINAL_QUANTITY` (`1.0`, nominal), replayed as a
-  `BookSnapshot`. Size-weighted Signals see equal sizes, so `Microprice`
-  equals the midpoint.
-- **Carried-forward ticks add nothing.** Every channel tick repeats every
-  feed; a tick is fresh only if its `tsFeedNs` is newer than the last fresh
-  one (or, where Pyth reported no feed time, if bid, ask or price changed).
-  Carried-forward ticks are still recorded and numbered, and still reach the
-  live bus, but produce no update, so the Engine sees the book change only
-  when Pyth's price does, or when the quote stops being current (below).
-- **A closed or stale quote clears the book, once:** the first tick whose
-  `marketSession` is `closed`, or whose `tsFeedNs` is more than 30 s
-  (`STALE_QUOTE_AGE_NS`, the live runtime's stale limit) before its
-  `tsUpdateNs`, is a snapshot with empty sides, and later carried-forward
-  ticks add nothing. A fresh quote in that state is empty too. The next
-  fresh quote in session, generated within 30 s, seeds the book again.
-- **An unusable quote empties the book:** a fresh tick with a side missing or
-  not positive, or with bid at or above ask, is a snapshot with empty sides,
-  which makes the Feed unseeded until the next usable quote. Pyth calls
-  `bestBidPrice`, `bestAskPrice` and `confidence` experimental.
-- **Prices are mantissas** with the row's `exponent` (for example `-8`); the
-  normalizer scales them. If a feed's exponent changes from the one in its
-  definition the recorder warns once and records the new exponent.
-- **The Engine keeps it all and corrects nothing,** as for any
-  `SourceExchange::Other` source. See
-  [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps).
+### Trades and book alignment
 
-### Trades
+- **No trades:** Pyth publishes aggregate quotes, not prints.
+- **Simulation:** `QueueModel::for_instrument` returns `None` for `SourceExchange::Other`, so simulations cannot place orders on `PYTH.*` instruments, though they can drive Signals (e.g. fair-value references).
 
-- **None.** Pyth publishes prices, not prints.
+### Clock and latency
 
-### Simulation
-
-- **No queue model.** `QueueModel::for_instrument` returns none for
-  `SourceExchange::Other`, so a simulation cannot place orders on a Pyth
-  instrument. Pyth instruments still drive Signals, for example as a
-  fair-value reference for another venue's instrument.
-
-### Clock
-
-- **Replay runs on `tsUpdateNs`,** the channel tick Pyth published the quote
-  at (`timestampUs` on the stream, `publish_time` in REST history). It is
-  Pyth's clock, not our host's, and is the same in recording and backfill,
-  so a backfilled segment replays like a recorded one. It also segments the
-  files.
-- **`tsFeedNs` is the venue time** (`venue_timestamp_ns`): when the
-  publishers' price was generated. It is earlier than `tsUpdateNs` when the
-  price is carried forward.
-- **`tsLocalRecvNs`** is the recorder's socket receive time, kept for latency
-  analysis. Replay ignores it.
-- **The live envelope carries `tsUpdateNs` as its receive time,** so live and
-  replay deliver the same packets at the same times.
-- See
-  [Clock field per venue](../../reference/market-data-spec/README.md#clock-field-per-venue).
+- **Replay and live clock (`tsUpdateNs`):** Pyth's channel tick time (`timestampUs` on stream, `publish_time` in REST history). Using Pyth's clock for both live envelopes and segments ensures backfilled segments replay identically to live recordings.
+- **Venue time (`tsFeedNs`):** when the publishers' aggregate price was generated (`venue_timestamp_ns`); lags `tsUpdateNs` on carried-forward ticks.
+- **Local receive time (`tsLocalRecvNs`):** recorder socket receive time, archived for latency analysis only (ignored by replay). See [Clock field per venue](../../reference/market-data-spec/README.md#clock-field-per-venue).
 
 ## Gaps and Validity
 
-- **Seeding:** none needed; the first fresh quote is a full image.
-- **Market sessions.** Equities, FX and metals feeds keep ticking outside
-  their sessions, with the last price carried forward and `marketSession`
-  set to `closed` (or `preMarket`, `postMarket`, `overNight`). The runtime's
-  own staleness check never sees this: carried-forward ticks are published as
-  envelopes with no packet, which keeps silence detection quiet, and
-  staleness is judged only on packets. So the normalizer clears the book when
-  the session is `closed` or the quote is more than 30 s old
-  ([The book](#the-book)), which leaves the feed unseeded: every strategy
-  reading it evaluates no Actor until a fresh quote seeds it again. **Live
-  trading caveat:** resting orders are left alone on an unseeded feed, and
-  carried-forward envelopes keep `FeedSilence` from firing `stale_feed`, so a
-  live strategy quoting a 24/7 venue against a Pyth reference will not
-  auto-cancel resting orders on a market close or stale quote until the
-  runtime cancels on seeded-to-unseeded transitions. Pre-market, post-market
-  and overnight sessions stay valid while their quotes are fresh. Replay and
-  live clear the book on the same tick.
-- **Redundant connections.** The recorder opens all three Pyth Pro endpoints
-  at once and keeps, per feed, only ticks newer than the newest it has
-  already taken; it counts duplicates. It starts on the endpoints that open,
-  as long as one does, and logs any that did not, so one endpoint down for a
-  Pyth deploy does not stop recording. Once running, if any connection ends,
-  the recorder exits and its supervisor restarts it, trying every endpoint
-  again: it never carries on with fewer connections than it started with.
-- **A silent connection counts as ended.** Pyth sends every fixed-rate tick
-  even when no price moved, so a connection that has confirmed its
-  subscription and then delivers nothing for ten channel intervals (at least
-  10 seconds) ends the recorder, as does one that does not confirm the
-  subscription within 15 seconds. An endpoint that does not open within 15
-  seconds is left out; if none opens, the recorder exits.
-- **Late ticks.** A segment is closed two seconds after its window ends by the
-  host clock, while ticks are filed by Pyth's `tsUpdateNs`, so a tick stamped
-  just before a boundary that arrives within those two seconds still goes in
-  its window. One that arrives later is dropped and counted (the count is
-  printed at exit), rather than reopening a finalized window.
-- **Connections last at most 24 hours;** Pyth closes them, and the recorder
-  restarts. A restart leaves a gap of a few seconds that backfill can fill.
-- **Backfill fills gaps** from REST history, one minute at a time; minutes
-  with no rows are logged and counted, not treated as errors.
-- **Feed validity** (unseeded, stale, crossed, gapped) is common to every
-  venue; see [Feed Validity](../../architecture/feed-validity.md).
+- **Seeding:** none needed; the first fresh quote is a full top-of-book image.
+- **Redundant endpoints:** the recorder opens all three Pyth Pro WebSocket endpoints simultaneously, deduplicating per feed by taking only strictly newer ticks. It starts if at least one endpoint connects (logging any down endpoint), and exits for a supervisor restart if any active connection drops, goes silent for 10 channel intervals (≥ 10 s), or fails to confirm its subscription within 15 s (15 s connect timeout).
+- **24-hour connection cap:** Pyth closes WebSocket connections after at most 24 hours; the recorder exits and restarts, leaving a few-second gap that backfill can fill.
+- **Late ticks:** segments close 2 s after their window ends by the host clock; ticks stamped before the boundary arriving within that 2 s grace period are filed into their window, while later ticks are dropped and counted at exit.
+- **Backfill:** fills gaps from REST history in 1-minute windows; empty minutes are logged and counted without error.
+- **Feed validity** (unseeded, stale, crossed, gapped) follows the shared rules in [Feed Validity](../../architecture/feed-validity.md).
 
 ## Recording and Development
 
+Shared recorder runtime settings, supervision, and spool rules: [Live Recording Setup](../../operations/recorder-setup/README.md).
+
 ### API key
 
-The recorder needs a Pyth Pro key with WebSocket access, and the backfill
-one with REST history access; see
-[Pyth's docs](https://docs.pyth.network/pro/acquire-api-key). A key may cover
-only some feeds. The recorder subscribes with `ignoreInvalidFeeds`, so Pyth
-drops a feed it will not serve (unknown, unstable, not entitled, or not on
-the channel) and streams the rest; the recorder logs the dropped feeds by
-reason (`refused feeds notEntitled [346]; recording the rest`), and exits only
-if Pyth drops every feed. A dropped feed's book never seeds. The backfill
-exits naming a feed REST refuses. Put
-the key in the environment without echoing it or writing it into the repo:
-`read -rs PYTH_PRO_API_KEY && export PYTH_PRO_API_KEY`.
+The recorder requires a Pyth Pro key with WebSocket access, and backfill requires REST history access; see [Pyth's docs](https://docs.pyth.network/pro/acquire-api-key). Because a key may cover only a subset of feeds, the recorder subscribes with `ignoreInvalidFeeds`, logs refused feeds by reason (`refused feeds notEntitled [346]; recording the rest`), and exits only if Pyth drops every feed (backfill exits immediately on a refused feed). Load the key without echoing it or committing it: `read -rs PYTH_PRO_API_KEY && export PYTH_PRO_API_KEY`.
 
-### Recorder
+### Configuration
 
-- **Binary:** `pyth_recorder` (`crates/market_data/src/pyth.rs`), one unit
-  for every recorded feed. Shared settings are in
-  [Live Recording Setup](../../operations/recorder-setup/README.md).
-- **`PYTH_PRO_API_KEY`** must be set in the recorder environment. It is sent
-  only in the `Authorization: Bearer` header, never in a URL; the recorder
-  refuses a `PYTH_PRO_WS_URLS` that carries a token, and never logs the key
-  or request headers.
-- **`PYTH_PRO_CHANNEL`:** `real_time`, `fixed_rate@50ms`, `fixed_rate@200ms`
-  (default) or `fixed_rate@1000ms`. A feed already archived on one channel
-  is refused on another: two tick rates in one market directory would replay
-  as one series.
-- **`PYTH_PRO_WS_URLS`:** comma-separated stream endpoints (default the three
-  `wss://pyth-lazer-{0,1,2}.dourolabs.app/v1/stream`).
-- **`PYTH_PRO_REST_URL`:** default `https://pyth.dourolabs.app/v1`, for the
-  catalogue and history.
-- **Recorded instruments:** the file `MARKET_DATA_RECORDED_INSTRUMENTS`
-  names lists feed ids and nothing else:
+- **Binary:** `pyth_recorder` (`crates/market_data/src/pyth.rs`), one unit for all recorded feeds.
+- **`production-services.json` recorder entry:**
 
   ```json
-  { "instruments": [{ "pyth_lazer_id": 346 }, { "pyth_lazer_id": 1 }] }
+  {
+    "name": "pyth",
+    "binary": "pyth_recorder",
+    "extra_env": {
+      "PYTH_PRO_CHANNEL": "fixed_rate@200ms"
+    },
+    "instruments": [
+      { "pyth_lazer_id": 346, "comment": "PYTH.METAL.XAUUSD" },
+      { "pyth_lazer_id": 1, "comment": "PYTH.CRYPTO.BTCUSD" }
+    ]
+  }
   ```
 
-### Transport choice
+  `"comment"` is optional and ignored by the recorder. For manual runs or backfills, pass the same `{"instruments": [...]}` object via `MARKET_DATA_RECORDED_INSTRUMENTS`. Restart `monte-recorder-pyth` after editing `instruments`.
 
-Pyth Pro serves the same quotes over a websocket stream on three endpoints
-and over REST, which answers one point in time per request. Measured on
-9 December 2026 from one host in Europe, for two minutes on
-`fixed_rate@200ms` with BTC and gold on one subscription, and with the host
-clock corrected by its measured NTP offset:
+- **Environment variables:**
 
-| Option | Delay from tick time to receipt | Notes |
-| --- | --- | --- |
-| Stream, `pyth-lazer-0` | Median about 140 ms | First for 39 of 609 ticks |
-| Stream, `pyth-lazer-1` | Median about 120 ms | First for 232 of 609 ticks |
-| Stream, `pyth-lazer-2` | Median about 120 ms | First for 338 of 609 ticks |
-| REST, the price at a time | Round trip median 322 ms, p90 361 ms | One request per feed per tick |
-
-- **The recorder uses the stream on all three endpoints.** No endpoint was
-  first for every tick; reading all three takes each tick from whichever
-  delivers it first (the first led the second by a median of 0 ms, p99
-  8 ms), and lets the recorder see any one of them stall.
-- **REST is for history only.** At one request per point it would need five
-  requests a second per feed on this channel, each slower than the stream.
-- **JSON, parsed.** The stream's other delivery formats carry signed
-  payloads for on-chain verification (`formats`), which a recorder does not
-  need; the recorder asks for none.
-- **Channel:** `fixed_rate@200ms` by default, which every recorded feed
-  supports; a feed's `min_channel` sets the fastest it can be recorded on.
+  | Variable | Required | Default | Notes |
+  | --- | --- | --- | --- |
+  | `PYTH_PRO_API_KEY` | Yes | *(none)* | Set in `/etc/monte/monte.env`; sent only via `Authorization: Bearer` (refuses URL tokens; never logged) |
+  | `PYTH_PRO_CHANNEL` | No | `fixed_rate@200ms` | `real_time`, `fixed_rate@50ms`, `fixed_rate@200ms`, or `fixed_rate@1000ms`; locked per archived feed |
+  | `PYTH_PRO_WS_URLS` | No | `wss://pyth-lazer-{0,1,2}.dourolabs.app/v1/stream` | Comma-separated stream endpoints |
+  | `PYTH_PRO_REST_URL` | No | `https://pyth.dourolabs.app/v1` | REST base URL for `/symbols` catalogue and history backfill |
 
 ### Output
 
 ```text
-MARKET_DATA_ROOT/
-  pyth/
-    events/
-      <pyth_lazer_id>/
-        YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
+MARKET_DATA_ROOT/pyth/events/<pyth_lazer_id>/YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
 ```
 
-- **The live bus source is `PYTH`,** and the symbol is the instrument's
-  symbol (`METAL.XAUUSD`).
-
-### Event schema
-
-`crates/market_data/schemas/pyth_market_event.avsc`, one row per feed per
-channel tick:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `eventType` | enum | Always `Quote`. |
-| `sequenceNumber` | long | Live envelope's publisher sequence; a writer-local counter in backfill. Breaks ties in `tsUpdateNs`. |
-| `tsUpdateNs` | long | Channel tick time, Unix ns. The replay clock. |
-| `tsFeedNs` | long or null | When the price was generated, Unix ns. The venue time. |
-| `tsLocalRecvNs` | long or null | Recorder socket receive time; null in backfill. |
-| `priceFeedId` | int | `pyth_lazer_id`. |
-| `symbol` | string | Pyth symbol, such as `Metal.XAU/USD`. |
-| `channel` | string | Channel, such as `fixed_rate@200ms`. |
-| `exponent` | int | Decimal exponent of every price in the row. |
-| `price` | long or null | Median publisher price (mantissa). Archived only. |
-| `bestBidPrice` | long or null | Best publisher bid (mantissa). Experimental. |
-| `bestAskPrice` | long or null | Best publisher ask (mantissa). Experimental. |
-| `confidence` | long or null | Confidence interval (mantissa). Experimental; archived only. |
-| `publisherCount` | int or null | Publishers in the aggregate. |
-| `marketSession` | string or null | Session at the tick (`regular`, `closed`, ...). |
-| `updateMarketSession` | string or null | Session the price was generated in. |
+- **Live bus:** source is `PYTH`, symbol is the dotted instrument symbol (`METAL.XAUUSD`).
+- **Schema:** [pyth_market_event.avsc](../../../crates/market_data/schemas/pyth_market_event.avsc).
 
 ### Backfill
 
-`pyth_backfill` in `monte-market-data-backfill` backfills a timestamp range:
+`pyth_backfill` (`monte-market-data-backfill`) backfills `[WRITE_START_NS, WRITE_END_NS)` for the feed IDs in `MARKET_DATA_RECORDED_INSTRUMENTS` from `GET {PYTH_PRO_REST_URL}/{channel}/price/range` (1-minute windows, `after` cursor, `split_adjusted=false`):
 
-- **Range:** `WRITE_START_NS` and `WRITE_END_NS`.
-- **Feeds:** the ids of the recorded instruments file. None needs a
-  recorded segment, but where one has segments, in the root the run writes
-  to or in `PYTH_PRO_ARCHIVE_ROOT` (the archive a staged run will be
-  promoted into, which `backfill.py` sets), `PYTH_PRO_CHANNEL` must be their
-  channel, and no other feed there may hold the feed's instrument ID.
-- **Source:** `GET {PYTH_PRO_REST_URL}/{channel}/price/range`, in one-minute
-  windows, following the `after` cursor, with `split_adjusted=false`. It
-  retries rate limits and server errors with backoff, waiting out a
-  `Retry-After` (seconds or a date) of up to ten minutes in full, and fails
-  at once, naming the feed, on 401, 403 or 404, or on a longer one.
-- **Output:** the same segments as live recording.
+- Checks `PYTH_PRO_ARCHIVE_ROOT` (set by `backfill.py` for staged runs) so `PYTH_PRO_CHANNEL` matches existing segments and no other feed holds the same instrument ID.
+- Retries rate limits and server errors with backoff (honoring `Retry-After` up to 10 minutes), failing immediately on 401/403/404 or longer delays.
+- See [Data Backfill](../../operations/data-backfill/README.md) for `backfill.py` usage and stage/verify/promote.
 
-Running it through `backfill.py`, and the stage, verify, promote flow, are in
-[Data Backfill](../../operations/data-backfill/README.md).
+::: details Transport benchmark (2026-12-09)
+Measured from one host in Europe for 2 minutes on `fixed_rate@200ms` (BTC + gold on one subscription, NTP-corrected):
+
+| Option | Delay from tick time to receipt | Notes |
+| --- | --- | --- |
+| Stream, `pyth-lazer-0` | Median ~140 ms | First for 39 of 609 ticks |
+| Stream, `pyth-lazer-1` | Median ~120 ms | First for 232 of 609 ticks |
+| Stream, `pyth-lazer-2` | Median ~120 ms | First for 338 of 609 ticks |
+| REST (point-in-time) | RTT median 322 ms, p90 361 ms | 1 request per feed per tick |
+
+Reading all three endpoints simultaneously takes each tick from whichever arrives first (first led second by 0 ms median, 8 ms p99) and detects single-endpoint stalls. The recorder uses plain JSON without on-chain verification payload formats.
+:::
+
+::: details Event schema (`pyth_market_event.avsc`)
+One row per feed per channel tick:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `eventType` | enum | Always `Quote` |
+| `sequenceNumber` | long | Live publisher sequence (writer-local counter in backfill); breaks `tsUpdateNs` ties |
+| `tsUpdateNs` | long | Channel tick time (Unix ns); replay clock |
+| `tsFeedNs` | long \| null | Price generation time (Unix ns); venue time |
+| `tsLocalRecvNs` | long \| null | Recorder socket receive time (`null` in backfill) |
+| `priceFeedId` | int | `pyth_lazer_id` |
+| `symbol` | string | Pyth symbol (e.g. `Metal.XAU/USD`) |
+| `channel` | string | Channel (e.g. `fixed_rate@200ms`) |
+| `exponent` | int | Decimal exponent of all prices in the row |
+| `price` | long \| null | Median publisher price mantissa (archived only) |
+| `bestBidPrice` | long \| null | Best publisher bid mantissa (experimental) |
+| `bestAskPrice` | long \| null | Best publisher ask mantissa (experimental) |
+| `confidence` | long \| null | Confidence interval mantissa (experimental; archived only) |
+| `publisherCount` | int \| null | Publishers in the aggregate |
+| `marketSession` | string \| null | Session at tick (`regular`, `closed`, ...) |
+| `updateMarketSession` | string \| null | Session when price was generated |
+:::

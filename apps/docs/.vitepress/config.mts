@@ -83,12 +83,21 @@ const config = withMermaid({
                       const relToRepo = path.relative(repoRoot, resolved);
                       if (
                         !relToRepo.startsWith("..") &&
-                        !path.isAbsolute(relToRepo) &&
-                        fs.existsSync(resolved)
+                        !path.isAbsolute(relToRepo)
                       ) {
-                        const kind = fs.statSync(resolved).isDirectory()
-                          ? "tree"
-                          : "blob";
+                        if (!relToRepo) {
+                          token.attrs[hrefIndex][1] = `${repoGithubUrl}${suffix}`;
+                          continue;
+                        }
+                        // Vercel deployments strip non-docs repo files via .vercelignore,
+                        // so rewrite in-repo paths to GitHub even when absent on disk.
+                        const kind = fs.existsSync(resolved)
+                          ? fs.statSync(resolved).isDirectory()
+                            ? "tree"
+                            : "blob"
+                          : rawPath.endsWith("/")
+                            ? "tree"
+                            : "blob";
                         const githubPath = relToRepo
                           .split(path.sep)
                           .map(encodeURIComponent)
