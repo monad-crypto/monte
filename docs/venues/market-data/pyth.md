@@ -9,7 +9,7 @@
   best ask, confidence, publisher count and market session, on one channel
   (default `fixed_rate@200ms`). There are no sizes, no depth and no trades.
 - **The book is a top-of-book image** built from the best bid and ask, each
-  at a fixed nominal quantity, so book-based Signals (`Midprice`,
+  at a fixed nominal quantity, so book-based Signals (`Midpoint`,
   `Microprice`, spread) work on it. `price` and `confidence` are archived but
   do not reach the Engine.
 - **Engine handling:** resolves to `SourceExchange::Other("PYTH")`, like
@@ -145,8 +145,12 @@
   staleness is judged only on packets. So the normalizer clears the book when
   the session is `closed` or the quote is more than 30 s old
   ([The book](#the-book)), which leaves the feed unseeded: every strategy
-  reading it evaluates no Actor until a fresh quote seeds it again. Resting
-  orders are left alone, as for any unseeded feed. Pre-market, post-market
+  reading it evaluates no Actor until a fresh quote seeds it again. **Live
+  trading caveat:** resting orders are left alone on an unseeded feed, and
+  carried-forward envelopes keep `FeedSilence` from firing `stale_feed`, so a
+  live strategy quoting a 24/7 venue against a Pyth reference will not
+  auto-cancel resting orders on a market close or stale quote until the
+  runtime cancels on seeded-to-unseeded transitions. Pre-market, post-market
   and overnight sessions stay valid while their quotes are fresh. Replay and
   live clear the book on the same tick.
 - **Redundant connections.** The recorder opens all three Pyth Pro endpoints

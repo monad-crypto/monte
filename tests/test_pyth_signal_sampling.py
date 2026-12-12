@@ -3,7 +3,7 @@
 The segments are synthetic, from
 `tests/fixtures/market_data/pyth/generate_synthetic.py`: a gold-like feed
 (`PYTH.METAL.XAUUSD`) and an equity-like feed (`PYTH.EQUITY.US.SPYUSD`) over
-one minute around the US equity close, split at the 21:00 UTC segment
+90 seconds around the US equity close, split at the 21:00 UTC segment
 boundary.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 MARKET_DATA_ROOT = REPO / "tests" / "fixtures" / "market_data"
 FIXTURES_DIR = REPO / "tests" / "fixtures"
 
-START_NS = 1795467570000000000  # 2026-11-23T20:59:30Z
+START_NS = 1795467540000000000  # 2026-11-23T20:59:00Z
 CLOSE_NS = 1795467600000000000  # 2026-11-23T21:00:00Z
 END_NS = 1795467630000000000  # 2026-11-23T21:00:30Z
 TICK_NS = 200_000_000
@@ -85,7 +85,7 @@ class PythSignalSamplingTests(unittest.TestCase):
         # Carried-forward ticks add nothing, so there are fewer samples than
         # ticks; a fresh quote on most ticks still gives most of them.
         self.assertLess(len(rows), open_ticks)
-        self.assertGreater(len(rows), open_ticks // 2)
+        self.assertGreaterEqual(len(rows), 200)
         # From 21:00 the synthetic market is closed (a daily break moved to
         # the equity close to keep the fixture short): its first closed tick
         # clears the book, so a strategy holds rather than act on the last
@@ -98,13 +98,14 @@ class PythSignalSamplingTests(unittest.TestCase):
         assert_matches_fixture(
             self,
             produced,
-            FIXTURES_DIR / "pyth_metal_xauusd_bbo_2026-11-23_205930_210030.csv",
+            FIXTURES_DIR / "pyth_metal_xauusd_bbo_2026-11-23_205900_210030.csv",
         )
 
     def test_an_equity_slows_after_the_close_and_a_crossed_quote_empties_its_book(
         self,
     ) -> None:
         produced, rows = self._sample_twice("PYTH.EQUITY.US.SPYUSD")
+        self.assertGreaterEqual(len(rows), 200)
         times = [int(row["timestamp"]) for row in rows]
         before = sum(1 for ts in times if ts < CLOSE_NS)
         after = sum(1 for ts in times if ts >= CLOSE_NS)
@@ -119,7 +120,7 @@ class PythSignalSamplingTests(unittest.TestCase):
         assert_matches_fixture(
             self,
             produced,
-            FIXTURES_DIR / "pyth_equity_us_spyusd_bbo_2026-11-23_205930_210030.csv",
+            FIXTURES_DIR / "pyth_equity_us_spyusd_bbo_2026-11-23_205900_210030.csv",
         )
 
 

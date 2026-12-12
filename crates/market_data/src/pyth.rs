@@ -237,12 +237,19 @@ impl App {
                 ))
             })
             .collect::<Result<HashMap<_, _>>>()?;
+        let closed_before_ns = config
+            .segment_duration
+            .map(|duration| {
+                let width_ns = duration.as_nanos().min(i64::MAX as u128) as i64;
+                recording_start_ns.div_euclid(width_ns) * width_ns
+            })
+            .unwrap_or(i64::MIN);
         Ok(Self {
             config,
             markets,
             dedupe: Dedupe::default(),
             recording_start_ns,
-            closed_before_ns: i64::MIN,
+            closed_before_ns,
             late_ticks: 0,
         })
     }
@@ -275,7 +282,7 @@ impl App {
         // keep the recorder from starting. One that opens and later fails
         // still ends it, and a restart tries every endpoint again.
         let opening = self.config.ws_urls.iter().map(|url| {
-            let connect = stream::connect(url, &self.config.api_key, &subscribe);
+            let connect = stream::connect(url, &self.config.api_key);
             async move {
                 tokio::time::timeout(SUBSCRIBE_TIMEOUT, connect)
                     .await
@@ -284,12 +291,25 @@ impl App {
                     })?
             }
         });
-        let mut connections = Vec::new();
+        let mut opened_connections = Vec::new();
         let mut failures = Vec::new();
         for opened in futures_util::future::join_all(opening).await {
             match opened {
-                Ok(connection) => connections.push(connection),
+                Ok(connection) => opened_connections.push(connection),
                 Err(error) => failures.push(format!("{error:#}")),
+            }
+        }
+        // Subscribe only once every handshake attempt has finished, so healthy
+        // endpoints do not stream unread ticks while a slow one times out.
+        let mut connections = Vec::with_capacity(opened_connections.len());
+        for mut connection in opened_connections {
+            match tokio::time::timeout(SUBSCRIBE_TIMEOUT, connection.subscribe(&subscribe)).await {
+                Ok(Ok(())) => connections.push(connection),
+                Ok(Err(error)) => failures.push(format!("{error:#}")),
+                Err(_) => failures.push(format!(
+                    "Pyth Pro {} did not accept subscribe within {SUBSCRIBE_TIMEOUT:?}",
+                    connection.url
+                )),
             }
         }
         if connections.is_empty() {
@@ -479,8 +499,9 @@ impl App {
             .segment_duration
             .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64);
         // Every window before the one holding the cutoff ended by it. The
-        // first window starts at the recording's start but also takes ticks
-        // stamped before it, so nothing is closed until it is.
+        // first window begins at the UTC boundary containing
+        // `recording_start_ns` (which `closed_before_ns` already enforces), so
+        // `closed_before_ns` advances once that first window closes.
         let open_from_ns =
             live_segment_start_for(cutoff_ns, self.recording_start_ns, segment_duration_ns);
         if open_from_ns > self.recording_start_ns {

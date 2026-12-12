@@ -72,9 +72,22 @@ pub(super) struct Connection {
     pub(super) last_text: tokio::time::Instant,
 }
 
+impl Connection {
+    /// Send the subscription request and start the connection's liveness clock.
+    pub(super) async fn subscribe(&mut self, subscribe: &Value) -> Result<()> {
+        self.ws
+            .send(Message::Text(subscribe.to_string().into()))
+            .await
+            .with_context(|| format!("failed to subscribe on {}", self.url))?;
+        self.last_text = tokio::time::Instant::now();
+        Ok(())
+    }
+}
+
 /// Open `url` with the key in an `Authorization` header (never the URL, which
-/// ends up in logs), and subscribe.
-pub(super) async fn connect(url: &str, key: &ApiKey, subscribe: &Value) -> Result<Connection> {
+/// ends up in logs), without subscribing yet so healthy connections do not
+/// stream unread ticks while a slow endpoint times out.
+pub(super) async fn connect(url: &str, key: &ApiKey) -> Result<Connection> {
     let mut request = url
         .into_client_request()
         .with_context(|| format!("invalid Pyth Pro websocket URL {url}"))?;
@@ -82,12 +95,9 @@ pub(super) async fn connect(url: &str, key: &ApiKey, subscribe: &Value) -> Resul
         HeaderValue::from_str(&key.bearer()).context("PYTH_PRO_API_KEY is not a valid header")?;
     bearer.set_sensitive(true);
     request.headers_mut().insert("Authorization", bearer);
-    let (mut ws, clock) = connect_websocket(request)
+    let (ws, clock) = connect_websocket(request)
         .await
         .map_err(|error| anyhow::anyhow!("failed to connect {url}: {}", describe(&error)))?;
-    ws.send(Message::Text(subscribe.to_string().into()))
-        .await
-        .with_context(|| format!("failed to subscribe on {url}"))?;
     Ok(Connection {
         url: url.to_owned(),
         ws,

@@ -106,6 +106,8 @@ impl BackfillApp {
     pub(super) async fn run(&self) -> Result<()> {
         for market in &self.config.base.markets {
             self.refuse_another_channel(&market.definition)?;
+        }
+        for market in &self.config.base.markets {
             self.backfill_market(market).await?;
         }
         Ok(())
@@ -155,6 +157,11 @@ impl BackfillApp {
             }
             ticks.sort_by_key(|tick| (tick.ts_update_ns, tick.price_feed_id));
             for tick in ticks {
+                if tick.ts_update_ns < self.config.write_start_ns
+                    || tick.ts_update_ns >= self.config.write_end_ns
+                {
+                    continue;
+                }
                 // Pages never overlap, but a repeated tick would be one row
                 // the live recorder would not have written.
                 if tick.ts_update_ns <= last_ts_update_ns {
@@ -206,7 +213,12 @@ impl BackfillApp {
             let page: RangePage = self.get_with_retries(&url, &query, id).await?;
             rows.extend(page.data);
             match page.next {
-                Some(next) if !next.is_empty() => after = Some(next),
+                Some(next) if !next.is_empty() => {
+                    if after.as_deref() == Some(next.as_str()) {
+                        bail!("Pyth Pro history for feed {id} repeated cursor {next:?}");
+                    }
+                    after = Some(next);
+                }
                 _ => return Ok(rows),
             }
         }
@@ -251,10 +263,24 @@ impl BackfillApp {
             };
             let status = response.status();
             if status.is_success() {
-                let body = response
-                    .text()
-                    .await
-                    .with_context(|| format!("Pyth Pro history for feed {id} failed to read"))?;
+                let body = match response.text().await {
+                    Ok(body) => body,
+                    Err(error) if attempt < MAX_ATTEMPTS => {
+                        eprintln!(
+                            "Pyth Pro history for feed {id} failed to read ({}); retrying",
+                            error.without_url()
+                        );
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        continue;
+                    }
+                    Err(error) => {
+                        bail!(
+                            "Pyth Pro history for feed {id} failed to read: {}",
+                            error.without_url()
+                        )
+                    }
+                };
                 return serde_json::from_str(&body)
                     .with_context(|| format!("bad Pyth Pro history page for feed {id}"));
             }

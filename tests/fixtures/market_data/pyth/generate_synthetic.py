@@ -7,7 +7,7 @@ them is synthetic; only the archive layout, the record schema
 and the shape of the feed follow the recorder.
 
 Two feeds on `fixed_rate@200ms`, one row per feed per 200 ms channel tick,
-over one minute around the US equity close (2026-11-23 21:00 UTC, 16:00 in
+over 90 seconds around the US equity close (2026-11-23 21:00 UTC, 16:00 in
 New York), split at the 21:00 segment boundary as the recorder would:
 
 - `Metal.XAU/USD` (346), gold-like: a latent price walks at gold's typical
@@ -48,7 +48,7 @@ SCHEMA = fastavro.parse_schema(
 CHANNEL = "fixed_rate@200ms"
 TICK_NS = 200_000_000
 WINDOW_NS = 900 * 1_000_000_000
-START_NS = 1795467570000000000  # 2026-11-23T20:59:30Z
+START_NS = 1795467540000000000  # 2026-11-23T20:59:00Z
 CLOSE_NS = 1795467600000000000  # 2026-11-23T21:00:00Z, a segment boundary
 END_NS = 1795467630000000000  # 2026-11-23T21:00:30Z
 YEAR_NS = 365.25 * 86_400 * 1e9
@@ -224,8 +224,8 @@ def main() -> None:
     market_data_root = ROOT.parent
     for feed in FEEDS:
         rows = build(feed)
-        # One segment per 15-minute window, named by its first and last row
-        # as the recorder names a segment it closed at its window's end.
+        # One segment per 15-minute window, named by its start and its window
+        # cutoff (or run end), as the recorder names finalized segments.
         windows: dict[int, list[dict]] = {}
         for row in rows:
             windows.setdefault(row["tsUpdateNs"] // WINDOW_NS, []).append(row)

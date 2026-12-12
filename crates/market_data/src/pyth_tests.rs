@@ -132,20 +132,43 @@ fn without_a_feed_time_a_quote_is_fresh_when_it_changes() {
 #[test]
 fn an_unusable_quote_empties_the_book() {
     let t0 = 1_700_000_000_000_000_000;
-    for (bid, ask) in [
-        (None, Some(2_650_100)),
-        (Some(2_649_900), None),
-        (Some(0), Some(2_650_100)),
-        (Some(-5), Some(2_650_100)),
-        (Some(2_650_100), Some(2_650_100)),
-        (Some(2_650_200), Some(2_650_100)),
+    let seed = tick(t0, Some(t0), Some(2_649_900), Some(2_650_100));
+    let t1 = t0 + 200_000_000;
+    let t2 = t0 + 400_000_000;
+    for (bid, ask, exponent) in [
+        (None, Some(2_650_100), -3),
+        (Some(2_649_900), None, -3),
+        (Some(0), Some(2_650_100), -3),
+        (Some(-5), Some(2_650_100), -3),
+        (Some(2_650_100), Some(2_650_100), -3),
+        (Some(2_650_200), Some(2_650_100), -3),
+        (Some(2_649_900), Some(2_650_100), i32::MIN),
+        (Some(2_649_900), Some(2_650_100), -400),
+        (Some(2_649_900), Some(2_650_100), 400),
+        // Mantissas above 2^53 differing by 1 collapse to equal f64 prices.
+        (Some(1_i64 << 53), Some((1_i64 << 53) + 1), -3),
     ] {
         let mut normalizer = PythQuoteNormalizer::default();
-        let updates = normalizer
-            .apply(&tick(t0, Some(t0), bid, ask), &instrument())
-            .unwrap();
-        assert_eq!(top(&updates), (None, None), "{bid:?} {ask:?}");
-        assert!(usable_quote(&tick(t0, Some(t0), bid, ask)).is_none());
+        assert_eq!(
+            top(&normalizer.apply(&seed, &instrument()).unwrap()),
+            (Some(2649.9), Some(2650.1))
+        );
+        let bad = PythTick {
+            exponent,
+            ..tick(t1, Some(t1), bid, ask)
+        };
+        let cleared = normalizer.apply(&bad, &instrument()).unwrap();
+        assert_eq!(top(&cleared), (None, None), "{bid:?} {ask:?} {exponent}");
+        assert!(usable_quote(&bad).is_none(), "{bid:?} {ask:?} {exponent}");
+        // Once unseeded, another unusable quote does not emit a redundant empty snapshot.
+        let again = PythTick {
+            exponent,
+            ..tick(t2, Some(t2), bid, ask)
+        };
+        assert!(
+            normalizer.apply(&again, &instrument()).unwrap().is_empty(),
+            "{bid:?} {ask:?} {exponent}"
+        );
     }
 }
 
@@ -177,12 +200,13 @@ fn a_closed_or_stale_quote_clears_the_book_once() {
             .unwrap()
             .is_empty()
     );
-    // A fresh quote while closed is not acted on either.
+    // A fresh quote while closed is not acted on either, and does not emit
+    // another empty snapshot while already unseeded.
     let generated = t0 + 500_000_000;
     let fresh_closed = normalizer
         .apply(&closed(t0 + 600_000_000, generated), &instrument())
         .unwrap();
-    assert_eq!(top(&fresh_closed), (None, None));
+    assert!(fresh_closed.is_empty());
     // The market reopens: the first fresh quote seeds the book.
     let reopened = t0 + 3_600_000_000_000;
     let seeded = normalizer
@@ -217,7 +241,7 @@ fn a_closed_or_stale_quote_clears_the_book_once() {
     let first = joined_closed
         .apply(&closed(t0, t0 - 3_600_000_000_000), &instrument())
         .unwrap();
-    assert_eq!(top(&first), (None, None));
+    assert!(first.is_empty());
     assert!(
         joined_closed
             .apply(
@@ -226,6 +250,31 @@ fn a_closed_or_stale_quote_clears_the_book_once() {
             )
             .unwrap()
             .is_empty()
+    );
+
+    // Without feedUpdateTimestamp (older history), closing and reopening at
+    // the exact same quote re-seeds the book.
+    let mut no_feed_time = PythQuoteNormalizer::default();
+    assert_eq!(
+        top(&no_feed_time
+            .apply(&tick(t0, None, bid, ask), &instrument())
+            .unwrap()),
+        (Some(2649.9), Some(2650.1))
+    );
+    let closed_no_feed = PythTick {
+        market_session: Some("closed".to_owned()),
+        ..tick(t0 + 200_000_000, None, bid, ask)
+    };
+    assert_eq!(
+        top(&no_feed_time.apply(&closed_no_feed, &instrument()).unwrap()),
+        (None, None)
+    );
+    assert!(
+        no_feed_time
+            .apply(&tick(t0 + 400_000_000, None, bid, ask), &instrument())
+            .map(|u| top(&u))
+            .unwrap()
+            == (Some(2649.9), Some(2650.1))
     );
 }
 
@@ -1200,7 +1249,8 @@ fn fake_endpoint(runtime: &tokio::runtime::Runtime, script: Script) -> FakeEndpo
 /// forward from then on; and one tick's quote is crossed.
 fn live_batches(count: i64) -> Vec<Vec<JsonValue>> {
     let now_us = now_timestamp_ns().unwrap() / 1000;
-    let start_us = now_us - 60_000_000 - count * 200_000;
+    let window_start_us = (now_us / 900_000_000) * 900_000_000;
+    let start_us = (now_us - 60_000_000 - count * 200_000).max(window_start_us);
     let start_us = start_us - start_us % 200_000;
     (0..count)
         .map(|i| {
@@ -1630,6 +1680,135 @@ fn a_refused_key_ends_the_recorder_without_printing_it() {
             let error = format!("{:#}", run_until_done(&runtime, run_from_env).unwrap_err());
             assert!(error.contains("HTTP 401"), "{error}");
             assert!(!error.contains("wrong-key"), "{error}");
+        },
+    );
+}
+
+#[test]
+fn a_tick_from_before_the_startup_window_is_dropped() {
+    let runtime = runtime();
+    let rest = fake_rest(&runtime, |_| (500, json!(null)));
+    with_pyth_env(
+        "pyth_prior_window",
+        &[json!({"pyth_lazer_id": XAU})],
+        &[
+            ("PYTH_PRO_REST_URL", Some(rest.as_str())),
+            ("SEGMENT_SECONDS", Some("60")),
+        ],
+        |root| {
+            let config = runtime.block_on(Config::from_env()).unwrap();
+            let mut app = App::new(config, parse_event_schema().unwrap()).unwrap();
+            let minute: i64 = 60_000_000_000;
+            let window_start = app.recording_start_ns.div_euclid(minute) * minute;
+            let at = |ts| tick(ts, Some(ts), Some(2_649_900), Some(2_650_100));
+
+            // A tick from the previous UTC window must not enter the startup segment.
+            app.take(at(window_start - 200_000_000)).unwrap();
+            assert_eq!(app.late_ticks, 1);
+            // A tick inside the current UTC window is archived normally.
+            app.take(at(window_start + 200_000_000)).unwrap();
+            assert_eq!(app.late_ticks, 1);
+            app.flush_live().unwrap();
+            app.close_writers().unwrap();
+
+            let files = segment_files(&root.join(format!("market_data/pyth/events/{XAU}")));
+            assert_eq!(files.len(), 1, "{files:?}");
+            assert_eq!(segment_rows(&files[0]), 1);
+        },
+    );
+}
+
+#[test]
+fn a_backfill_filters_out_of_range_rows_and_refuses_repeated_cursor() {
+    let runtime = runtime();
+    let base_ns: i64 = 1_733_011_800_000_000_000;
+    let end_ns = base_ns + 60_000_000_000;
+    let base_us = base_ns / 1000;
+    let end_us = end_ns / 1000;
+    let start = base_ns.to_string();
+    let end = end_ns.to_string();
+
+    // 1. Out-of-range rows (< write_start_ns or >= write_end_ns) are ignored.
+    let rest_oob = fake_rest(&runtime, move |_| {
+        (
+            200,
+            json!({
+                "data": [
+                    {
+                        "price_feed_id": XAU,
+                        "publish_time": base_us - 200_000,
+                        "price": "2650000",
+                        "best_bid_price": "2649900",
+                        "best_ask_price": "2650100",
+                        "exponent": -3,
+                        "confidence": "100",
+                        "publisher_count": 10,
+                        "market_session": "regular",
+                        "feed_update_timestamp": base_us - 200_000,
+                        "update_market_session": "regular"
+                    },
+                    {
+                        "price_feed_id": XAU,
+                        "publish_time": base_us + 200_000,
+                        "price": "2650000",
+                        "best_bid_price": "2649900",
+                        "best_ask_price": "2650100",
+                        "exponent": -3,
+                        "confidence": "100",
+                        "publisher_count": 10,
+                        "market_session": "regular",
+                        "feed_update_timestamp": base_us + 200_000,
+                        "update_market_session": "regular"
+                    },
+                    {
+                        "price_feed_id": XAU,
+                        "publish_time": end_us,
+                        "price": "2650000",
+                        "best_bid_price": "2649900",
+                        "best_ask_price": "2650100",
+                        "exponent": -3,
+                        "confidence": "100",
+                        "publisher_count": 10,
+                        "market_session": "regular",
+                        "feed_update_timestamp": end_us,
+                        "update_market_session": "regular"
+                    }
+                ]
+            }),
+        )
+    });
+    with_pyth_env(
+        "pyth_backfill_oob",
+        &[json!({"pyth_lazer_id": XAU})],
+        &[
+            ("PYTH_PRO_REST_URL", Some(rest_oob.as_str())),
+            ("WRITE_START_NS", Some(start.as_str())),
+            ("WRITE_END_NS", Some(end.as_str())),
+        ],
+        |root| {
+            runtime.block_on(run_backfill_from_env()).unwrap();
+            let files = segment_files(&root.join(format!("market_data/pyth/events/{XAU}")));
+            assert_eq!(files.len(), 1, "{files:?}");
+            assert_eq!(segment_rows(&files[0]), 1);
+        },
+    );
+
+    // 2. A repeated pagination cursor fails loudly instead of looping forever.
+    let rest_loop = fake_rest(&runtime, move |_| (200, json!({"data": [], "next": "stuck"})));
+    with_pyth_env(
+        "pyth_backfill_cursor_loop",
+        &[json!({"pyth_lazer_id": XAU})],
+        &[
+            ("PYTH_PRO_REST_URL", Some(rest_loop.as_str())),
+            ("WRITE_START_NS", Some(start.as_str())),
+            ("WRITE_END_NS", Some(end.as_str())),
+        ],
+        |_| {
+            let error = format!(
+                "{:#}",
+                runtime.block_on(run_backfill_from_env()).unwrap_err()
+            );
+            assert!(error.contains("repeated cursor"), "{error}");
         },
     );
 }
