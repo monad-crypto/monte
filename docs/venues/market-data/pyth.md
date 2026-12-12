@@ -80,7 +80,7 @@
 ### The book
 
 - **One fresh quote is one book snapshot:** a bid and an ask level, each at
-  `NOMINAL_QUANTITY` (1e12, chosen to be obviously synthetic), replayed as a
+  `NOMINAL_QUANTITY` (`1.0`, nominal), replayed as a
   `BookSnapshot`. Size-weighted Signals see equal sizes, so `Microprice`
   equals the midpoint.
 - **Carried-forward ticks add nothing.** Every channel tick repeats every

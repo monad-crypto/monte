@@ -42,13 +42,12 @@ pub const EVENTS_STREAM: &str = "events";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 
-/// The quantity replay and the live stream give each side of a Pyth quote,
-/// which carries none. It is large enough that a price for notional of up to
-/// 1,000,000 in quote currency reads the touch on any feed priced at or above
-/// 1e-6, so price-for-notional signals equal the best bid and ask and
-/// `Microprice` equals the midpoint. Depth, imbalance, and queue signals read
-/// nothing real from it.
-pub const NOMINAL_QUANTITY: f64 = 1e12;
+/// Nominal quantity placed on each side of a Pyth top-of-book image,
+/// which carries no real size. Using `1.0` keeps `Microprice` equal to
+/// `Midpoint` without pretending Pyth has infinite liquidity or swamping
+/// cross-venue size/notional calculations. Depth, notional, imbalance, and
+/// queue signals read nothing real from it.
+pub const NOMINAL_QUANTITY: f64 = 1.0;
 
 /// Whether `venue` is the Pyth instrument ID prefix.
 pub fn is_venue(venue: &str) -> bool {
