@@ -951,6 +951,10 @@ impl StrategyEngine {
                 );
             }
             fill_record = self.fill_record_for(applied_order_event, &order, fair_values, books);
+            debug_assert!(
+                !matches!(applied_order_event, OrderEvent::Filled { .. }) || fill_record.is_some(),
+                "every applied fill must produce a fill record"
+            );
             // Marked before the Actors run, so a fill that takes drawdown past
             // a limit changes the mode they see.
             metrics = Some(self.mark_to_fair_value_from(fair_values, timestamp));
@@ -1651,7 +1655,12 @@ impl StrategyEngine {
                         )
                     })
             })
-            .collect();
+            .collect::<Vec<_>>();
+        debug_assert_eq!(
+            records.len(),
+            requests.len(),
+            "every order request must produce an action record"
+        );
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.action_records, start);
         records
@@ -1679,26 +1688,12 @@ impl StrategyEngine {
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<DecisionContextRecord> {
-        match request {
-            OrderRequest::Submit(request) => self.decision_context_for_actor(
-                &request.actor_id,
-                &request.instrument,
-                fair_values,
-                books,
-            ),
-            OrderRequest::Replace(request) => self.decision_context_for_actor(
-                &request.submit.actor_id,
-                &request.submit.instrument,
-                fair_values,
-                books,
-            ),
-            OrderRequest::Cancel(request) => self.decision_context_for_actor(
-                &request.actor_id,
-                &request.instrument,
-                fair_values,
-                books,
-            ),
-        }
+        let (actor_id, instrument) = match request {
+            OrderRequest::Submit(r) => (&r.actor_id, &r.instrument),
+            OrderRequest::Replace(r) => (&r.submit.actor_id, &r.submit.instrument),
+            OrderRequest::Cancel(r) => (&r.actor_id, &r.instrument),
+        };
+        self.decision_context_for_actor(actor_id, instrument, fair_values, books)
     }
 
     fn decision_context_for_order(

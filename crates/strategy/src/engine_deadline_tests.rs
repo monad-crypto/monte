@@ -440,6 +440,7 @@ fn manual_stop_cancels_resting_orders_while_feed_is_unseeded() {
     assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
     assert_eq!(submits(&stop_cycle), 0);
     assert_eq!(cancels(&stop_cycle), 2);
+    assert_eq!(stop_cycle.action_records.len(), 2);
     assert!(
         stop_cycle
             .action_records
@@ -480,6 +481,7 @@ fn trading_hours_close_cancels_resting_orders_while_feed_is_unseeded() {
     );
     assert_eq!(submits(&close_cycle), 0);
     assert_eq!(cancels(&close_cycle), 2);
+    assert_eq!(close_cycle.action_records.len(), 2);
     assert!(
         close_cycle
             .action_records
@@ -514,6 +516,7 @@ fn manual_reduce_position_cancels_resting_orders_while_feed_is_unseeded() {
     assert_eq!(engine.strategy.state.mode, StrategyMode::ReducePosition);
     assert_eq!(submits(&reduce_cycle), 0);
     assert_eq!(cancels(&reduce_cycle), 2);
+    assert_eq!(reduce_cycle.action_records.len(), 2);
     assert!(
         reduce_cycle
             .action_records
@@ -522,8 +525,8 @@ fn manual_reduce_position_cancels_resting_orders_while_feed_is_unseeded() {
     );
 }
 
-/// An empty snapshot on the PnL-mark feed both unseeds the feed and pauses the
-/// strategy; resting orders must be cancelled in that cycle.
+/// An empty book snapshot on the PnL-mark feed both unseeds the feed and pauses
+/// the strategy; resting orders must be cancelled in that cycle.
 #[test]
 fn invalid_pnl_mark_pause_cancels_resting_orders_when_empty_snapshot_unseeds_feed() {
     let mut engine = paused_with_marks_valid_since_1ns();
@@ -541,6 +544,7 @@ fn invalid_pnl_mark_pause_cancels_resting_orders_when_empty_snapshot_unseeds_fee
     assert_eq!(engine.strategy.state.mode, StrategyMode::NormalPaused);
     assert_eq!(submits(&pause_cycle), 0);
     assert_eq!(cancels(&pause_cycle), 2);
+    assert_eq!(pause_cycle.action_records.len(), 2);
     assert!(
         pause_cycle
             .action_records
@@ -590,11 +594,11 @@ fn cancels_while_the_quoted_book_is_empty_each_write_an_action_record() {
         .unwrap();
     assert_eq!(engine.strategy.state.mode, StrategyMode::NormalPaused);
     assert_eq!(submits(&pause_cycle), 0);
+    assert_eq!(pause_cycle.action_records.len(), 2);
     let (requested, recorded) = cancel_ids(&pause_cycle);
     assert_eq!(requested.len(), 2);
     assert_eq!(recorded, requested);
     for record in &pause_cycle.action_records {
-        assert_eq!(record.bbo.best_bid_price, None);
-        assert_eq!(record.bbo.best_ask_price, None);
+        assert_eq!(record.bbo, monte_post_trade::BboRecord::default());
     }
 }
