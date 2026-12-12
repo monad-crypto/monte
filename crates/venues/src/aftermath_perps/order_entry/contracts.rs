@@ -437,9 +437,18 @@ pub fn account_from(
         "authority",
         "AuthorityCap",
     )?;
+    let account_authority: TypeTag =
+        Deployment::struct_tag(deployment.type_package, "authority", "ACCOUNT", vec![]).into();
     let role = match tag.type_params() {
-        [_, role] if *role == deployment.role_type(CapabilityRole::Admin) => CapabilityRole::Admin,
-        [_, role] if *role == deployment.role_type(CapabilityRole::Assistant) => {
+        [acct, role]
+            if *acct == account_authority && *role == deployment.role_type(CapabilityRole::Admin) =>
+        {
+            CapabilityRole::Admin
+        }
+        [acct, role]
+            if *acct == account_authority
+                && *role == deployment.role_type(CapabilityRole::Assistant) =>
+        {
             CapabilityRole::Assistant
         }
         _ => {

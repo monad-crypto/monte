@@ -345,9 +345,11 @@ async fn refresh_epoch<T: Transport>(
             .unwrap_or(context.reference_gas_price)
             .max(context.reference_gas_price);
         if settings.gas_price_mist.is_none() {
+            const DYNAMIC_MAX_GAS_PRICE_CEILING_MIST: u64 = 50_000;
             let mut limits = executor.gas_limits();
-            if *gas_price > limits.max_price {
-                limits.max_price = *gas_price;
+            let capped = (*gas_price).min(DYNAMIC_MAX_GAS_PRICE_CEILING_MIST);
+            if capped > limits.max_price {
+                limits.max_price = capped;
                 executor.set_gas_limits(limits);
             }
         }

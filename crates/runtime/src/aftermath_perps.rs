@@ -367,11 +367,9 @@ pub fn build_aftermath_perps_live_venue(
                     "cannot read SUI address balance for {sender}: {err}"
                 ))
             })?;
-        let seed_nonce = (SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            & 0xFFFF_FFFF) as u32;
+        let seed_nonce = SuiAccountSigner::random_nonce_seed().map_err(|err| {
+            RuntimeBuildError::Venue(format!("cannot seed Sui transaction nonce: {err}"))
+        })?;
         let context = SuiChainContext {
             epoch: epoch.epoch,
             reference_gas_price: epoch.reference_gas_price,
@@ -401,12 +399,16 @@ pub fn build_aftermath_perps_live_venue(
     } else {
         SubmitPolicy::Disabled
     };
+    const DYNAMIC_MAX_GAS_PRICE_CEILING_MIST: u64 = 50_000;
+    let max_price = match venue.gas_price_mist {
+        Some(explicit) => explicit.max(DEFAULT_MAX_GAS_PRICE_MIST),
+        None => context
+            .reference_gas_price
+            .clamp(DEFAULT_MAX_GAS_PRICE_MIST, DYNAMIC_MAX_GAS_PRICE_CEILING_MIST),
+    };
     let gas_limits = GasLimits {
         max_budget: venue.max_gas_budget_mist,
-        max_price: venue
-            .gas_price_mist
-            .unwrap_or(context.reference_gas_price)
-            .max(DEFAULT_MAX_GAS_PRICE_MIST),
+        max_price,
     };
     let gas_price = venue
         .gas_price_mist

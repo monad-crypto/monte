@@ -414,10 +414,17 @@ impl MapWalk {
         node_id: u64,
         above: Option<u128>,
         up_to: Option<u128>,
+        depth: usize,
         visited: &mut HashSet<u64>,
         leaves: &mut Vec<(u64, &'a [SeedOrder], u64)>,
     ) -> Result<(), SeedError> {
+        const MAX_TREE_DEPTH: usize = 32;
         let side = side_name(self.side);
+        if depth > MAX_TREE_DEPTH {
+            return inconsistent(format!(
+                "{side} tree depth exceeded maximum of {MAX_TREE_DEPTH}"
+            ));
+        }
         if !visited.insert(node_id) {
             return inconsistent(format!("{side} node {node_id} is reachable twice"));
         }
@@ -453,7 +460,7 @@ impl MapWalk {
                         _ => Some(keys[index - 1]),
                     };
                     let kid_up_to = keys.get(index).copied().or(up_to);
-                    self.collect(*kid, kid_above, kid_up_to, visited, leaves)?;
+                    self.collect(*kid, kid_above, kid_up_to, depth + 1, visited, leaves)?;
                 }
                 Ok(())
             }
@@ -466,7 +473,14 @@ impl MapWalk {
         let side = side_name(self.side);
         let mut leaves = Vec::new();
         if !self.root_absent {
-            self.collect(self.map.root, None, None, &mut HashSet::new(), &mut leaves)?;
+            self.collect(
+                self.map.root,
+                None,
+                None,
+                0,
+                &mut HashSet::new(),
+                &mut leaves,
+            )?;
         }
 
         if let Some((first, _, _)) = leaves.first()

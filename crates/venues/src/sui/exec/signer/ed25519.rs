@@ -14,14 +14,16 @@ pub struct Ed25519Signer {
 impl Ed25519Signer {
     /// Generate a fresh Ed25519 key from the operating system CSPRNG.
     pub fn generate() -> Result<Self, SignError> {
-        let mut seed = [0u8; Ed25519PrivateKey::LENGTH];
-        OsRng::fill_bytes_checked(&mut seed)?;
-        Ok(Self::from_secret_key(seed))
+        let mut seed = zeroize::Zeroizing::new([0u8; Ed25519PrivateKey::LENGTH]);
+        OsRng::fill_bytes_checked(&mut *seed)?;
+        Ok(Self::from_secret_key(*seed))
     }
 
     /// A signer for the 32-byte secret key the caller supplies.
-    pub fn from_secret_key(secret_key: [u8; 32]) -> Self {
-        Self::from_private_key(Ed25519PrivateKey::new(secret_key))
+    pub fn from_secret_key(mut secret_key: [u8; 32]) -> Self {
+        let key = Ed25519PrivateKey::new(secret_key);
+        zeroize::Zeroize::zeroize(&mut secret_key);
+        Self::from_private_key(key)
     }
 
     /// Decode a Bech32 `suiprivkey` string (`0x00 || secret_key`).

@@ -23,14 +23,16 @@ pub struct MlDsa65Signer {
 impl MlDsa65Signer {
     /// Generate a fresh ML-DSA-65 key from 32 bytes of OS CSPRNG entropy.
     pub fn generate() -> Result<Self, SignError> {
-        let mut seed = [0u8; MlDsa65PrivateKey::LENGTH];
-        OsRng::fill_bytes_checked(&mut seed)?;
-        Ok(Self::from_seed(seed))
+        let mut seed = zeroize::Zeroizing::new([0u8; MlDsa65PrivateKey::LENGTH]);
+        OsRng::fill_bytes_checked(&mut *seed)?;
+        Ok(Self::from_seed(*seed))
     }
 
     /// Construct an ML-DSA-65 signer from its 32-byte FIPS 204 seed ($\xi$).
-    pub fn from_seed(seed: [u8; 32]) -> Self {
-        Self::from_private_key(MlDsa65PrivateKey::new(seed))
+    pub fn from_seed(mut seed: [u8; 32]) -> Self {
+        let key = MlDsa65PrivateKey::new(seed);
+        zeroize::Zeroize::zeroize(&mut seed);
+        Self::from_private_key(key)
     }
 
     /// Decode a Bech32 `suiprivkey` string (`0x07 || seed`).

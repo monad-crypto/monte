@@ -284,8 +284,9 @@ async fn fetch_created_clearing_house_events(
 ) -> Result<HashMap<String, Value>> {
     let event_type = format!("{EVENTS_MODULE}::CreatedClearingHouse");
     let mut events = HashMap::new();
+    const MAX_PAGES: usize = 64;
     let mut cursor: Option<String> = None;
-    loop {
+    for page in 0..MAX_PAGES {
         let data = graphql_query(
             http,
             graphql_url,
@@ -309,7 +310,10 @@ async fn fetch_created_clearing_house_events(
             .as_bool()
             .unwrap_or(false);
         if !has_next {
-            break;
+            return Ok(events);
+        }
+        if page + 1 == MAX_PAGES {
+            bail!("CreatedClearingHouse pagination exceeded {MAX_PAGES} pages");
         }
         let next = connection["pageInfo"]["endCursor"]
             .as_str()

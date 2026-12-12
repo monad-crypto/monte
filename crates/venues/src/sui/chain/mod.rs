@@ -150,7 +150,7 @@ pub trait FeedSource {
 }
 
 #[derive(Clone)]
-pub struct CheckpointFeed(pub Client);
+pub struct CheckpointFeed(Client);
 
 impl FeedSource for CheckpointFeed {
     async fn subscribe(&mut self) -> Result<Checkpoints, FeedError> {

@@ -1,13 +1,12 @@
 //! Print (checkpoint, transaction, event index, Move type) from a finalized checkpoint.
 use monte_venues::sui::chain::CheckpointFeed;
-use sui_rpc::Client;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let endpoint = args.next().ok_or("required: GRPC_URL CHECKPOINT")?;
     let sequence = args.next().ok_or("missing checkpoint")?.parse()?;
-    let mut feed = CheckpointFeed(Client::new(endpoint)?);
+    let mut feed = CheckpointFeed::connect(&endpoint)?;
     let cp = feed.checkpoint(sequence).await?;
     if cp.sequence_number != Some(sequence) {
         return Err("checkpoint sequence mismatch".into());

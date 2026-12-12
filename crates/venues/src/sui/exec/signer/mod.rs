@@ -134,14 +134,19 @@ impl SuiAccountSigner {
             .or_else(|| trimmed.strip_prefix("0X"))
             .unwrap_or(trimmed);
         if hex_digits.len() == 64 && hex_digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            let addr: Address = format!("0x{hex_digits}")
-                .parse()
+            let mut key_bytes = zeroize::Zeroizing::new([0u8; 32]);
+            hex::decode_to_slice(hex_digits, &mut *key_bytes)
                 .map_err(|err| SignError(format!("invalid 32-byte hex key: {err}")))?;
-            return Ok(Self::Ed25519(Ed25519Signer::from_secret_key(
-                addr.into_inner(),
-            )));
+            return Ok(Self::Ed25519(Ed25519Signer::from_secret_key(*key_bytes)));
         }
         Self::from_base64(trimmed)
+    }
+
+    /// Generate a random 32-bit nonce seed from the OS CSPRNG.
+    pub fn random_nonce_seed() -> Result<u32, SignError> {
+        let mut bytes = [0u8; 4];
+        OsRng::fill_bytes_checked(&mut bytes)?;
+        Ok(u32::from_le_bytes(bytes))
     }
 
     /// The address derived directly from the signer's key(s) (or multisig
