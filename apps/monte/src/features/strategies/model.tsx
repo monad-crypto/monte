@@ -32,7 +32,7 @@ export function drawdownGauge(s: Strategy): { share: number; reduce: number | nu
   if (share == null) return null;
   const reduce = Number(s.drawdown_reduce) > 0 ? Number(s.drawdown_reduce) / Number(s.drawdown_shutdown) : NaN;
   const tone = share >= DRAWDOWN_WARN_SHARE ? "critical" : Number.isFinite(reduce) && share >= reduce * DRAWDOWN_WARN_SHARE ? "warning" : "";
-  return { share, reduce: Number.isFinite(reduce) ? reduce : null, tone, label: `Drawdown ${f.fixed(s.drawdown, 2)} of ${f.fixed(s.drawdown_shutdown, 0)} shutdown` };
+  return { share, reduce: Number.isFinite(reduce) ? reduce : null, tone, label: `Drawdown ${f.fixed(s.drawdown, 2)} of ${f.fixed(s.drawdown_shutdown, 0)} stop limit` };
 }
 
 /** For sorting: the offset furthest from the mid among the strategy's actors. */
@@ -80,8 +80,15 @@ export const COLUMNS: Record<string, MetricColumn> = {
   },
   drawdown: {
     label: "Drawdown",
-    title: "Drawdown against the shutdown limit; the mark is the reduce limit",
-    value: drawdownShare,
+    title: "Drawdown against the stop limit; the mark is the reduce limit",
+    // With no shutdown limit, any drawdown has nothing to stop it: it sorts as
+    // the worst, not last. Only an unknown drawdown (mark invalid) is missing.
+    value: s => {
+      const share = drawdownShare(s);
+      if (share != null) return share;
+      const drawdown = f.finite(s.drawdown);
+      return drawdown == null ? null : drawdown > 0 ? Infinity : 0;
+    },
     render: s => {
       const share = drawdownShare(s);
       if (share == null) {
@@ -93,7 +100,7 @@ export const COLUMNS: Record<string, MetricColumn> = {
       const tone = share >= DRAWDOWN_WARN_SHARE ? "critical" : Number.isFinite(reduce) && share >= reduce * DRAWDOWN_WARN_SHARE ? "warning" : "";
       return (
         <span className="meter-cell">
-          <Meter value={share} mark={Number.isFinite(reduce) ? reduce : null} tone={tone} label={`${f.fixed(s.drawdown, 2)} of ${f.fixed(s.drawdown_shutdown, 0)} shutdown`} />
+          <Meter value={share} mark={Number.isFinite(reduce) ? reduce : null} tone={tone} label={`${f.fixed(s.drawdown, 2)} of ${f.fixed(s.drawdown_shutdown, 0)} stop limit`} />
           <span className="meter-cell__text">{f.fixed(s.drawdown, 1)}</span>
         </span>
       );
@@ -137,7 +144,7 @@ export const COLUMNS: Record<string, MetricColumn> = {
   },
   hwm: numeric("High water", s => f.finite(s.high_water_mark), v => f.fixed(v, 2)),
   reduce: numeric("Reduce at", s => f.finite(s.drawdown_reduce), v => f.limit(v)),
-  shutdown: numeric("Shutdown at", s => f.finite(s.drawdown_shutdown), v => f.limit(v)),
+  shutdown: numeric("Stop at", s => f.finite(s.drawdown_shutdown), v => f.limit(v)),
   orders: numeric("Open", s => (s.active_orders ?? []).length, count, "Open orders"),
   submits: numeric("Submits", s => f.finite(s.submit_actions_sent), count),
   cancels: numeric("Cancels", s => f.finite(s.cancel_actions_sent), count),

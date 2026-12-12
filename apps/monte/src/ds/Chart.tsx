@@ -1,9 +1,9 @@
-import type { CSSProperties, PointerEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dayTimeLabel, timeTicks } from "../lib/timeTicks.ts";
 import { cx } from "./cx.ts";
 import "./Chart.css";
-import { nearestByTime } from "../lib/search.ts";
+import { lowerBound, nearestByTime } from "../lib/search.ts";
 
 export interface Point { t: number; v: number }
 
@@ -36,7 +36,14 @@ export interface TimeChartProps {
   height?: number;
   /** Values in the readout and the tag. */
   format: (value: number) => string;
+  /** Time on the axis; round clock times by default. */
   formatTime?: (t: number) => string;
+  /**
+   * Time in the readout. By default a UTC clock time (with the day over long
+   * ranges) and "UTC" after it; a chart whose times are not clock times
+   * (time since a start, say) passes its own, printed as it is.
+   */
+  formatTipTime?: (t: number) => string;
   label: string;
   empty?: ReactNode;
   markers?: Marker[];
@@ -102,13 +109,15 @@ const tipTime = (t: number) => new Date(t).toISOString().slice(11, 19);
 
 /** Lines over time with a right-hand value axis, an end dot and a hover readout. */
 export function TimeChart({
-  series, bands = [], height = 240, format, formatTime, label, empty, markers = [],
+  series, bands = [], height = 240, format, formatTime, formatTipTime, label, empty, markers = [],
   baseline, hideTime = false, compact = false, emphasis = null, hoverT, onHover,
 }: TimeChartProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [ownHover, setOwnHover] = useState<number | null>(null);
   // With a shared hover, only the chart under the pointer shows the readout.
   const [inside, setInside] = useState(false);
+  // With the keyboard on the chart, the readout is announced as it moves.
+  const [focused, setFocused] = useState(false);
   const ids = useId().replace(/:/g, "");
   const pad = { ...PAD, bottom: hideTime ? 4 : PAD.bottom };
 
@@ -134,6 +143,14 @@ export function TimeChart({
     return { tMin, tMax, vMin, vMax, x, y, innerW, innerH };
   }, [series, bands, markers, width, height, baseline, pad.bottom]);
 
+  // Every moment any series has a value at, in order and once each: the
+  // cursor snaps to these, so a series that starts later is reachable too.
+  const base = useMemo(() => {
+    const times = new Set<number>();
+    for (const s of series) for (const p of s.points) if (Number.isFinite(p.v) && Number.isFinite(p.t)) times.add(p.t);
+    return Array.from(times).sort((a, b) => a - b).map(t => ({ t }));
+  }, [series]);
+
   if (!geometry) {
     return <div className="ds-chart ds-chart__empty" style={{ height }} ref={ref}>{empty ?? "Not enough data yet"}</div>;
   }
@@ -153,7 +170,6 @@ export function TimeChart({
   const yLabel = axisNumber(yAxis.step);
   const time = timeTicks(tMin, tMax, Math.max(2, Math.floor(innerW / 110)));
   const timeLabel = formatTime ?? time.format;
-  const base = series[0]?.points.filter(p => Number.isFinite(p.v)) ?? [];
   const zeroY = baseline != null ? y(baseline) : bottom;
 
   // The points are in time order: a binary search, not a scan, on every pointer move.
@@ -162,6 +178,23 @@ export function TimeChart({
   const hoverAt = controlled ? hoverT ?? null : ownHover;
   const hoverPoint = hoverAt != null && hoverAt >= tMin && hoverAt <= tMax ? nearest(hoverAt) : null;
   const setHover = (t: number | null) => (controlled ? onHover(t) : setOwnHover(t));
+
+  // Left and Right step through the moments, Home and End go to the ends.
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!base.length) return;
+    const last = base.length - 1;
+    const at = hoverPoint ? lowerBound(base, hoverPoint.t) : null;
+    let next: number | null;
+    if (event.key === "ArrowRight") next = at == null ? 0 : Math.min(last, at + 1);
+    else if (event.key === "ArrowLeft") next = at == null ? last : Math.max(0, at - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = last;
+    else if (event.key === "Escape" && hoverPoint) { event.preventDefault(); setHover(null); return; }
+    else return;
+    event.preventDefault();
+    setInside(true);
+    setHover(base[next].t);
+  };
 
   const onMove = (event: PointerEvent<SVGSVGElement>) => {
     if (!base.length) return;
@@ -177,6 +210,10 @@ export function TimeChart({
     return best?.v;
   };
 
+  const tipTimeText = (t: number) => formatTipTime
+    ? formatTipTime(t)
+    // Over more than a day and a half the hour alone is ambiguous: the day comes with it.
+    : `${tMax - tMin > 36 * 3_600_000 ? dayTimeLabel(t) : tipTime(t)} UTC`;
   const tipLeft = hoverPoint ? Math.min(width - 170, Math.max(0, x(hoverPoint.t) + 12)) : 0;
   const faded = (key: string) => emphasis != null && emphasis !== key;
   const signColor = (v: number) => (baseline != null && v < baseline ? "var(--color-neg)" : "var(--color-pos)");
@@ -195,7 +232,17 @@ export function TimeChart({
   const hiddenLabel = (v: number) => tags.some(tag => Math.abs(tag.y - y(v)) < 12);
 
   return (
-    <div className="ds-chart" ref={ref} style={{ height }}>
+    <div
+      className="ds-chart"
+      ref={ref}
+      style={{ height }}
+      tabIndex={0}
+      role="group"
+      aria-label={`${label}. Left and right arrows step through the values.`}
+      onKeyDown={onKey}
+      onFocus={event => { if (event.target === event.currentTarget) setFocused(true); }}
+      onBlur={() => { setFocused(false); setInside(false); setHover(null); }}
+    >
       <svg width={width} height={height} role="img" aria-label={label} onPointerMove={onMove} onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setHover(null); }}>
         <defs>
           <clipPath id={`${ids}-above`}><rect x={0} y={0} width={width} height={Math.max(0, zeroY)} /></clipPath>
@@ -276,7 +323,7 @@ export function TimeChart({
         })}
         {tags.map(tag => (
           <g key={tag.s.key} className="ds-chart__tag" transform={`translate(${width - pad.right + 8},${tag.y})`}>
-            <rect x={0} y={-9} rx={4} width={pad.right - 8} height={18} fill={strokeOf(tag.s, tag.v)} />
+            <rect x={0} y={-9} rx={4} width={pad.right - 8} height={18} style={{ "--tag": strokeOf(tag.s, tag.v) } as CSSProperties} />
             <text x={6} y={4}>{format(tag.v)}</text>
           </g>
         ))}
@@ -290,10 +337,11 @@ export function TimeChart({
           </g>
         ) : null}
       </svg>
+      {/* Always there, so a reader hears it change; live only while the keyboard is on the chart. */}
+      <div aria-live={focused ? "polite" : "off"} aria-atomic="true">
       {hoverPoint && (!controlled || inside) ? (
         <div className="ds-chart__tip" style={{ left: tipLeft }}>
-          {/* Over more than a day and a half the hour alone is ambiguous: the day comes with it. */}
-          <div className="ds-chart__tip-time">{tMax - tMin > 36 * 3_600_000 ? dayTimeLabel(hoverPoint.t) : tipTime(hoverPoint.t)} UTC</div>
+          <div className="ds-chart__tip-time">{tipTimeText(hoverPoint.t)}</div>
           {series.map(s => {
             const v = valueAt(s.points, hoverPoint.t);
             return v == null ? null : (
@@ -306,6 +354,7 @@ export function TimeChart({
           })}
         </div>
       ) : null}
+      </div>
     </div>
   );
 }
@@ -313,8 +362,9 @@ export function TimeChart({
 export interface LegendItem { key?: string; label: string; color: string; kind?: "line" | "dashed" | "band" | "box" }
 
 /**
- * Names the series. With onHover, pointing at an item brings its series
- * forward in the chart (pass the item's key, or its label without one).
+ * Names the series. With onHover, pointing at an item or focusing it brings
+ * its series forward in the chart (pass the item's key, or its label without
+ * one).
  */
 export function Legend({ items, active = null, onHover }: {
   items: LegendItem[];
@@ -325,15 +375,23 @@ export function Legend({ items, active = null, onHover }: {
     <div className="ds-legend" onPointerLeave={onHover ? () => onHover(null) : undefined}>
       {items.map(item => {
         const key = item.key ?? item.label;
+        const swatch = <span className={cx("ds-swatch", item.kind && item.kind !== "box" && `ds-swatch--${item.kind}`)} style={{ "--swatch": item.color } as CSSProperties} />;
+        const faded = active != null && active !== key;
+        if (!onHover) {
+          return <span className={cx("ds-legend__item", faded && "ds-legend__item--faded")} key={key}>{swatch}{item.label}</span>;
+        }
         return (
-          <span
-            className={cx("ds-legend__item", onHover && "ds-legend__item--interactive", active != null && active !== key && "ds-legend__item--faded")}
+          <button
+            type="button"
+            className={cx("ds-legend__item", "ds-legend__item--interactive", faded && "ds-legend__item--faded")}
             key={key}
-            onPointerEnter={onHover ? () => onHover(key) : undefined}
+            onPointerEnter={() => onHover(key)}
+            onFocus={() => onHover(key)}
+            onBlur={() => onHover(null)}
           >
-            <span className={cx("ds-swatch", item.kind && item.kind !== "box" && `ds-swatch--${item.kind}`)} style={{ "--swatch": item.color } as CSSProperties} />
+            {swatch}
             {item.label}
-          </span>
+          </button>
         );
       })}
     </div>

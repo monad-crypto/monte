@@ -133,6 +133,9 @@
   --focus-offset: 2px;
   --focus-offset-inset: -2px;
 
+  /* One dimming for anything that cannot be used right now. */
+  --opacity-disabled: 0.45;
+
   --z-sticky: 10;
   --z-popover: 40;
   --z-modal: 60;
@@ -220,7 +223,11 @@
   --compare-3: var(--teal-400);
   --compare-4: var(--amber-400);
   --chart-grid: rgba(255, 255, 255, 0.05);
-  --chart-axis: var(--gray-500);
+  /* Axis labels are text: they take the subtle text colour, which clears 4.5:1. */
+  --chart-axis: var(--color-text-subtle);
+  /* A value tag on the axis: the series' own colour behind the surface's. */
+  --chart-tag-shade: 0%;
+  --chart-tag-text: var(--color-surface);
   --chart-neutral: var(--gray-400);
   /* Markout horizons: one hue, ordinal; the longest horizon reads strongest. */
   --horizon-1: #444993;
@@ -303,7 +310,11 @@
   --compare-3: #1f9e9b;
   --compare-4: #8a6d00;
   --chart-grid: rgba(0, 0, 0, 0.05);
-  --chart-axis: var(--gray-400);
+  --chart-axis: var(--color-text-subtle);
+  /* Light series colours (teal, amber) do not hold white text: the tag's
+     fill goes a quarter darker, so every one clears 4.5:1 behind white. */
+  --chart-tag-shade: 25%;
+  --chart-tag-text: var(--gray-0);
   /* A reference line (the mid price): visible at 3:1, quieter than text. */
   --chart-neutral: var(--gray-400);
   --horizon-1: #afb9f8;

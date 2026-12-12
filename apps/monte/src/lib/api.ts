@@ -251,7 +251,10 @@ export interface ControlResult {
  */
 export function controlRefusal(status: number, message: string): ControlRefusal | null {
   if (status !== 403) return null;
-  return /control.token/i.test(message) ? "token" : "read-only";
+  if (/control.token/i.test(message)) return "token";
+  if (/read.only/i.test(message)) return "read-only";
+  // Another 403 (a proxy, say) refuses this request, not every control.
+  return null;
 }
 
 /** How long to wait for a control's answer before calling it unknown. */
@@ -301,7 +304,8 @@ export async function sendControl(strategyId: string, payload: ControlPayload): 
  * token it was not given, refuses it with 403 before reading it; any other
  * rejects it as incomplete without sending anything.
  */
-export async function backendRefusesControls(): Promise<ControlRefusal | null> {
+/** Whether the backend refuses every control, and why; undefined when it cannot be asked. */
+export async function backendRefusesControls(): Promise<ControlRefusal | null | undefined> {
   if (!controlsEnabled) return null;
   try {
     const response = await fetch(url("/strategy-control"), {
@@ -312,6 +316,6 @@ export async function backendRefusesControls(): Promise<ControlRefusal | null> {
     const body = parseControlBody(await response.text());
     return controlRefusal(response.status, typeof body.message === "string" ? body.message : "");
   } catch {
-    return null;
+    return undefined;
   }
 }

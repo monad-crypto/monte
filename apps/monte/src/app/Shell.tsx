@@ -5,8 +5,9 @@ import type { ReactNode } from "react";
 import { Button, cx, Icon, IconButton, KeyCombo, StatusDot, type IconName, EmptyState } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
 import { controlsEnabled } from "../lib/api.ts";
+import { setArmed, trading } from "../lib/clickTrading.ts";
 import { isDesktop } from "../lib/desktop.ts";
-import { countBySeverity, dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, useTopics } from "../lib/store.ts";
+import { countBySeverity, dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, useStore, useTopics } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
 import { sortedStrategies } from "../features/strategies/model.tsx";
 import { SEVERITY_ICON, SEVERITY_LABEL } from "../features/strategies/bits.tsx";
@@ -14,6 +15,8 @@ import { navigate, routeHref, type Route } from "./router.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { goBack, goForward, useHistoryReach } from "./history.ts";
 import { connectionActions } from "./connection.ts";
+import { refusalNote } from "./controls.tsx";
+import { healthUnknown } from "./tabSignal.ts";
 import { HealthButton } from "../features/health/Health.tsx";
 import "./shell.css";
 
@@ -69,6 +72,8 @@ const DRAG = isDesktop ? { "data-tauri-drag-region": "" } : {};
 
 export function SideNav({ route }: { route: Route }) {
   useTopics("strategies", "alerts", "prefs");
+  // Read on every store change, so the dots turn grey once the freeze's grace runs out.
+  const unknown = useStore(healthUnknown);
   const folded = state.prefs.navCollapsed;
   const strategies = sortedStrategies(null);
   const brand = (
@@ -94,7 +99,8 @@ export function SideNav({ route }: { route: Route }) {
         <div className="sidenav__strategies" role="list" aria-labelledby="sidenav-strategies">
           {strategies.map(s => {
             const active = route.page === "strategy" && route.id === s.strategy_id;
-            const severity = severityOf(s.strategy_id);
+            // Frozen data keeps its last colours; they would claim a health nobody knows.
+            const severity = unknown ? null : severityOf(s.strategy_id);
             return (
               <div key={s.strategy_id} role="listitem" className="sidenav__item">
                 <a
@@ -103,10 +109,11 @@ export function SideNav({ route }: { route: Route }) {
                   aria-current={active ? "page" : undefined}
                   data-tip={folded ? `${f.strategyName(s.strategy_id)} · ${f.signed(s.pnl, 2)}` : undefined}
                 >
-                  <span className="sidenav__dot"><StatusDot tone={severity} /></span>
+                  <span className="sidenav__dot"><StatusDot tone={severity ?? "neutral"} /></span>
                   <span className="sidenav__label">{f.strategyName(s.strategy_id)}</span>
                   {/* The dot's colour, in words, for a screen reader. */}
-                  {severity === "critical" || severity === "warning" ? <span className="sr-only">, {SEVERITY_LABEL[severity]}</span> : null}
+                  {severity === "critical" || severity === "warning" ? <span className="sr-only">, {SEVERITY_LABEL[severity]}</span>
+                    : unknown ? <span className="sr-only">, health unknown</span> : null}
                 </a>
               </div>
             );
@@ -135,6 +142,7 @@ export function SideNav({ route }: { route: Route }) {
 /** Strategies by worst alert. Always in view, so trouble elsewhere is never missed. */
 
 function FleetPulse() {
+  const unknown = useStore(healthUnknown);
   const counts = countBySeverity(state.strategies.values());
   // The counts are the whole fleet, so the table they open must be too: no
   // market filter, and every strategy (an ok one may be offline).
@@ -144,6 +152,19 @@ function FleetPulse() {
     setHealthFilter(severity);
     navigate({ page: "overview" });
   };
+  if (unknown) {
+    // The last counts would read as current: say instead that nobody knows.
+    return (
+      <div className="pulse pulse--unknown" role="img" aria-label="Health unknown: data frozen" data-tip="Health unknown: data frozen">
+        {(["critical", "warning", "ok"] as Severity[]).map(severity => (
+          <span key={severity} className="pulse__item" aria-hidden>
+            <Icon name={SEVERITY_ICON[severity]} size={13} className="pulse__icon" />
+            <span>—</span>
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="pulse" role="group" aria-label="Fleet health">
       {(["critical", "warning", "ok"] as Severity[]).map(severity => (
@@ -158,7 +179,6 @@ function FleetPulse() {
           {/* A shape as well as a colour, so the three read apart without colour. */}
           <Icon name={SEVERITY_ICON[severity]} size={13} className={`pulse__icon pulse__icon--${severity}`} />
           <span>{counts[severity]}</span>
-          
         </button>
       ))}
     </div>
@@ -167,7 +187,8 @@ function FleetPulse() {
 
 /** Back and forward, search in the middle; fleet health, connection and theme on the right. */
 export function TopBar({ onSearch }: { onSearch: () => void }) {
-  useTopics("strategies", "alerts", "prefs");
+  // "status": a refusal of controls, set or lifted, changes the controls pill.
+  useTopics("strategies", "alerts", "prefs", "trading", "status");
   return (
     <header className="topbar topbar--nav" {...DRAG}>
       {/* Three columns: the arrows end the left one, search is centred, health ends the right one. */}
@@ -176,17 +197,31 @@ export function TopBar({ onSearch }: { onSearch: () => void }) {
       </div>
       <button type="button" className="search-pill" onClick={onSearch} aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K /">
         <Icon name="search" size={16} />
-        <span className="search-pill__label">Search strategies, instruments, commands…</span>
+        <span className="search-pill__label">Search strategies, instruments, actions…</span>
         <KeyCombo keys="mod+k" />
       </button>
       <div className="topbar__side topbar__side--end" {...DRAG}>
         <FleetPulse />
         <HealthButton />
+        {trading.armed ? (
+          <button type="button" className="status-pill status-pill--trading" onClick={() => setArmed(false)} aria-label="Click trading armed: disarm" data-tip="Orders can be placed from a book's price grid. Click to disarm.">
+            <Icon name="target" size={14} />
+            <span className="status-pill__text">Click trading</span>
+            <Icon name="close" size={12} />
+          </button>
+        ) : null}
         {controlsEnabled ? (
-          <span className="status-pill status-pill--armed" data-tip="This console can change strategy modes and limits">
-            <Icon name="bolt" size={14} />
-            <span className="status-pill__text">Controls on</span>
-          </span>
+          state.controlsRefused ? (
+            <span className="status-pill status-pill--controls" data-tip={refusalNote(state.controlsRefused)}>
+              <Icon name="shield" size={14} />
+              <span className="status-pill__text">Controls refused</span>
+            </span>
+          ) : (
+            <span className="status-pill status-pill--controls" data-tip="This console can change strategy modes and limits">
+              <Icon name="bolt" size={14} />
+              <span className="status-pill__text">Controls on</span>
+            </span>
+          )
         ) : null}
         <ThemeToggle />
       </div>
@@ -217,17 +252,23 @@ export function ConnectionBanner() {
   if (!dataFrozen() && !neverConnected) return null;
   const last = connection.lastEventMs;
   const wait = connection.retryAt != null ? Math.max(0, Math.ceil((connection.retryAt - Date.now()) / 1000)) : null;
+  // The stream is up but the backend lost its market data: events still
+  // arrive, so the last event is always now. What stopped is the prices,
+  // since the connection left live; strategy status keeps coming.
+  const degraded = connection.state === "degraded";
   return (
-    <div className="connection-banner">
-      <Icon name="critical" size={16} />
+    <div className={cx("connection-banner", degraded && "connection-banner--degraded")}>
+      <Icon name={degraded ? "alert" : "critical"} size={16} />
       <span className="connection-banner__text">
         {/* Announced once; the countdown under it changes every second and is not. */}
         <b role="alert">{connection.message || "No updates from the backend"}</b>
         <span aria-live="off">
-          {last == null
-            ? "Nothing received yet."
-            : <>Data frozen at {f.clock(last)} UTC, {f.age(Date.now() - last)}.</>}
-          {wait != null ? ` Retrying in ${wait} s.` : connection.state === "down" ? " Retrying…" : ""}
+          {degraded
+            ? <>Market data lost at {f.clock(connection.sinceMs)} UTC, {f.age(Date.now() - connection.sinceMs)}. Prices and books are not updating; strategy status still is.</>
+            : last == null
+              ? "Nothing received yet."
+              : <>Data frozen at {f.clock(last)} UTC, {f.age(Date.now() - last)}.</>}
+          {degraded ? "" : wait != null ? (wait > 0 ? ` Retrying in ${wait}s.` : " Retrying now…") : connection.state === "down" ? " Retrying…" : ""}
         </span>
       </span>
       {connection.state === "down" ? <Button size="sm" variant="ghost" onClick={() => connectionActions.retryNow()}>Retry now</Button> : null}

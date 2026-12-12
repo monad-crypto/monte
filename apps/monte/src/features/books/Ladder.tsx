@@ -8,12 +8,14 @@
 // the page never changes height while a book moves.
 
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
-import { Grip, Icon, IconButton, NativeSelect, ScrollRow, StatusDot, Tag, cx, type Reorderable } from "../../ds/index.ts";
+import { useEffect, useRef, useState } from "react";
+import { Grip, Icon, IconButton, NativeSelect, ScrollRow, StatusDot, Tag, cx, useToast, type Reorderable } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { feedProblems } from "../../lib/health.ts";
 import { ZOOM_STEPS } from "../../lib/priceGrid.ts";
-import { fairValuesFor, now, setCardStrategy, setPref, setZoom, state, ui } from "../../lib/store.ts";
+import { fairValuesFor, now, setCardStrategy, setPref, setZoom, state, ui, useTopics } from "../../lib/store.ts";
+import { controlsEnabled } from "../../lib/api.ts";
+import { cancellable, cancelManualOrders, manualOrders, tradeBlock, tradeTarget, trading } from "../../lib/clickTrading.ts";
 import { ownKey, ownOrdersAt, strategiesOn, type OwnLevel } from "../../lib/ownOrders.ts";
 import type { Book, Level } from "../../lib/types.ts";
 import { MarketLogo } from "../assets/MarketIdentity.tsx";
@@ -226,8 +228,8 @@ function StrategyPicker({ instrument }: { instrument: string }) {
 /** The row heights of the one-tick steps, from the tallest. */
 const ROW_SIZE = ["L", "M", "S", "XS"];
 
-function ZoomControls({ instrument, step, manual, guessed, onRecenter }: {
-  instrument: string; step: number; manual: boolean; guessed: boolean; onRecenter: () => void;
+function ZoomControls({ instrument, step, manual, held, guessed, onRecenter }: {
+  instrument: string; step: number; manual: boolean; held: boolean; guessed: boolean; onRecenter: () => void;
 }) {
   const zoom = ZOOM_STEPS[step];
   const stop = { onPointerDown: (event: { stopPropagation: () => void }) => event.stopPropagation() };
@@ -239,14 +241,16 @@ function ZoomControls({ instrument, step, manual, guessed, onRecenter }: {
         className={cx("ladder-card__zoom-label", !manual && "is-auto")}
         data-tip={(manual
           ? `${zoom.rowPx} px rows. Set by hand: click to choose automatically again`
-          : `${zoom.rowPx} px rows, chosen to show at least four levels a side`)
+          : held
+            ? `${zoom.rowPx} px rows, held while click trading is armed so prices stay under the pointer`
+            : `${zoom.rowPx} px rows, chosen to show at least four levels a side`)
           + (guessed ? "\nThe book has shown one price only: its tick is guessed from how the price is written" : "")}
         disabled={!manual}
         onClick={() => setZoom(instrument, null)}
         {...stop}
       >
         {/* What a row holds, and how tall, so each step of − and + shows a change. */}
-        {zoom.group > 1 ? `${f.compact(zoom.group)} ticks` : `1 tick · ${ROW_SIZE[step] ?? ""}`}{manual ? "" : " · auto"}
+        {zoom.group > 1 ? `${f.compact(zoom.group)} ticks` : `1 tick · ${ROW_SIZE[step] ?? ""}`}{manual ? "" : held ? " · held" : " · auto"}
       </button>
       <IconButton icon="plus" size="sm" variant="ghost" label="Show fewer prices, larger" disabled={step <= 0} onClick={() => setZoom(instrument, step - 1)} {...stop} />
       <IconButton icon="target" size="sm" variant="ghost" label="Centre on the touch" onClick={onRecenter} {...stop} />
@@ -266,13 +270,14 @@ const gridHeight = (levels: number) => Math.min(GRID_MAX_PX, (2 * levels + 1) * 
 function GridBody({ instrument, levels, strategyId, traded }: { instrument: string; levels: number; strategyId?: string; traded?: boolean }) {
   const book = state.books.get(instrument);
   const height = gridHeight(levels);
-  const { grid, step, manual, guessed, recenter } = useGrid(instrument, book, height);
+  const { grid, step, manual, held, guessed, recenter } = useGrid(instrument, book, height);
   const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   const entry = state.market.get(instrument);
   return (
     <>
       <div className="ladder-card__tools">
-        {grid ? <ZoomControls instrument={instrument} step={step} manual={manual} guessed={guessed} onRecenter={recenter} /> : null}
+        {grid ? <ZoomControls instrument={instrument} step={step} manual={manual} held={held} guessed={guessed} onRecenter={recenter} /> : null}
+        {grid ? <TradeTools instrument={instrument} strategyId={strategyId} book={book} group={grid.group} /> : null}
       </div>
       <div className="ladder-split">
         <MarketCanvas
@@ -393,4 +398,63 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
 export function toggleExpanded(instrument: string) {
   const open = state.prefs.expanded.includes(instrument);
   setPref("expanded", open ? state.prefs.expanded.filter(i => i !== instrument) : state.prefs.expanded.concat(instrument));
+}
+
+/**
+ * Above an armed price grid: what to do, or why it cannot trade now; and,
+ * armed or not, a way to cancel every manual order on the book at once.
+ */
+function TradeTools({ instrument, strategyId, book, group }: { instrument: string; strategyId?: string; book?: Book; group: number }) {
+  useTopics("trading");
+  const toast = useToast();
+  const [cancelling, setCancelling] = useState(false);
+  const target = tradeTarget(instrument, strategyId);
+  const manual = cancellable(manualOrders(instrument, strategyId));
+  const unanswered = trading.unanswered.get(instrument);
+  // Disarmed by itself: said here, where the operator was trading, until armed again.
+  const disarmed = !trading.armed && trading.disarmedBy;
+  if (!trading.armed && !manual.length && !disarmed && !unanswered) return null;
+  const block = trading.armed ? tradeBlock(instrument, target, book) : null;
+  const hint = group > 1 ? `Click a price to trade · ${group} ticks a row` : "Click a price to trade";
+  const canCancel = controlsEnabled && !state.controlsRefused && !cancelling;
+  const strategies = [...new Set(manual.map(entry => entry.strategyId))];
+  return (
+    <span className="ladder-card__trade" onPointerDown={event => event.stopPropagation()}>
+      {unanswered ? (
+        <span className="ladder-card__trade-note ladder-card__trade-note--warning" role="status">
+          <Icon name="alert" size={12} />An order got no answer: open a ticket to send it again or let it go
+        </span>
+      ) : trading.armed ? (
+        <span className={cx("ladder-card__trade-note", block && "ladder-card__trade-note--blocked")} role="status">
+          <Icon name="target" size={12} />{block ?? hint}
+        </span>
+      ) : disarmed ? (
+        <span className="ladder-card__trade-note ladder-card__trade-note--blocked" role="status">
+          <Icon name="target" size={12} />Click trading disarmed: {disarmed}
+        </span>
+      ) : null}
+      {manual.length ? (
+        <button
+          type="button"
+          className="ladder-card__trade-cancel"
+          disabled={!canCancel}
+          onClick={async () => {
+            setCancelling(true);
+            let failed = 0;
+            for (const id of strategies) {
+              const sent = await cancelManualOrders(id, instrument);
+              if (!sent.ok) {
+                failed += 1;
+                toast(`Cancel ${sent.unknown ? "got no answer" : "refused"} in ${f.strategyName(id)}: ${sent.message}`, "error");
+              }
+            }
+            setCancelling(false);
+            if (!failed) toast(`Cancel sent for ${manual.length} manual ${f.plural(manual.length, "order")}`, "ok");
+          }}
+        >
+          {cancelling ? "Cancelling…" : `Cancel ${manual.length} manual`}
+        </button>
+      ) : null}
+    </span>
+  );
 }

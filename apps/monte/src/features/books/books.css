@@ -274,3 +274,83 @@
 .book-orders__title { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-md); font-weight: var(--weight-semibold); }
 
 /* The book's role is a quiet word, not a bordered pill: the card's content leads. */
+
+/* ---- Click trading ---- */
+/* Armed: every price is a button; the grid says so with a hairline in the alert colour. */
+.ladder--trading { position: relative; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-critical) 35%, transparent); }
+.ladder__row--tradable { cursor: pointer; }
+.ladder__row--tradable:focus-visible { outline: 2px solid var(--color-focus, var(--color-accent)); outline-offset: -2px; }
+@media (hover: hover) {
+  .ladder__row--tradable:hover { background: var(--color-surface-hover); }
+  /* The hover says which side a click trades, inside the spread too. */
+  .ladder__row--tradable[data-trade="buy"]:hover { box-shadow: inset 2px 0 0 var(--color-bid); }
+  .ladder__row--tradable[data-trade="sell"]:hover { box-shadow: inset 2px 0 0 var(--color-ask); }
+  .ladder__row--tradable[data-trade="buy"]:hover .ladder__price { color: var(--color-bid); }
+  .ladder__row--tradable[data-trade="sell"]:hover .ladder__price { color: var(--color-ask); }
+}
+.ladder__row--ticket { background: var(--color-surface-active); }
+
+/* A manual order: ours by hand, solid in its side's colour so it never reads
+   as one of the strategy's own (soft fill) or a submitted one (outline). */
+.own--manual { gap: 2px; border: 0; font: inherit; font-size: var(--text-xs); font-weight: var(--weight-semibold); cursor: pointer; }
+.own--manual.own--buy { background: var(--color-bid); color: var(--color-surface); }
+.own--manual.own--sell { background: var(--color-ask); color: var(--color-surface); }
+.own--manual:disabled { cursor: default; }
+.own--manual.own--canceling { opacity: 0.55; }
+@media (hover: hover) { .own--manual:not(:disabled):hover { filter: brightness(1.12); } }
+.own--manual:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+
+.ladder-card__trade { order: -1; margin-right: auto; display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.ladder-card__trade-note { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; font-size: var(--text-xs); color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ladder-card__trade-note > svg { flex: none; color: var(--color-critical); }
+.ladder-card__trade-note--blocked > svg { color: var(--color-text-subtle); }
+.ladder-card__trade-note--warning { color: var(--color-warning); }
+.ladder-card__trade-note--warning > svg { color: var(--color-warning); }
+.ladder-card__trade-cancel { flex: none; height: 22px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--color-text); font: inherit; font-size: var(--text-xs); font-weight: var(--weight-medium); cursor: pointer; }
+.ladder-card__trade-cancel:disabled { color: var(--color-text-subtle); cursor: default; }
+@media (hover: hover) { .ladder-card__trade-cancel:not(:disabled):hover { background: var(--color-surface-active); } }
+.ladder-card__trade-cancel:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+
+/* The ticket: beside the price it was opened on, over the chart. */
+.ticket {
+  position: absolute;
+  right: calc(100% + var(--space-2));
+  z-index: 5;
+  width: 264px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised, var(--color-surface));
+  box-shadow: var(--shadow-popover, 0 8px 28px rgba(0, 0, 0, 0.28)), 0 0 0 1px var(--color-border);
+  font-size: var(--text-sm);
+  animation: ticket-in var(--duration-base) var(--ease-out);
+}
+@keyframes ticket-in { from { opacity: 0; transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .ticket { animation: none; } }
+@container ladder (max-width: 620px) { .ticket { right: auto; left: var(--space-2); } }
+.ticket form { display: grid; gap: var(--space-3); min-width: 0; }
+.ticket__head { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.ticket__into { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--text-xs); }
+.ticket__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.ticket__fields .ds-field { min-width: 0; font-size: var(--text-xs); gap: var(--space-1); }
+.ticket__fields input { width: 100%; min-width: 0; height: var(--control-height-sm); padding: 0 var(--space-2-5); font-size: var(--text-sm); }
+.ticket__check { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text); }
+.ticket__muted { color: var(--color-text-muted); }
+.ticket__facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
+.ticket__facts div { display: grid; gap: 2px; }
+.ticket__facts dt { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ticket__facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ticket__note { margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+.ticket__note--warning { color: var(--color-warning); }
+.ticket__note--critical { color: var(--color-critical); }
+.ticket__note p { margin: 0; }
+.ticket__link { margin-top: var(--space-1); padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ticket__link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+/* Paying up through the mid: worth a look before sending. */
+.ticket__aggressive { color: var(--color-warning); }
+.ticket__actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.ticket__send--buy { background: var(--color-bid); border-color: var(--color-bid); }
+.ticket__send--sell { background: var(--color-ask); border-color: var(--color-ask); }
+
+.book-orders__manual { margin-left: var(--space-2); padding: 1px 5px; border-radius: var(--radius-xs); background: var(--color-surface-active); color: var(--color-text); font-size: var(--text-xs); font-weight: var(--weight-medium); }

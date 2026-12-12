@@ -4,7 +4,7 @@ import { routeHref } from "../../app/router.ts";
 import { Icon, StatusDot, Tag, type IconName } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry, modeTone } from "../../lib/health.ts";
-import { dataNow, state } from "../../lib/store.ts";
+import { dataFrozen, dataNow, state } from "../../lib/store.ts";
 import type { Severity, Strategy } from "../../lib/types.ts";
 import { MarketStack } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
@@ -27,7 +27,33 @@ export function SeverityDot({ severity }: { severity: Severity }) {
   );
 }
 
+/** "14:03:07 UTC": when the strategy's last status arrived, or null if none has. */
+export function statusClock(strategy: Strategy): string | null {
+  const received = f.finite(strategy.received_unix_ms);
+  return received != null && received > 0 ? `${f.clock(received)} UTC` : null;
+}
+
+/**
+ * When the strategy's status is not current, when it is from, so its last
+ * figures read as a record rather than as live. Null while it is online.
+ */
+export function statusAsOf(strategy: Strategy): string | null {
+  if (telemetry(strategy, dataNow()).state === "online") return null;
+  const at = statusClock(strategy);
+  return at ? `As of ${at}` : "No status yet";
+}
+
 export function TelemetryLabel({ strategy }: { strategy: Strategy }) {
+  // With the feed frozen the console cannot tell how the strategy is: saying
+  // Online, with a live pulse, would be a guess dressed as a reading.
+  if (dataFrozen()) {
+    return (
+      <span className="telemetry telemetry--unknown" data-tip={`No feed: the console is not receiving updates. Last status ${statusClock(strategy) ?? "never"}`}>
+        <StatusDot tone="neutral" />
+        No feed
+      </span>
+    );
+  }
   const tele = telemetry(strategy, dataNow());
   const tone = tele.state === "online" ? "ok" : tele.state === "stale" ? "warning" : tele.state === "offline" ? "critical" : "neutral";
   return (

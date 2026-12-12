@@ -143,10 +143,10 @@
 .risk__facts dt { color: var(--color-text-subtle); font-size: var(--text-xs); margin-bottom: var(--space-0-5); }
 .risk__facts dd { margin: 0; font-size: var(--text-base); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
 
-/* A position that just moved shows it once, tinted the way it went. */
+/* A position that just moved shows it once, tinted the way it went: bought or sold, not good or bad. */
 .rail__pulse { border-radius: var(--radius-xs); animation: rail-pulse 1.1s var(--ease-out); }
-.rail__pulse--up { --pulse: var(--color-ok-soft); }
-.rail__pulse--down { --pulse: var(--color-critical-soft); }
+.rail__pulse--up { --pulse: var(--color-bid-soft); }
+.rail__pulse--down { --pulse: var(--color-ask-soft); }
 @keyframes rail-pulse { from { background: var(--pulse); box-shadow: 0 0 0 4px var(--pulse); } }
 
 .rail__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -221,3 +221,22 @@
 .rail__stop .rail__note { margin-top: var(--space-2); }
 .rail__mode-text { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-base); font-weight: var(--weight-medium); }
 .rail__note--warning { color: var(--color-warning); }
+/* A small text action at the end of a note: asks again without leaving the panel. */
+.rail__note-action {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.rail__note-action:hover:not(:disabled) { color: var(--color-text); }
+.rail__note-action:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--radius-xs); }
+.rail__note-action:disabled { cursor: default; text-decoration: none; }
+/* A strategy that has gone quiet: its last figures stay, muted, so they do not read as live. */
+.rail--stale .risk__value,
+.rail--stale .risk__facts dd,
+.rail--stale .rail__position-value b { color: var(--color-text-muted); }

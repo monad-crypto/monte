@@ -73,6 +73,8 @@ function PerCurrency({ totals, format, toned }: { totals: Map<string, number>; f
 function FleetStats() {
   const t = fleetTotals();
   const attention = t.counts.critical + t.counts.warning;
+  // Before anything has arrived, zero would claim a fleet with nothing wrong.
+  const waiting = state.connection.lastEventMs == null;
   const single = t.pnl.size === 1 ? Array.from(t.pnl.values())[0] : null;
   return (
     <Card className="fleet-stats">
@@ -87,9 +89,9 @@ function FleetStats() {
         <Stat
           label="Needs attention"
           info="Strategies with at least one critical or warning alert not yet acknowledged"
-          value={attention}
-          tone={t.counts.critical ? "critical" : attention ? "warning" : ""}
-          sub={<>{t.counts.critical} critical · {t.counts.warning} warning</>}
+          value={waiting ? "—" : attention}
+          tone={waiting ? "" : t.counts.critical ? "critical" : attention ? "warning" : ""}
+          sub={waiting ? "Waiting for the backend" : <>{t.counts.critical} critical · {t.counts.warning} warning</>}
         />
         <Stat
           label="Feeds valid"
@@ -162,11 +164,12 @@ function AlertRow({ alert, fresh }: { alert: Alert; fresh: boolean }) {
   return (
     <li className={cx("alert-item", fresh && "is-new", alert.acked && "alert-item--acked")}>
       <button type="button" className={`alert-row alert-row--${alert.severity}`} onClick={() => navigate({ page: "strategy", id: alert.strategyId })}>
-        <span className="alert-row__icon"><Icon name={alert.acked ? "check" : SEVERITY_ICON[alert.severity]} size={16} /></span>
+        {/* Acknowledged keeps its severity's shape, in grey: a check would read as healthy. */}
+        <span className="alert-row__icon"><Icon name={SEVERITY_ICON[alert.severity]} size={16} /></span>
         <span className="alert-row__title">{alert.title}</span>
         <span className="alert-row__source">{f.strategyName(alert.strategyId)}</span>
         <span className="alert-row__detail" data-tip={alert.detail}>{alert.detail}</span>
-        <span className="alert-row__age">{alert.since ? `for ${f.duration(now() - alert.since)}` : ""}</span>
+        <span className="alert-row__age">{[alert.acked ? "Acknowledged" : "", alert.since ? `for ${f.duration(now() - alert.since)}` : ""].filter(Boolean).join(" · ")}</span>
         <Icon name="chevronRight" size={14} className="alert-row__go" />
       </button>
       <IconButton
@@ -406,7 +409,9 @@ function StrategiesCard() {
           state.strategies.size === 0
             ? notConnected()
               ? <EmptyState icon="pulse" title="Cannot reach the backend">Nothing has arrived from {backendLabel} yet. The console keeps trying; strategies appear as soon as it answers.</EmptyState>
-              : <EmptyState icon="pulse" title="No strategies reporting">Strategies appear here as soon as they publish their status.</EmptyState>
+              : state.connection.lastEventMs == null
+                ? <EmptyState icon="pulse" title={`Connecting to ${backendLabel}…`}>Strategies appear as soon as it answers.</EmptyState>
+                : <EmptyState icon="pulse" title="No strategies reporting">Strategies appear here as soon as they publish their status.</EmptyState>
             : <EmptyState icon="check" title={`No ${filter ? SEVERITY_LABEL[filter].toLowerCase() : ""} strategies ${shown === "all" ? "" : VIEW_LABEL[shown].label.toLowerCase()}`.replace(/\s+/g, " ").trim()}>
                 {ui.instrumentFilter ? "Other instruments are filtered out. " : null}
                 {hidden ? `${hidden} more under All${ui.instrumentFilter ? " instruments" : ""}.` : null}
@@ -491,7 +496,7 @@ export function OverviewPage() {
           <>
             <span>{state.strategies.size} strateg{state.strategies.size === 1 ? "y" : "ies"}</span>
             <span className="dot-sep" />
-            <span>{instruments.size} {f.plural(instruments.size, "feed")}</span>
+            <span>{instruments.size} {f.plural(instruments.size, "instrument")}</span>
             <span className="dot-sep" />
             <Tag outline>{backendLabel}</Tag>
           </>

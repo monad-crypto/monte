@@ -254,8 +254,8 @@ export function strategyAlerts(strategy: Strategy, nowMs: number, context: Alert
   const reduce = Number(strategy.drawdown_reduce);
   const level = drawdownLevel(strategy);
   if (level === "critical") {
-    add("drawdown", "critical", drawdown >= shutdown ? "Over shutdown limit" : "Near shutdown limit",
-      `Drawdown ${drawdown.toFixed(2)} of ${shutdown} shutdown`);
+    add("drawdown", "critical", drawdown >= shutdown ? "Over stop limit" : "Near stop limit",
+      `Drawdown ${drawdown.toFixed(2)} of ${shutdown} stop limit`);
   } else if (level === "warning") {
     add("drawdown", "warning", drawdown >= reduce ? "Over reduce limit" : "Near reduce limit",
       `Drawdown ${drawdown.toFixed(2)} of ${reduce} reduce`);

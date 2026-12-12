@@ -232,18 +232,27 @@
 .pulse__icon--warning { color: var(--color-warning); }
 .pulse__icon--ok { color: var(--color-ok); }
 .pulse__item--zero .pulse__icon { opacity: 0.35; }
+/* Frozen data: the counts are unknown, so neither they nor their icons carry a colour. */
+.pulse--unknown .pulse__item { color: var(--color-text-subtle); }
+.pulse--unknown .pulse__item:hover { background: transparent; }
 
 .status-pill { display: inline-flex; align-items: center; gap: var(--space-2); height: 42px; padding: 0 var(--space-4); border-radius: var(--radius-pill); font-size: var(--text-md); font-weight: var(--weight-medium); white-space: nowrap; background: var(--color-surface); border: 1px solid transparent; }
 .status-pill--degraded { color: var(--color-warning); }
 .status-pill--down { color: var(--color-critical); }
 .status-pill--safe { color: var(--color-text-muted); }
-.status-pill--armed { color: var(--color-warning); background: var(--color-warning-soft); border-color: transparent; }
+/* Controls on (or refused) is the console's standing setup, not news: neutral, so amber and red keep meaning alerts and armed click trading. */
+.status-pill--controls { color: var(--color-text-muted); }
+/* Armed click trading: loud on purpose, and one click away from off. */
+.status-pill--trading { color: var(--color-critical); background: var(--color-critical-soft); cursor: pointer; font: inherit; font-size: var(--text-md); font-weight: var(--weight-medium); transition: background var(--duration-base) var(--ease-out); }
+.status-pill--trading:hover { background: color-mix(in srgb, var(--color-critical-soft), var(--color-critical) 12%); }
+.status-pill--trading:focus-visible { outline: 2px solid var(--color-critical); outline-offset: 2px; }
 
 @container topbar (max-width: 900px) {
   .search-pill__label, .search-pill .ds-keycombo { display: none; }
   .topbar--nav > .search-pill { padding: 0; justify-content: center; }
-  .status-pill--armed .status-pill__text { display: none; }
-  .status-pill--armed { width: 42px; padding: 0; justify-content: center; }
+  .status-pill--controls .status-pill__text { display: none; }
+  .status-pill--trading .status-pill__text { display: none; }
+  .status-pill--controls { width: 42px; padding: 0; justify-content: center; }
 }
 @container topbar (max-width: 560px) {
   .pulse__item--zero { display: none; }
@@ -309,11 +318,20 @@
 }
 .brand__rest { transition: opacity var(--duration-base) var(--ease-out); }
 
-/* ---- Frozen data: the backend stopped sending, what is shown is old ---- */
+/* ---- Frozen data: the backend stopped sending, what is shown is old ----
+ * Colour goes, contrast stays: last-known values must still read. The side
+ * panel's mode section keeps its colour, since stopping is always allowed
+ * and must not look disabled. A filter on a parent cannot be undone by a
+ * child, so the panel is greyed section by section around it.
+ */
 .shell main,
-.shell .right-panel { transition: opacity var(--duration-move) var(--ease-out), filter var(--duration-move) var(--ease-out); }
+.shell .right-panel__head,
+.shell .rail-strip,
+.shell .rail > :not(#rail-mode) { transition: filter var(--duration-move) var(--ease-out); }
 .shell--frozen main,
-.shell--frozen .right-panel { opacity: 0.55; filter: saturate(0.25); }
+.shell--frozen .right-panel__head,
+.shell--frozen .rail-strip,
+.shell--frozen .rail > :not(#rail-mode) { filter: saturate(0); }
 
 .connection-banner {
   position: fixed;
@@ -335,10 +353,12 @@
 }
 .connection-banner__text { display: flex; flex-direction: column; gap: var(--space-0-5); min-width: 0; color: var(--color-text); font-size: var(--text-md); }
 .connection-banner__text span { color: var(--color-text-muted); }
+/* The backend lost only its market data: a warning, not the red of a lost connection. */
+.connection-banner--degraded { border-color: color-mix(in oklab, var(--color-warning) 45%, transparent); color: var(--color-warning); }
 @keyframes connection-banner-in { from { opacity: 0; transform: translate(-50%, -6px); } }
 @media (prefers-reduced-motion: reduce) {
   .connection-banner { animation: none; }
-  .shell main, .shell .right-panel { transition: none; }
+  .shell main, .shell .right-panel__head, .shell .rail-strip, .shell .rail > :not(#rail-mode) { transition: none; }
 }
 
 /*

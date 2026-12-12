@@ -3,6 +3,7 @@
 // simulations pages have chosen to show (the cases to compare, the open tab).
 
 import { useSyncExternalStore } from "react";
+import { signed } from "./format.ts";
 import { quoteOf } from "./market.ts";
 import type { SimulationCase, SimulationDetail, SimulationFill, SimulationInstrumentStats } from "./types.ts";
 
@@ -77,6 +78,26 @@ export function caseFigures(sim: SimulationCase): CaseFigures {
     maxExposure: stats.length === 1 ? t.exposure : null,
     quote: quoteOf(sim.instruments ?? []),
   };
+}
+
+/**
+ * Time since a case's start, for cases compared from their own starts:
+ * "+1d 04h", "+6h 30m", "+12m". Not a clock time, so no zone.
+ */
+export function sinceStart(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (days) return `+${days}d ${pad(hours % 24)}h`;
+  if (hours) return `+${hours}h ${pad(minutes % 60)}m`;
+  return `+${minutes}m`;
+}
+
+/** An amount with the currency it is in: "+12.40 USDC". */
+export function quoted(value: number | null, quote: string): string {
+  const text = signed(value, 2);
+  return value == null || !Number.isFinite(value) || !quote ? text : `${text} ${quote}`;
 }
 
 /** The position after each fill, from flat: the states do not carry it. */

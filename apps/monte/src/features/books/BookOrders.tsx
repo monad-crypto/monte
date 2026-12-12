@@ -4,6 +4,7 @@
 // to its full width, for working out why an order is not filling.
 
 import { DataTable, type Column, EmptyState } from "../../ds/index.ts";
+import { isManual } from "../../lib/orderChecks.ts";
 import * as f from "../../lib/format.ts";
 import { fairValuesFor, now, state } from "../../lib/store.ts";
 import type { Book, Order } from "../../lib/types.ts";
@@ -61,7 +62,16 @@ export function BookOrders({ instrument, strategyId, decimals }: { instrument: s
   const fair = fairValuesFor(instrument, strategyId)[0]?.value ?? null;
   const rows = rowsFor(orders, state.books.get(instrument), fair, now());
   const columns: Column<Row>[] = [
-    { key: "side", header: "Side", render: row => <span className={row.side === "bid" ? "bid-text" : "ask-text"}>{row.side === "bid" ? "Bid" : "Ask"}</span> },
+    {
+      key: "side", header: "Side",
+      render: row => (
+        <>
+          <span className={row.side === "bid" ? "bid-text" : "ask-text"}>{row.side === "bid" ? "Bid" : "Ask"}</span>
+          {/* Placed by hand: the strategy's own actors leave it alone. */}
+          {isManual(row.order) ? <span className="book-orders__manual" data-tip="Placed by hand from the price grid">Manual</span> : null}
+        </>
+      ),
+    },
     { key: "price", header: "Price", align: "right", render: row => f.price(row.price, decimals) },
     { key: "remaining", header: "Remaining", align: "right", render: row => f.compact(row.remaining) },
     {

@@ -26,7 +26,7 @@ test("controlRefusal tells a missing control token from a read-only backend", ()
   assert.equal(controlRefusal(403, "strategy control requires a valid X-Control-Token header"), "token");
   assert.equal(controlRefusal(403, "strategy control is disabled: the viewer runs with --read-only"), "read-only");
   // An older backend, or a refusal with no message, is read-only as before.
-  assert.equal(controlRefusal(403, "HTTP 403"), "read-only");
+  assert.equal(controlRefusal(403, "HTTP 403"), null);
   // Not a refusal of every control: a bad request, or no strategy answering.
   assert.equal(controlRefusal(502, "strategy control request is missing strategy_id"), null);
   assert.equal(controlRefusal(200, ""), null);

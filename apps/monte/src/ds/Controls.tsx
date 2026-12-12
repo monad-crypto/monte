@@ -28,7 +28,8 @@ function moveFocus(event: KeyboardEvent<HTMLElement>, selector: string): HTMLEle
  */
 export function Segmented<T extends string | number>({ options, value, onChange, label, pills }: {
   options: Option<T>[];
-  value: T;
+  /** Undefined: none chosen yet. */
+  value: T | undefined;
   onChange: (value: T) => void;
   label: string;
   pills?: boolean;
@@ -175,10 +176,10 @@ export function Stepper({ label, value, min, max, onChange }: {
   );
 }
 
-export function Switch({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
+export function Switch({ checked, onChange, disabled, children }: { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; children: ReactNode }) {
   return (
     <label className="ds-switch">
-      <input type="checkbox" role="switch" checked={checked} onChange={event => onChange(event.target.checked)} />
+      <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
       {children}
     </label>
   );

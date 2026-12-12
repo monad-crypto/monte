@@ -19,7 +19,7 @@ export { LEVELS, MARKET_VIEWS, MARKET_WINDOWS, RAIL_WIDTH, STRATEGY_TABS, STRATE
 export type { MarketView, Prefs, StrategyTab, StrategyView, TableView };
 
 export type Topic =
-  | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
+  | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs" | "trading";
 
 const ACKS_KEY = "monte.acks.v1";
 

@@ -13,8 +13,9 @@
 //   MOCK_CONTROL_TOKEN=abc node apps/monte/mock/backend.mjs
 //
 // instead wants that token in X-Control-Token, as a viewer started with a fixed
-// control token does: a control without it is refused with 403, one with it is
-// let through, then refused, since no strategy here answers controls.
+// control token does: a control without it is refused with 403. With it, the
+// strategies answer: modes change, and orders placed by hand from a ladder
+// (place_order, cancel_order, cancel_manual_orders) rest, fill and cancel.
 //
 //   MOCK_INCIDENTS=1 node apps/monte/mock/backend.mjs
 //
@@ -33,6 +34,9 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
 /** The control token this mock wants, as a viewer started with LIVE_VIEWER_CONTROL_TOKEN does; empty for read-only. */
 const CONTROL_TOKEN = (process.env.MOCK_CONTROL_TOKEN || "").trim();
+/** The actor manual orders are placed under, and how many may be open per strategy. */
+const MANUAL_ACTOR = "Manual";
+const MANUAL_MAX_OPEN = 10;
 const REPO = process.env.REPO || fileURLToPath(new URL("../../..", import.meta.url));
 const UI_SRC = path.join(REPO, "crates/live_viewer/src");
 
@@ -454,6 +458,8 @@ class Strategy {
     this.positions = new Map(Object.entries(spec.startingPosition));
     this.orderSeq = 0;
     this.activeOrders = [];
+    // Answers to recent requests by request_id, so one sent again is not applied twice.
+    this.answers = new Map();
     this.recentlyFilled = [];
     this.feedHold = null; // { instrument, kind, untilMs }
     this.walletAddress = FAKE_WALLETS[index % FAKE_WALLETS.length];
@@ -531,6 +537,7 @@ class Strategy {
     });
     this.recentlyFilled = this.recentlyFilled.filter(order => tsNs - order.updated_timestamp < 3e9);
 
+    this.tradeManual(live);
     if (this.mode === "Stopped") return;
     for (const actor of this.spec.actors) {
       const market = markets.get(actor.instrument);
@@ -619,6 +626,112 @@ class Strategy {
         }
       }
     }
+  }
+
+  // Manual orders: cancelled when the strategy stops, filled when the market reaches them.
+  tradeManual(live) {
+    for (const order of this.activeOrders) {
+      if (order.actor_id !== MANUAL_ACTOR || order.status !== "resting") continue;
+      if (this.mode === "Stopped") {
+        order.status = "pending_cancel";
+        this.cancels += 1;
+        this.log({ kind: "cancel", internal_order_id: order.internal_order_id, instrument: order.instrument, side: order.side, price: order.price, quantity: order.remaining_quantity }, live);
+        continue;
+      }
+      const market = markets.get(order.instrument);
+      const touch = order.side === "buy" ? market.book.bids[0].price : market.book.asks[0].price;
+      const reached = order.side === "buy" ? order.price >= touch : order.price <= touch;
+      if (reached && Math.random() < 0.25) {
+        const qty = round(Math.min(order.remaining_quantity, order.quantity * rand(0.3, 1)), market.qtyDecimals);
+        if (qty > 0) this.fill({ actor_id: MANUAL_ACTOR, instrument: order.instrument }, order, live, qty);
+      }
+    }
+    this.activeOrders = this.activeOrders.filter(order => order.actor_id !== MANUAL_ACTOR || order.remaining_quantity > 0);
+  }
+
+  // A control, answered as the strategy answers on its control subject.
+  control(body) {
+    const id = typeof body.request_id === "string" ? body.request_id : null;
+    if (id && this.answers.has(id)) return this.answers.get(id);
+    let refusal = null;
+    switch (body.command) {
+      case "set_mode":
+        if (!["Normal", "ReducePosition", "Stopped"].includes(body.mode)) refusal = `unknown mode ${body.mode}`;
+        else this.mode = body.mode;
+        break;
+      case "place_order":
+        refusal = this.placeManual(body);
+        break;
+      case "cancel_order": {
+        const order = this.activeOrders.find(o => o.internal_order_id === body.internal_order_id);
+        if (!order || order.actor_id !== MANUAL_ACTOR) refusal = "no manual order with that id";
+        else this.cancelManual([order]);
+        break;
+      }
+      case "cancel_manual_orders":
+        this.cancelManual(this.activeOrders.filter(o => o.actor_id === MANUAL_ACTOR && o.instrument === body.instrument));
+        break;
+      default:
+        refusal = `invalid control command: ${body.command}`;
+    }
+    const answer = { accepted: refusal == null, message: refusal ?? "applied", status: this.status() };
+    if (id) {
+      this.answers.set(id, answer);
+      if (this.answers.size > 256) this.answers.delete(this.answers.keys().next().value);
+    }
+    return answer;
+  }
+
+  cancelManual(orders) {
+    for (const order of orders) {
+      if (order.status === "pending_cancel") continue;
+      order.status = "pending_cancel";
+      order.updated_timestamp = this.timestampNs;
+      this.cancels += 1;
+      this.log({ kind: "cancel", internal_order_id: order.internal_order_id, instrument: order.instrument, side: order.side, price: order.price, quantity: order.remaining_quantity }, true);
+    }
+  }
+
+  // The same checks the strategy makes before a manual order reaches the venue.
+  placeManual(body) {
+    const { instrument, side } = body;
+    if (!this.instruments().includes(instrument)) return `${instrument} is not traded by this strategy`;
+    if (side !== "buy" && side !== "sell") return "side must be buy or sell";
+    if (this.mode === "Stopped") return "the strategy is stopped: manual orders are refused";
+    const market = markets.get(instrument);
+    const price = Number(body.price);
+    const quantity = round(Number(body.quantity), market.qtyDecimals);
+    if (!(price > 0) || Math.abs(price / market.tick - Math.round(price / market.tick)) > 1e-6) return `price ${body.price} is not on the ${market.tick} tick`;
+    if (!(quantity > 0)) return "quantity must be above 0";
+    const position = this.positions.get(instrument) ?? 0;
+    if (this.mode === "ReducePosition" && !(side === "buy" ? position < 0 && quantity <= -position : position > 0 && quantity <= position)) {
+      return "the strategy is reducing its position: only an order that lowers it is taken";
+    }
+    if (this.activeOrders.filter(o => o.actor_id === MANUAL_ACTOR).length >= MANUAL_MAX_OPEN) return `at most ${MANUAL_MAX_OPEN} manual orders may be open`;
+    const crosses = side === "buy" ? price >= market.book.asks[0].price : price <= market.book.bids[0].price;
+    if (body.post_only && crosses) return "post-only order would cross the book";
+    const tsNs = this.timestampNs;
+    const order = {
+      internal_order_id: this.newOrderId({ actor_id: MANUAL_ACTOR }, side),
+      venue_order_id: String(randInt(10_000_000, 99_999_999)),
+      actor_id: MANUAL_ACTOR,
+      instrument,
+      side,
+      order_type: "limit",
+      time_in_force: body.post_only ? "post_only" : "gtc",
+      price,
+      quantity,
+      remaining_quantity: quantity,
+      filled_quantity: 0,
+      fee_quote: 0,
+      status: "submitted",
+      created_timestamp: tsNs,
+      updated_timestamp: tsNs,
+    };
+    this.activeOrders.push(order);
+    this.submits += 1;
+    this.log({ kind: "submit", internal_order_id: order.internal_order_id, instrument, side, price, quantity }, true);
+    return null;
   }
 
   fill(actor, order, live, qty = order.quantity) {
@@ -971,6 +1084,22 @@ function send(res, code, type, body, headers = {}) {
 const JSON_TYPE = "application/json; charset=utf-8";
 const TEXT_TYPE = "text/plain; charset=utf-8";
 
+// As the viewer: a request it cannot read is refused with 502 before any
+// strategy sees it; otherwise the strategy's own answer comes back.
+function answerControl(res, cors, text) {
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return refuseControl(res, cors, 502, "strategy control request is not valid JSON");
+  }
+  if (typeof body?.strategy_id !== "string") return refuseControl(res, cors, 502, "strategy control request is missing strategy_id");
+  if (!("command" in body)) return refuseControl(res, cors, 502, "strategy control request is missing command");
+  const strategy = strategies.find(s => s.id === body.strategy_id);
+  if (!strategy) return refuseControl(res, cors, 502, `no answer from ${body.strategy_id}: timed out`);
+  return send(res, 200, JSON_TYPE, JSON.stringify(strategy.control(body)), cors);
+}
+
 function refuseControl(res, cors, code, message) {
   return send(res, code, JSON_TYPE, JSON.stringify({ accepted: false, message }), cors);
 }
@@ -988,13 +1117,16 @@ const server = http.createServer((req, res) => {
     });
   }
   if (req.method === "POST") {
+    if (url.pathname === "/strategy-control" && CONTROL_TOKEN && req.headers["x-control-token"] === CONTROL_TOKEN) {
+      const chunks = [];
+      req.on("data", chunk => chunks.push(chunk));
+      req.on("end", () => answerControl(res, cors, Buffer.concat(chunks).toString("utf8")));
+      return;
+    }
     req.resume();
     if (url.pathname === "/strategy-control") {
       if (!CONTROL_TOKEN) return refuseControl(res, cors, 403, "strategy control is disabled: the viewer runs with --read-only");
-      if (req.headers["x-control-token"] !== CONTROL_TOKEN) {
-        return refuseControl(res, cors, 403, "strategy control requires a valid X-Control-Token header");
-      }
-      return refuseControl(res, cors, 502, "no strategy answers controls on this mock");
+      return refuseControl(res, cors, 403, "strategy control requires a valid X-Control-Token header");
     }
     return send(res, 404, TEXT_TYPE, "not found\n");
   }

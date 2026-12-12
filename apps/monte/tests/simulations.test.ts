@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  COMPARE_LIMIT, caseFigures, compareColor, dailyPnl, pnlParts, positionPath, reasonLabel, setCompare, simView, tabsFor, toggleCompare, windowAround,
+  COMPARE_LIMIT, caseFigures, compareColor, dailyPnl, pnlParts, positionPath, reasonLabel, setCompare, simView, tabsFor, toggleCompare, windowAround, quoted, sinceStart,
 } from "../src/lib/simulations.ts";
 import type { SimulationCase, SimulationFill } from "../src/lib/types.ts";
 
@@ -102,4 +102,19 @@ test("PnL by day counts each UTC day from the close of the one before", () => {
   assert.deepEqual(days.map(d => [d.day / DAY, d.pnl]), [[0, 10], [1, -6], [2, 5]]);
   assert.deepEqual(days.map(d => d.partial), [false, false, true]);
   assert.deepEqual(dailyPnl([]), []);
+});
+
+test("sinceStart reads a duration from a case's own start, in the largest two units", () => {
+  assert.equal(sinceStart(0), "+0m");
+  assert.equal(sinceStart(12 * 60_000 + 59_000), "+12m");
+  assert.equal(sinceStart((6 * 60 + 30) * 60_000), "+6h 30m");
+  assert.equal(sinceStart((28 * 60 + 5) * 60_000), "+1d 04h");
+  assert.equal(sinceStart(-5_000), "+0m");
+});
+
+test("quoted carries the currency, and never on a missing amount", () => {
+  assert.equal(quoted(12.4, "USDC"), "+12.40 USDC");
+  assert.equal(quoted(-0.85, "ETH"), "\u22120.85 ETH");
+  assert.equal(quoted(12.4, ""), "+12.40");
+  assert.equal(quoted(null, "USDC"), "—");
 });

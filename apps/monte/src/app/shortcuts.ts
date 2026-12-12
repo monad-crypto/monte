@@ -19,6 +19,7 @@ import { VIEW_KEYS, VIEWS, sortedStrategies } from "../features/strategies/model
 import { toggleExpanded } from "../features/books/Ladder.tsx";
 import { navigate, type Route } from "./router.ts";
 import { goBack, goForward } from "./history.ts";
+import { healthUnknown } from "./tabSignal.ts";
 import { canPopOut, popOut, popOutMarket } from "./popout.ts";
 import { toggleDrawer, toggleWatch } from "../lib/desktop.ts";
 import type { Shortcut } from "./keys.ts";
@@ -83,7 +84,9 @@ function needingAttention(): string[] {
 function goToAttention(step: number, deps: ShortcutDeps) {
   const ids = needingAttention();
   if (!ids.length) {
-    deps.toast("Nothing needs attention", "ok", 1800);
+    // Frozen data raises no alerts, so an empty list says nothing about the fleet.
+    if (healthUnknown()) deps.toast("Data is frozen: attention unknown", "info", 2200);
+    else deps.toast("Nothing needs attention", "ok", 1800);
     return;
   }
   const route = deps.route();
@@ -93,15 +96,27 @@ function goToAttention(step: number, deps: ShortcutDeps) {
   navigate({ page: "strategy", id: next });
 }
 
-function acknowledge(id: string | null, deps: ShortcutDeps): void | false {
+/**
+ * Acknowledges a strategy's open alerts. A single key leaves critical ones
+ * open, so one stray press cannot silence them; `all` (shift+E) takes them too.
+ */
+function acknowledge(id: string | null, deps: ShortcutDeps, all = false): void | false {
   if (!id) return false;
   const open = (state.alertsByStrategy.get(id) ?? []).filter(alert => !alert.acked);
   if (!open.length) {
     deps.toast(`${f.strategyName(id)} has no open alerts`, "info", 1800);
     return;
   }
-  for (const alert of open) setAcked(alert, true);
-  deps.toast(`Acknowledged ${open.length === 1 ? "1 alert" : `${open.length} alerts`} on ${f.strategyName(id)}`, "ok", 2200);
+  const taken = all ? open : open.filter(alert => alert.severity !== "critical");
+  const left = open.length - taken.length;
+  const rest = left ? `${left} critical left: shift+E to acknowledge ${left === 1 ? "it" : "them"} too` : "";
+  if (!taken.length) {
+    deps.toast(`${f.strategyName(id)} has ${rest}`, "info", 3000);
+    return;
+  }
+  for (const alert of taken) setAcked(alert, true);
+  const done = `Acknowledged ${taken.length === 1 ? "1 alert" : `${taken.length} alerts`} on ${f.strategyName(id)}`;
+  deps.toast(rest ? `${done}. ${rest}` : done, "ok", rest ? 3000 : 2200);
 }
 
 function stepLevels(pref: "levels" | "bookLevels", step: number) {
@@ -258,7 +273,8 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
       when: () => ui.healthFilter != null || ui.instrumentFilter != null,
       run: () => { setHealthFilter(null); setInstrumentFilter(null); },
     },
-    { id: "ov-ack", keys: "e", label: "Acknowledge the selected strategy's alerts", group: "Strategies table", scope: "overview", run: () => acknowledge(state.prefs.selected, deps), command: { icon: "check" } },
+    { id: "ov-ack", keys: "e", label: "Acknowledge the selected strategy's non-critical alerts", group: "Strategies table", scope: "overview", run: () => acknowledge(state.prefs.selected, deps), command: { icon: "check" } },
+    { id: "ov-ack-all", keys: "shift+e", label: "Acknowledge all the selected strategy's alerts, critical too", group: "Strategies table", scope: "overview", run: () => acknowledge(state.prefs.selected, deps, true) },
 
     // Strategy
     {
@@ -293,7 +309,8 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
         }));
       },
     },
-    { id: "st-ack", keys: "e", label: "Acknowledge this strategy's alerts", group: "Strategy", scope: "strategy", run: () => acknowledge(onStrategy(), deps), command: { icon: "check" } },
+    { id: "st-ack", keys: "e", label: "Acknowledge this strategy's non-critical alerts", group: "Strategy", scope: "strategy", run: () => acknowledge(onStrategy(), deps), command: { icon: "check" } },
+    { id: "st-ack-all", keys: "shift+e", label: "Acknowledge all this strategy's alerts, critical too", group: "Strategy", scope: "strategy", run: () => acknowledge(onStrategy(), deps, true) },
     { id: "st-window", keys: "w", label: "Next price chart window", group: "Strategy", scope: "strategy", run: () => { if (!stepSegmented("Window", 1)) return false; } },
     { id: "st-more", keys: "+", also: ["="], label: "More book levels", group: "Strategy", scope: "strategy", run: () => stepLevels("bookLevels", 1) },
     { id: "st-fewer", keys: "-", label: "Fewer book levels", group: "Strategy", scope: "strategy", run: () => stepLevels("bookLevels", -1) },

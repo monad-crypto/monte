@@ -97,7 +97,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
         <CardHeader reorder={sortable.reorder("limits")} title="Drawdown limits" subtitle={`Drawdown now ${strategy.drawdown == null ? "unknown (mark invalid)" : f.fixed(strategy.drawdown, 2)} · 0 turns a limit off`} />
         <form className="limits" onSubmit={submit}>
           <TextField label={inUnit("Reduce at")} type="number" step="any" min="0" value={reduce} error={errors.reduce} onChange={e => { setReduce(e.target.value); setErrors({}); }} disabled={locked} />
-          <TextField label={inUnit("Shutdown at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
+          <TextField label={inUnit("Stop at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
           <Button type="submit" variant="primary" disabled={locked || unchanged} data-tip={unchanged ? "These are the limits in effect" : undefined}>
             {pending?.kind === "limits" ? "Applying…" : "Apply limits"}
           </Button>
@@ -126,7 +126,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
     ),
     sent: (
       <Card flush>
-        <CardHeader reorder={sortable.reorder("sent")} title="Sent from this console" subtitle="This session only" />
+        <CardHeader reorder={sortable.reorder("sent")} title="Sent from this console" subtitle="This session only · times in UTC" />
         <ol className="actions-log">
           {actions.map(action => (
             <li key={`${action.at}-${action.what}`} className="actions-log__item">

@@ -293,6 +293,50 @@ a token nor `--read-only` makes a new token at every start and puts it only
 in its own page; the console does not read it, so that backend refuses the
 console's controls.
 
+### Click trading
+
+Orders placed by hand from a book's price grid (a ladder opened wide), into
+the strategy that trades the book. Off until armed in Settings → Connection,
+next to Controls, and never kept: every launch starts disarmed, and it
+disarms itself after 15 minutes unused or once the backend refuses controls
+(the bar above the grid then says why). While armed, the top bar says so in
+red and disarms with one click, and the grid's rows hold their zoom so a
+price never moves from under the pointer.
+
+- **Where**: only the price grid, whose rows stay put, never the level list,
+  whose rows move with the book (a row of several ticks opens the ticket at
+  its own price, to move to any tick there). Only a book a strategy trades,
+  with a valid feed (not stale, gapped or crossed), current data and the
+  strategy not stopped. The bar above the grid says why when it cannot trade.
+- **A ticket for every order**: a click on a price (or Enter on it; ↑ and ↓
+  move between prices) opens a ticket beside it. The side comes from the row;
+  inside the spread, from which side of the mid the price is on, and at the
+  mid itself the ticket asks. It shows the price (↑ ↓ a tick, Shift ten), the
+  size last sent on that market, post-only (always, on UNIV3 and UNIV4), what
+  it is worth, where it sits against the mid, and the strategy it goes into;
+  the send button repeats side, size and price. What the strategy would
+  refuse (between ticks, a post-only order that crosses, one that does not
+  lower the position while reducing) cannot be sent, nor an order priced more
+  than 20 bps through the far touch, and the ticket says why. A size ten
+  times the last one sent there is flagged. Amounts take a point for
+  decimals; a decimal comma is refused, never read as thousands.
+- **No answer**: the order may have been placed. The request is kept for the
+  market, not the ticket: until it is settled, every ticket there offers only
+  the same request again (it carries a `request_id`, so it is never placed
+  twice), or letting it go. Click trading does not disarm meanwhile.
+- **Manual orders** are marked with a solid `M` chip beside the strategy's
+  own, and `Manual` in the orders table; a click on the chip cancels them,
+  armed or not: cancelling only lowers risk. The bar above the grid cancels
+  every one on the book, in whichever strategy holds it.
+- **Sounds** (Settings → General) mark only these moments: arming,
+  disarming, and an order placed or not. Nothing else in the console sounds.
+
+The strategy takes them as `place_order`, `cancel_order` and
+`cancel_manual_orders` controls under its `Manual` actor, so its own actors
+leave them alone; it cancels them when it stops. `MOCK_CONTROL_TOKEN=x npm run
+mock` with `MONTE_CONTROL_TOKEN=x MONTE_CONTROLS=1 npm run dev` tries it all
+on synthetic data.
+
 ## Desktop app
 
 `src-tauri/` wraps the same console in a macOS window. It needs nothing

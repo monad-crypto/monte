@@ -47,4 +47,4 @@
 .ds-menu__item[aria-checked="true"] .ds-menu__check { visibility: visible; }
 .ds-menu__trigger-label { color: var(--color-text-muted); }
 .ds-menu__item-aside { flex: none; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.ds-menu__item:disabled { opacity: 0.5; cursor: default; }
+.ds-menu__item:disabled { opacity: var(--opacity-disabled); cursor: default; }

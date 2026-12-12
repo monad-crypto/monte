@@ -1,11 +1,14 @@
-.ds-chart { position: relative; width: 100%; user-select: none; }
+.ds-chart { position: relative; width: 100%; user-select: none; border-radius: var(--radius-sm); }
+.ds-chart:focus { outline: none; }
+.ds-chart:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .ds-chart svg { overflow: visible; }
 .ds-chart__grid { stroke: var(--chart-grid); stroke-width: 1; }
 .ds-chart__baseline { stroke: var(--color-border-strong); stroke-width: 1; }
 .ds-chart__series { transition: opacity var(--duration-base) var(--ease-out); }
 .ds-chart__series--faded { opacity: 0.18; }
 .ds-chart__line--strong { stroke-width: 2.5; }
-.ds-chart__tag text { fill: var(--color-surface); font-size: var(--text-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.ds-chart__tag rect { fill: color-mix(in oklab, var(--tag), black var(--chart-tag-shade)); }
+.ds-chart__tag text { fill: var(--chart-tag-text); font-size: var(--text-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 .ds-chart__tip-row--faded { opacity: 0.5; }
 .ds-chart__axis { fill: var(--chart-axis); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .ds-chart__line { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
@@ -33,7 +36,17 @@
 
 .ds-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); color: var(--color-text-muted); font-size: var(--text-sm); }
 .ds-legend__item { display: inline-flex; align-items: center; gap: var(--space-1-5); }
-.ds-legend__item--interactive { cursor: default; transition: opacity var(--duration-base) var(--ease-out); }
+.ds-legend__item--interactive {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+.ds-legend__item--interactive:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .ds-legend__item--faded { opacity: 0.45; }
 .ds-swatch { width: 10px; height: 10px; border-radius: var(--radius-2xs); background: var(--swatch); }
 .ds-swatch--line { height: 2px; border-radius: 1px; }

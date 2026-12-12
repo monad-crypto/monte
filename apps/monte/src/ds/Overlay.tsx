@@ -151,7 +151,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
   const toast = useCallback<ToastFn>((message, kind = "info", ms) => {
     const id = (nextId.current += 1);
-    setToasts(list => list.concat({ id, message, kind }).slice(-4));
+    setToasts(list => {
+      // At most four, but the cap never takes an error: the oldest note or
+      // confirmation goes first, and errors stay until closed, however many.
+      const next = list.concat({ id, message, kind });
+      while (next.length > 4) {
+        const oldest = next.findIndex(item => item.kind !== "error");
+        if (oldest < 0) break;
+        clearTimeout(timers.current.get(next[oldest].id));
+        timers.current.delete(next[oldest].id);
+        next.splice(oldest, 1);
+      }
+      return next;
+    });
     const stay = ms ?? (kind === "error" ? null : 4000);
     if (stay != null) timers.current.set(id, setTimeout(() => dismiss(id), stay));
   }, [dismiss]);

@@ -110,6 +110,8 @@ html:has(.drawer) body { overflow: hidden; background: transparent; }
 .drawer-tab--warning .drawer-tab__dot { background: var(--color-warning); }
 .drawer-tab--critical .drawer-tab__dot { background: var(--color-critical); animation: drawer-beat 2.4s ease-out infinite; }
 .drawer-tab--frozen .drawer-tab__dot { background: var(--color-text-subtle); }
+/* Greyed by a lost link, a critical alert is still open: a ring says so without claiming the colour is live. */
+.drawer-tab--held-critical .drawer-tab__dot { box-shadow: 0 0 0 2px var(--color-critical); }
 @keyframes drawer-beat {
   0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-critical), transparent 45%); }
   60%, 100% { box-shadow: 0 0 0 7px transparent; }
@@ -230,6 +232,8 @@ html:has(.drawer) body { overflow: hidden; background: transparent; }
   font-variant-numeric: tabular-nums;
 }
 .drawer__total-unit { font-size: var(--text-sm); color: var(--color-text-subtle); }
+.drawer__excluded { font-size: var(--text-sm); color: var(--color-text-subtle); }
+.drawer__excluded::before { content: "·"; margin-right: var(--space-1-5); }
 .drawer__count { margin-left: auto; font-size: var(--text-sm); color: var(--color-text-subtle); }
 
 .drawer__list {
@@ -275,7 +279,11 @@ html:has(.drawer) body { overflow: hidden; background: transparent; }
 .drawer-row__sub { display: flex; align-items: baseline; gap: var(--space-1-5); min-width: 0; font-size: var(--text-xs); color: var(--color-text-subtle); }
 .drawer-row__mode { flex: none; font-weight: var(--weight-medium); color: var(--color-text-muted); }
 .drawer-row__mode.is-stopped { color: var(--color-text); }
-.drawer-row__mode + .drawer-row__alert::before { content: "·"; margin-right: var(--space-1-5); color: var(--color-text-subtle); }
+.drawer-row__mode + .drawer-row__alert::before,
+.drawer-row__quiet + .drawer-row__mode::before,
+.drawer-row__quiet + .drawer-row__alert::before { content: "·"; margin-right: var(--space-1-5); color: var(--color-text-subtle); }
+/* How long the strategy has been quiet: it reads first, ahead of mode and alert. */
+.drawer-row__quiet { flex: none; font-weight: var(--weight-medium); color: var(--color-warning); }
 .drawer-row__alert { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawer-row__spark { display: flex; justify-content: center; opacity: 0.85; }
 .drawer-row__figures { display: flex; flex-direction: column; align-items: stretch; gap: 7px; }
