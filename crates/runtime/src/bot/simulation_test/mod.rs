@@ -51,6 +51,7 @@ mod feed;
 mod market;
 mod plan;
 mod rng;
+mod safety;
 mod venue;
 mod world;
 
@@ -215,6 +216,19 @@ fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
     }
     if run.resting > 0 {
         problems.push(format!("{} orders rest after shutdown", run.resting));
+    }
+    if !run.safety_violations.is_empty() {
+        let preview = run
+            .safety_violations
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        problems.push(format!(
+            "{} safety violation(s): {preview}",
+            run.safety_violations.len()
+        ));
     }
     if determinism {
         let again = world::run(plan, &config);
