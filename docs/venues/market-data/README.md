@@ -18,6 +18,7 @@ changes the recorder.
 | [Perpl](perpl.md) | Monad | Order by order | [Yes](../order-entry/perpl.md) |
 | [HelloTrade](hellotrade.md) | Monad | Levels | [Yes](../order-entry/hellotrade.md) |
 | [Crystal](crystal.md) | Monad | Order by order | [Yes](../order-entry/crystal.md) |
+| [Travix](travix.md) | Off-chain | Levels | [Yes](../order-entry/travix.md) |
 | [Hyperliquid](hyperliquid.md) | Hyperliquid | Levels | [Yes](../order-entry/hyperliquid.md) |
 | [Lighter](lighter.md) | Lighter | Levels | [Yes](../order-entry/lighter.md) |
 | [Uniswap v3 (UNIV3)](univ3.md) | Monad | Levels, drawn from each pool | No |
@@ -31,7 +32,6 @@ changes the recorder.
 | [Kraken](kraken.md) | Off-chain | Levels | [Yes](../order-entry/kraken.md) |
 | [KuCoin](kucoin.md) | Off-chain | Levels | No |
 | [OKX](okx.md) | Off-chain | Levels | [Yes](../order-entry/okx.md) |
-| [Travix](travix.md) | Off-chain | Levels | [Yes](../order-entry/travix.md) |
 | [Upbit](upbit.md) | Off-chain | Levels | No |
 | [NASDAQ](nasdaq.md) (via Databento) | Off-chain | Top of book, levels, order by order | No |
 | [NYSE](nyse.md) (via Databento) | Off-chain | Levels, order by order | No |
