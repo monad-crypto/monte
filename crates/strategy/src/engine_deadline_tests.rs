@@ -548,3 +548,53 @@ fn invalid_pnl_mark_pause_cancels_resting_orders_when_empty_snapshot_unseeds_fee
             .all(|record| record.trigger_type == ActionTriggerType::MarketData)
     );
 }
+
+/// The internal order IDs of a cycle's cancels and of its cancel action records.
+fn cancel_ids(cycle: &StrategyEngineCycle) -> (Vec<String>, Vec<String>) {
+    let requests = cycle
+        .order_requests
+        .iter()
+        .filter_map(|request| match request {
+            OrderRequest::Cancel(cancel) => Some(cancel.internal_order_id.to_string()),
+            _ => None,
+        })
+        .collect();
+    let records = cycle
+        .action_records
+        .iter()
+        .filter(|record| record.action_type == monte_post_trade::ActionType::Cancel)
+        .filter_map(|record| record.internal_order_id.as_ref().map(ToString::to_string))
+        .collect();
+    (requests, records)
+}
+
+/// A lost diff empties the quoted feed's book, then the PnL mark goes invalid
+/// and pauses the strategy: the pause's cancels must each still write their
+/// action record, with no BBO, rather than being sent with none.
+#[test]
+fn cancels_while_the_quoted_book_is_empty_each_write_an_action_record() {
+    let mut engine = paused_with_marks_valid_since_1ns();
+    let resumed_ns = 1 + RESUME_DELAY_NS;
+    let quote_cycle = engine
+        .on_deadline(resumed_ns, ActionTriggerType::PnlMarkResume)
+        .unwrap();
+    assert_eq!(submits(&quote_cycle), 2);
+    accept_all_submits(&mut engine, &quote_cycle, resumed_ns + 1);
+
+    let unseed_cycle = engine
+        .on_market_data_packet(empty_snapshot(resumed_ns + 2, "KURU1.MONUSDC"))
+        .unwrap();
+    assert_eq!(cancels(&unseed_cycle), 0);
+    let pause_cycle = engine
+        .on_market_data_packet(empty_snapshot(resumed_ns + 3, "REF.MONUSDC"))
+        .unwrap();
+    assert_eq!(engine.strategy.state.mode, StrategyMode::NormalPaused);
+    assert_eq!(submits(&pause_cycle), 0);
+    let (requested, recorded) = cancel_ids(&pause_cycle);
+    assert_eq!(requested.len(), 2);
+    assert_eq!(recorded, requested);
+    for record in &pause_cycle.action_records {
+        assert_eq!(record.bbo.best_bid_price, None);
+        assert_eq!(record.bbo.best_ask_price, None);
+    }
+}
