@@ -162,3 +162,8 @@
   final Recording and Development section. Add it to that README's table,
   to the venue table in `docs/README.md`, and to the sidebar in
   `apps/docs/.vitepress/config.mts`.
+- In the PR description, flag notable design decisions, trade-offs, and
+  exchange-specific quirks (for example, feed/transport choices, timestamp
+  behavior, contract multipliers, sequence-gap or snapshot quirks, and any
+  documented invariant exceptions) so reviewers do not have to infer them from
+  the diff.

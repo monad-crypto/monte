@@ -103,3 +103,8 @@
   `apps/docs/.vitepress/config.mts`, and the venue lists in
   `docs/operations/live-strategies.md` and
   `docs/reference/config-schema.md`.
+- In the PR description, flag notable design decisions, trade-offs, and
+  exchange-specific quirks (for example, order-entry transport or batching
+  choices, signing or nonce rules, rate limits, reject semantics, reconnect
+  recovery edge cases, and what was checked live) so reviewers do not have to
+  infer them from the diff.
