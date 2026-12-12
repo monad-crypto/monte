@@ -401,6 +401,7 @@ const config = withMermaid({
               { text: "Kraken", link: "/venues/market-data/kraken" },
               { text: "KuCoin", link: "/venues/market-data/kucoin" },
               { text: "OKX", link: "/venues/market-data/okx" },
+              { text: "Polymarket", link: "/venues/market-data/polymarket" },
               { text: "Upbit", link: "/venues/market-data/upbit" },
               { text: "NASDAQ", link: "/venues/market-data/nasdaq" },
               { text: "NYSE", link: "/venues/market-data/nyse" },
