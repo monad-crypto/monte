@@ -372,33 +372,45 @@ fn capturing_nats_subjects() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(St
     let messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = messages.clone();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut writer = stream.try_clone().unwrap();
-        writer.write_all(b"INFO {}\r\n").unwrap();
-        writer.flush().unwrap();
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                return;
-            }
-            if line.starts_with("PING") {
-                writer.write_all(b"PONG\r\n").unwrap();
-                writer.flush().unwrap();
-            }
-            let Some(rest) = line.strip_prefix("PUB ") else {
-                continue;
-            };
-            let parts: Vec<&str> = rest.split_whitespace().collect();
-            let subject = parts[0].to_owned();
-            let length: usize = parts.last().unwrap().parse().unwrap();
-            let mut payload = vec![0; length + 2];
-            if reader.read_exact(&mut payload).is_err() {
-                return;
-            }
-            payload.truncate(length);
-            kept.lock().unwrap().push((subject, payload));
+        for stream in listener.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let Ok(mut writer) = stream.try_clone() else {
+                    return;
+                };
+                if writer.write_all(b"INFO {}\r\n").is_err() || writer.flush().is_err() {
+                    return;
+                }
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if line.starts_with("PING")
+                        && (writer.write_all(b"PONG\r\n").is_err() || writer.flush().is_err())
+                    {
+                        return;
+                    }
+                    let Some(rest) = line.strip_prefix("PUB ") else {
+                        continue;
+                    };
+                    let parts: Vec<&str> = rest.split_whitespace().collect();
+                    let Some(subject) = parts.first().map(|s| (*s).to_owned()) else {
+                        continue;
+                    };
+                    let Ok(length) = parts.last().unwrap_or(&"").parse::<usize>() else {
+                        return;
+                    };
+                    let mut payload = vec![0; length + 2];
+                    if reader.read_exact(&mut payload).is_err() {
+                        return;
+                    }
+                    payload.truncate(length);
+                    kept.lock().unwrap().push((subject, payload));
+                }
+            });
         }
     });
     (url, messages)
@@ -906,6 +918,130 @@ fn refresh_config_is_add_only_and_toggles_book_ticker_with_fresh_session() {
 
             // Control ack from Binance after SUBSCRIBE/UNSUBSCRIBE is ignored cleanly.
             app.handle_text(r#"{"result":null,"id":1}"#, 1_000).unwrap();
+            app.close_writers().unwrap();
+        },
+    );
+}
+
+#[test]
+fn book_ticker_audits_unknown_fields_once_per_session() {
+    use futures_util::sink;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_binance_vars(
+        &runtime,
+        "binance_bbo_unknown_fields_once",
+        &[("perp", "BTCUSDT")],
+        ("ws://unused", "ws://usdm.local"),
+        Some("perp"),
+        None,
+        &[("BINANCE_RECORD_BOOK_TICKER", Some("true"))],
+        |_| {
+            let schema = Box::leak(Box::new(
+                Schema::parse_str(include_str!("../../schemas/binance_market_event.avsc")).unwrap(),
+            ));
+            let config = runtime.block_on(Config::from_env()).unwrap();
+            let mut app = CategoryApp::from_config(config.clone(), schema)
+                .unwrap()
+                .pop()
+                .unwrap();
+            assert!(!app.checked_book_ticker_fields);
+
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let first_tick = json!({
+                "stream": "btcusdt@bookTicker",
+                "data": {
+                    "e": "bookTicker",
+                    "u": 1,
+                    "s": "BTCUSDT",
+                    "b": "65000.0",
+                    "B": "1.0",
+                    "a": "65001.0",
+                    "A": "2.0",
+                    "T": now_ms,
+                    "E": now_ms,
+                    "first_extra": 42
+                }
+            })
+            .to_string();
+            app.handle_text(&first_tick, now_ms * 1_000_000).unwrap();
+            app.flush_live().unwrap();
+
+            assert!(app.checked_book_ticker_fields);
+            assert!(
+                app.reported_unknown_fields
+                    .contains("usdm/bookTicker/first_extra"),
+                "{:?}",
+                app.reported_unknown_fields
+            );
+            assert_eq!(
+                app.markets["BTCUSDT"]
+                    .bbo_live
+                    .as_ref()
+                    .unwrap()
+                    .sequences_taken(),
+                1
+            );
+
+            // Subsequent ticks skip the second JSON pass while continuing to publish.
+            let second_tick = json!({
+                "stream": "btcusdt@bookTicker",
+                "data": {
+                    "e": "bookTicker",
+                    "u": 2,
+                    "s": "BTCUSDT",
+                    "b": "65000.5",
+                    "B": "1.5",
+                    "a": "65001.5",
+                    "A": "2.5",
+                    "T": now_ms + 1,
+                    "E": now_ms + 1,
+                    "second_extra": 99
+                }
+            })
+            .to_string();
+            app.handle_text(&second_tick, (now_ms + 1) * 1_000_000)
+                .unwrap();
+            app.flush_live().unwrap();
+
+            assert!(
+                !app.reported_unknown_fields
+                    .contains("usdm/bookTicker/second_extra"),
+                "subsequent bookTicker ticks should not re-scan unknown fields: {:?}",
+                app.reported_unknown_fields
+            );
+            assert_eq!(
+                app.markets["BTCUSDT"]
+                    .bbo_live
+                    .as_ref()
+                    .unwrap()
+                    .sequences_taken(),
+                2
+            );
+
+            // Re-enabling bookTicker starts a fresh session and re-arms the check.
+            let mut ws_sink = Box::pin(sink::drain::<Message>().sink_map_err(|never| match never {}));
+            let mut disabled = config.clone();
+            disabled.record_book_ticker = false;
+            runtime
+                .block_on(app.refresh_config(&mut ws_sink, disabled))
+                .unwrap();
+            runtime
+                .block_on(app.refresh_config(&mut ws_sink, config))
+                .unwrap();
+            assert!(!app.checked_book_ticker_fields);
+
+            app.handle_text(&second_tick, (now_ms + 2) * 1_000_000)
+                .unwrap();
+            app.flush_live().unwrap();
+            assert!(app.checked_book_ticker_fields);
+            assert!(
+                app.reported_unknown_fields
+                    .contains("usdm/bookTicker/second_extra"),
+                "{:?}",
+                app.reported_unknown_fields
+            );
+
             app.close_writers().unwrap();
         },
     );

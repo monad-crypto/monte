@@ -119,6 +119,10 @@ struct CategoryApp {
     bbo_publisher_session_id: String,
     /// Stream field names already reported by [`CategoryApp::warn_unknown_fields`].
     reported_unknown_fields: HashSet<String>,
+    /// Whether `@bookTicker` wire fields have been audited on this WebSocket
+    /// session. Checked once per connection rather than on every BBO tick to
+    /// avoid a second JSON pass on the shared archival event loop.
+    checked_book_ticker_fields: bool,
 }
 
 impl CategoryApp {
@@ -205,6 +209,7 @@ impl CategoryApp {
                 min_event_timestamp_ns,
                 subscription_request_id: 0,
                 reported_unknown_fields: HashSet::new(),
+                checked_book_ticker_fields: false,
                 publisher: publisher.clone(),
                 publisher_session_id: publisher_session_id.clone(),
                 bbo_publisher_session_id: bbo_publisher_session_id.clone(),
@@ -228,6 +233,7 @@ impl CategoryApp {
         let (mut ws, receive_clock) = connect_websocket(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
+        self.checked_book_ticker_fields = false;
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
         let mut last_message = Instant::now();
@@ -351,6 +357,7 @@ impl CategoryApp {
                 .collect();
             if new_config.record_book_ticker {
                 self.bbo_publisher_session_id = new_publisher_session_id("binance-bbo");
+                self.checked_book_ticker_fields = false;
                 if !bbo_streams.is_empty() {
                     self.send_subscription_command(ws, "SUBSCRIBE", &bbo_streams, "bookTicker")
                         .await?;
@@ -537,7 +544,14 @@ impl CategoryApp {
             result
         } else if stream.contains("@bookticker") {
             let result = self.handle_book_ticker(envelope.data.get(), received_timestamp_ns);
-            self.warn_unknown_fields("bookTicker", envelope.data, book_ticker::BOOK_TICKER_FIELDS);
+            if !self.checked_book_ticker_fields {
+                self.checked_book_ticker_fields = true;
+                self.warn_unknown_fields(
+                    "bookTicker",
+                    envelope.data,
+                    book_ticker::BOOK_TICKER_FIELDS,
+                );
+            }
             result
         } else {
             Ok(())

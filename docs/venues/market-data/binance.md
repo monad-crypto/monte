@@ -165,6 +165,15 @@ than `@depth@100ms`.
   - **Independent `bbo` publisher session:** `.bbo` envelopes carry their own
     `binance-bbo-...` `publisher_session_id` and per-instrument sequence
     separate from the `default` channel.
+  - **Shared WebSocket connection and event loop:** `@bookTicker` rides on the
+    category recorder's existing WebSocket connection and event loop alongside
+    `@depth@100ms` and `@trade` (3 streams per symbol instead of 2). Because
+    `@bookTicker` pushes on every top-of-book change — at much higher message
+    rate than 100 ms depth diffs — consider Binance's per-connection stream
+    budget and recorder CPU/event-loop load before enabling
+    `BINANCE_RECORD_BOOK_TICKER` across a large symbol list on an archival
+    recorder. Unknown wire fields on `@bookTicker` are audited once per
+    WebSocket session to avoid per-tick JSON rescanning on the shared loop.
   - **Hot-toggleable on config refresh:** toggling `BINANCE_RECORD_BOOK_TICKER`
     sends WebSocket `SUBSCRIBE` or `UNSUBSCRIBE` for `<symbol>@bookTicker` on
     existing markets without restarting the recorder. Hot-enabling rotates the
@@ -194,6 +203,10 @@ Consume the `.bbo` channel per instrument in `runtime.json` via
 Because `.bbo` emits 1-level top-of-book `BookSnapshot` envelopes with no trade
 stream, setting `seeding_mode: "immediate"`, `trades_lead_the_book: false`, and
 `caps_book_depth: false` aligns the Engine feed policy with top-of-book data.
+Those three policy fields can also be placed in `strategy.json` `feed_settings`
+when you want matching behavior in offline `signal_sampling` and
+`strategy_simulation` (with `runtime.json` `feed_overrides` overriding
+field-by-field in live runs).
 See [Config Schema](../../reference/config-schema.md#runtime-config) and
 [Per-Feed Overrides And Custom Feeds](../../operations/live-strategies.md#per-feed-overrides-and-custom-feeds)
 for additional override fields, custom gateway subjects, and `--dry-run` /
