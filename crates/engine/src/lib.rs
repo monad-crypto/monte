@@ -3,6 +3,7 @@ pub mod event_loop;
 pub mod feeds;
 pub mod market_data;
 pub mod market_data_engine;
+mod source_exchange;
 
 pub use event_loop::*;
 pub use feeds::{FeedIndex, Feeds};
