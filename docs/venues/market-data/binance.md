@@ -136,6 +136,69 @@ Shared recorder runtime settings, supervision, and spool rules: [Live Recording 
   | `BINANCE_SPOT_REST_URL` | `https://api.binance.com` | Spot `exchangeInfo` and depth snapshots |
   | `BINANCE_USDM_REST_URL` | `https://fapi.binance.com` | USD-M `exchangeInfo` and depth snapshots |
 
+### Low-Latency Top-Of-Book (.bbo Channel)
+
+`binance_recorder` provides an opt-in `.bbo` live stream backed by Binance's
+`<symbol>@bookTicker` stream for strategies that want faster top-of-book updates
+than `@depth@100ms`.
+
+- **Default is off (`BINANCE_RECORD_BOOK_TICKER=false`):** when unset or
+  `false`/`0`, `binance_recorder` subscribes only to `@depth@100ms` (or
+  `@depth20@100ms`) and `@trade` — zero extra WebSocket subscriptions, zero
+  archive changes, and zero impact on existing deployments.
+- **When to enable it:** standalone Monte prod hosts that want lower-latency
+  top-of-book pricing than `@depth@100ms` directly from `binance_recorder`. Set
+  `"BINANCE_RECORD_BOOK_TICKER": "true"` (or `"1"`) under `extra_env` in the
+  recorder's `production-services.json` entry.
+- **When to leave it disabled:** hosts where an external gateway already
+  publishes `.bbo` envelopes to NATS. Leaving `BINANCE_RECORD_BOOK_TICKER=false`
+  avoids opening duplicate Binance WebSocket stream subscriptions and prevents
+  two publishers from colliding on `md.binance.<symbol>.bbo`.
+- **Operational behavior:**
+  - **Live-only stream:** publishes each valid `@bookTicker` update as a 1-level
+    `BookSnapshot` envelope on `md.binance.<symbol>.bbo` (for example
+    `md.binance.btcusdt.bbo` for spot and `md.binance.btcusdtp.bbo` for USD-M
+    perpetuals). Nothing from `@bookTicker` is written to the `default` channel
+    or the native Avro archive. Crossed (`bid > ask`) or non-positive/non-finite
+    ticks are dropped with a warning without affecting the `default` book or
+    archive.
+  - **Independent `bbo` publisher session:** `.bbo` envelopes carry their own
+    `binance-bbo-...` `publisher_session_id` and per-instrument sequence
+    separate from the `default` channel.
+  - **Hot-toggleable on config refresh:** toggling `BINANCE_RECORD_BOOK_TICKER`
+    sends WebSocket `SUBSCRIBE` or `UNSUBSCRIBE` for `<symbol>@bookTicker` on
+    existing markets without restarting the recorder. Hot-enabling rotates the
+    `bbo` `publisher_session_id` so consumers re-seed cleanly from sequence `0`,
+    while hot-disabling flushes pending `.bbo` batchers and stops publishing.
+    Market lists remain add-only on config refresh (newly added symbols inherit
+    the active `BINANCE_RECORD_BOOK_TICKER` setting; removing symbols still
+    requires a restart).
+
+Consume the `.bbo` channel per instrument in `runtime.json` via
+`feed_overrides`:
+
+```json
+{
+  "feed_overrides": {
+    "BINANCE.BTCUSDTP": {
+      "channel": "bbo",
+      "seeding_mode": "immediate",
+      "trades_lead_the_book": false,
+      "caps_book_depth": false,
+      "stale_age_seconds": 2.0
+    }
+  }
+}
+```
+
+Because `.bbo` emits 1-level top-of-book `BookSnapshot` envelopes with no trade
+stream, setting `seeding_mode: "immediate"`, `trades_lead_the_book: false`, and
+`caps_book_depth: false` aligns the Engine feed policy with top-of-book data.
+See [Config Schema](../../reference/config-schema.md#runtime-config) and
+[Per-Feed Overrides And Custom Feeds](../../operations/live-strategies.md#per-feed-overrides-and-custom-feeds)
+for additional override fields, custom gateway subjects, and `--dry-run` /
+`--shadow-live` validation steps.
+
 ### Output
 
 ```text
