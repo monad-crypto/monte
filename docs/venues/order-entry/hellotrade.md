@@ -1,147 +1,87 @@
 # HelloTrade Order Entry
 
-- **HelloTrade is a cross-margin perpetuals venue on Monad (chain 143).**
-  Orders are signed with the strategy key (EIP-712, over the `HelloVault`
-  domain) and sent over its trading websocket, with no gas.
-- **Fund the wallet in HelloTrade and apply an invite code first,** or
-  authentication fails with 4015; the venue never deposits. Some regions are
-  refused (`region_restricted`).
-- **`leverage` is required and sets the margin each order reserves.** Startup
-  sets it on the instrument and stops above its `maxLeverage`; past free
-  collateral divided by it, orders reject with `4100 Insufficient margin`.
-- **No modify and no local pacing.** Startup rejects a `modify` Quoter.
-  Rate-limit rejections (code 4029; ~20 req / 2 s in production) back the
-  strategy off via `rate_limited` and then `Stopped` mode; see
-  [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
-- **Execution reports carry no fee.** Each fill is charged the configured
-  (or default tier 0) fee; higher-tier rebates never show in post-trade.
-- **Anything that may leave the position wrong is fatal:** a fill the
-  strategy did not place, a liquidation, or a lost connection cancels every
-  order on the instrument and stops the venue, with no reconnect. An order on
-  another instrument stops startup.
+Live trading on HelloTrade cross-margin perpetuals on Monad (chain 143) using EIP-712 signed messages over WebSocket, with no gas.
 
-Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md#comparison).
-Market data: [HelloTrade Market Data](../market-data/hellotrade.md).
+| | |
+| --- | --- |
+| **Products & IDs** | Cross-margin perpetuals (`HELLOTRADE.BTCUSDCP`, `BTC`) |
+| **Transport** | Trading WS + REST startup (`hellotrade-oe` worker) |
+| **Auth & gas** | EIP-712 (`HelloVault` domain) signed with strategy wallet key · no gas |
+| **Order types** | Limit `Gtc`, post-only, `Ioc` (`post_only` not required) |
+| **Client order IDs** | Yes (trader order ID, centiseconds since 2026; pre-ack cancels supported) |
+| **Native modify** | No (`price_change_mode: modify` refused at startup) |
+| **Fills** | Execution reports (`Executed`) |
+| **Fees** | Not reported by venue (`fills_report_fees: false`; configured `maker_fee_bps` / `taker_fee_bps`, defaults `0` / `2`) |
+| **Position & margin** | Cross margin, `leverage` required (caps order margin reservation); starting position read from account |
+| **Startup** | `cancelAll` own instrument; resting orders on another instrument stop startup |
+| **Shutdown** | One signed `cancelAll` for the instrument (`shutdown_grace_secs`: `10` s) |
+| **Dead-man switch** | None |
+| **Reconnect & recovery** | **No reconnect** — lost/silent connection is fatal (cancels all orders on a new session and stops) |
+| **Market data** | [HelloTrade Market Data](../market-data/hellotrade.md) |
 
-## Contents
+::: warning Watch out
+- **No reconnect:** a lost or silent connection is **fatal** (missed execution reports would leave position wrong). The worker cancels all orders on the instrument over a new session and stops.
+- **Invite code and region restrictions:** fund the wallet in HelloTrade and apply an invite code first, or auth fails with `4015`. Some regions are refused (`region_restricted`).
+- **Execution reports carry no fee:** fills are charged configured (or tier-0 default `0` / `2` bps) fees; higher-tier next-day rebates never appear in post-trade.
+- **Effective rate limit is tighter than docs:** ~20 req / 2 s in production (errors `4029` / `4035`), with no local pacing; rejections trigger strategy backoff via `rate_limited`.
+:::
 
-- [Orders](#orders)
-- [Fills and Fees](#fills-and-fees)
-- [Position and Margin](#position-and-margin)
-- [Startup and Shutdown](#startup-and-shutdown)
-- [Failures and Recovery](#failures-and-recovery)
-- [Configuration](#configuration)
-- [Implementation Notes](#implementation-notes)
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Trader order IDs**: each order carries an ID the strategy chooses
-  (centiseconds since 2026, so a restart never reuses one), and cancels name
-  it. So an order can be canceled before HelloTrade acknowledges it.
-- **No modify**: startup rejects a Quoter in `modify` mode. HelloTrade's
-  `replaceOrder` keeps the old order's IDs, which the order manager's separate
-  old and new orders cannot follow. A reprice is a cancel and a new order.
-- **`post_only` Quoters** send HelloTrade post-only orders. One that would
-  cross is canceled by HelloTrade and reported as a rejection, which counts
-  toward the
-  [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects).
-- **Tick and size**: price and quantity precision, minimum size, and the
-  quantity increment come from the venue's instrument listing at startup.
-  `tick_size` must land on that price grid. A price or size with more
-  decimals than allowed, or off the increment, is rejected, never rounded.
-  The strategy sizes reducing orders by the increment (or the quantity
-  precision when the listing gives none) and the minimum size, as strategy
-  simulation does from the recording. An increment that is not one over a
-  whole number, such as 0.3, fails startup: no size grid expresses it.
-- **Send times**: each action record carries when its message was written to
-  the socket (`send_start_ts`, `send_done_ts`; see
-  [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
-  A cancel waiting for its order's placement reply is timed when it goes.
-- **Nothing paces requests locally.** HelloTrade allows 20 requests per
-  rolling second and 3,000 signed requests per rolling 5 minutes per wallet
-  (cancels get twice that); production rejects put the effective limit at
-  about 20 requests in any 2 s.
-  - Over either limit comes back as a rejection (error 4029 or 4035).
-  - A rejected submit counts toward the submit-reject policy, a rejected
-    cancel toward the cancel-reject policy.
+| Aspect | Behavior |
+| --- | --- |
+| **Trader order IDs** | Chosen before send (centiseconds since 2026, never reused across restarts); cancels name it, enabling pre-ack cancels |
+| **Modify** | Refused (`price_change_mode: modify`): HelloTrade's `replaceOrder` keeps the old order's IDs, incompatible with the order manager's separate parent/child |
+| **Post-only** | Crossing post-only orders are cancelled by HelloTrade and reported as rejections (counted toward [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects)) |
+| **Price grid** | Precision read from public `instruments` channel at startup; `tick_size` must land on price grid (excess decimals rejected, never rounded) |
+| **Size grid** | Quantity precision, minimum size, and quantity increment read at startup; reducing orders sized by increment + min size (matching simulation). Non-unit-fraction increments (e.g. `0.3`) fail startup |
+| **Send times** | `send_start_ts` and `send_done_ts` around WS write ([Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)); a cancel waiting on placement reply is timed when sent |
+| **Rate limits** | No local pacing. Docs: 20 req / rolling 1 s and 3,000 signed req / rolling 5 min (cancels 2×); production effective limit ~20 req / 2 s. Over-limit (`4029`, `4035`) maps to `rate_limited` backoff (counts toward submit/cancel reject policies) |
 
 ## Fills and Fees
 
-Execution reports drive order state:
-
-- **An `Add` or first fill** accepts the order.
-- **`Executed`** reports fills.
-- **`Cancelled`** ends it. A cancel the strategy did not ask for, such as
-  self-trade prevention, is reported as an expiry.
-
-Fees:
-
-- **Fees are in bps of notional, from config.** Execution reports carry no
-  fee, so each fill's `fee_quote` is computed from `maker_fee_bps` (default
-  0) and `taker_fee_bps` (default 2).
-- **The defaults are tier 0** (`default_fee_bps` in
-  `crates/venues/src/fees.rs`), charged at execution. Higher tiers are
-  rebated the next day and do not show in post-trade.
-- **The old `maker_fee_rate` and `taker_fee_rate`,** fractions of notional,
-  are refused: rename them and multiply by 10,000.
+- **Execution reports:** `Add` (or first fill) accepts the order; `Executed` reports fills; `Cancelled` ends it (unrequested cancels such as STP map to `Expired`).
+- **Fees:** execution reports carry no fee (`fills_report_fees: false`). Each fill's `fee_quote` is computed from `maker_fee_bps` (default `0`) and `taker_fee_bps` (default `2`), matching tier 0 (`default_fee_bps` in `crates/venues/src/fees.rs`). Higher-tier next-day rebates do not show in post-trade.
+- **Legacy keys refused:** `maker_fee_rate` and `taker_fee_rate` are rejected (rename to `*_bps` and multiply by 10,000).
 
 ## Position and Margin
 
-- **Cross margin.** `leverage` (a whole number, 5 for 5x) is set as the
-  instrument's cross-margin leverage with a signed REST `update_leverage`
-  before the session opens.
-- **Leverage sets the margin each order reserves,** so free collateral
-  divided by it caps what the strategy can hold and quote. Past that, orders
-  are rejected with `4100 Insufficient margin`.
-- **On cross margin it does not move the liquidation price.**
-- **Above the instrument's `maxLeverage`** stops startup.
-- **When the account holds a position,** startup waits until the account
-  summary shows the new leverage.
-- **Starting position** is read from the account; see
-  [Position At Startup](../../operations/live-strategies.md#position-at-startup).
-- **Fatal**: a fill the strategy did not place, a busted fill, or a
-  liquidation; see [Failures and Recovery](#failures-and-recovery).
+- **Cross margin:** `leverage` (whole number, e.g. `5` for 5x) is set via signed REST `update_leverage` before session open; exceeding `maxLeverage` stops startup. When holding a position, startup waits until account summary reflects the new leverage.
+- **Margin reservation:** `free collateral / leverage` caps what the strategy can hold and quote (exceeding rejects with `4100 Insufficient margin`), without moving cross-margin liquidation price.
+- **Starting position:** read from the account; see [Position At Startup](../../operations/live-strategies.md#position-at-startup).
 
 ## Startup and Shutdown
 
 Startup, before any order:
 
-1. Lists the account's orders on the instrument with the REST `open_orders`.
-   An order on another instrument stops startup.
-2. Sends one signed `cancelAll` for the instrument over a session of its own,
-   and reads the account again.
-3. Reads the instrument and sets leverage.
-4. Reads the
-   [account position](../../operations/live-strategies.md#position-at-startup).
-5. Opens the authenticated session the strategy trades on.
+1. Lists open orders via REST `open_orders`; any order on another instrument stops startup.
+2. Sends one signed `cancelAll` for the instrument on its own session and re-reads the account.
+3. Reads instrument parameters and sets `leverage`.
+4. Reads starting [account position](../../operations/live-strategies.md#position-at-startup).
+5. Opens the authenticated trading WebSocket session.
 
 Shutdown:
 
-- **A graceful shutdown** cancels with one signed `cancelAll` for the
-  instrument rather than a `cancelOrder` per order; each order still ends on
-  its `Cancelled` report. An order whose placement is unanswered sends its own
-  cancel once acknowledged. An error reply to the `cancelAll` names no order,
-  so it is fatal, which cancels everything again.
-- **`shutdown_grace_secs`** (default 10) bounds the wait.
-- **Dropping the venue with orders still open** also cancels them all.
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | One signed `cancelAll` for the instrument (`targetScope: Instrument`); each order ends on its `Cancelled` report. Unanswered placements cancel individually once acked. An error reply to `cancelAll` is fatal (re-cancels everything) |
+| **Shutdown grace** | `shutdown_grace_secs` (default `10` s) |
+| **Dead-man switch** | None |
+| **Fatal / drop sweep** | Cancels every order on the instrument (`cancelAll` on socket, or on a new session if disconnected) |
 
 ## Failures and Recovery
 
-- **Fatal**, since the position may no longer match the venue: a fill the
-  strategy did not place, a busted fill, a liquidation, an error that names no
-  order, or a lost or silent connection.
-- **On a fatal**, the venue cancels every order on the instrument (over a new
-  session if the connection is gone), then refuses further requests.
-- **No reconnect**: execution reports missed while disconnected would leave
-  the position wrong.
-- **Rate limits**: `rate_limited` rejections (4029, or 4035 for the
-  5-minute signed-request limit) back the strategy off the venue, as in
-  [Orders](#orders).
-- **Margin**: `4100 Insufficient margin` once orders would exceed free
-  collateral divided by `leverage`.
-- **Account access**: 4015 at authentication means the wallet has no applied
-  invite code; `region_restricted` means the host's region is refused.
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **Rate limits** (`4029`, `4035`) | Backoff | `rate_limited` → strategy backoff |
+| **Insufficient margin** (`4100`) | Reject | Order rejection when exceeding `free collateral / leverage` |
+| **Auth `4015` / `region_restricted`** | Startup failure | Missing invite code on wallet / disallowed host region |
+| **Lost or silent connection** | Fatal (no reconnect) | Sends `cancelAll` for the instrument over a new session and stops |
+| **Unknown or busted fill** | Fatal | Sends `cancelAll` for the instrument and stops |
+| **Liquidation** | Fatal | Sends `cancelAll` for the instrument and stops |
+| **Orderless error** | Fatal | Sends `cancelAll` for the instrument and stops |
 
 ## Configuration
 
@@ -160,62 +100,41 @@ Shutdown:
 }
 ```
 
-- **`native_id`** is HelloTrade's symbol for the instrument (`BTC` for
-  `HELLOTRADE.BTCUSDCP`), the same native ID the recorder's recorded
-  instruments entry lists.
-- **`leverage`** is required; see [Position and Margin](#position-and-margin).
-- **`tick_size`** must land on the instrument's price grid; see
-  [Orders](#orders).
-- **Optional**: `network` (`mainnet`, the default, or `testnet`, HelloTrade's
-  staging), `maker_fee_bps` (0), `taker_fee_bps` (2), and
-  `shutdown_grace_secs` (10). Unknown fields are rejected.
-- **Secrets**: the strategy key (`STRATEGY_PRIVATE_KEY`, or the variable
-  the venue's `private_key_env` names) signs orders, and its wallet is the
-  account traded. The key may not be shared with another venue.
+### Config fields
 
-Funding and account:
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `native_id` | Yes | — | HelloTrade symbol (`BTC` for `HELLOTRADE.BTCUSDCP`), matching recorded instruments |
+| `tick_size` | Yes | — | Must land on instrument price grid |
+| `leverage` | Yes | — | Whole number ≤ `maxLeverage` |
+| `network` | No | `"mainnet"` | `"mainnet"` or `"testnet"` (staging) |
+| `maker_fee_bps` | No | `0` | Tier-0 default; old `maker_fee_rate` refused |
+| `taker_fee_bps` | No | `2` | Tier-0 default; old `taker_fee_rate` refused |
+| `private_key_env` | No | `STRATEGY_PRIVATE_KEY` | Wallet key in `--secrets-env` (cannot be shared with another venue) |
+| `shutdown_grace_secs` | No | `10` | Seconds to wait for shutdown cancels |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap; unknown fields rejected |
 
-- **Cross margin**: fund the wallet in HelloTrade first; the venue does not
-  deposit.
-- **App access**: the wallet needs an applied invite code, or authentication
-  fails with error 4015.
-- **Region**: HelloTrade refuses trading connections from some regions
-  (`region_restricted`); run from a host it allows.
+### Account & funding
+
+- Fund the wallet in HelloTrade first (adapter never deposits), apply an invite code, and run from an allowed region.
 
 ## Implementation Notes
 
-- **Code**: `crates/venues/src/hellotrade/`: `live.rs` (the session) and
-  `live/recovery.rs`, `orders.rs` (how requests and execution reports map to
-  order events) with `orders/cancel.rs` and `orders/settle.rs`,
-  `instrument.rs` (the startup instrument read), `signing.rs`, and
-  `market.rs` (the market definition and naming rule shared with the
-  recorder).
-- **Endpoints** (`HelloTradeNetwork` in `mod.rs`): trading
-  `wss://api.app.hello.trade/ws`, REST `https://api.app.hello.trade/api`;
-  testnet (staging) uses `api.staging.hello.trade`.
-- **Signing**: EIP-712 over the vault's `HelloVault` domain, version `1`:
-  chain 143 and vault `0xe52B14240514E7A05DddA336cFF0D99ce8bB7230` on
-  mainnet, chain 10143 and `0xfA6fcb77ACA7F941861F8Ee0Fb40662A5B28B77b` on
-  testnet.
-- **Instrument parameters** (numeric ID, price and quantity precision,
-  minimum size, quantity increment) are read from the public `instruments`
-  channel at startup.
-- **Capabilities** (`monte_core::venue_capabilities`, `HELLOTRADE`): client
-  order IDs, no modify, `fills_report_fees: false`, and `cancel_all: true`.
-  The `cancelAll` is signed with `targetScope` `Instrument`, and the adapter
-  marks every order it covers as cancel-requested (`cancel_all_of`), so each
-  `Cancelled` report ends it as `CancelAccepted` rather than an unrequested
-  expiry.
-- **Tests**: `crates/venues/src/hellotrade/tests.rs`. Live-gated (`#[ignore]`)
-  tests run against a real deployment:
-  `live_deployment_accepts_our_authentication_signature`,
-  `live_deployment_takes_our_signed_orders_and_cancels`,
-  `live_deployment_round_trips_an_order_through_the_venue`,
-  `live_deployment_rejects_a_crossing_post_only_order`, and
-  `live_deployment_reports_each_order_a_cancel_all_removes`, which pins that
-  each order a `cancelAll` removes gets its own `Cancelled` report on
-  mainnet.
-- **Checked live**: real orders have been sent through this adapter. This
-  page does not keep a dated list of which behaviours were confirmed live
-  (fills, rejects, rate-limit codes, shutdown cancels); treat the live tests
-  above as the record, and that record may be out of date.
+| Component | Path / Value |
+| --- | --- |
+| Code | `crates/venues/src/hellotrade/`: `live.rs`, `live/recovery.rs`, `orders.rs` (`cancel.rs`, `settle.rs`), `instrument.rs`, `signing.rs`, `market.rs`, `tests.rs` |
+| Endpoints (`HelloTradeNetwork`) | Mainnet: `wss://api.app.hello.trade/ws`, `https://api.app.hello.trade/api` · Testnet (staging): `api.staging.hello.trade` |
+| EIP-712 signing | Domain `HelloVault` v1: mainnet chain `143` / `0xe52B14240514E7A05DddA336cFF0D99ce8bB7230`; testnet chain `10143` / `0xfA6fcb77ACA7F941861F8Ee0Fb40662A5B28B77b` |
+| Capabilities (`HELLOTRADE`) | `client_order_ids: true`, `modify: Unsupported`, `fills_report_fees: false`, `cancel_all: true` (`cancel_all_of` marks covered orders so `Cancelled` ends them as `CancelAccepted`) |
+
+::: details Live tests & checked-live status
+Live-gated (`#[ignore]`) tests in `crates/venues/src/hellotrade/tests.rs`:
+- `live_deployment_accepts_our_authentication_signature`
+- `live_deployment_takes_our_signed_orders_and_cancels`
+- `live_deployment_round_trips_an_order_through_the_venue`
+- `live_deployment_rejects_a_crossing_post_only_order`
+- `live_deployment_reports_each_order_a_cancel_all_removes` (pins per-order `Cancelled` reports on mainnet `cancelAll`)
+
+Real orders have traded live through this adapter; treat the tests above as the record (no separate dated checklist is kept).
+:::

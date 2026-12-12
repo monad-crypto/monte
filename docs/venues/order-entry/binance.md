@@ -1,155 +1,104 @@
-# Binance Live Order Entry
+# Binance Order Entry
 
-Live trading on Binance Spot and USD-M perpetuals over Binance's WebSocket API
-and User Data Streams.
+Live trading on Binance Spot and USD-M perpetuals over Binance's WebSocket API and User Data Streams.
 
-- **Spot** uses one WebSocket API connection (`wss://ws-api.binance.com:443/ws-api/v3`)
-  for both order requests and the User Data Stream (subscribed via
-  `userDataStream.subscribe.signature`; Spot `listenKey` streams were retired
-  by Binance).
-- **USD-M perpetuals** use the Futures WebSocket API
-  (`wss://ws-fapi.binance.com/ws-fapi/v1`) for order requests, REST for
-  cancel-all (`DELETE /fapi/v1/allOpenOrders`), and a `listenKey` User Data
-  Stream (`wss://fstream.binance.com/private/ws/<listenKey>`, extended every
-  30 minutes) for `ORDER_TRADE_UPDATE` events.
-- **Auth:** API key (`BINANCE_API_KEY`) and secret (`BINANCE_API_SECRET`),
-  supporting both HMAC-SHA256 secrets and Ed25519 PKCS#8 PEM private keys.
+| | |
+| --- | --- |
+| **Products & IDs** | Spot (`BINANCE.BTCUSDT`) and USD-M perpetuals (`BINANCE.BTCUSDTP`) |
+| **Transport** | WS API + User Data Stream (`binance-oe` worker) |
+| **Auth & gas** | `BINANCE_API_KEY` + `BINANCE_API_SECRET` (HMAC-SHA256 or Ed25519 PEM) · no gas |
+| **Order types** | Limit `GTC`, post-only (`LIMIT_MAKER` spot / `GTX` USD-M), `IOC` (`post_only` not required) |
+| **Client order IDs** | Yes (`newClientOrderId`, pre-ack cancels supported) |
+| **Native modify** | Spot: `order.cancelReplace` (`STOP_ON_FAILURE`) · USD-M: in-place `order.modify` (same IDs) |
+| **Fills** | Spot: `executionReport` · USD-M: `ORDER_TRADE_UPDATE` |
+| **Fees** | Reported per fill (`fills_report_fees: true`; fee config keys refused) |
+| **Position & margin** | Spot: base balance − `target_base_quantity` · USD-M: One-way mode (`positionSide=BOTH`), `leverage` required |
+| **Startup** | Cancels own symbol; resting orders in another symbol stop startup |
+| **Shutdown** | Cancel-all per symbol (`shutdown_grace_secs`: `10` s) |
+| **Dead-man switch** | None |
+| **Reconnect & recovery** | Planned 23 h rotation; disconnects cancel-all over REST, settle orders/trades, and verify balance/position |
+| **Market data** | [Binance Market Data](../market-data/binance.md) |
+
+::: warning Watch out
+- **Disable BNB fee discounts on strategy accounts:** fees must be denominated in base or quote. Any fill reporting commission in a third asset (such as `BNB`) logs a warning and falls back to the default fee schedule rather than booking zero.
+- **Spot buy commissions reduce actual base balance:** base-asset commissions are converted to quote at the fill price, so tracked inventory drifts slightly above exchange balance over long sessions (recovery accounts for base commissions; restarting re-seeds from actual balance).
+- **USD-M must be in One-way mode:** Hedge mode aborts startup.
+- **Futures-only API keys cannot lock the account UID:** only Spot's `/api/v3/account` returns `uid`, so a futures-only key (such as a USD-M testnet key) claims only the API key lock and logs a warning.
+:::
+
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Client order IDs:** every order gets a run-scoped `newClientOrderId`
-  (`monte_<run_hex>_<seq>`, <= 27 ASCII characters) before it is sent. Cancels
-  and modifies name it via `origClientOrderId`, so an order can be cancelled
-  before its placement acknowledgement arrives. If an early cancel races ahead
-  of its placement (`-2011 Unknown order sent`), the adapter defers it and
-  sends it again as soon as the placement is acknowledged.
-- **Order types and time in force:**
-  - Resting GTC limit orders: `type=LIMIT, timeInForce=GTC` on both Spot and
-    USD-M.
-  - Post-only limit orders: `type=LIMIT_MAKER` (no `timeInForce`) on Spot;
-    `type=LIMIT, timeInForce=GTX` on USD-M.
-  - IOC orders: `type=LIMIT, timeInForce=IOC` on both Spot and USD-M.
-- **Native modifies (`price_change_mode: modify`):**
-  - **Spot** sends `order.cancelReplace` with `cancelReplaceMode=STOP_ON_FAILURE`,
-    cancelling the parent's `origClientOrderId` and placing the child under a
-    new `newClientOrderId`. If a `LIMIT_MAKER` child would cross (`-2010`), the
-    parent is cancelled and the child is rejected with `PostOnlyWouldCross`.
-  - **USD-M perpetuals** send `order.modify` in place, keeping the parent's
-    `orderId` and `clientOrderId` and transferring them to the child on
-    acceptance. Because Binance's `order.modify` `quantity` is the order's
-    total `origQty` (including already-filled quantity), the adapter sends
-    cumulative fills plus the requested remaining size. A `GTX` modify that
-    would cross comes back as success with `status: CANCELED` (measured on
-    testnet; `-5022` is only for new orders): Binance cancels the order, so
-    the parent is cancelled and the child is rejected with
-    `PostOnlyWouldCross`. A new quantity at or below what has filled also
-    cancels the order, and the child is rejected with `InvalidSize`. A modify
-    to the price and quantity already resting gets `-5027` ("No need to
-    modify the order"), and the child takes over the unchanged order. The
-    User Data Stream reports an applied modify as `x: AMENDMENT`, which can
-    arrive before the modify's reply; the child takes over the order then, so
-    later fills land on it. A fill the parent could not hold (past its total,
-    or completing the order short of it) shows the same. After a reconnect,
-    an order query whose total only the modify could have set does too.
-- **Local filter checks:** prices, quantities, and quote notionals are checked
-  against `PRICE_FILTER`, `LOT_SIZE`, and `NOTIONAL` / `MIN_NOTIONAL` from
-  `exchangeInfo` before signing, rejecting locally as `InvalidPrice`,
-  `InvalidSize`, or `BelowMinimumValue`.
-- **Cancel-all:** scoped to the configured `symbol` (`openOrders.cancelAll` on
-  Spot WS API; `DELETE /fapi/v1/allOpenOrders` on USD-M REST).
+### Endpoints & wire mapping
 
-## Fills And Fees
+| | Spot | USD-M perpetuals |
+| --- | --- | --- |
+| **Order WS API** | `wss://ws-api.binance.com:443/ws-api/v3` | `wss://ws-fapi.binance.com/ws-fapi/v1` |
+| **User Data Stream** | Same WS API (`userDataStream.subscribe.signature`; Spot `listenKey` retired) | `wss://fstream.binance.com/private/ws/<listenKey>` (extended every 30 min) |
+| **GTC limit** | `type=LIMIT, timeInForce=GTC` | `type=LIMIT, timeInForce=GTC` |
+| **Post-only** | `type=LIMIT_MAKER` (no `timeInForce`) | `type=LIMIT, timeInForce=GTX` |
+| **IOC** | `type=LIMIT, timeInForce=IOC` | `type=LIMIT, timeInForce=IOC` |
+| **Native modify** | `order.cancelReplace` (`cancelReplaceMode=STOP_ON_FAILURE`) | `order.modify` (in-place, same `orderId` and `clientOrderId`) |
+| **Cancel-all** | `openOrders.cancelAll` (WS API, per symbol) | `DELETE /fapi/v1/allOpenOrders` (REST, per symbol) |
 
-- Every fill arrives with its exact commission (`n`) and commission asset (`N`)
-  on the User Data Stream (`executionReport` on Spot, `ORDER_TRADE_UPDATE` on
-  USD-M) and on REST trade history during reconnect recovery (`/api/v3/myTrades`
-  / `/fapi/v1/userTrades`), deduplicated by Binance trade ID (`t` / `id`).
-- Commissions denominated in the quote asset are recorded directly;
-  commissions denominated in the base asset (standard on Spot buy fills) are
-  converted to quote at the fill price. On Spot buys, base-asset commissions
-  reduce the account's actual base balance relative to `Filled.quantity`, so
-  the strategy's tracked inventory drifts slightly above exchange balance over
-  long sessions (recovery accounts for base-asset commissions when verifying
-  Spot balance, and restarting re-seeds from the actual balance).
-- Disable BNB fee discounts on strategy accounts so fees are always denominated
-  in base or quote. If a fill still reports commission in a third asset (such
-  as `BNB`), the adapter logs a warning and falls back to the venue's default
-  fee schedule rather than silently booking zero fees.
-- Because Binance fills report their own fees (`fills_report_fees: true`),
-  `maker_fee_bps` and `taker_fee_bps` are rejected in `runtime.json`.
+### Order mechanics
 
-## Position And Margin
+| Aspect | Behavior |
+| --- | --- |
+| **Client order IDs** | Run-scoped `newClientOrderId` (`monte_<run_hex>_<seq>`, ≤ 27 ASCII chars) assigned before send; cancels and modifies name it via `origClientOrderId` |
+| **Pre-ack cancels** | Supported. If an early cancel races ahead of placement (`-2011 Unknown order sent`), the adapter defers it and resends on placement ack |
+| **Spot modify** | `order.cancelReplace` (`STOP_ON_FAILURE`) cancels parent's `origClientOrderId` and places child under a new `newClientOrderId`. If a `LIMIT_MAKER` child would cross (`-2010`), parent is cancelled and child rejects with `PostOnlyWouldCross` |
+| **USD-M modify** | In-place `order.modify` transfers `orderId` and `clientOrderId` to child; sends `quantity = cumulative_fills + requested_remaining`. Crossing `GTX` returns `status: CANCELED` (parent cancelled, child `PostOnlyWouldCross`). Quantity ≤ filled cancels order (`InvalidSize`). No-op returns `-5027` (child takes over). `x: AMENDMENT` on User Data Stream (or fill/query proving the new total) hands over early if it beats the reply |
+| **Local filter checks** | Prices, quantities, and quote notionals checked against `PRICE_FILTER`, `LOT_SIZE`, and `NOTIONAL` / `MIN_NOTIONAL` from `exchangeInfo` before signing (`InvalidPrice`, `InvalidSize`, `BelowMinimumValue`) |
 
-- **Spot:** starting position is read from `GET /api/v3/account` as the total
-  (`free + locked`) base balance minus `target_base_quantity`.
-- **USD-M perpetuals:** starting position is read from `GET /fapi/v2/account`
-  (`positions[].positionAmt` for `positionSide=BOTH`). Startup verifies the
-  account is in **One-way mode** (`GET /fapi/v1/positionSide/dual`, refusing
-  Hedge mode) and sets the configured `leverage` via `POST /fapi/v1/leverage`.
-- Wallet telemetry polls the same endpoints every 30 seconds and reports
-  `[base, quote]` (`deposited`) on Spot and `[collateral, position]`
-  (`deposited collateral` from `totalWalletBalance` / `position`) on USD-M.
+## Fills and Fees
 
-## Startup And Shutdown
+- **Fills:** delivered with exact commission (`n`) and commission asset (`N`) on the User Data Stream (`executionReport` on Spot, `ORDER_TRADE_UPDATE` on USD-M) and REST trade history during recovery (`/api/v3/myTrades` / `/fapi/v1/userTrades`), deduplicated by trade ID (`t` / `id`).
+- **Commission conversion:** quote-denominated commissions are recorded directly; base-denominated commissions (standard on Spot buys) are converted to quote at the fill price. Third-asset commissions (e.g. `BNB`) log a warning and fall back to the default fee schedule.
+- **No fee overrides:** because `fills_report_fees: true`, `maker_fee_bps` and `taker_fee_bps` are refused in `runtime.json`.
 
-At startup, before trading:
+## Position and Margin
 
-1. Claims an exclusive process lock on the API key's fingerprint (a SHA-256 prefix) and on the
-   account's numeric `uid`, so two live strategies cannot share one key or one
-   account. Only Spot's `/api/v3/account` returns `uid`, so a perp reads it
-   there with the same key; Spot and USD-M wallets are separate, so each
-   category has its own account lock. A key that cannot read the Spot account
-   (a futures-only key, such as a USD-M testnet key) leaves a perp with only
-   the API key lock, and it logs so.
-2. Fetches `exchangeInfo`, verifies `status == "TRADING"`, confirms the
-   configured `instrument` matches Binance's naming rule, and confirms
-   `tick_size` is a whole multiple of `PRICE_FILTER.tickSize`.
-3. On USD-M perpetuals, verifies One-way position mode and sets `leverage`.
-4. Reads all open orders across the account (`GET /api/v3/openOrders` or
-   `GET /fapi/v1/openOrders`). Refuses to start if any order rests in another
-   symbol. Cancels any orders resting on the configured symbol and confirms
-   none remain (`resting_at_startup`).
-5. Reads the starting position / base balance and opens the WebSocket session(s).
+| | Spot | USD-M perpetuals |
+| --- | --- | --- |
+| **Account endpoint** | `GET /api/v3/account` | `GET /fapi/v2/account` |
+| **Starting position** | Total (`free + locked`) base balance − `target_base_quantity` | `positions[].positionAmt` for `positionSide=BOTH` |
+| **Margin mode** | Spot wallet (no margin) | One-way mode verified (`GET /fapi/v1/positionSide/dual`; Hedge refused) |
+| **Leverage** | Refused | Required; set via `POST /fapi/v1/leverage` |
+| **Wallet telemetry (30 s)** | `[base, quote]` (`deposited`) | `[collateral, position]` (`totalWalletBalance` / `position`) |
 
-On graceful shutdown (`shutdown_grace_secs`, default `10` s), the strategy sends
-cancel-all for the symbol and waits for every open order to end. If orders
-remain open when the venue is dropped or after a fatal error, the worker sends
-a final REST cancel-all sweep for the symbol.
+## Startup and Shutdown
 
-## Failures And Recovery
+Startup, before any order:
 
-- **Rate limits:** `-1003`, `-1015`, HTTP `429`, and HTTP `418` map to
-  `RejectReason::RateLimited`, handled by the strategy's rate-limit backoff.
-- **Clock sync & `recvWindow`:** startup, reconnect recovery, and planned
-  socket rotations sync the local clock offset against `/api/v3/time` (Spot) or
-  `/fapi/v1/time` (USD-M), and signed REST calls include `recvWindow=5000` to
-  avoid `-1021` timestamp rejections.
-- **Planned 24 h rotation:** Binance closes WebSocket connections after 24 h.
-  At 23 h, once no WS API requests are in flight, the worker opens fresh
-  socket(s) before dropping the existing ones so resting orders stay on the
-  book without triggering cancel-all recovery. Events Binance sent on the old
-  socket(s) while the new ones connected are still there unread, so the
-  worker then closes the old socket(s) and applies everything on them before
-  they end (for at most 5 s); an event that also came on the new socket is
-  applied once.
-- **Disconnects and silence:** WebSocket pings run every 20 s, with independent
-  60 s silence timers on the order WebSocket API and the USD-M User Data
-  Stream; silence on either socket, a socket close, repeated `listenKey`
-  keepalive failures, `listenKeyExpired`, or `eventStreamTerminated` /
-  `serverShutdown` triggers reconnect recovery:
-  1. Reconnects the WebSocket API (and re-subscribes Spot User Data Stream or
-     creates a fresh USD-M `listenKey` + User Data Stream).
-  2. Cancels all open orders on the symbol over REST.
-  3. Queries every tracked open order (`/api/v3/order` or `/fapi/v1/order`) and
-     pages trade history forward via `fromId` (`limit=1000`, `/api/v3/myTrades`
-     or `/fapi/v1/userTrades`), emitting any missed fills (deduplicated by trade
-     ID) and closing terminal orders.
-  4. Confirms the account's perp position or spot base balance matches startup
-     plus fills (accounting for base-denominated Spot commissions). Any
-     unexplained mismatch is fatal.
-- **Fatal conditions:** any fill for an order this strategy did not place, any
-  fill on another symbol, any USD-M liquidation or ADL (`x=CALCULATED`,
-  `autoclose-*`, `adl_autoclose`), or a failed recovery.
+1. Claims an exclusive lock on the API key's SHA-256 fingerprint and on the account's numeric `uid` (read from Spot's `/api/v3/account`; Spot and USD-M have separate account locks).
+2. Fetches `exchangeInfo`, checks `status == "TRADING"`, confirms `instrument` matches Binance's naming rule, and confirms `tick_size` is a whole multiple of `PRICE_FILTER.tickSize`.
+3. On USD-M, verifies One-way position mode and sets `leverage`.
+4. Reads all open orders across the account (`GET /api/v3/openOrders` or `GET /fapi/v1/openOrders`). Refuses to start if any order rests in another symbol; cancels resting orders on the configured symbol and confirms none remain (`resting_at_startup`).
+5. Reads starting position / base balance and opens the WebSocket session(s).
+
+Shutdown:
+
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | Sends cancel-all for the symbol and waits for every open order to end |
+| **Shutdown grace** | `shutdown_grace_secs` (default `10` s) |
+| **Dead-man switch** | None |
+| **Fatal / drop sweep** | Final REST cancel-all for the symbol if orders remain open |
+
+## Failures and Recovery
+
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **Rate limits** (`-1003`, `-1015`, HTTP `429` / `418`) | Backoff | Mapped to `RejectReason::RateLimited`; triggers strategy rate-limit backoff |
+| **Clock drift** | Prevented | Synced against `/api/v3/time` or `/fapi/v1/time` at startup, recovery, and rotation; signed REST calls send `recvWindow=5000` to avoid `-1021` |
+| **Planned 24 h rotation** | Seamless | At 23 h (once no WS API requests are in flight), opens fresh socket(s) before closing old ones so resting orders stay live; drains old socket(s) up to 5 s with deduplication |
+| **Disconnect or silence** (20 s pings; 60 s silence; keepalive failure; `listenKeyExpired`; `eventStreamTerminated`; `serverShutdown`) | Recoverable | Reconnects WS API + User Data Stream, cancels all open orders on the symbol over REST, queries tracked orders (`/api/v3/order` or `/fapi/v1/order`) and pages trades via `fromId` (`limit=1000`), and verifies position/balance |
+| **Unknown order or fill** (or foreign-symbol fill) | Fatal | Final REST cancel-all sweep for the symbol and stop |
+| **USD-M liquidation or ADL** (`x=CALCULATED`, `autoclose-*`, `adl_autoclose`) | Fatal | Final REST cancel-all sweep for the symbol and stop |
+| **Balance or position mismatch** | Fatal | Final REST cancel-all sweep for the symbol and stop |
+| **Failed recovery** | Fatal | Final REST cancel-all sweep for the symbol and stop |
 
 ## Configuration
 
@@ -187,27 +136,36 @@ USD-M perpetual example (`runtime.json`):
 }
 ```
 
-Secrets (`secrets.env`):
+### Config fields
 
-- `BINANCE_API_KEY` (override with `api_key_env`)
-- `BINANCE_API_SECRET` (override with `api_secret_env`): HMAC-SHA256 secret
-  string or Ed25519 PKCS#8 PEM private key (`-----BEGIN PRIVATE KEY-----`)
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `instrument` | Yes | — | Must match Binance's naming rule (`BINANCE.<SYMBOL>` spot, `BINANCE.<SYMBOL>P` USD-M) |
+| `symbol` | Yes | — | Binance symbol (e.g. `BTCUSDT`) |
+| `tick_size` | Yes | — | Whole multiple of `PRICE_FILTER.tickSize` |
+| `category` | No | Inferred from `instrument` | `"spot"` or `"perp"` |
+| `target_base_quantity` | Spot live | — | Base balance held when flat |
+| `leverage` | USD-M | — | Set at startup via `/fapi/v1/leverage` |
+| `network` | No | `"mainnet"` | `"mainnet"` or `"testnet"` |
+| `shutdown_grace_secs` | No | `10` | Seconds to wait for shutdown cancels |
+| `api_key_env` | No | `BINANCE_API_KEY` | Env var holding the API key |
+| `api_secret_env` | No | `BINANCE_API_SECRET` | Env var holding HMAC secret or Ed25519 PEM |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap |
 
-Optional fields: `category` (`"spot"` or `"perp"`, inferred from `instrument`
-when omitted), `network` (`"mainnet"` default, or `"testnet"`),
-`shutdown_grace_secs` (default `10`), `api_key_env`, `api_secret_env`.
+### Secrets (`secrets.env`)
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `BINANCE_API_KEY` | Required | Override via `api_key_env` |
+| `BINANCE_API_SECRET` | Required | Override via `api_secret_env`; HMAC-SHA256 secret string or Ed25519 PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`) |
 
 ## Implementation Notes
 
-- Worker thread: `binance-oe` (`crates/venues/src/binance/live.rs`, sharing
-  `live_session` and `WorkerVenue`).
-- Pure order state machine: `crates/venues/src/binance/orders.rs` (`replies.rs`,
-  `events.rs`, `settle.rs`).
-- Signing: `crates/venues/src/binance/signing.rs` (pure Rust RFC 2104
-  HMAC-SHA256 on `sha2::Sha256` and `ed25519-dalek` for Ed25519 PEM keys).
-- Filters & grid formatting: `crates/venues/src/binance/units.rs`; recorded
-  size rules in `crates/market_data/src/replay/size_rules.rs` (`MarketDefinition`
-  schema v2).
-- Runtime wiring: `crates/runtime/src/binance.rs`, `worker_venue.rs`,
-  `venue_position.rs`, `wallet_lock.rs`, `wallet_telemetry.rs`, and
-  `crates/venues/src/wallet_balances.rs`.
+| Component | Path |
+| --- | --- |
+| Worker (`binance-oe`) | `crates/venues/src/binance/live.rs` (shares `live_session`, `WorkerVenue`) |
+| Order state machine | `crates/venues/src/binance/orders.rs` (`replies.rs`, `events.rs`, `settle.rs`) |
+| Signing | `crates/venues/src/binance/signing.rs` (RFC 2104 HMAC-SHA256 + `ed25519-dalek`) |
+| Filters & grid formatting | `crates/venues/src/binance/units.rs` (`recorded_size_rules` in `crates/market_data/src/replay/size_rules.rs`, schema v2) |
+| Runtime wiring | `crates/runtime/src/binance.rs`, `worker_venue.rs`, `venue_position.rs`, `wallet_lock.rs`, `wallet_telemetry.rs`, `crates/venues/src/wallet_balances.rs` |

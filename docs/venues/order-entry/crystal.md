@@ -1,137 +1,93 @@
 # Crystal Order Entry
 
-- **Crystal is an on-chain spot venue on Monad.** Each order is the wallet's
-  own transaction through Crystal's router, paying its own gas. No funded
-  order has been placed through the adapter yet.
-- **Orders carry a client order ID (cloid)** chosen before sending, so an
-  order can be canceled or replaced before its ack.
-- **`deposited_balances` is required** and decides how the account is funded:
-  `true` settles from Crystal deposited balances, `false` from the wallet
-  through a router approval.
-- **Every `Quoter` must set `post_only: true`,** and prices have at most five
-  significant figures; validation refuses a Crystal strategy without
-  post-only.
-- **Startup refuses an account with pending transactions or a cloid order in
-  another market,** and cancels the account's cloid orders in this one.
-- **The wallet must be used only by the strategy.** A manual transaction
-  moves the account nonce and stops the run. Once unhealthy the venue refuses
-  even shutdown cancels, and instead sweeps the account's resting orders
-  itself.
+Live trading on Crystal's on-chain spot CLOB on Monad (chain 143), sending each order as the strategy wallet's own transaction through Crystal's router.
 
-Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md#comparison).
-Market data: [Crystal Market Data](../market-data/crystal.md).
+| | |
+| --- | --- |
+| **Products & IDs** | Monad spot pairs (`CRYSTAL.MONUSDC`, `market_address`) |
+| **Transport** | On-chain txs via `eth_sendRawTransactionSync` (`crystal-oe` worker, `evm/live.rs`) |
+| **Auth & gas** | Wallet private key + `RPC_URL` · wallet pays gas |
+| **Order types** | Post-only resting (`post_only: true` required for Quoters) and `IOC` |
+| **Client order IDs** | Yes (pre-send `cloid`, pre-ack cancels supported, nonce-ordered) |
+| **Native modify** | In-place `replaceOrder` (same `cloid`; reverted replace keeps parent) |
+| **Fills** | Chain log polling in block order (250 ms cadence + on send) |
+| **Fees** | Reported on chain logs · default sim fees: `-0.5` / `3.5` bps (stable `0` / `1`) |
+| **Position & margin** | Spot (`target_base_quantity` required); `deposited_balances` required (`true` = Crystal deposits, `false` = wallet approval) |
+| **Startup** | Cancels own market's cloid orders; other market or pending tx stops startup |
+| **Shutdown** | Individual cancel per resting order (`shutdown_grace_secs`: `30` s) |
+| **Dead-man switch** | None |
+| **Reconnect & recovery** | Retries failed polls (20 consecutive stops worker); fatal error triggers worker sweep of cloid orders |
+| **Market data** | [Crystal Market Data](../market-data/crystal.md) (not used for fills — polling reads venue logs directly) |
 
-## Contents
+::: warning Watch out
+- **No funded order has been placed through the adapter yet.**
+- **Every `Quoter` must set `post_only: true`, and prices have ≤ 5 significant figures:** e.g. MON/USDC near `0.03` uses tick `0.000001` (raise 10× past `0.1`). Validation refuses non-post-only Quoters.
+- **Dedicated wallet only:** any manual transaction moves the account nonce and stops the run. Startup also refuses accounts with pending transactions or cloid orders in another market.
+- **No gas estimation or confirmations:** crossing post-only orders revert on chain (and pay gas) before returning as rejections; orders report as soon as their block executes.
+:::
 
-- [Orders](#orders)
-  - [Modify](#modify)
-- [Fills and Fees](#fills-and-fees)
-- [Position and Margin](#position-and-margin)
-- [Startup and Shutdown](#startup-and-shutdown)
-- [Failures and Recovery](#failures-and-recovery)
-- [Configuration](#configuration)
-- [Implementation Notes](#implementation-notes)
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Post-only only for Quoters**: every `Quoter` must set `post_only: true`.
-- **Prices have at most five significant figures.** At MON/USDC near 0.03,
-  use a tick of `0.000001`; raise it tenfold if the price passes 0.1. A price
-  the chain would reject comes back as an order rejection.
-- **No gas estimate**: a call that would revert, such as a post-only order
-  that would cross, reverts on chain and comes back as a rejection.
-- **Refused before sending** (off tick, below minimum size): also a rejection,
-  not a fatal error, since nothing was sent. Both kinds count toward the
-  [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects).
-- **Cancel before the ack**: the cloid is chosen at submit, so a cancel can be
-  sent while the submit is still pending.
-  - The account's later nonce lands it after the submit.
-  - If the submit reverts, the cancel finds nothing under the cloid
-    (`cancelOrder` then succeeds with no event), and only the rejection is
-    reported.
-  - The cloid stays reserved until the cancel's receipt.
-- **No cancel-all**: each cancel is its own action.
+| Aspect | Behavior |
+| --- | --- |
+| **Post-only** | Every `Quoter` must set `post_only: true` (validated at startup) |
+| **Price grid** | At most 5 significant figures; chain-rejected prices return as order rejections |
+| **No gas estimate** | Calls that would revert (e.g. crossing post-only) revert on chain and map to rejections; off-tick / below-min fail before send (both count toward [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects)) |
+| **Client order IDs (`cloid`)** | Assigned at submit before sending |
+| **Pre-ack cancels** | Cancels can be sent while submit is pending (later nonce lands after submit). If submit reverts, `cancelOrder` succeeds with no event and only the submit reject is reported; cloid stays reserved until cancel receipt |
+| **Cancel-all** | None (`batchOrders` takes one cancel action per order) |
 
 ### Modify
 
-One `replaceOrder` cancels the old order and rests the new one under the same
-cloid.
+One `replaceOrder` cancels the old order and rests the new one under the same `cloid`:
 
-- **Both are reported once the replace's block executes.** Until then the old
-  order cannot be canceled or modified.
-- **The new order can be canceled by the cloid.** If the replace reverts, that
-  cancel removes the old order instead, which is reported expired.
-- **The old order owns the cloid until then**: a fill before is the old
-  order's, after is the new order's.
-- **A replace that reverts** rejects the new order and leaves the old one
-  resting, for the Quoter to keep or reprice. A successful cancel or replace of
-  a locally live order that emits no matching on-chain change stops the venue
-  (triggering a fatal sweep), as it proves local state missed an event.
+- Reported once the replace's block executes (old order cannot be canceled/modified while in flight).
+- The new order can be canceled by `cloid`; if the replace reverts, that cancel removes the old order instead (reported as `Expired`).
+- Old order owns fills before execution; new order owns fills after.
+- A reverted replace rejects the new order and keeps the old order resting. A successful cancel/replace of a locally live order with no matching on-chain event stops the venue fatally (proves missed event).
 
 ## Fills and Fees
 
-Fills come from the venue's own log polling, filtered to this account. The
-strategy process does not derive fills from live stream trades as on KURU2,
-which would count each fill twice.
+Fills come from the venue's own log polling filtered to this account (not from live market-data stream trades, which would double-count):
 
-- **Chain order**: polling loads blocks in order and never past one a send
-  still in flight could land in, so own receipts and other users' fills apply
-  in chain order.
-- **Cadence**: it polls when a send returns, otherwise every 250 ms.
-- **Reads off the worker**: polling's reads run on their own thread, so an
-  order request goes out between any two of them instead of waiting for the
-  whole poll.
-- **Missing blocks**: a node answers an empty log list for a block it does not
-  have yet. So an empty answer for the newest block waits for the next block;
-  behind the head, polling checks the header's `logsBloom` (and our own
-  receipts) before trusting `[]`, verifying matching blocks with
-  `eth_getBlockReceipts` and retrying until the receipts' blooms reproduce the
-  header's.
-- **No confirmations**: orders are reported as soon as their block executes.
-- **Default fees** for simulation are a 0.5 bps maker rebate and 3.5 bps
-  taker, Crystal's standard pairs; stable pairs pay 0 / 1, given in the
-  simulation spec (`default_fee_bps` in `crates/venues/src/fees.rs`).
+- **Chain order & cadence:** loads blocks sequentially and never past a block an in-flight send could land in; polls immediately on send completion, otherwise every 250 ms. RPC reads run off the worker thread so sends never wait for a poll.
+- **Missing-block guard:** empty log response at chain head waits for next block; behind head, verifies `logsBloom` (and own receipts) before trusting `[]`, cross-checking with `eth_getBlockReceipts`.
+- **No confirmations:** orders report immediately when their block executes.
+- **Default simulation fees:** `-0.5` bps maker rebate / `3.5` bps taker on standard pairs (`0` / `1` on stable pairs; `default_fee_bps` in `crates/venues/src/fees.rs`).
 
 ## Position and Margin
 
-- **Spot: the starting position comes from config.** `target_base_quantity`
-  is required; see
-  [Position At Startup](../../operations/live-strategies.md#position-at-startup).
-- **Funding depends on `deposited_balances`**: Crystal deposited balances, or
-  the wallet through a router approval. They need different funding, so
-  neither is a default.
+- **Spot:** `target_base_quantity` is required; see [Position At Startup](../../operations/live-strategies.md#position-at-startup).
+- **Funding mode (`deposited_balances`):** required with no default (`true` = Crystal deposited balances; `false` = wallet via router approval).
 
 ## Startup and Shutdown
 
-- **Reads the market parameters** (scale factor, tick, minimum size, token
-  decimals) from the router, and rejects a `tick_size` off the market's price
-  grid.
-- **Refuses an account with pending transactions.**
-- **Cancels the account's cloid orders in the market.** The router lists
-  cloid orders across markets; an order in another market is left untouched and
-  still stops startup after this market's cloid orders are cancelled.
-- **Shutdown cancels** each order with its own cancel, within
-  `shutdown_grace_secs` (30).
-- **After a fatal error**, shutdown cancels are refused and the worker sweeps
-  the account instead; see [Failures and Recovery](#failures-and-recovery).
+Startup, before any order:
+
+1. Reads market parameters (scale factor, tick, minimum size, token decimals) from router; rejects `tick_size` off price grid.
+2. Refuses accounts with pending transactions.
+3. Lists cloid orders across markets, cancels all cloid orders in this market, and stops startup if any cloid order rests in another market (left untouched).
+
+Shutdown:
+
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | Individual cancel per resting order |
+| **Shutdown grace** | `shutdown_grace_secs` (default `30` s) |
+| **Dead-man switch** | None |
+| **Fatal sweep** | Once unhealthy, refuses all requests (including shutdown cancels); waits for in-flight txs, reads cloid orders, cancels them, and confirms none remain (`Crystal swept its resting orders after its fatal error`; check by hand if sweep fails) |
 
 ## Failures and Recovery
 
-- **The account nonce moving under the venue stops it**, so a manual
-  transaction from the same wallet ends the run.
-- **Any send error the node returns**, including a nonce error, stops the
-  strategy.
-- **A reorg after reporting is not undone**: polling detects it and fails.
-- **A failed poll is retried**; 20 consecutive failures stop the order-entry
-  worker with an execution error.
-- **Once unhealthy, the venue refuses every request**, including shutdown
-  cancels. Instead its worker sweeps the account at once, as startup does:
-  once every transaction in flight has returned, it reads the account's cloid
-  orders, cancels them from the account's own transactions, and confirms none
-  is left (`Crystal swept its resting orders after its fatal error`). A sweep
-  that fails is logged (`could not sweep its resting orders`); then check the
-  account by hand.
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **Transient poll RPC error** | Retry | Retried; **20 consecutive failures** stop the worker with an execution error |
+| **External nonce move** | Fatal | Worker runs fatal sweep of cloid orders and stops |
+| **Node send or nonce error** | Fatal | Worker runs fatal sweep of cloid orders and stops |
+| **Reorg after reporting** | Fatal | Detected by polling; not undone; worker sweeps and stops |
+| **Silent cancel/replace of live order** | Fatal | Proves missed on-chain event; worker sweeps and stops |
 
 ## Configuration
 
@@ -151,40 +107,28 @@ which would count each fill twice.
 }
 ```
 
-- **`deposited_balances`** is required: `true` settles from Crystal deposited
-  balances, `false` from the wallet through a router approval. They need
-  different funding, so neither is a default.
-- **`target_base_quantity`**: required; see
-  [Position At Startup](../../operations/live-strategies.md#position-at-startup).
-- **Optional**: `router_address` (default: Crystal's mainnet router),
-  `pending_timeout_secs` (30; must exceed 22, the longest a send can run),
-  and `shutdown_grace_secs` (30).
-- **Unknown fields are rejected**, including `confirmations` and
-  `gas_limit_cap`, which older configs set: Crystal no longer waits for
-  confirmations or estimates gas.
-- **Market parameters** (scale factor, tick, minimum size, token decimals) are
-  read from the router at startup.
-- **`tick_size`** is the price step the strategy rounds to; startup rejects
-  one off the market's price grid.
-- **Every `Quoter` must set `post_only: true`**; validation refuses a Crystal
-  strategy that does not.
-- **Secrets**: the wallet key and `RPC_URL`.
+### Config fields
+
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `market_address` | Yes | — | Crystal market contract address |
+| `tick_size` | Yes | — | Must land on market's price grid |
+| `deposited_balances` | Yes | — | `true` = Crystal deposits; `false` = wallet via router approval |
+| `target_base_quantity` | Yes | — | Base balance held when flat |
+| `router_address` | No | Crystal mainnet router | Optional contract override |
+| `pending_timeout_secs` | No | `30` | Must exceed `22` (longest send duration) |
+| `shutdown_grace_secs` | No | `30` | Seconds to wait for shutdown cancels |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap; unknown fields (including legacy `confirmations`, `gas_limit_cap`) rejected |
+
+- **Secrets:** wallet private key + `RPC_URL`.
 
 ## Implementation Notes
 
-- **One thread per transaction**: each is sent through one
-  `eth_sendRawTransactionSync` call, as on KURU2 `direct` (see
-  [Sending](../../architecture/prod-strategy-architecture.md#sending) and
-  [Nonces](../../architecture/prod-strategy-architecture.md#nonces)). So
-  `send_start_ts` and `send_done_ts` in `actions.csv` are the call's start
-  and receipt times.
-- **Code**: `crates/venues/src/crystal/`; order entry runs on the
-  `crystal-oe` thread, and the on-chain worker and fatal-error sweep it
-  shares with Perpl are in `crates/venues/src/evm/live.rs`.
-- **Gas limits** (`crates/venues/src/crystal/abi.rs`): limit and replace
-  350,000, cancel 250,000, IOC 600,000.
-- **Capabilities** (`monte_core::venue_capabilities`): client order IDs
-  (the cloid, assigned before sending, which `replaceOrder` keeps),
-  post-only required, no cancel-all (`batchOrders` takes a cancel action per
-  order).
-- **Checked live**: no funded order has been placed through the adapter yet.
+| Component | Path / Value |
+| --- | --- |
+| Code | `crates/venues/src/crystal/` (`crystal-oe` thread); shared worker/sweep in `crates/venues/src/evm/live.rs` |
+| Send timing | One thread per tx via `eth_sendRawTransactionSync` ([Sending](../../architecture/prod-strategy-architecture.md#sending), [Nonces](../../architecture/prod-strategy-architecture.md#nonces)); `send_start_ts` / `send_done_ts` are call start and receipt times |
+| Gas limits (`abi.rs`) | Limit / replace `350,000` · Cancel `250,000` · IOC `600,000` |
+| Capabilities (`CRYSTAL`) | `client_order_ids: true` (`replaceOrder` keeps cloid), `requires_post_only: true`, `cancel_all: false` |
+| Checked live | No funded order has been placed through the adapter yet |

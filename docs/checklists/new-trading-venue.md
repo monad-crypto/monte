@@ -93,13 +93,17 @@
   it done, check on testnet or with minimum size: fills and position, reject
   texts, startup and shutdown cancels, and recovery after a disconnect.
   Say in the PR which of these was checked live.
-- Document it: a page under `docs/venues/order-entry/`, written for someone
-  learning how the venue's order entry behaves, in the standard order
-  (orders, fills and fees, position and margin, startup and shutdown,
-  failures and recovery, configuration), with what only someone changing
-  the adapter needs in a final Implementation Notes section. Add a row to
-  that README's venue table, a column in its comparison table, the venue to
-  the venue table in `docs/README.md`, the sidebar in
+- Document it: add a page under `docs/venues/order-entry/` following the
+  standard **Order Entry Briefing** format (see `binance.md`, `kuru2.md`, or
+  `hyperliquid.md` as templates): 1-line summary + **At a Glance** spec table,
+  `::: warning Watch out` caveats callout, `## Orders`, `## Fills and Fees`,
+  `## Position and Margin`, `## Startup and Shutdown`,
+  `## Failures and Recovery` (with a Failure Handling table), optional
+  `## Timestamps`, `## Configuration` (copy-pasteable `runtime.json`, config
+  fields table, and secrets/env table), and `## Implementation Notes` (with
+  `::: details` blocks for nonces, benchmarks, or live-check records). Add a
+  row to `docs/venues/order-entry/README.md`'s venue and comparison tables,
+  add the venue to the venue table in `docs/README.md`, the sidebar in
   `apps/docs/.vitepress/config.mts`, and the venue lists in
   `docs/operations/live-strategies.md` and
   `docs/reference/config-schema.md`.

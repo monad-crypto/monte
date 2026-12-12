@@ -1,215 +1,103 @@
 # Hyperliquid Order Entry
 
-- **Hyperliquid order entry trades one main-dex perp, cross margin.** Orders
-  are L1 actions signed with the strategy key and sent as `post`s on
-  Hyperliquid's websocket, with no gas. Spot pairs and builder-dex perps,
-  which the recorder does record, cannot be traded.
-- **Sign with an API wallet, not the account's own key.** Approve a fresh API
-  wallet for the account in Hyperliquid, put its key in `STRATEGY_PRIVATE_KEY`,
-  and the account in `account_address`. Never approve an API wallet address
-  again once it has been replaced: Hyperliquid may prune its nonce state, so
-  actions it signed before could be replayed.
-- **`leverage` is required.** Startup sets it on the coin and stops above
-  the coin's `maxLeverage`.
-- **Mind the address request budget.** Hyperliquid allows each account
-  10,000 actions plus one per USDC it has traded, then one every 10 seconds.
-  Every order and cancel counts, batched or not. Startup logs how much is
-  spent. A quoter that requotes far more than it trades will run out.
-- **No local pacing.** Rate-limit rejections (address budget or L1 congestion)
-  trigger backoff via `rate_limited`, muting submits or delaying cancels for
-  growing waits and then entering `Stopped` mode; see
-  [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
-  A `modify` Quoter spends one action per reprice vs. two for
-  `cancel_and_submit`.
-- **Orders under 10 USDC, or off the tick, fail fast** and count as local
-  checks: three in a row stop the strategy.
-- **A lost connection is recovered; anything that may leave the position
-  wrong is fatal:** a fill the strategy did not place, a liquidation, or a
-  position the fills do not explain after a reconnect. An order on another
-  coin stops startup.
+Live trading on Hyperliquid main-dex perpetuals (cross margin) using signed L1 actions over WebSocket, with no gas.
 
-Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md#comparison).
-Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
+| | |
+| --- | --- |
+| **Products & IDs** | Main-dex perpetuals (`HYPERLIQUID.BTCUSDCP`, `BTC`) · spot pairs (`@107`) and builder-dex perps (`xyz:TSLA`) refused |
+| **Transport** | Signed L1 actions as WS `post`s (`hyperliquid-oe` worker) |
+| **Auth & gas** | API wallet ECDSA key (`STRATEGY_PRIVATE_KEY`) for `account_address` · no gas |
+| **Order types** | Limit `Gtc`, post-only `Alo`, `Ioc` (`post_only` not required) |
+| **Client order IDs** | Yes (128-bit `cloid`, pre-ack cancels supported) |
+| **Native modify** | `batchModify` by cloid (new cloid/oid, **pipelined**, crossing cancels parent) |
+| **Fills** | `userFills` WS stream |
+| **Fees** | Reported per fill (negative for maker rebate; `fills_report_fees: true`; fee config keys refused) |
+| **Position & margin** | Cross margin, `leverage` required (set via `updateLeverage`); starting position read from account |
+| **Startup** | Cancels own coin; resting orders on another coin stop startup |
+| **Shutdown** | Per-order `cancelByCloid` in one batch (`shutdown_grace_secs`: `10` s) |
+| **Dead-man switch** | `scheduleCancel` (30 s horizon, refreshed every 15 s) |
+| **Reconnect & recovery** | Reconnects, cancels open orders by cloid, settles via `orderStatus` + fill history, verifies position, re-arms `scheduleCancel` |
+| **Market data** | [Hyperliquid Market Data](../market-data/hyperliquid.md) |
 
-## Contents
+::: warning Watch out
+- **Never re-approve a replaced API wallet address:** Hyperliquid may prune nonce state for a replaced API wallet, allowing old signed actions to be replayed. Always approve a fresh API wallet per strategy (`STRATEGY_PRIVATE_KEY` + `account_address`).
+- **Mind the address request budget:** Hyperliquid allows 10,000 actions + 1 per USDC traded, then 1 every 10 s; every order and cancel counts, batched or not. A `modify` Quoter spends 1 action per reprice vs. 2 for `cancel_and_submit`. Startup logs budget used.
+- **No local pacing & strict price/notional checks:** orders under 10 USDC or off the 5-significant-figure tick grid fail fast as local checks (3 in a row stop the strategy). Rate-limit rejections trigger strategy backoff via `rate_limited`.
+- **Dead-man switch requires 1,000,000 USDC cumulative volume:** below that threshold Hyperliquid refuses `scheduleCancel`; startup logs a warning and continues without it.
+:::
 
-- [Orders](#orders)
-- [Fills and Fees](#fills-and-fees)
-- [Position and Margin](#position-and-margin)
-- [Startup and Shutdown](#startup-and-shutdown)
-- [Failures and Recovery](#failures-and-recovery)
-- [Timestamps](#timestamps)
-- [Configuration](#configuration)
-- [Implementation Notes](#implementation-notes)
-  - [Nonces](#nonces)
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Cloids**: each order carries a 128-bit client order ID the venue picks
-  before sending it (the run's start time, then a counter), and cancels name
-  it (`cancelByCloid`, with `"f": true` for fast-cancel mempool priority,
-  which is safe because this adapter never places trigger orders). So a cancel
-  goes out at once, without waiting for
-  Hyperliquid to acknowledge the order: one round trip instead of two. It
-  never goes out before its order's placement: a cancel requested before the
-  placement is sent removes the order locally and is accepted at once, with
-  nothing sent. Cancelling the new order of an unsent modify cancels the old
-  order instead (locally too, if it was never sent). On testnet, 80 of 80
-  cancels sent right behind their order landed after it. In case one lands
-  first, a cancel sent before the acknowledgment and refused as never
-  placed, while the order has not ended, is sent once more, at the
-  acknowledgment if there is none yet.
-- **Batching**: requests that queue together go out as one action per kind,
-  one cancel action and one order action per time in force, each with one
-  signature. The address budget still counts every order in it.
-- **`post_only` Quoters** send `Alo` orders. One that would cross is
-  rejected by Hyperliquid, which counts toward the
-  [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects).
-- **Modify**: a replace is one `batchModify` entry. It names the old order
-  by cloid and gives the new order its own cloid, so the venue cancels the
-  one and rests the other under a new `oid`: the order manager's parent and
-  child. All of this was measured on testnet:
-  - A modify can name the new order of a modify not yet answered; the venue
-    applies it to whichever order holds that cloid when it arrives
-    ([pipelined modifies](../../concepts/order-management.md#pipelined-modifies)).
-  - Modifies sent together can land out of order. One that overtakes the
-    modify it names finds no order (`Cannot modify canceled or filled
-    order`) and rolls back, leaving that order to arrive and rest; it never
-    leaves an older price resting in place of a newer one.
-  - A post-only new order that would cross is refused after the venue has
-    cancelled the old one (`Error placing new order during modify`): the new
-    order is rejected and the old order's own update ends it as cancelled.
-  - A modify of an order already gone places nothing.
-- **An IOC that matches nothing expires.** Hyperliquid calls it a rejection,
-  but it is not counted toward the submit-reject policy.
-- **Tick**: at most `6 - szDecimals` decimals, and at most five significant
-  figures unless the price is a whole number. So BTC (5 size decimals)
-  quotes whole dollars, and a tick of 0.5 fails near 60,000 (60,000.5 has
-  six significant figures). A price that drifts off the grid is rejected,
-  never rounded.
-- **A price off the tick or an order under the minimum value fails fast.**
-  Hyperliquid refuses an order worth less than 10 USDC, or priced off its
-  tick, the same way every time, so these count as local checks: three in a
-  row stop the strategy. The strategy sizes no reducing order under 10 USDC,
-  so a position too small to close does not trip it, and sizes reducing
-  orders in whole lots of `10^-szDecimals`, read at startup. Strategy
-  simulation applies the same minimum and lots.
-- **Send times**: each action record carries when its post was written to
-  the socket (`send_start_ts`, `send_done_ts`; see
-  [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
-  The post's reply is the venue's answer, `answer_observed_ts`. Which
-  responses carry Hyperliquid's own time: [Timestamps](#timestamps).
-- **Nothing paces requests locally.** Over Hyperliquid's limits comes back as
-  a rejection. At most 64 posts wait for replies at once; more wait in the
-  venue.
+| Aspect | Behavior |
+| --- | --- |
+| **Client order IDs** | 128-bit `cloid` (run start time + counter) chosen before send; cancels use `cancelByCloid` with `"f": true` (fast-cancel mempool priority, safe because no trigger orders are placed) |
+| **Pre-ack cancels** | Cancel before send removes locally (`CancelAccepted`, nothing sent); cancelling the child of an unsent modify cancels the parent instead. Early cancel refused as never placed while order is live retries once (at ack if unacknowledged); 80/80 ordered after placement on testnet |
+| **Batching** | Queued requests batch as one action per kind (one cancel action, one order action per TIF, one signature each; address budget still counts every order) |
+| **In-flight limit** | Up to **64** posts await replies at once; more wait in the venue |
+| **Post-only** | Sends `Alo`; crossing rejects count toward [submit-reject policy](../../architecture/prod-strategy-architecture.md#submit-rejects) |
+| **IOC** | Unmatched IOC expires (Hyperliquid calls it a rejection, not counted toward submit-rejects) |
+| **Modify (`batchModify`)** | Names old order by cloid and gives new order its own cloid (new `oid`). Supports [pipelined modifies](../../concepts/order-management.md#pipelined-modifies) (`ModifyPipelining::Unordered`). Out-of-order modify rolls back (`Cannot modify canceled or filled order`) without overwriting newer price. Crossing post-only child cancels old order and rejects new (`Error placing new order during modify`). Modify of gone order places nothing |
+| **Price grid** | At most `6 - szDecimals` decimals and ≤ 5 significant figures unless whole (e.g. BTC `szDecimals=5` quotes whole dollars; `60,000.5` has 6 sig figs and fails); never rounded |
+| **Size & notional limits** | Min notional **10 USDC**; reducing orders sized in `10^-szDecimals` lots (never under 10 USDC). Off-grid or under-min fails fast (local check; 3 in a row stop strategy; simulation uses same rules) |
+| **Rate limits** | No local pacing; budget/congestion rejections (text-matched via `is_rate_limited`) map to `rate_limited` → strategy [rate-limit backoff](../../architecture/prod-strategy-architecture.md#rate-limits) |
 
 ## Fills and Fees
 
-- **Acceptance**: the placement reply or the first order update accepts an
-  order.
-- **Fills** come from `userFills`, counted once each by trade ID. Fills name
-  only the venue's `oid`, so one that arrives before its order's
-  acknowledgment waits for it.
-- **Order end**: an order update that ends an order says how much of it
-  filled; the order ends only once its fills add up to that. A cancel the
-  strategy did not ask for, such as self-trade prevention or margin, is
-  reported as an expiry.
-- **Fees** come from each fill's `fee`, negative for a maker rebate, so
-  there is no fee config: `maker_fee_bps` or `taker_fee_bps` is refused.
+- **Acceptance:** placement reply or first order update accepts the order.
+- **Fills:** from `userFills`, deduplicated by trade ID. Fills name only `oid`, so a fill arriving before its order's ack waits for it.
+- **Order end:** terminal order update reports total filled quantity; order ends once fills sum to that total. Unrequested cancels (e.g. STP, margin) map to `Expired`.
+- **Fees:** from each fill's `fee` (negative for maker rebate). `maker_fee_bps` and `taker_fee_bps` are refused.
 
 ## Position and Margin
 
-- **Cross margin.** `leverage` is a whole number (5 for 5x), set as the
-  coin's cross-margin leverage with a signed `updateLeverage` before the
-  session opens. Above the coin's `maxLeverage` stops startup.
-- **Starting position** is read from the account; see
-  [Position At Startup](../../operations/live-strategies.md#position-at-startup).
-- **Fatal**: a fill the strategy did not place, a liquidation of the account
-  (a fill against another user's liquidation is an ordinary fill), or a
-  position the fills do not add up to after a reconnect; see
-  [Failures and Recovery](#failures-and-recovery).
+- **Cross margin:** `leverage` (whole number, e.g. `5` for 5x) is set via signed `updateLeverage` before session open; exceeding `maxLeverage` stops startup.
+- **Starting position:** read from the account; see [Position At Startup](../../operations/live-strategies.md#position-at-startup).
+- **No subaccounts or vaults:** actions are signed for the account itself (`account_address`).
 
 ## Startup and Shutdown
 
 Startup, before any order:
 
-1. Reads the coin from `meta`, checks its instrument ID, leverage, and the
-   tick against the mid (the multiples of the tick next to the current mid
-   must fit the price grid).
-2. Lists the account's orders with `openOrders`. An order on another coin
-   stops startup.
-3. Cancels the coin's orders by `oid` and reads the account again.
-4. Sets leverage, reads the
-   [account position](../../operations/live-strategies.md#position-at-startup),
-   and logs the request budget used.
-5. Opens the websocket and subscribes to the account's `orderUpdates` and
-   `userFills`.
-6. Arms Hyperliquid's `scheduleCancel` dead-man switch (30 s horizon). If the
-   account is below Hyperliquid's 1,000,000 USDC cumulative volume threshold,
-   Hyperliquid refuses `scheduleCancel`; startup logs a warning and continues
-   with the switch disabled (relying on process liveness and alerting).
+1. Reads coin from `meta`, checks instrument ID, leverage, and tick against current mid (adjacent multiples of `tick_size` must fit the price grid).
+2. Lists `openOrders`; any order on another coin stops startup.
+3. Cancels resting orders on this coin by `oid` and re-reads the account.
+4. Sets cross-margin leverage, reads starting position, and logs request budget used.
+5. Opens WebSocket and subscribes to `orderUpdates` and `userFills`.
+6. Arms `scheduleCancel` dead-man switch (30 s horizon; warns and continues disabled if below 1,000,000 USDC cumulative volume).
 
 Shutdown:
 
-- **No cancel-all.** Hyperliquid's `cancel` and `cancelByCloid` name each
-  order, and `scheduleCancel` is a dead-man switch, not an immediate
-  cancel, so a shutdown cancels order by order, by cloid.
-- **Dead-man switch:** armed at startup with a 30 s `scheduleCancel` horizon
-  and refreshed every 15 s (5 s per-request timeout) on the heartbeat loop.
-  Disarmed (omitting `time`) only after a clean shutdown or fatal sweep; if
-  the REST sweep fails, the switch stays armed so Hyperliquid cancels any
-  remaining resting orders.
-- **`shutdown_grace_secs`** (default 10) bounds the wait.
-- **Dropping the venue with orders still open** cancels them as a fatal does
-  (below).
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | Per-order `cancelByCloid` in one batch (Hyperliquid has no immediate cancel-all) |
+| **Shutdown grace** | `shutdown_grace_secs` (default `10` s) |
+| **Dead-man switch** | `scheduleCancel` (30 s horizon), refreshed every 15 s (5 s timeout); disarmed (omitting `time`) only after a clean shutdown or successful fatal REST sweep |
+| **Fatal / drop sweep** | `cancelByCloid` over socket (if connected), then REST sweep of open orders on the coin; switch stays armed if REST sweep fails |
 
 ## Failures and Recovery
 
-- **A lost or silent connection is recovered.** The venue reconnects,
-  cancels every open order by cloid, settles each from `orderStatus` and the
-  fill history, checks the account's position against the fills it counted,
-  and re-arms `scheduleCancel` before resuming trading. Submits meanwhile are
-  rejected. Hyperliquid drops connections without notice, so this is routine.
-- **A failed dead-man switch refresh** is treated as a health failure: it
-  triggers reconnect recovery (cancelling open orders and reconciling) and
-  stops the venue fatally if `scheduleCancel` cannot be re-armed.
-- **Fatal**, since the position may no longer match the venue: a fill the
-  strategy did not place, a liquidation of the account (a fill against
-  another user's liquidation is an ordinary fill), an order update or fill
-  the order state cannot explain, a recovery that cannot settle an
-  acknowledged order, a failed dead-man switch re-arm after recovery, or a
-  position the fills do not add up to.
-- **On a fatal**, the venue cancels its orders by cloid over the socket, if
-  it still has one, then cancels whatever still rests on the coin over REST,
-  disarms `scheduleCancel` only if the REST sweep succeeded, and refuses
-  further requests. The REST sweep catches an order whose placement landed
-  after the cancel.
-- **Dropping the venue with orders still open** cancels them the same way.
-- **Rate limits**: no local pacing; a request over the address budget or
-  the congestion limit is a `rate_limited` rejection that backs the strategy
-  off the venue, as in the introduction. Hyperliquid has no code for them,
-  so the adapter matches their text (`is_rate_limited`); any other refusal
-  is a `venue_error`, counted toward the reject policies.
-- **A signature that would reuse an earlier one's `r`** is never sent and
-  stops the venue; see [Nonces](#nonces).
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **Rate limits** (budget / L1 congestion) | Backoff | Text-matched (`is_rate_limited`) → `rate_limited` backoff; other refusals map to `venue_error` |
+| **Lost or silent WS** | Recoverable | Routine (Hyperliquid drops sockets without notice): rejects submits meanwhile, reconnects, cancels open orders by cloid, settles via `orderStatus` + fill history, verifies position, and re-arms `scheduleCancel` |
+| **Failed `scheduleCancel` refresh** | Recoverable | Treated as health failure: triggers reconnect recovery; fatal if `scheduleCancel` cannot be re-armed |
+| **Unknown fill or unexplained state** | Fatal | Socket cancels + REST open-orders sweep (disarming switch only if sweep succeeds) and stop |
+| **Account liquidation** | Fatal | Socket cancels + REST sweep and stop (fills against another user's liquidation are normal) |
+| **Unsettled acknowledged order** | Fatal | Socket cancels + REST sweep and stop |
+| **Position mismatch after recovery** | Fatal | Socket cancels + REST sweep and stop |
+| **Reused ECDSA `r`** | Fatal | Never sent; stops the venue (see [Nonces](#implementation-notes)) |
 
 ## Timestamps
 
-- **A response's `venue_ts` is Hyperliquid's own time,** in whole
-  milliseconds: a fill's `time`, and the `statusTimestamp` of the order
-  update that accepted, ended, or rejected the order. A reply to a post
-  carries no time, so a rejection or cancel rejection in one has none.
-- **The post's reply accepts the order at once, on our clock;** its venue
-  time comes with the order's `open` update, and its `accepted` record is
-  written once it does. An update that has not come within 200 ms of the
-  reply, or comes after a fill or the order's end, leaves the record with no
-  `venue_ts`.
-- **That time is on the clock Hyperliquid stamps its market data with,** so
-  `venue_ts` minus the action's `send_start_ts` is the trip to the venue,
-  given a host clock in sync.
-- **Plain cancels reach the venue later than modifies;** the cause is not
-  yet known.
+| Field | Source |
+| --- | --- |
+| `send_start_ts` / `send_done_ts` | Around writing the `post` to the WebSocket ([Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)) |
+| `answer_observed_ts` | When the worker received the post reply, order update, or fill |
+| `venue_ts` | Hyperliquid milliseconds (same clock as market data): fill `time`, and `statusTimestamp` of order updates (`open`, terminal, rejected). Post replies carry no time; `accepted` records wait up to 200 ms for the `open` update to attach `venue_ts` (omitted if later or after fill/end) |
+
+- Plain cancels reach the venue later than modifies; the cause is not yet known.
 
 ## Configuration
 
@@ -229,62 +117,35 @@ Shutdown:
 }
 ```
 
-- **`native_id`** is the perp's coin (`BTC` for `HYPERLIQUID.BTCUSDCP`), the
-  same native ID the recorder's recorded instruments entry lists. Startup
-  checks that Hyperliquid names the coin `instrument`. Spot pairs (`@107`)
-  and builder-dex perps (`xyz:TSLA`) are refused.
-- **`account_address`** is the account traded, when the key is an API wallet.
-  Unset, the key's own address is the account. Startup claims both the key
-  and the account, so no second strategy can share either.
-- **`tick_size`** must fit Hyperliquid's price grid; see [Orders](#orders).
-- **`leverage`** is required; see [Position and Margin](#position-and-margin).
-- **Optional**: `network` (`mainnet`, the default, or `testnet`) and
-  `shutdown_grace_secs` (10). Unknown fields are rejected.
-- **No fee keys**: `maker_fee_bps` and `taker_fee_bps` are refused; fills
-  report their fee.
+### Config fields
 
-Funding and account:
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `native_id` | Yes | — | Perp coin (`BTC` for `HYPERLIQUID.BTCUSDCP`), matching recorded instruments; spot and builder-dex refused |
+| `tick_size` | Yes | — | Must fit Hyperliquid's 5-sig-fig price grid around mid |
+| `leverage` | Yes | — | Whole number ≤ `maxLeverage` |
+| `account_address` | When using API wallet | Signer address | Account traded; wallet lock claims both key and account |
+| `network` | No | `"mainnet"` | `"mainnet"` or `"testnet"` |
+| `shutdown_grace_secs` | No | `10` | Seconds to wait for shutdown cancels |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap; unknown fields and fee keys refused |
 
-- **Cross margin**: fund the account's perp balance with USDC first; the
-  venue does not deposit or transfer.
-- **API wallet**: approve one per strategy from the account (Hyperliquid's
-  API page), and keep its key only in the strategy's `--secrets-env` file.
-  It can trade but not withdraw.
-- **Subaccounts and vaults** are not supported: actions are signed for the
-  account itself.
+### Account & funding
+
+- Fund the account's perp balance with USDC before running (no deposits/transfers).
+- Approve one dedicated API wallet per strategy on Hyperliquid's API page (can trade, cannot withdraw) and store its key in `STRATEGY_PRIVATE_KEY` in `--secrets-env`.
 
 ## Implementation Notes
 
-- **Code**: `crates/venues/src/hyperliquid/`: `live.rs` and
-  `live/recovery.rs` (session and reconnect), `orders.rs` with
-  `orders/modify.rs`, `orders/replies.rs`, and `orders/settle.rs`,
-  `signing.rs`, `wire.rs`, `units.rs`, and `mod.rs` (the naming rule shared
-  with the recorder). Tests are in `order_entry_tests.rs`.
-- **Capabilities** (`monte_core::venue_capabilities`, `HYPERLIQUID`):
-  client order IDs, modify supported with `ModifyPipelining::Unordered`,
-  `rejected_modify_keeps_parent: false` (a post-only replacement that would
-  cross cancels the old order and rests nothing), fills report fees, and no
-  cancel-all.
-- **Testnet-gated tests** (`#[ignore]`):
-  `hyperliquid_testnet_takes_our_signed_orders_and_cancels`,
-  `hyperliquid_testnet_takes_our_modifies`, and
-  `hyperliquid_testnet_recovers_our_signer_from_our_signature`. Signatures
-  are checked against the live testnet; the modify behaviour under
-  [Orders](#orders) and the 80-of-80 cancel ordering were measured there.
-- **Checked live**: real orders have been sent through this adapter. The
-  page keeps no dated list of what has been confirmed on mainnet, so treat
-  the testnet tests above as the record; it may be out of date.
+| Component | Path / Value |
+| --- | --- |
+| Code | `crates/venues/src/hyperliquid/`: `live.rs`, `live/recovery.rs`, `orders.rs` (`modify.rs`, `replies.rs`, `settle.rs`), `signing.rs`, `wire.rs`, `units.rs`, `mod.rs`, `order_entry_tests.rs` |
+| Capabilities (`HYPERLIQUID`) | `client_order_ids: true`, `modify: Supported` (`ModifyPipelining::Unordered`, `rejected_modify_keeps_parent: false`), `fills_report_fees: true`, `cancel_all: false` |
+| Testnet tests (`#[ignore]`) | `hyperliquid_testnet_takes_our_signed_orders_and_cancels`, `hyperliquid_testnet_takes_our_modifies`, `hyperliquid_testnet_recovers_our_signer_from_our_signature` (source of modify and 80/80 cancel ordering measurements; real orders have also traded live) |
 
-### Nonces
-
+::: details Nonces
 Two nonces must never repeat, and neither does:
 
-- **The action nonce** (milliseconds), Hyperliquid's replay guard, comes
-  from one counter per signer that only goes up, so every action takes a
-  fresh one. The wallet lock keeps a second process off the same key.
-- **The ECDSA nonce `k`** of each signature is derived from the key and the
-  signed digest (RFC 6979), never drawn at random. Two signatures that shared
-  `k` over different digests would give away the key. Our signatures match
-  eth_account's byte for byte, and every signature is checked against the
-  recent ones: one that reuses an earlier one's `r` over a different digest
-  is never sent and stops the venue.
+- **Action nonce (ms):** Hyperliquid's replay guard comes from one strictly increasing counter per signer. The wallet lock keeps a second process off the same key.
+- **ECDSA nonce `k`:** derived deterministically via RFC 6979 (never random), matching `eth_account` byte for byte. Every signature is checked against recent ones; any signature reusing an earlier `r` over a different digest is never sent and stops the venue.
+:::

@@ -1,152 +1,106 @@
 # Bybit Order Entry
 
-- **Bybit order entry trades spot (`category: "spot"`) and linear perpetuals
-  (`category: "linear"`).** Orders and cancels go over Bybit V5's Trade
-  WebSocket (`wss://stream.bybit.com/v5/trade`), order and fill updates arrive
-  on the Private WebSocket (`wss://stream.bybit.com/v5/private`), and startup,
-  cancel-all, and recovery use REST (`https://api.bybit.com`).
-- **One subaccount and API key per strategy.** Put the HMAC API key and secret
-  in `--secrets-env` (`BYBIT_API_KEY` and `BYBIT_API_SECRET` by default, or
-  configured via `api_key_env` and `api_secret_env`). Startup locks both the
-  API key and the account's Bybit UID (`userID`).
-- **Unified Trading Account (UTA), one-way mode.** Linear perpetuals require
-  one-way mode (`positionIdx = 0`) and set `leverage` at startup. Spot orders
-  trade without borrowing (`isLeverage = 0`) and start from the account's base
-  `walletBalance` minus `target_base_quantity`.
-- **No native modify.** `price_change_mode: modify` is refused at startup; use
-  `cancel_and_submit`, `cancel_then_submit`, or `submit_then_cancel`.
-- **Orders off tick, off size step, below `minOrderQty`, or below minimum
-  notional fail fast** as local checks (three in a row stop the strategy).
-- **A lost connection is recovered; anything that may leave the position wrong
-  is fatal:** a fill the strategy did not place, a liquidation or ADL
-  (`BustTrade`, `AdlTrade`, `CancelAllBeforeLiq`), or a position/balance
-  mismatch after reconnect.
+Live trading on Bybit Spot (`category: "spot"`) and linear perpetuals (`category: "linear"`) over Bybit V5 Trade and Private WebSockets with REST lifecycle operations.
 
-Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md#comparison).
-Market data: [Bybit Market Data](../market-data/bybit.md).
+| | |
+| --- | --- |
+| **Products & IDs** | Spot (`BYBIT.BTCUSDT`) and linear perpetuals (`BYBIT.BTCUSDTP`) |
+| **Transport** | V5 Trade WS + Private WS + REST (`bybit-oe` worker) |
+| **Auth & gas** | `BYBIT_API_KEY` + `BYBIT_API_SECRET` (HMAC-SHA256) · no gas |
+| **Order types** | Limit `GTC`, `PostOnly`, `IOC` (market orders refused locally; `post_only` not required) |
+| **Client order IDs** | Yes (`orderLinkId`, pre-ack cancels supported) |
+| **Native modify** | No (`price_change_mode: modify` refused at startup) |
+| **Fills** | `execution.<category>` Private WS stream |
+| **Fees** | Reported per fill (`fills_report_fees: true`; fee config keys refused) |
+| **Position & margin** | UTA one-way mode (`positionIdx = 0`); linear requires `leverage`; spot uses `isLeverage = 0` and `target_base_quantity` |
+| **Startup** | Cancels own symbol; resting orders in another category/symbol stop startup |
+| **Shutdown** | REST `cancel-all` per `(category, symbol)` (`shutdown_grace_secs`: `10` s) |
+| **Dead-man switch** | None |
+| **Reconnect & recovery** | Reconnects both sockets, REST `cancel-all`, settles from execution/order history, verifies balance/position |
+| **Market data** | [Bybit Market Data](../market-data/bybit.md) |
 
-## Contents
+::: warning Watch out
+- **No native modify:** `price_change_mode: modify` is refused at startup; use `cancel_and_submit`, `cancel_then_submit`, or `submit_then_cancel`.
+- **Asynchronous acceptance:** Trade WS `order.create` `retCode: 0` only confirms gateway receipt—a crossing `PostOnly` order still returns `retCode: 0` there before rejecting on the private `order` stream with `EC_PostOnlyWillTakeLiquidity`. The adapter waits for the private stream to emit `Accepted`.
+- **One subaccount and API key per strategy:** startup locks both the API key and Bybit UID (`userID`), and refuses to start if any order rests on another category or symbol.
+- **Linear requires one-way mode:** Hedge mode (`positionIdx != 0`) aborts startup.
+:::
 
-- [Orders](#orders)
-- [Fills and Fees](#fills-and-fees)
-- [Position and Margin](#position-and-margin)
-- [Startup and Shutdown](#startup-and-shutdown)
-- [Failures and Recovery](#failures-and-recovery)
-- [Timestamps](#timestamps)
-- [Configuration](#configuration)
-- [Implementation Notes](#implementation-notes)
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Client order IDs (`orderLinkId`):** each order receives a unique
-  `orderLinkId` (`b<run_hex>-<seq>`, at most 24 characters) before sending, and
-  cancels name it (`orderLinkId`, or `orderId` once known).
-- **Pre-ack cancels:** a cancel requested before its submit has left the
-  process removes the order locally and emits `CancelAccepted` immediately. A
-  cancel sent before the private stream acknowledges the order is retried once
-  on ack if Bybit refuses it as unknown (`110001` / `170213`).
-- **Batching:** queued submits and cancels are batched into `order.create-batch`
-  and `order.cancel-batch` (up to 10 orders per batch on spot, 20 on linear).
-- **Order types:** `Limit` with `GTC`, `PostOnly`, or `IOC`. Market orders are
-  refused locally; use limit `IOC`.
-- **Asynchronous acceptance:** Bybit's Trade WS `order.create` reply (`retCode:
-  0`) only confirms gateway receipt; a crossing `PostOnly` order still returns
-  `retCode: 0` there and is then rejected on the private `order` stream with
-  `EC_PostOnlyWillTakeLiquidity`. The adapter therefore waits for the private
-  `order` stream (`New` / `PartiallyFilled` / `Filled`) to emit `Accepted`.
-- **IOC expiry:** an IOC that matches nothing (`EC_NoImmediateQtyToFill` /
-  `EC_NoEnoughQtyToFill`, or `Cancelled` with no cancel requested) is reported
-  as `Expired`, not `Rejected`.
-- **Local checks:** prices must be positive multiples of `priceFilter.tickSize`,
-  quantities positive multiples of `qty_step` (`basePrecision` on spot,
-  `qtyStep` on linear) and at least `minOrderQty`, and order notional at least
-  `minOrderAmt` (spot) or `minNotionalValue` (linear). Simulation reads the
-  same limits from the recording's market definition (`recorded_size_rules`).
-- **No local pacing:** rate-limit refusals (`10006`, `10018`, `10403`, `10429`)
-  map to `RejectReason::RateLimited`, triggering the strategy's rate-limit
-  backoff.
+| Aspect | Behavior |
+| --- | --- |
+| **Endpoints** | Trade WS `wss://stream.bybit.com/v5/trade` · Private WS `wss://stream.bybit.com/v5/private` · REST `https://api.bybit.com` |
+| **Client order IDs** | `orderLinkId` (`b<run_hex>-<seq>`, ≤ 24 chars) assigned before send; cancels name `orderLinkId` (or `orderId` once known) |
+| **Pre-ack cancels** | Cancel before send removes locally (`CancelAccepted`, nothing sent); cancel refused as unknown (`110001` / `170213`) before ack retries once on ack |
+| **Batching** | `order.create-batch` and `order.cancel-batch` (up to **10** orders/batch on spot, **20** on linear) |
+| **GTC** | `Limit` with `GTC` (market orders refused locally) |
+| **Post-only** | `Limit` with `PostOnly`; crossing rejects asynchronously on the private `order` stream (`EC_PostOnlyWillTakeLiquidity`) |
+| **IOC** | `Limit` with `IOC`; unmatched IOC (`EC_NoImmediateQtyToFill` / `EC_NoEnoughQtyToFill` or unrequested `Cancelled`) maps to `Expired`, not `Rejected` |
+| **Modify** | Refused at startup (`price_change_mode: modify`) |
+| **Price grid** | Positive multiples of `priceFilter.tickSize` (off-tick fails fast as local check) |
+| **Size & notional limits** | Positive multiples of `qty_step` (`basePrecision` spot / `qtyStep` linear), ≥ `minOrderQty`, and notional ≥ `minOrderAmt` (spot) / `minNotionalValue` (linear). Three consecutive local failures stop strategy; simulation reads the same limits via `recorded_size_rules` |
+| **Rate limits** | No local pacing; `10006`, `10018`, `10403`, `10429` map to `RejectReason::RateLimited` (triggers strategy backoff) |
 
 ## Fills and Fees
 
-- **Fills** come from the private `execution.<category>` stream (and
-  `/v5/execution/list` during recovery), deduplicated by `execId`.
-- **Liquidity:** `isMaker: true` maps to `Passive`, `false` to `Aggressive`.
+- **Fills:** from private `execution.<category>` (and `/v5/execution/list` on recovery), deduplicated by `execId`. `isMaker: true` maps to `Passive`, `false` to `Aggressive`.
 - **Fees:**
-  - **Linear:** `execFee` is reported in the settlement/quote currency (e.g.
-    `USDT`; negative for maker rebates) and recorded directly as `fee_quote`.
-  - **Spot:** Bybit UTA charges spot Buy fees in the base currency and Sell
-    fees in the quote currency. When `feeCurrency` is the base coin, the
-    adapter converts `fee_quote = execFee * execPrice` and accounts for the
-    base-coin fee deduction in recovery balance reconciliation.
-- **No fee config:** `maker_fee_bps` and `taker_fee_bps` are refused because
-  fills report their own fees.
+  - **Linear:** `execFee` in settlement/quote currency (negative for maker rebates), recorded directly as `fee_quote`.
+  - **Spot:** Buy fees are charged in base currency, Sell fees in quote. Base-coin fees convert via `fee_quote = execFee * execPrice` and are accounted for in recovery balance reconciliation.
+- **No fee overrides:** `maker_fee_bps` and `taker_fee_bps` are refused (`fills_report_fees: true`).
 
 ## Position and Margin
 
-- **Linear perpetuals:** cross margin, one-way mode (`positionIdx = 0`).
-  `leverage` is required in `runtime.json`, validated against
-  `leverageFilter`, and set via `POST /v5/position/set-leverage` at startup
-  (tolerating `110043` when already set). Starting position is read from
-  `GET /v5/position/list`. Hedge mode (`positionIdx != 0`) aborts startup.
-- **Spot:** cash trading without margin borrowing (`isLeverage = 0`).
-  `target_base_quantity` is required in `runtime.json` for live trading; the
-  strategy starts from the Unified account's base `walletBalance` minus
-  `target_base_quantity`.
+| | Spot (`category: "spot"`) | Linear perpetual (`category: "linear"`) |
+| --- | --- | --- |
+| **Margin mode** | Cash without borrowing (`isLeverage = 0`) | UTA cross margin, one-way mode (`positionIdx = 0`; hedge aborts startup) |
+| **Leverage** | Refused in config | Required in config; validated against `leverageFilter`, set via `POST /v5/position/set-leverage` (tolerating `110043`) |
+| **Starting position** | Base `walletBalance` − `target_base_quantity` (`target_base_quantity` required live) | Read from `GET /v5/position/list` |
 
 ## Startup and Shutdown
 
 Startup, before any order:
 
-1. Validates credentials and reads the account UID via `GET /v5/user/query-api`,
-   claiming exclusive host locks on both the API key and the UID.
-2. Fetches `/v5/market/instruments-info` for `(category, symbol)`, verifies
-   `status == "Trading"`, that the resolved instrument matches `venue.instrument`,
-   and that `tick_size` is a multiple of `priceFilter.tickSize`.
-3. Lists regular open orders across spot and linear (USDT/USDC) via
-   `/v5/order/realtime`: any order on another category or symbol aborts
-   startup. Resting orders on our symbol are cancelled via
-   `POST /v5/order/cancel-all` and confirmed empty (`resting_at_startup`).
-4. For linear: sets leverage and reads starting position. For spot: reads
-   starting base `walletBalance`.
-5. Opens and authenticates the Private WS (subscribing to `order.<category>`
-   and `execution.<category>`) and Trade WS.
+1. Validates credentials and reads account UID via `GET /v5/user/query-api`, claiming exclusive host locks on both API key and UID.
+2. Fetches `/v5/market/instruments-info` for `(category, symbol)`, checks `status == "Trading"`, confirms resolved instrument matches `venue.instrument`, and verifies `tick_size` is a multiple of `priceFilter.tickSize`.
+3. Lists regular open orders across spot and linear (USDT/USDC) via `/v5/order/realtime`; any order on another category or symbol aborts startup. Cancels resting orders on our symbol via `POST /v5/order/cancel-all` and confirms empty (`resting_at_startup`).
+4. Linear: sets leverage and reads starting position. Spot: reads starting base `walletBalance`.
+5. Opens and authenticates Private WS (`order.<category>`, `execution.<category>`) and Trade WS.
 
 Shutdown:
 
-- **Cancel-all:** graceful shutdown sends `POST /v5/order/cancel-all` scoped to
-  `(category, symbol)`, clearing even untracked orders while the private `order`
-  stream reports each cancelled order as `CancelAccepted`.
-- **`shutdown_grace_secs`** (default 10) bounds the wait.
-- **Dropping the venue with orders open** runs a final REST `cancel-all` sweep.
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | `POST /v5/order/cancel-all` scoped to `(category, symbol)` (clears even untracked orders; private `order` stream reports each as `CancelAccepted`) |
+| **Shutdown grace** | `shutdown_grace_secs` (default `10` s) |
+| **Dead-man switch** | None |
+| **Fatal / drop sweep** | Final REST `cancel-all` sweep for `(category, symbol)` |
 
 ## Failures and Recovery
 
-- **Lost or silent connection, or Trade WS `10019` restart:** the worker rejects
-  unsent queued requests as `NotSent`, reconnects both Private WS and Trade WS
-  with backoff, cancels all open orders via REST `POST /v5/order/cancel-all`,
-  settles every open order from `/v5/execution/list` and `/v5/order/realtime` +
-  `/v5/order/history`, and confirms the linear position or spot base balance
-  matches `initial + fills`.
-- **Fatal:** an unknown order update or fill, a liquidation or ADL execution or
-  cancel (`BustTrade`, `AdlTrade`, `Delivery`, `CancelAllBeforeLiq`,
-  `CancelAllBeforeAdl`), an acknowledged order that recovery cannot settle, or a
-  position/balance mismatch after reconnect. On a fatal, the worker runs a REST
-  `cancel-all` sweep and stops.
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **Rate limits** (`10006`, `10018`, `10403`, `10429`) | Backoff | `RejectReason::RateLimited` → strategy rate-limit backoff |
+| **Lost/silent WS or Trade WS `10019` restart** | Recoverable | Rejects unsent queued requests as `NotSent`, reconnects Private WS and Trade WS with backoff, sends REST `POST /v5/order/cancel-all`, settles open orders from `/v5/execution/list` + `/v5/order/realtime` + `/v5/order/history`, and confirms linear position or spot base balance matches `initial + fills` |
+| **Unknown order or fill** | Fatal | REST `cancel-all` sweep and stop |
+| **Liquidation, ADL, or delivery** (`BustTrade`, `AdlTrade`, `Delivery`, `CancelAllBeforeLiq`, `CancelAllBeforeAdl`) | Fatal | REST `cancel-all` sweep and stop |
+| **Unsettled acknowledged order** | Fatal | REST `cancel-all` sweep and stop |
+| **Balance or position mismatch** | Fatal | REST `cancel-all` sweep and stop |
 
 ## Timestamps
 
-- **`send_start_ts` / `send_done_ts`:** around writing the frame to the Trade WS
-  (or around the REST `cancel-all` request for graceful shutdown).
-- **`answer_observed_ts`:** when the `bybit-oe` worker received the Trade WS
-  reply or Private WS message.
-- **`venue_ts`:** `updatedTime` (or `createdTime`) on `order` updates and
-  `execTime` on `execution` messages, in milliseconds. Trade WS error replies
-  carry no `venue_ts`.
+| Field | Source |
+| --- | --- |
+| `send_start_ts` / `send_done_ts` | Around Trade WS frame write (or REST `cancel-all` on graceful shutdown) |
+| `answer_observed_ts` | When `bybit-oe` received the Trade WS reply or Private WS message |
+| `venue_ts` | `updatedTime` (or `createdTime`) on `order` updates and `execTime` on `execution` messages (ms); Trade WS error replies carry no `venue_ts` |
 
 ## Configuration
 
-Linear perpetual:
+Linear perpetual (`runtime.json`):
 
 ```json
 {
@@ -164,7 +118,7 @@ Linear perpetual:
 }
 ```
 
-Spot:
+Spot (`runtime.json`):
 
 ```json
 {
@@ -182,24 +136,25 @@ Spot:
 }
 ```
 
-- **`category`:** `"spot"` or `"linear"`.
-- **`symbol`:** Bybit's uppercase symbol (e.g. `BTCUSDT`). Must match
-  `instrument` (`BYBIT.<symbol>` for spot, `BYBIT.<symbol>P` for linear).
-- **`leverage`:** required for `linear`, refused for `spot`.
-- **`target_base_quantity`:** required for live `spot`, refused for `linear`.
-- **Optional:** `network` (`mainnet`, the default, or `testnet`),
-  `api_key_env` (default `BYBIT_API_KEY`), `api_secret_env` (default
-  `BYBIT_API_SECRET`), `shutdown_grace_secs` (10), `max_order_quantity`,
-  `max_order_quote_notional`. Unknown fields and fee keys are rejected.
+### Config fields
+
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `category` | Yes | — | `"spot"` or `"linear"` |
+| `symbol` | Yes | — | Uppercase symbol (e.g. `BTCUSDT`); must match `instrument` (`BYBIT.<symbol>` spot / `BYBIT.<symbol>P` linear) |
+| `tick_size` | Yes | — | Whole multiple of `priceFilter.tickSize` |
+| `leverage` | Linear | — | Required for `linear`, refused for `spot` |
+| `target_base_quantity` | Spot live | — | Required for live `spot`, refused for `linear` |
+| `network` | No | `"mainnet"` | `"mainnet"` or `"testnet"` |
+| `api_key_env` | No | `BYBIT_API_KEY` | Env var override in `--secrets-env` |
+| `api_secret_env` | No | `BYBIT_API_SECRET` | Env var override in `--secrets-env` |
+| `shutdown_grace_secs` | No | `10` | Seconds to wait for shutdown cancels |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap; unknown fields and fee keys rejected |
 
 ## Implementation Notes
 
-- **Code:** `crates/venues/src/bybit/`: `mod.rs` (market definitions and
-  network URLs), `signing.rs` (HMAC-SHA256), `units.rs` (tick/step/notional/leverage
-  validation), `orders.rs` and `orders/updates.rs` (order state, batching,
-  private stream & fee handling), `live.rs` and `live/recovery.rs` (`bybit-oe`
-  worker session and recovery), and `order_entry_tests.rs`. Runtime assembly is
-  in `crates/runtime/src/bybit.rs`.
-- **Capabilities** (`monte_core::venue_capabilities`, `BYBIT`): client order
-  IDs (`orderLinkId`), no native modify (`ModifySupport::Unsupported`),
-  `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: true`.
+| Component | Path / Value |
+| --- | --- |
+| Code | `crates/venues/src/bybit/`: `mod.rs` (market defs, URLs), `signing.rs` (HMAC-SHA256), `units.rs`, `orders.rs`, `orders/updates.rs`, `live.rs`, `live/recovery.rs`, `order_entry_tests.rs` · runtime: `crates/runtime/src/bybit.rs` |
+| Capabilities (`BYBIT`) | `client_order_ids: true`, `modify: Unsupported`, `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: true` |
