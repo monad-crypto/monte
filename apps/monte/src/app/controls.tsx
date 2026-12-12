@@ -12,7 +12,7 @@ import { telemetry, isReduceMode } from "../lib/health.ts";
 import {
   dataFrozen, dataNow, pendingDone, putStrategy, setControlsRefused, setPending, startAction, state, useTopics, type Pending,
 } from "../lib/store.ts";
-import type { ControlPayload, Strategy } from "../lib/types.ts";
+import type { ControlPayload, ControlRefusal, Strategy } from "../lib/types.ts";
 
 /** How long a strategy has to show an accepted change before the console says it has not. */
 export const CONFIRM_TIMEOUT_MS = 5000;
@@ -39,6 +39,13 @@ function stopping(id: string): boolean {
   return (sent?.command === "set_mode" && sent.mode === "Stopped") || (pending?.kind === "mode" && pending.mode === "Stopped");
 }
 
+/** Why the backend refuses every control, in one line. */
+export function refusalNote(refusal: ControlRefusal): string {
+  return refusal === "token"
+    ? "The backend refuses controls: it wants a control token"
+    : "The backend refuses controls: it runs read-only";
+}
+
 /**
  * Whether what the console shows of a strategy is current enough to act on.
  * Stopping and reducing are always allowed: they only lower risk, whatever
@@ -50,7 +57,7 @@ export function controlState(strategy: Strategy): { busy: boolean; stale: boolea
   const id = strategy.strategy_id;
   const busy = state.inflight.has(id) || state.pending.has(id);
   if (state.controlsRefused) {
-    return { busy, stale: true, reason: "The backend refuses controls: it runs read-only", allows: () => false };
+    return { busy, stale: true, reason: refusalNote(state.controlsRefused), allows: () => false };
   }
   const frozen = dataFrozen();
   const tele = telemetry(strategy, dataNow());
@@ -96,7 +103,7 @@ export function useStrategyControl() {
         if (pending) settle("waiting", "no reply yet");
         return false;
       }
-      if (result.readOnly) setControlsRefused(true);
+      if (result.refused) setControlsRefused(result.refused);
       if (!result.accepted) {
         const reason = result.message || "unknown reason";
         settle("refused", reason);

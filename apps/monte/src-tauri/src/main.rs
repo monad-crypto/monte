@@ -23,7 +23,7 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use native::{CONNECTION_ID, MAIN, OPEN_ID, Origin, STRATEGY_PREFIX, WATCH_ID};
-use server::{Assets, CONNECTION_PAGE, Native, Server};
+use server::{Assets, CONNECTION_PAGE, Native, Server, control_token_from_env};
 use settings::Settings;
 use tunnel::Tunnel;
 
@@ -74,6 +74,7 @@ fn main() {
                 assets,
                 settings_path,
                 native,
+                control_token: control_token_from_env(),
             };
             thread::spawn(move || server.run(listener));
 
@@ -199,6 +200,7 @@ fn headless(dist: PathBuf) {
         assets,
         settings_path,
         native,
+        control_token: control_token_from_env(),
     }
     .run(listener);
 }

@@ -2,7 +2,7 @@
 // data through the handlers given to `createStream`, so a desktop shell can
 // swap this transport without touching the views.
 
-import type { ControlPayload, History, LogLine, SimulationDetail, SimulationList, Snapshot, Strategy } from "./types.ts";
+import type { ControlPayload, ControlRefusal, History, LogLine, SimulationDetail, SimulationList, Snapshot, Strategy } from "./types.ts";
 
 declare const __MONTE__: { controlsEnabled: boolean; backendLabel: string; backendUrl: string };
 
@@ -240,8 +240,18 @@ export interface ControlResult {
    * strategy, so the change may or may not have been applied.
    */
   unknown: boolean;
-  /** The backend refuses every control (started with --read-only). */
-  readOnly?: boolean;
+  /** The backend refuses every control, and why; null when it took this one in. */
+  refused?: ControlRefusal | null;
+}
+
+/**
+ * The refusal of every control a backend's answer states, or null. Both come
+ * as a 403; only the message tells a missing or wrong control token from a
+ * read-only backend.
+ */
+export function controlRefusal(status: number, message: string): ControlRefusal | null {
+  if (status !== 403) return null;
+  return /control.token/i.test(message) ? "token" : "read-only";
 }
 
 /** How long to wait for a control's answer before calling it unknown. */
@@ -280,17 +290,18 @@ export async function sendControl(strategyId: string, payload: ControlPayload): 
     status: body.status || null,
     // The viewer answers 502 when the request went out over NATS but the strategy did not reply in time.
     unknown: (response.status === 502 || response.status === 504) && /timed out|timeout/i.test(message),
-    readOnly: response.status === 403,
+    refused: controlRefusal(response.status, message),
   };
 }
 
 /**
- * Whether the backend accepts controls at all, asked once up front so the
- * controls are not shown armed against a backend that refuses them. The
- * request names no strategy: a read-only backend refuses it with 403 before
- * reading it, any other rejects it as incomplete without sending anything.
+ * Whether the backend refuses every control, and why, asked once up front so
+ * the controls are not shown armed against a backend that refuses them. The
+ * request names no strategy: a read-only backend, or one that wants a control
+ * token it was not given, refuses it with 403 before reading it; any other
+ * rejects it as incomplete without sending anything.
  */
-export async function backendRefusesControls(): Promise<boolean | null> {
+export async function backendRefusesControls(): Promise<ControlRefusal | null> {
   if (!controlsEnabled) return null;
   try {
     const response = await fetch(url("/strategy-control"), {
@@ -298,7 +309,8 @@ export async function backendRefusesControls(): Promise<boolean | null> {
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    return response.status === 403;
+    const body = parseControlBody(await response.text());
+    return controlRefusal(response.status, typeof body.message === "string" ? body.message : "");
   } catch {
     return null;
   }

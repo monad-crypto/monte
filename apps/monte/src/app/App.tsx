@@ -80,7 +80,7 @@ function useBackend(route: Route) {
   }, []);
 
   useEffect(() => {
-    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
+    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(refused); });
   }, []);
 
   useEffect(() => {

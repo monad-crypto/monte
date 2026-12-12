@@ -182,6 +182,12 @@ export type ControlPayload =
   | { command: "set_drawdown_params"; drawdown_reduce: number; drawdown_shutdown: number }
   | { command: "reset_high_water_mark" };
 
+/**
+ * Why the backend refuses every control: it was started read-only, or it
+ * wants a control token (X-Control-Token) that this console was not given.
+ */
+export type ControlRefusal = "read-only" | "token";
+
 // ---------- Simulations: what `strategy_simulation` wrote, as the backend serves it ----------
 
 /** One instrument's activity in a case, from the case's summary JSON. */

@@ -10,6 +10,12 @@
 // `index_html_from_source` does (crates/live_viewer/src/ui.rs `PARTS`), and
 // runs in read-only mode: POST /strategy-control is refused with 403.
 //
+//   MOCK_CONTROL_TOKEN=abc node apps/monte/mock/backend.mjs
+//
+// instead wants that token in X-Control-Token, as a viewer started with a fixed
+// control token does: a control without it is refused with 403, one with it is
+// let through, then refused, since no strategy here answers controls.
+//
 //   MOCK_INCIDENTS=1 node apps/monte/mock/backend.mjs
 //
 // also replays an incident on demo-quoter-2 every few minutes: it stops by
@@ -25,6 +31,8 @@ import { simulationDetail, simulationList } from "./simulations.mjs";
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
+/** The control token this mock wants, as a viewer started with LIVE_VIEWER_CONTROL_TOKEN does; empty for read-only. */
+const CONTROL_TOKEN = (process.env.MOCK_CONTROL_TOKEN || "").trim();
 const REPO = process.env.REPO || fileURLToPath(new URL("../../..", import.meta.url));
 const UI_SRC = path.join(REPO, "crates/live_viewer/src");
 
@@ -86,7 +94,8 @@ function indexHtml() {
   for (const part of PARTS) {
     page += part.markup ?? fs.readFileSync(path.join(UI_SRC, part.file), "utf8");
   }
-  // This mock is read-only (with_read_only_tag).
+  // This mock is read-only (with_read_only_tag), unless it wants a control token.
+  if (CONTROL_TOKEN) return page;
   return page.replace('class="read-only-tag" hidden', 'class="read-only-tag"');
 }
 
@@ -962,6 +971,10 @@ function send(res, code, type, body, headers = {}) {
 const JSON_TYPE = "application/json; charset=utf-8";
 const TEXT_TYPE = "text/plain; charset=utf-8";
 
+function refuseControl(res, cors, code, message) {
+  return send(res, code, JSON_TYPE, JSON.stringify({ accepted: false, message }), cors);
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
   const cors = corsHeaders(req);
@@ -970,17 +983,18 @@ const server = http.createServer((req, res) => {
     return send(res, 204, TEXT_TYPE, "", {
       ...cors,
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Accept, Content-Type",
+      "Access-Control-Allow-Headers": "Accept, Content-Type, X-Control-Token",
       "Access-Control-Max-Age": "600",
     });
   }
   if (req.method === "POST") {
     req.resume();
     if (url.pathname === "/strategy-control") {
-      return send(res, 403, JSON_TYPE, JSON.stringify({
-        accepted: false,
-        message: "strategy control is disabled: the viewer runs with --read-only",
-      }), cors);
+      if (!CONTROL_TOKEN) return refuseControl(res, cors, 403, "strategy control is disabled: the viewer runs with --read-only");
+      if (req.headers["x-control-token"] !== CONTROL_TOKEN) {
+        return refuseControl(res, cors, 403, "strategy control requires a valid X-Control-Token header");
+      }
+      return refuseControl(res, cors, 502, "no strategy answers controls on this mock");
     }
     return send(res, 404, TEXT_TYPE, "not found\n");
   }
@@ -1064,6 +1078,6 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, HOST, () => {
   const base = `http://${HOST}:${PORT}/`;
-  console.log(`Mock LiveViewer (synthetic data, read-only): ${base}`);
+  console.log(`Mock LiveViewer (synthetic data, ${CONTROL_TOKEN ? "controls need its token" : "read-only"}): ${base}`);
   console.log(`With every ladder open: ${base}?markets=${Array.from(markets.keys()).join(",")}&chart=demo-quoter-1&log=demo-quoter-1`);
 });

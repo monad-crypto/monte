@@ -190,9 +190,10 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   says how old the status it is based on is, and new drawdown limits at or
   below the current drawdown are flagged as acting the moment they apply.
   The Controls tab lists what this console sent and how each one ended.
-- **The backend refuses controls** (started read-only): the first refusal
-  turns every control into a read-only note, in the panel and the
-  Controls tab alike.
+- **The backend refuses controls** (started read-only, or it wants a
+  control token the console was not given): the first refusal turns every
+  control into a note that says which, in the panel and the Controls tab
+  alike.
 - **A market's feed is crossed, gapped or stale**: its ladder card says so
   in red, whatever its book claims; prices on it may not be the market's.
   On the price grid, the rows a crossed book spans are edged in red, and a
@@ -200,8 +201,9 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
 - **No data has arrived yet**: the overview says it is waiting for the
   backend rather than "All clear", and totals show "—".
   A drawdown limit of 0 is off, as the bot treats it.
-- **The backend is read-only**: the console asks once at start and, if the
-  backend refuses controls, shows them disabled and says why.
+- **The backend is read-only, or wants a control token**: the console asks
+  once at start and, if the backend refuses controls, shows them disabled
+  and says why.
 - **A feed has not been seeded yet** (just after a start): a warning, not a
   critical; the strategy does not quote on it until its first snapshot.
 - **A control is accepted but not yet applied**: the mode shows where it is
@@ -241,7 +243,9 @@ npm run dev       # console on http://127.0.0.1:8790
 
 `MOCK_INCIDENTS=1 npm run mock` also replays an incident every few minutes:
 one strategy stops by itself, restarts, and is set back to Normal, logging
-each mode change as the bot does.
+each mode change as the bot does. `MOCK_CONTROL_TOKEN=<token> npm run mock`
+wants that control token instead of refusing every control as read-only,
+as a viewer started with a fixed token does.
 
 Against production, through an SSH tunnel to the LiveViewer host. The host
 is reached through a jump host: ask the team for the `~/.ssh/config`
@@ -268,6 +272,7 @@ the console passes and one from any other site is still refused. `npm run build`
 | `MONTE_BACKEND` | `http://127.0.0.1:8787` | LiveViewer backend the API paths go to |
 | `MONTE_PORT` | `8790` | Port the console is served on |
 | `MONTE_CONTROLS` | off | `1` shows working strategy controls |
+| `MONTE_CONTROL_TOKEN` | empty | The backend's control token, added to controls on their way to it |
 | `MONTE_BACKEND_URL` | empty | Call the backend directly instead of through the dev server |
 
 Controls are off unless `MONTE_CONTROLS=1`. With them on, every mode
@@ -276,6 +281,17 @@ side panel and resetting the high water mark are confirmed by holding the
 button down instead (from the keyboard they open the dialog). A backend
 started with `--read-only` still refuses them all. The setting is read
 when the console is built or served.
+
+A backend started with a fixed control token (`LIVE_VIEWER_CONTROL_TOKEN`)
+refuses every control that does not carry it in `X-Control-Token`, and never
+puts it in its page. Set `MONTE_CONTROL_TOKEN` to the same token where the
+console is served: the dev server adds it to the controls the console's own
+page sends, so the browser never holds it, and a request from any other page
+or program goes on without it. It does not reach a backend called directly
+(`MONTE_BACKEND_URL`). A backend started on a loopback address with neither
+a token nor `--read-only` makes a new token at every start and puts it only
+in its own page; the console does not read it, so that backend refuses the
+console's controls.
 
 ## Desktop app
 
@@ -300,6 +316,11 @@ pass the backend's origin check with no change on the server.
   whose Host is not that address, and connection changes posted from any
   other page, are refused.
 - **Controls** follow `MONTE_CONTROLS` at build time, as in the browser.
+  The control token comes from `MONTE_CONTROL_TOKEN` when the app is started
+  from a terminal (`npm run desktop`, `--headless`) and is added the same
+  way, only to controls from the app's own pages. Every request goes to the
+  backend on its own connection, so none is passed on without its head
+  being read.
 
 What the app adds to the console:
 

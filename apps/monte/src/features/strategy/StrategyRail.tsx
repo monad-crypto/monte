@@ -11,7 +11,7 @@ import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state, useTopics 
 import type { Strategy } from "../../lib/types.ts";
 import { openSection } from "./openSection.ts";
 import { HealthStrip } from "../health/Health.tsx";
-import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
+import { MODE_CHOICES, controlState, pendingLabel, refusalNote, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
 import { AlertSlot } from "./AlertSlot.tsx";
@@ -165,7 +165,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
       <Section id="rail-mode" icon="sliders" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
         <div className="rail__mode-text"><StatusDot tone={tone} /> {f.modeLabel(strategy.mode)}</div>
         <PendingNote strategy={strategy} />
-        <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled ? "The backend refuses controls: it runs read-only" : "Read-only console"}</p>
+        <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled && state.controlsRefused ? refusalNote(state.controlsRefused) : "Read-only console"}</p>
       </Section>
     );
   }

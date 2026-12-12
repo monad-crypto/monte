@@ -10,7 +10,7 @@ import { BACKEND_KEY, recordHealth } from "./healthHistory.ts";
 import { useSyncExternalStore } from "react";
 import { AlertClock, ackId, countsAsError, emaStep, gasBalance, gasRunwayMs, parseModeChange, strategyAlerts, telemetry, worstSeverity, type ModeChange, SEVERITY_RANK, ERROR_WINDOW_MS, MID_OFFSET_HALF_LIFE_MS, netMarkouts, sameMode } from "./health.ts";
 import * as f from "./format.ts";
-import type { Alert, Book, ControlPayload, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
+import type { Alert, Book, ControlPayload, ControlRefusal, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
 import { MarketHistory } from "./marketHistory.ts";
 import { isSecondaryWindow } from "./desktop.ts";
 
@@ -141,8 +141,8 @@ export const state = {
   restarts: new Map<string, number>(),
   /** Controls on their way, by strategy: what was sent, so a Stop can overtake anything else. */
   inflight: new Map<string, ControlPayload>(),
-  /** The backend refuses all controls (read-only); set from its answer. */
-  controlsRefused: false,
+  /** Why the backend refuses every control, from its answer; null until it does. */
+  controlsRefused: null as ControlRefusal | null,
   /** What this console sent to each strategy and how it went, newest first. */
   actions: new Map<string, ControlAction[]>(),
   prefs: foldRailWhenNarrow(validPrefs(loadPrefs())),
@@ -818,7 +818,7 @@ export function startAction(strategyId: string, what: string, payload: ControlPa
   };
 }
 
-export function setControlsRefused(refused: boolean) {
+export function setControlsRefused(refused: ControlRefusal | null) {
   if (state.controlsRefused === refused) return;
   state.controlsRefused = refused;
   invalidate("strategies", "status");
