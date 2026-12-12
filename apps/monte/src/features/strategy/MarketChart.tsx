@@ -2,8 +2,8 @@
 // value, and our fills where they happened. Answers "where did we buy and
 // sell against the price?", which the books (only now) cannot.
 
-import { useState } from "react";
-import { Card, CardHeader, Legend, Segmented, TimeChart, type Marker, type Reorderable } from "../../ds/index.ts";
+import { useState, type ReactNode } from "react";
+import { Card, CardHeader, Legend, Segmented, TimeChart, type Marker } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { botTimeMs, now, state, tradedInstruments, useTopics } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
@@ -15,7 +15,7 @@ const WINDOWS = [
   { value: 30 * 60_000, label: "30m" },
 ];
 
-export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderable }) {
+export function MarketChart({ strategy, move }: { strategy: Strategy; move?: ReactNode }) {
   useTopics("tick");
   const markets = tradedInstruments(strategy);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -45,7 +45,6 @@ export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder
   return (
     <Card flush>
       <CardHeader
-        reorder={reorder}
         title="Price chart"
         subtitle={`${market.pair} · ${venueName(market.venue)} · ${markers.length} ${f.plural(markers.length, "fill")} shown`}
         actions={
@@ -54,6 +53,7 @@ export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder
               <Segmented label="Instrument" value={instrument} onChange={setChosen} options={markets.map(m => ({ value: m, label: parseMarket(m).pair, title: m }))} />
             ) : null}
             <Segmented label="Window" value={span} onChange={setSpan} options={WINDOWS} />
+            {move}
           </>
         }
       />

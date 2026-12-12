@@ -27,6 +27,19 @@ export function timeTicks(t0: number, t1: number, count: number): TimeTicks {
   const ticks: number[] = [];
   for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) ticks.push(t);
   const seconds = step < MINUTE;
-  const format = (t: number) => new Date(t).toISOString().slice(11, seconds ? 19 : 16);
+  // A tick a day or more apart names the day: every one would read 00:00.
+  // Hourly ticks name the day at midnight, so a range of days reads as one.
+  const format = step >= 24 * HOUR ? dayLabel
+    : (t: number) => (step >= HOUR && t % (24 * HOUR) === 0 ? dayLabel(t) : new Date(t).toISOString().slice(11, seconds ? 19 : 16));
   return { step, ticks, format };
+}
+
+/** "08 Dec", in UTC like the times. */
+export function dayLabel(t: number): string {
+  return new Date(t).toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
+}
+
+/** "08 Dec 14:05", for a moment in a range of several days. */
+export function dayTimeLabel(t: number): string {
+  return `${dayLabel(t)} ${new Date(t).toISOString().slice(11, 16)}`;
 }

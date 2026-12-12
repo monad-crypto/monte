@@ -2,7 +2,7 @@
 // data through the handlers given to `createStream`, so a desktop shell can
 // swap this transport without touching the views.
 
-import type { ControlPayload, History, LogLine, Snapshot, Strategy } from "./types.ts";
+import type { ControlPayload, History, LogLine, SimulationDetail, SimulationList, Snapshot, Strategy } from "./types.ts";
 
 declare const __MONTE__: { controlsEnabled: boolean; backendLabel: string; backendUrl: string };
 
@@ -210,6 +210,25 @@ export function fetchHistory(strategyId: string): Promise<History> {
 
 export function fetchLog(strategyId: string): Promise<{ lines?: LogLine[] }> {
   return getJson(`/strategy-log?strategy_id=${encodeURIComponent(strategyId)}`);
+}
+
+/**
+ * Simulation results the backend can read. Null when it serves none: a
+ * backend that predates them answers 404, and a static host answers with a
+ * page rather than JSON.
+ */
+export async function fetchSimulations(): Promise<SimulationList | null> {
+  try {
+    const list = await getJson<SimulationList>("/simulations");
+    return Array.isArray(list?.runs) ? list : null;
+  } catch (error) {
+    if (error instanceof SyntaxError || (error instanceof Error && error.message.endsWith("HTTP 404"))) return null;
+    throw error;
+  }
+}
+
+export function fetchSimulation(id: string): Promise<SimulationDetail> {
+  return getJson(`/simulations/${encodeURIComponent(id)}`);
 }
 
 export interface ControlResult {

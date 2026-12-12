@@ -108,3 +108,7 @@ a.log__hash { text-decoration: none; }
   .books-flat__head .books-flat__actions { flex: 1 0 100%; margin-left: 0; }
 }
 
+
+/* The arrows that move a whole section up or down the page. */
+.section-move { display: inline-flex; align-items: center; gap: var(--space-0-5); flex: none; }
+.strategy__tabs-bar .section-move { padding-right: var(--space-1); }

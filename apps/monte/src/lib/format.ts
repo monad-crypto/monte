@@ -51,6 +51,8 @@ export function compact(value: unknown, decimals = 1): string {
   if (abs >= 1e9) return `${sign}${trim((abs / 1e9).toFixed(decimals))}B`;
   if (abs >= 1e6) return `${sign}${trim((abs / 1e6).toFixed(decimals))}M`;
   if (abs >= 1e4) return `${sign}${trim((abs / 1e3).toFixed(decimals))}K`;
+  // Thousands keep their separator, as counts do elsewhere: 9,547, not 9547.
+  if (abs >= 1000) return `${sign}${Math.round(abs).toLocaleString("en-US")}`;
   if (abs >= 1 || abs === 0) return `${sign}${trim(abs.toFixed(abs >= 100 ? 0 : 2))}`;
   // Below one, three significant figures: an order of 0.001 BTC is not "0".
   return `${sign}${trim(abs.toFixed(Math.min(10, 2 - Math.floor(Math.log10(abs)))))}`;

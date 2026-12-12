@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { simulationDetail, simulationList } from "./simulations.mjs";
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -1048,8 +1049,16 @@ const server = http.createServer((req, res) => {
     }
     case "/healthz":
       return send(res, 200, TEXT_TYPE, "ok\n");
-    default:
+    case "/simulations":
+      return send(res, 200, JSON_TYPE, JSON.stringify(simulationList()), cors);
+    default: {
+      // One case's results: /simulations/<run>--<case>.
+      if (url.pathname.startsWith("/simulations/")) {
+        const detail = simulationDetail(decodeURIComponent(url.pathname.slice("/simulations/".length)));
+        return detail ? send(res, 200, JSON_TYPE, JSON.stringify(detail), cors) : send(res, 404, TEXT_TYPE, "no such simulation\n");
+      }
       return send(res, 404, TEXT_TYPE, "not found\n");
+    }
   }
 });
 

@@ -1,5 +1,6 @@
 // Hash routes, so the console works from any static host and inside a
-// desktop shell: #/overview, #/strategy/<id>, #/markets, #/settings. What a page shows
+// desktop shell: #/overview, #/strategy/<id>, #/markets, #/simulations,
+// #/simulations/<case>, #/settings. What a page shows
 // rides along as query parameters (#/overview?columns=risk&show=all), so a
 // link opens the same view for whoever follows it.
 
@@ -10,6 +11,8 @@ export type Route =
   | { page: "markets" }
   | { page: "settings" }
   | { page: "strategy"; id: string }
+  /** Simulation results: every case, or one (`id`). */
+  | { page: "simulations"; id?: string }
   /** The fleet in a few lines, for a small window kept above the others. */
   | { page: "watch" }
   /** A small monte on a screen edge, folded to a tab or opened into a panel. */
@@ -27,6 +30,7 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === "settings") return { page: "settings" };
   if (parts[0] === "watch") return { page: "watch" };
   if (parts[0] === "drawer") return { page: "drawer" };
+  if (parts[0] === "simulations") return parts[1] ? { page: "simulations", id: decodeURIComponent(parts.slice(1).join("/")) } : { page: "simulations" };
   if (parts[0] === "strategy" && parts[1]) return { page: "strategy", id: decodeURIComponent(parts.slice(1).join("/")) };
   return { page: "overview" };
 }
@@ -47,7 +51,9 @@ export function provideParams(provider: (route: Route) => URLSearchParams) {
 }
 
 export function routeHref(route: Route, params: URLSearchParams | undefined = paramsNow?.(route)): string {
-  const path = route.page === "strategy" ? `#/strategy/${encodeURIComponent(route.id)}` : `#/${route.page}`;
+  const path = route.page === "strategy" ? `#/strategy/${encodeURIComponent(route.id)}`
+    : route.page === "simulations" && route.id ? `#/simulations/${encodeURIComponent(route.id)}`
+    : `#/${route.page}`;
   // Commas stay readable: they are safe in a query and lists of markets use them.
   const query = params?.toString().replace(/%2C/gi, ",");
   return query ? `${path}?${query}` : path;

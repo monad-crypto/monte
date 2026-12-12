@@ -1,6 +1,6 @@
 import type { CSSProperties, PointerEvent, ReactNode } from "react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { timeTicks } from "../lib/timeTicks.ts";
+import { dayTimeLabel, timeTicks } from "../lib/timeTicks.ts";
 import { cx } from "./cx.ts";
 import "./Chart.css";
 import { nearestByTime } from "../lib/search.ts";
@@ -292,7 +292,8 @@ export function TimeChart({
       </svg>
       {hoverPoint && (!controlled || inside) ? (
         <div className="ds-chart__tip" style={{ left: tipLeft }}>
-          <div className="ds-chart__tip-time">{tipTime(hoverPoint.t)} UTC</div>
+          {/* Over more than a day and a half the hour alone is ambiguous: the day comes with it. */}
+          <div className="ds-chart__tip-time">{tMax - tMin > 36 * 3_600_000 ? dayTimeLabel(hoverPoint.t) : tipTime(hoverPoint.t)} UTC</div>
           {series.map(s => {
             const v = valueAt(s.points, hoverPoint.t);
             return v == null ? null : (

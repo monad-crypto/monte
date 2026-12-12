@@ -181,3 +181,106 @@ export type ControlPayload =
   | { command: "set_mode"; mode: string }
   | { command: "set_drawdown_params"; drawdown_reduce: number; drawdown_shutdown: number }
   | { command: "reset_high_water_mark" };
+
+// ---------- Simulations: what `strategy_simulation` wrote, as the backend serves it ----------
+
+/** One instrument's activity in a case, from the case's summary JSON. */
+export interface SimulationInstrumentStats {
+  ending_position?: number;
+  num_fills?: number;
+  /** Quote amount filled, all of it, passively and by crossing. */
+  volume?: number;
+  pass_volume?: number;
+  aggr_volume?: number;
+  num_submit_attempts?: number;
+  num_submit_rejects?: number;
+  num_cancel_attempts?: number;
+  num_cancel_rejects?: number;
+  min_position?: number;
+  max_position?: number;
+  ending_mark_price?: number;
+}
+
+export interface SimulationSummary {
+  pnl?: number;
+  closed_usd?: number;
+  /** Only for specs that list gas. */
+  gas_quote?: number;
+  pnl_after_gas?: number;
+  instr_stats?: Record<string, SimulationInstrumentStats>;
+}
+
+/** One case of a run: a strategy with one set of parameters over the run's window. */
+export interface SimulationCase {
+  id: string;
+  run_id: string;
+  name: string;
+  /** The strategy it simulates, as live strategies are named. */
+  strategy?: string;
+  instruments: string[];
+  start_ns: number;
+  end_ns: number;
+  summary: SimulationSummary;
+  /** The deepest fall from the high water mark, from the states. */
+  max_drawdown?: number;
+  /** PnL at a few dozen even steps, for a trend line. */
+  pnl_trend?: number[];
+  /** A live run of the same strategy covers the window. */
+  has_live?: boolean;
+}
+
+/** One spec run: its cases share the window and the market data. */
+export interface SimulationRun {
+  id: string;
+  spec?: string;
+  created_unix_ms?: number;
+  start_ns: number;
+  end_ns: number;
+  cases: SimulationCase[];
+}
+
+export interface SimulationList {
+  /** Where the backend reads results from. */
+  root?: string;
+  runs: SimulationRun[];
+}
+
+export interface SimulationState { timestamp_ns: number; pnl: number; drawdown: number; fair_value?: number }
+
+export interface SimulationFill {
+  timestamp_ns: number;
+  instrument: string;
+  side: "buy" | "sell";
+  price: number;
+  size: number;
+  /** Rested on the book, rather than crossed the spread. */
+  passive: boolean;
+  fee: number;
+  /** Net of the fee, marked to the fair value 16 seconds later. */
+  markout_16s?: number;
+}
+
+/** Order traffic in one hour. */
+export interface SimulationActivity { timestamp_ns: number; submits: number; cancels: number; rejects: number }
+
+export interface SimulationBreakdown { spread: number; adverse: number; fees: number; inventory: number }
+
+export interface SimulationDetail extends SimulationCase {
+  /** PnL and drawdown, cut down to a chartable number of points. */
+  states: SimulationState[];
+  /** How many states the case wrote, before they were cut down. */
+  states_total?: number;
+  /**
+   * The PnL taken apart, when the simulator wrote it, in quote currency:
+   * spread − adverse − fees + inventory = summary.pnl. Spread is the edge
+   * quoted against the fair value at each fill; adverse, what the price took
+   * back within 16s of the fills; inventory, everything else (holding the
+   * position through the price's moves). Gas, when there is any, is apart.
+   */
+  breakdown?: SimulationBreakdown;
+  fills: SimulationFill[];
+  activity: SimulationActivity[];
+  reject_reasons: { reason: string; count: number }[];
+  /** The live run over the same window, when there was one. */
+  live?: { strategy_id: string; points: { timestamp_ns: number; pnl: number }[]; fills?: number };
+}

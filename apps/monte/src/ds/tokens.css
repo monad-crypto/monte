@@ -165,7 +165,7 @@
   --color-overlay: rgba(0, 0, 0, 0.7);
   --color-border: rgba(255, 255, 255, 0.08);
   --color-border-strong: rgba(255, 255, 255, 0.15);
-  --color-divider: rgba(255, 255, 255, 0.08);
+  --color-divider: rgba(255, 255, 255, 0.05);
 
   --color-text: var(--gray-50);
   /* Subtle is used for the smallest labels (12px), so it still clears 4.5:1 on every surface;
@@ -212,6 +212,13 @@
   --chart-4: var(--blue-400);
   --chart-5: var(--pink-400);
   --chart-6: var(--amber-400);
+  /* Cases compared side by side: four hues that stay apart for every kind of
+     colour blindness (OKLab ΔE ≥ 8 between any two), so not chart 1–4, whose
+     brand and blue sit too close. */
+  --compare-1: var(--brand-400);
+  --compare-2: var(--orange-500);
+  --compare-3: var(--teal-400);
+  --compare-4: var(--amber-400);
   --chart-grid: rgba(255, 255, 255, 0.05);
   --chart-axis: var(--gray-500);
   --chart-neutral: var(--gray-400);
@@ -242,7 +249,7 @@
   --color-overlay: rgba(20, 20, 20, 0.35);
   --color-border: rgba(0, 0, 0, 0.08);
   --color-border-strong: rgba(0, 0, 0, 0.15);
-  --color-divider: rgba(0, 0, 0, 0.07);
+  --color-divider: rgba(0, 0, 0, 0.05);
   --shadow-card: none;
 
   --color-text: var(--gray-900);
@@ -289,6 +296,12 @@
   --chart-4: var(--blue-600);
   --chart-5: #c4458d;
   --chart-6: var(--amber-600);
+  /* The fourth is darker than amber 600, which an orange eye cannot tell
+     from orange 600; it is also drawn dashed. */
+  --compare-1: var(--brand-600);
+  --compare-2: var(--orange-600);
+  --compare-3: #1f9e9b;
+  --compare-4: #8a6d00;
   --chart-grid: rgba(0, 0, 0, 0.05);
   --chart-axis: var(--gray-400);
   /* A reference line (the mid price): visible at 3:1, quieter than text. */

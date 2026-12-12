@@ -22,3 +22,12 @@ test("never more ticks than asked for, give or take one", () => {
     assert.ok(ticks.length >= 2 && ticks.length <= 5, `${span}: ${ticks.length}`);
   }
 });
+
+test("timeTicks names the day for daily ticks and at midnight", () => {
+  const day = (text: string) => Date.parse(`2026-12-${text}Z`);
+  const daily = timeTicks(day("01T00:00:00"), day("08T00:00:00"), 4);
+  assert.ok(daily.ticks.map(daily.format).every(label => /^\d\d [A-Z][a-z]{2}$/.test(label)));
+  const hourly = timeTicks(day("01T18:00:00"), day("02T06:00:00"), 4);
+  assert.ok(hourly.ticks.map(hourly.format).includes("02 Dec"));
+  assert.ok(hourly.ticks.map(hourly.format).includes("18:00"));
+});
