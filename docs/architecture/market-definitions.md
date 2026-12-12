@@ -119,6 +119,7 @@ Venues that resolve their own markets, and the entry each lists:
 | CDC | `{"instrument_name": "BTC_USD"}` or `{"instrument_name": "BTCUSD-PERP"}` |
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |
+| Polymarket | `{"token_id": "<clob_token_id>"}`; named `POLYMARKET.<SLUG>_<OUTCOME>_<HASH8>` |
 | Upbit | `{"market": "KRW-BTC"}` |
 | Lighter | `{"market_index": 91}` |
 | Extended | `{"market": "BTC-USD"}` (perp) or `{"market": "BTCSPOT-USD"}` (spot) |

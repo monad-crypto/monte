@@ -1,10 +1,13 @@
 //! Wire parser for KuCoin UTA WebSocket V2 public channels (`obu` and `trade`).
 
 use crate::level_events::{Level, TradeExtra};
-use crate::recorder_common::{WsLevel, optional_bool_value, raw_field, raw_str};
+use crate::recorder_common::{
+    WsLevel, optional_bool_value, parse_buy_sell_side, raw_field, raw_str,
+};
 use crate::sequenced_obu::{ObuUpdate, ParsedMessage, ParsedTrade};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::types::Value;
+#[cfg(test)]
 use monte_core::Side;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -174,7 +177,7 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>
             .ok_or_else(|| anyhow!("KuCoin {topic} message missing d payload"))?;
         let trade: TradeData<'_> = serde_json::from_str(data.get())
             .with_context(|| format!("invalid KuCoin {topic} payload"))?;
-        let side = parse_side(&trade.side)?;
+        let side = parse_buy_sell_side("KuCoin", &trade.side)?;
         let price = parse_f64(&trade.price, "KuCoin trade price")?;
         let size = parse_f64(&trade.size, "KuCoin trade size")?;
         let trade_id = trade
@@ -231,14 +234,6 @@ fn parse_f64(raw: &str, label: &str) -> Result<f64> {
         bail!("non-finite {label} {raw:?}");
     }
     Ok(value)
-}
-
-fn parse_side(raw: &str) -> Result<Side> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "buy" => Ok(Side::Buy),
-        "sell" => Ok(Side::Sell),
-        other => bail!("unsupported KuCoin trade side {other:?}"),
-    }
 }
 
 /// KuCoin UTA timestamps (`M` and `P`) are Unix epoch nanoseconds, though

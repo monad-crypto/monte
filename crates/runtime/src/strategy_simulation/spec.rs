@@ -998,6 +998,7 @@ mod tests {
             "DB.EQUSM.SPY",
             "CDC.BTCUSD",
             "CDC.BTCUSDP",
+            "POLYMARKET.FED-JAN-2027_YES_01234567",
             "PYTH.METAL.XAUUSD",
         ] {
             let message = simulation_error(instrument);

@@ -89,8 +89,8 @@ A feed seeds in one of two ways:
   - Every other venue has a whole book coming within the minute, so its feed
     waits rather than pricing against whatever levels happen to have moved.
     Binance's diff-depth stream, Bitget's `books50`/`books` stream, CDC's book
-    stream, Gate's OBU stream, KuCoin's OBU stream, and Kraken's `book` channel
-    send level updates
+    stream, Gate's OBU stream, KuCoin's OBU stream, Kraken's `book` channel,
+    and Polymarket's CLOB `market` stream send level updates
     and book images both, and seed only from the images
     (`SourceExchange::feed_waits_for_a_snapshot`).
   - Enough absolute level quantities fill in the book around the touch, but
@@ -104,9 +104,10 @@ Seeding is not a latch:
 - A snapshot with no levels on either side means the recorder has lost the
   book, not that the book is empty. It leaves the feed unseeded until the next
   snapshot with levels.
-- The Binance diff-depth, Gate OBU, and KuCoin OBU recorders send one when a
-  diff goes missing, and drop level updates for that market until a fresh snapshot
-  restores the book, so the feed is invalid while the book is unknown.
+- The Binance diff-depth, CDC, Gate OBU, KuCoin OBU, and Polymarket recorders
+  send one when a diff goes missing or BBO verification fails, and drop level
+  updates for that market until a fresh snapshot restores the book, so the feed
+  is invalid while the book is unknown.
 - The Kraken recorder sends no such marker. When a book message fails its
   checksum it publishes that pair's trades alone until the snapshot its
   resubscribe brings replaces the book, so a seeded feed stays seeded and
@@ -165,7 +166,7 @@ stale when **no envelope has arrived for it** for longer than its limit:
 
 | Feed | Default limit | Why |
 | --- | --- | --- |
-| Off-chain venue (Binance, Bitget, Bybit, CDC, Coinbase, Extended, Gate, KuCoin, OKX, Kraken, Hyperliquid, Lighter, Travix, Upbit, Databento, HelloTrade, Pyth Pro) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
+| Off-chain venue (Binance, Bitget, Bybit, CDC, Coinbase, Extended, Gate, KuCoin, OKX, Kraken, Hyperliquid, Lighter, Polymarket, Travix, Upbit, Databento, HelloTrade, Pyth Pro) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
 | On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) | 90 s | The recorder publishes only blocks that touch the market, so a quiet market can send no update for minutes. It also publishes the whole book every minute of block time, which is the signal a healthy quiet feed always sends: one minute, plus the same 30 s. |
 
 In the committed fixture recordings, no off-chain venue feed goes longer than about
@@ -363,7 +364,8 @@ a known gap.
     market as it starts. Until then the feed stays valid on the old book.
   - A drop between the venue and the recorder: outside Binance diff-depth
     (`U`/`u`), Bitget (`seq`/`pseq`), CDC (`pu`/`u`), Gate OBU (`U`/`u`),
-    KuCoin OBU (`O`/`C`), and Kraken (CRC32 checksum), recorders do not check
+    KuCoin OBU (`O`/`C`), Kraken (CRC32 checksum), and Polymarket (reported
+    `best_bid`/`best_ask` verification), recorders do not check
     the venue's own sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (logged once per window,

@@ -635,6 +635,7 @@ class DeploymentServicesTests(unittest.TestCase):
             ("cdc_recorder", {"instrument_name": "BTC_USD"}, {"instrument_name": ""}),
             ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
             ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
+            ("polymarket_recorder", {"token_id": "6356300951"}, {"token_id": ""}),
             ("upbit_recorder", {"market": "KRW-BTC"}, {"market": ""}),
             ("extended_recorder", {"market": "BTC-USD"}, {"market": ""}),
             ("lighter_recorder", {"market_index": 91}, {"market_index": "91"}),

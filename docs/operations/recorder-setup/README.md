@@ -32,7 +32,7 @@ Related docs:
 
 | Venues | Missed data |
 | --- | --- |
-| Binance, Bitget, Bybit, CDC, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
+| Binance, Bitget, Bybit, CDC, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Polymarket, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
 | Crystal, KURU2, Perpl, UNIV3, UNIV4 *(on-chain)* | Backfillable from chain RPC; see [market data spec](../../reference/market-data-spec/README.md). |
 | Databento | Backfillable from Databento's historical API. |
 | Pyth Pro | Backfillable from Pyth Pro's REST history (`price/range`). |
@@ -58,7 +58,7 @@ Related docs:
 ### Config refresh
 
 Recorders with hot-reload support (Hyperliquid, Binance, Bitget, Bybit, CDC,
-Gate, KuCoin, OKX, Coinbase, Kraken, Upbit, and Lighter) poll the mtime of
+Gate, KuCoin, OKX, Coinbase, Kraken, Polymarket, Upbit, and Lighter) poll the mtime of
 `MARKET_DATA_RECORDED_INSTRUMENTS` every
 60 seconds (`MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS`;
 `0` disables):
@@ -116,6 +116,7 @@ segments fall back to `legacy-market.json`; see
 | [Travix](../../venues/market-data/travix.md) | `travix_recorder` | `symbol` |
 | [OKX](../../venues/market-data/okx.md) | `okx_recorder` | `inst_id` |
 | [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | `market_id` |
+| [Polymarket](../../venues/market-data/polymarket.md) | `polymarket_recorder` | `token_id` |
 | [UNIV3](../../venues/market-data/univ3.md) | `univ3_recorder` | `chain_id`, `pool_address` |
 | [UNIV4](../../venues/market-data/univ4.md) | `univ4_recorder` | `chain_id`, `pool_id`, pool key |
 | [Upbit](../../venues/market-data/upbit.md) | `upbit_recorder` | `market` |
@@ -189,7 +190,7 @@ currently open for writing.
 ## Busy Polling And CPU Pinning
 
 Off by default. Websocket recorders (Binance, Bitget, Bybit, CDC, Coinbase,
-Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit) accept two
+Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Polymarket, Upbit) accept two
 env vars that trade a dedicated core for lower latency:
 
 - `MARKET_DATA_BUSY_POLL=1`: spins the feed thread on the socket without

@@ -20,8 +20,9 @@ use crate::live_publish::{
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, normalize_symbol,
-    now_timestamp_ns, optional_bool_value, optional_long_value, optional_value, parse_decimal_f64,
-    periodic_images_enabled, raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
+    now_timestamp_ns, optional_bool_value, optional_long_value, optional_string_value,
+    optional_value, parse_decimal_f64, periodic_images_enabled, raw_bool, raw_field, raw_str,
+    timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -826,10 +827,6 @@ fn new_background(
 
 fn levels_from_ws(values: Vec<[WsStr<'_>; 2]>, field: &str) -> Result<Vec<Level>> {
     levels_from_string_pairs(VENUE, values, field)
-}
-
-fn optional_string_value(value: Option<String>) -> Value {
-    optional_value(value.map(Value::String))
 }
 
 fn optional_int_value(value: Option<i32>) -> Value {

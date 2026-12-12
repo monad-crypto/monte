@@ -360,6 +360,11 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("kucoin", "spot", "events", "BTC-USDT"), "KUCOIN.BTCUSDT", "events"),
             (("kucoin", "perp", "events", "XBTUSDTM"), "KUCOIN.BTCUSDTP", "events"),
             (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD", "events"),
+            (
+                ("polymarket", "events", "6356300951"),
+                "POLYMARKET.FED-JAN-2027_YES_01234567",
+                "events",
+            ),
             (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC", "events"),
             (("extended", "perp", "events", "BTCUSDCP"), "EXTENDED.BTCUSDCP", "events"),
             (("extended", "spot", "events", "BTCUSDC"), "EXTENDED.BTCUSDC", "events"),

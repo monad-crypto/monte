@@ -53,6 +53,7 @@ message" does not mean "whole book"; see
 | Gate | `spot.obu` / `futures.obu` (`ob.<PAIR>.50`) and `trades` | One 50-level venue snapshot on subscribe, then `U`/`u`-sequenced level deltas every ~20 ms; the recorder keeps the book and adds an image every minute | On subscribe and every minute | Up to 50 | Several |
 | KuCoin | UTA `obu` (`increment@10ms`) and `trade` | One 500-level venue snapshot on subscribe, then `O`/`C`-sequenced level updates every 10 ms; the recorder keeps the book and adds an image every minute | On subscribe and every minute | Up to 500 | Several |
 | Kraken | `book` at depth 1000 and `trade` | One venue snapshot of the book at that depth, then level changes, one or two levels a message. Every book message carries a CRC32 of the top ten levels a side; the recorder verifies its book against it and adds an image of that book every minute | On subscribe and every minute | About 123 on BTC, 112 on ETH, 4 on USDC | Several on BTC, where a third of the messages carry more than one, up to 17; usually one on ETH and USDC |
+| Polymarket | CLOB `market` channel (`book`, `price_change`, `last_trade_price`) | Full venue `book` snapshot on subscribe and after trade matches, plus absolute level changes (`price_change`) verified against reported `best_bid`/`best_ask` (coalescing same-timestamp multi-frame sweeps); the recorder adds an image of its book every minute | On subscribe, after matches, and every minute | About 400–660 on active 5m crypto markets | One |
 | Coinbase | `level2`, `market_trades`, and `heartbeats` | One venue snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
 | Lighter | `order_book/{market_index}` and `trade/{market_index}` | One venue snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
 | OKX | `books` and `trades` | One venue snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a venue snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
@@ -174,8 +175,9 @@ What the Engine keeps:
   wait for a book image, applies no trade to its book. Databento MBO
   (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
   not capped, waits for a book snapshot, and applies no trade to its book.
-- Shallow full-image level venues (HelloTrade, Hyperliquid, Upbit): not
-  capped, wait for a book image (HelloTrade also applies leading trades).
+- Shallow or bounded-range level venues (HelloTrade, Hyperliquid, Polymarket,
+  Upbit): not capped, wait for a book image (HelloTrade also applies leading
+  trades).
 - Pyth Pro resolves to `SourceExchange::Other`, as non-MBO Databento does: not
   capped, does not wait for a book image (every fresh quote is one), and has
   no trades to apply. The simulator refuses its instruments: they drive
@@ -194,3 +196,4 @@ What the Engine keeps:
 - [Kraken WebSocket v2 trade channel](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade)
 - [Lighter WebSocket reference](https://apidocs.lighter.xyz/docs/websocket-reference.md)
 - [OKX market data WebSocket channels](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel)
+- [Polymarket CLOB WebSocket market channel](https://docs.polymarket.com/developers/CLOB/websocket/market-channel)

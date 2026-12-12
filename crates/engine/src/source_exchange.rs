@@ -22,6 +22,7 @@ pub enum SourceExchange {
     Lighter,
     Okx,
     Perpl,
+    Polymarket,
     Crystal,
     HelloTrade,
     Travix,
@@ -74,6 +75,7 @@ impl SourceExchange {
             Some(("LIGHTER", _)) => Self::Lighter,
             Some(("OKX", _)) => Self::Okx,
             Some(("PERPL", _)) => Self::Perpl,
+            Some(("POLYMARKET", _)) => Self::Polymarket,
             Some(("CRYSTAL", _)) => Self::Crystal,
             Some(("HELLOTRADE", _)) => Self::HelloTrade,
             Some(("TRAVIX", _)) => Self::Travix,
@@ -113,6 +115,7 @@ impl SourceExchange {
             | Self::Kucoin
             | Self::Lighter
             | Self::Okx
+            | Self::Polymarket
             | Self::HelloTrade
             | Self::Travix
             | Self::Upbit
@@ -145,6 +148,7 @@ impl SourceExchange {
             | Self::Kucoin
             | Self::Lighter
             | Self::Okx
+            | Self::Polymarket
             | Self::HelloTrade
             | Self::Travix
             | Self::Univ3
@@ -156,7 +160,14 @@ impl SourceExchange {
 
     /// Whether this venue streams absolute level quantities for a book deep
     /// enough that a feed of it is worth capping, rather than the shallow
-    /// image Hyperliquid sends on every message.
+    /// image Hyperliquid sends on every message. A Coinbase ETH-USD book runs
+    /// to about 19,500 levels, and a Binance BTCUSDT perp book from the
+    /// diff-depth recorder to thousands, and a UNIV3 or UNIV4 pool's drawn
+    /// book to 501 levels a side. See `max_book_depth_bps` in
+    /// `docs/concepts/strategies/README.md`.
+    ///
+    /// A Binance recording from the 20-level partial stream takes the cap too,
+    /// but `MIN_RETAINED_LEVELS` never cuts it, so it does nothing there.
     pub fn caps_book_depth(&self) -> bool {
         match self {
             Self::Binance
@@ -178,6 +189,7 @@ impl SourceExchange {
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
+            | Self::Polymarket
             | Self::Crystal
             | Self::HelloTrade
             | Self::Upbit
@@ -188,7 +200,37 @@ impl SourceExchange {
 
     /// Whether a feed of this venue has a whole book coming without asking,
     /// so it waits for that rather than seeding from `LEVEL_UPDATES_TO_SEED`
-    /// level updates.
+    /// level updates, which would price against only the levels that moved
+    /// since the consumer connected. A venue that snapshots on subscribe
+    /// alone (Coinbase, Lighter, OKX) has nothing to wait for, so its level
+    /// updates still seed. So do Bybit's: its recorder has archived and
+    /// published an image of its merged book every minute since 2026-10-29,
+    /// but a replay of an older recording would wait for one that never
+    /// comes.
+    ///
+    /// This asks what the feed can count on arriving, not who sends it or how
+    /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
+    /// every book message, Binance's diff-depth recorder, Bitget's recorder,
+    /// CDC's book recorder, Extended's recorder (1-minute merged-book snapshots),
+    /// Gate's OBU recorder, KuCoin's OBU recorder, the Kraken recorder,
+    /// Polymarket's recorder, and the Travix recorder archive an image of their
+    /// own book every minute and publish it as a venue snapshot (Bitget's,
+    /// CDC's, Extended's, Gate's, KuCoin's, Kraken's, Polymarket's, and
+    /// Travix's from their first recording), and the order-keyed recorders and
+    /// the UNIV3 and UNIV4 recorders publish one a minute as a recorder
+    /// snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All three
+    /// wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
+    ///
+    /// Only Binance, Bitget, CDC, Extended, Gate, KuCoin, Kraken, Polymarket,
+    /// and Travix are held back by this. Every other venue answering true
+    /// publishes no level update for the seeding count to reach: the three
+    /// above send whole books alone, and an order-keyed venue's updates go
+    /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
+    /// Databento subscriptions send a whole book as every message, so `Other`
+    /// leaves them where they already were; Databento MBO (`XNAS.DBMBO.*`,
+    /// `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) maps
+    /// to `DatabentoMbo` and waits for a snapshot like every other order-keyed
+    /// venue.
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::AftermathPerps
@@ -204,6 +246,7 @@ impl SourceExchange {
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
+            | Self::Polymarket
             | Self::Crystal
             | Self::Travix
             | Self::Univ3
@@ -240,6 +283,7 @@ impl SourceExchange {
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
+            | Self::Polymarket
             | Self::Crystal
             | Self::Travix
             | Self::Univ3

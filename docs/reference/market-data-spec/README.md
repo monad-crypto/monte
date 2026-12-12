@@ -16,7 +16,7 @@ contributors changing a recorder, a venue parser, or replay. Read
 | Page | Covers |
 | --- | --- |
 | This page | Quantity conversion, the replay contract, and which clock replay runs on |
-| [Public Websocket Feeds](public-feeds.md) | The segment layout CDC, Hyperliquid, Coinbase, Kraken, and Upbit share |
+| [Public Websocket Feeds](public-feeds.md) | The segment layout CDC, Hyperliquid, Coinbase, Kraken, Polymarket, and Upbit share |
 | [On-chain Recording Engine](onchain-engine.md) | The shared on-chain loop: blocks, windows, snapshots, resume, live stream |
 
 - **Each venue's** events, segments, normalization, seeding, and settings are
@@ -137,6 +137,8 @@ nanoseconds:
 | **Extended** — book (`full`, `bbo`) | `receivedTimestampNs` | Envelope `ts` (ms; minute images use write time) | — (null) |
 | **Extended** — trades (`trades`) | `receivedTimestampNs` | Trade `T` (ms) | Envelope `ts` (ms) |
 | **OKX** — book & trades | `receivedTimestampNs` | `ts` (ms) | — (not archived separately) |
+| **Polymarket** — book (`book`, `price_change`) | `receivedTimestampNs` | `timestamp` (ms; minute images use write time) | — (not archived separately) |
+| **Polymarket** — trades (`last_trade_price`) | `receivedTimestampNs` | `timestamp` (ms) | — (not archived separately) |
 | **Travix** — book (`v1_orderbook`) | `receivedTimestampNs` | — (no venue timestamp on book frames; `timestampNs` stores receive/image time) | — (not archived separately) |
 | **Travix** — trades (`v1_trades`) | `receivedTimestampNs` | `timestamp` (ms; falls back to receive time if absent) | — (not archived separately) |
 | **Upbit** — book (`orderbook`) | `receivedTimestampNs` | `timestamp` (`tms`, ms) | `timestamp` (`tms`, ms) |

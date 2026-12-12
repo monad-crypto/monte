@@ -11,7 +11,7 @@
 
 use crate::{
     binance, bitget, bybit, cdc, coinbase, crystal, extended, gate, hellotrade, hyperliquid,
-    kraken, kucoin, kuru, kuru2, lighter, okx, perpl, travix, univ3, univ4,
+    kraken, kucoin, kuru, kuru2, lighter, okx, perpl, polymarket, travix, univ3, univ4,
 };
 use monte_execution::FeeBps;
 
@@ -102,6 +102,11 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // authenticated `/api/v1/account/fee-rates/{symbol}`). Simulations
         // must specify fees explicitly until a public schedule is confirmed.
         travix::VENUE => None,
+        // Polymarket fees vary per market (0% on many markets; nonlinear
+        // price-dependent taker fees `C * p * rate * (p * (1 - p))^exp` with
+        // maker rebates on fee-enabled markets, docs.polymarket.com, 2026-12),
+        // so there is no single flat bps default.
+        polymarket::VENUE => None,
         _ => None,
     }
 }
@@ -190,6 +195,7 @@ mod tests {
     fn non_trading_and_unknown_venues_have_no_default() {
         for instrument in [
             "DB.EQUSM.AAPL",
+            "POLYMARKET.TEST_YES_01234567",
             "PYTH.METAL.XAUUSD",
             "NOWHERE.BTCUSD",
             "BTCUSD",

@@ -47,6 +47,7 @@ pub mod nats_auth;
 pub mod okx;
 mod onchain;
 pub mod perpl;
+pub mod polymarket;
 pub mod process_lock;
 pub mod pyth;
 mod quantity_scaling;

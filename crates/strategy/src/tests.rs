@@ -6660,20 +6660,20 @@ fn runtime_reevaluates_only_rejected_actor_on_cancel_rejected_when_stopped() {
     );
 }
 
-/// A runner whose Quoter's bid and ask are resting, after which a lost diff
-/// empties the quoted book: the feed is unseeded and holds no levels.
-fn runner_with_resting_quotes_and_emptied_book() -> (
+/// A runner whose Quoter's bid and ask orders are resting, after which a lost
+/// diff empties the quoted book: the feed is unseeded and holds no levels.
+fn runner_with_resting_orders_and_emptied_book() -> (
     StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink>,
     Vec<InternalOrderId>,
 ) {
     let mut runner = runner_with_two_pending_quotes(RuntimeBuildOptions::new(0.01));
-    let quote_ids = runner
+    let order_ids = runner
         .venue
         .requests()
         .iter()
         .map(|request| request.internal_order_id().clone())
         .collect::<Vec<_>>();
-    for (index, id) in quote_ids.iter().enumerate() {
+    for (index, id) in order_ids.iter().enumerate() {
         runner.venue.push_event(OrderEvent::Accepted {
             timestamp: 6 + index as u64,
             internal_order_id: id.clone(),
@@ -6692,7 +6692,7 @@ fn runner_with_resting_quotes_and_emptied_book() -> (
         .unwrap();
     assert!(unseed_cycle.order_requests.is_empty());
     assert!(!runner.engine.feeds_valid());
-    (runner, quote_ids)
+    (runner, order_ids)
 }
 
 fn sent_cancel_ids(
@@ -6725,13 +6725,13 @@ fn recorded_cancel_ids(
         .collect()
 }
 
-/// A lost diff's empty snapshot leaves the quoted feed with no book; when the
-/// PnL mark then goes invalid, the pause cancels both quotes. Each cancel the
-/// venue is sent writes exactly one action record for that order, with an
-/// empty BBO, so a simulation's cancel count matches its actions.
+/// A lost diff's empty book snapshot leaves the quoted feed with no book; when
+/// the PnL mark then goes invalid, the pause cancels both resting orders. Each
+/// cancel sent to the venue writes exactly one action record for that order,
+/// with an empty BBO, so a simulation's cancel count matches its actions.
 #[test]
 fn runner_records_each_cancel_sent_while_the_quoted_book_is_empty() {
-    let (mut runner, quote_ids) = runner_with_resting_quotes_and_emptied_book();
+    let (mut runner, order_ids) = runner_with_resting_orders_and_emptied_book();
 
     let pause_cycle = runner
         .on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
@@ -6753,19 +6753,18 @@ fn runner_records_each_cancel_sent_while_the_quoted_book_is_empty() {
             .all(|request| matches!(request, OrderRequest::Cancel(_)))
     );
     let sent = sent_cancel_ids(&runner);
-    assert_eq!(sent, quote_ids);
+    assert_eq!(sent, order_ids);
     assert_eq!(recorded_cancel_ids(&runner), sent);
     for record in runner.post_trade_sink.records() {
         if let PostTradeRecord::Action(action) = record
             && action.action_type == ActionType::Cancel
         {
             assert_eq!(action.trigger_type, ActionTriggerType::MarketData);
-            assert_eq!(action.bbo.best_bid_price, None);
-            assert_eq!(action.bbo.best_ask_price, None);
+            assert_eq!(action.bbo, monte_post_trade::BboRecord::default());
         }
     }
 
-    // The orders are pending cancel: no second cancel, and no new quote while
+    // The orders are pending cancel: no second cancel, and no new order while
     // the feeds are invalid.
     let follow_up = runner
         .on_book_update(
@@ -6777,12 +6776,12 @@ fn runner_records_each_cancel_sent_while_the_quoted_book_is_empty() {
     assert_eq!(sent_cancel_ids(&runner).len(), 2);
 }
 
-/// A resting quote filled while its book is empty still writes its fill
-/// record, so a simulation's strategy and post-trade fill counts agree, and
-/// the cancels its order-event cycle sends are recorded too.
+/// A resting order filled while its book is empty still writes its fill record,
+/// so a simulation's strategy and post-trade fill counts agree, and the cancels
+/// its order-event cycle sends are recorded too.
 #[test]
 fn runner_records_a_fill_while_the_quoted_book_is_empty() {
-    let (mut runner, quote_ids) = runner_with_resting_quotes_and_emptied_book();
+    let (mut runner, order_ids) = runner_with_resting_orders_and_emptied_book();
     let fills_before = runner
         .post_trade_sink
         .records()
@@ -6794,7 +6793,7 @@ fn runner_records_a_fill_while_the_quoted_book_is_empty() {
         .engine
         .order_manager
         .orders()
-        .get(&quote_ids[0])
+        .get(&order_ids[0])
         .cloned()
         .unwrap();
     assert_eq!(bid.side, Side::Buy);
@@ -6824,7 +6823,7 @@ fn runner_records_a_fill_while_the_quoted_book_is_empty() {
         .collect::<Vec<_>>();
     assert_eq!(fills.len(), 1);
     assert_eq!(fills[0].internal_order_id, bid.internal_order_id);
-    assert_eq!(fills[0].bbo.best_bid_price, None);
+    assert_eq!(fills[0].bbo, monte_post_trade::BboRecord::default());
     assert_eq!(
         runner
             .engine
@@ -6832,15 +6831,23 @@ fn runner_records_a_fill_while_the_quoted_book_is_empty() {
             .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         400.0
     );
-    // The fill's own cycle sees the feed invalid, so it cancels both quotes
-    // rather than requoting, and each cancel has its record.
+    // The fill's own cycle sees the feed invalid, so it cancels both resting
+    // orders rather than placing new ones, and each cancel has its record.
     let submits = runner
         .venue
         .requests()
         .iter()
         .filter(|request| matches!(request, OrderRequest::Submit(_)))
         .count();
-    assert_eq!(submits, quote_ids.len());
-    assert_eq!(sent_cancel_ids(&runner), quote_ids);
+    assert_eq!(submits, order_ids.len());
+    assert_eq!(sent_cancel_ids(&runner), order_ids);
     assert_eq!(recorded_cancel_ids(&runner), sent_cancel_ids(&runner));
+    for record in runner.post_trade_sink.records() {
+        if let PostTradeRecord::Action(action) = record
+            && action.action_type == ActionType::Cancel
+        {
+            assert_eq!(action.trigger_type, ActionTriggerType::Fill);
+            assert_eq!(action.bbo, monte_post_trade::BboRecord::default());
+        }
+    }
 }

@@ -47,7 +47,8 @@ first for the simulation loop and latency. Level venues:
 | Level | Binance, Bitget, Bybit, Coinbase, Extended, Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX | Estimated from the levels ([Level Venues](level-venues.md)) |
 
 Strategy simulation rejects a simulator on any other instrument, including
-Databento (no queue model wired in), Upbit (market-data-only), and UNIV3 and
+Databento (no queue model wired in), CDC, KuCoin, Polymarket, and Upbit
+(market-data-only), and UNIV3 and
 UNIV4 pools, which fill against their curve rather than behind a queue.
 
 ## Queue Model

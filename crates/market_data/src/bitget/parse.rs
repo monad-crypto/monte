@@ -3,7 +3,7 @@
 
 use crate::level_events::{Level, LevelChange, LevelPayload};
 use crate::recorder_common::{
-    WsLevel, parse_decimal_f64, raw_field, raw_str, timestamp_ms_to_ns,
+    WsLevel, parse_buy_sell_side, parse_decimal_f64, raw_field, raw_str, timestamp_ms_to_ns,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use monte_core::Side;
@@ -158,14 +158,6 @@ fn parse_levels(raw: &[WsLevel<'_>], field: &str) -> Result<Vec<Level>> {
     Ok(levels)
 }
 
-fn parse_side(raw: &str) -> Result<Side> {
-    match raw {
-        "buy" | "BUY" => Ok(Side::Buy),
-        "sell" | "SELL" => Ok(Side::Sell),
-        other => bail!("unsupported Bitget trade side {other:?}"),
-    }
-}
-
 pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
     let trimmed = text.trim();
     if trimmed == "pong" || trimmed == "ping" {
@@ -265,7 +257,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                     venue_symbol: venue_symbol.to_string(),
                     timestamp_ns,
                     event_timestamp_ns,
-                    side: parse_side(entry.side)?,
+                    side: parse_buy_sell_side("Bitget", entry.side)?,
                     price: parse_decimal_f64("Bitget", entry.p, "trade price")?,
                     size: parse_decimal_f64("Bitget", entry.v, "trade size")?,
                     trade_id: entry.i.to_string(),
