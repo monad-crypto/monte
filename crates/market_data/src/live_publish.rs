@@ -113,8 +113,26 @@ impl LiveEnvelopeHeader {
         market_type: Option<&str>,
         publisher_session_id: &str,
     ) -> Self {
+        Self::for_market_channel(
+            exchange,
+            instrument,
+            market_type,
+            DEFAULT_CHANNEL,
+            publisher_session_id,
+        )
+    }
+
+    /// The header of a market's envelopes on `channel`.
+    pub fn for_market_channel(
+        exchange: &str,
+        instrument: &str,
+        market_type: Option<&str>,
+        channel: &str,
+        publisher_session_id: &str,
+    ) -> Self {
         let mut meta = LiveEnvelopeMeta::new(exchange, instrument, 0, publisher_session_id, 0, 0);
         meta.market_type = market_type.map(str::to_string);
+        meta.channel = channel.to_string();
         Self::new(&meta)
     }
 

@@ -53,6 +53,9 @@ pub(super) struct Config {
     pub(super) spot_rest_url: String,
     pub(super) usdm_rest_url: String,
     pub(super) snapshot_limit: u16,
+    /// Opt-in: subscribe to `<symbol>@bookTicker` and publish 1-level BBO
+    /// snapshots on `md.binance.<instrument_symbol>.bbo`. Defaults to `false`.
+    pub(super) record_book_ticker: bool,
     /// The one category this process records (`BINANCE_CATEGORY`), or every
     /// category when unset. Production runs one process per category, so a
     /// connection lost in one cannot hide behind the other keeping the process
@@ -108,6 +111,10 @@ impl Config {
             })
             .transpose()?
             .unwrap_or(depth_snapshot::DEFAULT_SNAPSHOT_LIMIT);
+        let record_book_ticker = env_var_any(&["BINANCE_RECORD_BOOK_TICKER"])
+            .map(|value| parse_record_book_ticker(&value))
+            .transpose()?
+            .unwrap_or(false);
         let http = depth_snapshot::http_client()?;
         let markets = binance::fetch_definitions(&http, &spot_rest_url, &usdm_rest_url, &recorded)
             .await
@@ -130,6 +137,7 @@ impl Config {
             spot_rest_url,
             usdm_rest_url,
             snapshot_limit,
+            record_book_ticker,
             category,
             markets,
         })
@@ -147,6 +155,7 @@ impl Config {
                     self.book_stream,
                     self.depth_levels,
                     &self.depth_interval,
+                    self.record_book_ticker,
                     symbol,
                 )
             })
@@ -176,11 +185,29 @@ impl Config {
     }
 }
 
+/// Parse `BINANCE_RECORD_BOOK_TICKER`: accepts `true`/`1` and `false`/`0`
+/// (case-insensitive, trimmed), rejecting anything else.
+pub(super) fn parse_record_book_ticker(value: &str) -> Result<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        other => bail!(
+            "invalid BINANCE_RECORD_BOOK_TICKER {other:?}; expected true, false, 1, or 0"
+        ),
+    }
+}
+
+/// The `@bookTicker` stream name for `symbol`.
+pub(super) fn book_ticker_stream(symbol: &str) -> String {
+    format!("{}@bookTicker", symbol.to_ascii_lowercase())
+}
+
 /// The streams one market subscribes to.
 pub(super) fn market_streams(
     book_stream: BookStream,
     depth_levels: u16,
     depth_interval: &str,
+    record_book_ticker: bool,
     symbol: &str,
 ) -> Vec<String> {
     let symbol = symbol.to_ascii_lowercase();
@@ -188,7 +215,11 @@ pub(super) fn market_streams(
         BookStream::Diff => format!("{symbol}@depth@{depth_interval}"),
         BookStream::Partial => format!("{symbol}@depth{depth_levels}@{depth_interval}"),
     };
-    vec![book, format!("{symbol}@trade")]
+    let mut streams = vec![book, format!("{symbol}@trade")];
+    if record_book_ticker {
+        streams.push(book_ticker_stream(&symbol));
+    }
+    streams
 }
 
 /// The entries of the recorded instruments file: category and symbol, each
@@ -271,5 +302,47 @@ impl BinanceCategory {
             binance::Category::Spot => Self::Spot,
             binance::Category::Perp => Self::Usdm,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_record_book_ticker_flag() {
+        for truthy in ["true", "TRUE", " 1 ", "1"] {
+            assert!(parse_record_book_ticker(truthy).unwrap(), "{truthy}");
+        }
+        for falsy in ["false", "FALSE", " 0 ", "0"] {
+            assert!(!parse_record_book_ticker(falsy).unwrap(), "{falsy}");
+        }
+        for invalid in ["", "yes", "no", "on", "2", "truth"] {
+            assert!(parse_record_book_ticker(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn market_streams_appends_book_ticker_only_when_enabled() {
+        assert_eq!(
+            market_streams(BookStream::Diff, 20, "100ms", false, "BTCUSDT"),
+            vec!["btcusdt@depth@100ms", "btcusdt@trade"]
+        );
+        assert_eq!(
+            market_streams(BookStream::Diff, 20, "100ms", true, "BTCUSDT"),
+            vec!["btcusdt@depth@100ms", "btcusdt@trade", "btcusdt@bookTicker"]
+        );
+        assert_eq!(
+            market_streams(BookStream::Partial, 20, "100ms", false, "ETHUSDT"),
+            vec!["ethusdt@depth20@100ms", "ethusdt@trade"]
+        );
+        assert_eq!(
+            market_streams(BookStream::Partial, 20, "100ms", true, "ETHUSDT"),
+            vec![
+                "ethusdt@depth20@100ms",
+                "ethusdt@trade",
+                "ethusdt@bookTicker"
+            ]
+        );
     }
 }

@@ -129,6 +129,7 @@ Shared recorder runtime settings, supervision, and spool rules: [Live Recording 
   | `BINANCE_DEPTH_SNAPSHOT_LIMIT` | `1000` | Levels per side for diff-stream REST snapshots |
   | `BINANCE_DEPTH_LEVELS` | `20` | Levels per side for `partial` stream |
   | `BINANCE_DEPTH_INTERVAL` | `100ms` | Depth stream push interval |
+  | `BINANCE_RECORD_BOOK_TICKER` | `false` | `true`/`1` subscribes to `<symbol>@bookTicker` and publishes valid 1-level `BookSnapshot` envelopes on `md.binance.<symbol>.bbo` (live stream only; `default` channel and Avro archive unchanged; opt in per instrument via `feed_overrides.<instrument>.channel: "bbo"` in [Config Schema](../../reference/config-schema.md#runtime-config)) |
   | `BINANCE_SPOT_WS_URL` | `wss://stream.binance.com:9443` | Spot WebSocket URL |
   | `BINANCE_USDM_WS_URL` | `wss://fstream.binance.com/public` | USD-M WebSocket URL (`BINANCE_PERP_WS_URL` alias) |
   | `BINANCE_WS_URL` | *(none)* | Fallback for both WebSocket URLs |
@@ -214,6 +215,26 @@ Combined streams (`/stream?streams=...`) wrap each message as `{"stream": "<name
 | `pu` | no | yes | Previous message's `u` | Equal to prior `u` in all 4,272 messages checked | Archived as `previousFinalUpdateId` |
 | `b`, `a` | no | yes | `[price, quantity]` levels, best first | | Archived as `payload.bids`, `payload.asks` |
 | `st` | no | yes | Undocumented | Always `1` | Archived as `st` |
+
+#### Book ticker fields (`@bookTicker`, opt-in)
+
+Subscribed only when `BINANCE_RECORD_BOOK_TICKER` is `true` or `1`. Published on
+the `.bbo` live stream channel (`md.binance.<symbol>.bbo`) as a 1-level
+`BookSnapshot`; not written to the Avro archive. Crossed (`bid > ask`) or
+non-positive/non-finite ticks are dropped with a warning without affecting the
+`default` book or archive.
+
+| Field | Spot | USD-M | Meaning | Recorder |
+| --- | --- | --- | --- | --- |
+| `e` | no | yes | Event type, `bookTicker` | Checked as known, dropped |
+| `u` | yes | yes | Order book update id | Published as `source_sequence` |
+| `s` | yes | yes | Symbol | Normalized to route to the market's `.bbo` batcher |
+| `ps` | no | yes | Pair | Checked as known, dropped |
+| `b`, `B` | yes | yes | Best bid price and quantity | Published as the single bid level (must be finite and positive) |
+| `a`, `A` | yes | yes | Best ask price and quantity | Published as the single ask level (must be finite, positive, and `>= b`) |
+| `T` | no | yes | Transaction time | Published as `event_ts_ns` (falls back to `E`, then receive time on spot) |
+| `E` | no | yes | Event time | Fallback for `event_ts_ns` if `T` is absent |
+| `st` | no | yes | Undocumented | Checked as known, dropped |
 
 #### Aggregate trades (`@aggTrade`, not subscribed)
 
