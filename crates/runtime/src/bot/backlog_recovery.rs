@@ -144,15 +144,14 @@ impl<V: LiveVenue> LiveRuntime<V> {
             return Ok(Some(cycles));
         }
 
-        // Non-stale envelopes prove the recorder is alive right now; record
-        // them in `FeedSilence` so off-chain feeds waiting up to 60s for a
-        // periodic snapshot do not trip the 30s silence timer.
-        self.feed_silence
-            .heard_envelope(&self.runner.engine.market_data, envelope, now);
-
         // Old and fresh publishers can interleave during a queued burst. Wait
-        // for one complete freshness window before reseeding any feed.
+        // for one complete freshness window before reseeding any feed. Record
+        // non-stale discarded envelopes in `FeedSilence` so off-chain feeds
+        // waiting for a snapshot do not trip the 30s silence timer; admitted
+        // envelopes (`Ok(None)`) are recorded once in `on_envelope`.
         if now.saturating_sub(self.backlog_recovery.last_stale_ns) < quiet_ns {
+            self.feed_silence
+                .heard_envelope(&self.runner.engine.market_data, envelope, now);
             self.backlog_recovery.discarded += 1;
             return Ok(Some(cycles));
         }
@@ -162,6 +161,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
             self.backlog_recovery.cancels_drained = true;
         }
         if !self.backlog_recovery.cancels_drained {
+            self.feed_silence
+                .heard_envelope(&self.runner.engine.market_data, envelope, now);
             self.backlog_recovery.discarded += 1;
             return Ok(Some(cycles));
         }
@@ -213,6 +214,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 .then_some(update)
             });
             let Some(update) = snapshot_update else {
+                self.feed_silence
+                    .heard_envelope(&self.runner.engine.market_data, envelope, now);
                 self.backlog_recovery.discarded += 1;
                 return Ok(Some(cycles));
             };

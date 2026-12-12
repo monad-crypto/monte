@@ -831,6 +831,12 @@ fn overdue_timer_preempts_busy_feed_without_triggering_feed_silence() {
     drive_live(&mut runtime, &mut feed, &comms, &settings, "test").unwrap();
     assert_eq!(feed.reads, 1);
     assert!(
+        runtime
+            .next_preemptible_timer_ns()
+            .is_some_and(|next| next >= BASE_NS + 35_000 * MS),
+        "overdue markout timer should have preempted the busy feed and caught up to now"
+    );
+    assert!(
         runtime.runner.engine.feeds_valid(),
         "overdue timer preemption must not mark a feed silent while packets are queued"
     );
@@ -1095,6 +1101,14 @@ fn backlog_recovery_incremental_venue_resumes_without_snapshot_and_handles_bound
     between_messages(&mut runtime, &comms, &mut stats).unwrap();
     assert_eq!(runtime.open_order_count(), 0);
 
+    // Also verify that if the feed was marked stale before resuming, the
+    // admitted envelope is not double-recorded in FeedSilence (which would
+    // skip `update_feed_age` and leave the feed stuck stale).
+    runtime
+        .runner
+        .engine
+        .market_data
+        .set_feed_stale(&instrument, true);
     let exact_boundary = stale_recv + 2_000 * MS;
     clock.advance_to(exact_boundary);
     let fresh_trade = ParsedEnvelope {
@@ -1113,7 +1127,10 @@ fn backlog_recovery_incremental_venue_resumes_without_snapshot_and_handles_bound
     assert_eq!(runtime.backlog_recovery.gapped_count(), 0);
     assert!(!runtime.backlog_recovery.is_draining());
     runtime.on_envelope(fresh_trade, exact_boundary).unwrap();
-    assert!(runtime.runner.engine.feeds_valid());
+    assert!(
+        runtime.runner.engine.feeds_valid(),
+        "admitted envelope must run update_feed_age and clear stale state"
+    );
     assert_eq!(
         runtime
             .runner

@@ -1016,7 +1016,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
     /// overdue on venues that opt in (`prioritizes_overdue_timers()`).
     /// Excludes `feed_silence` (must not judge a feed silent while its packets
     /// are waiting on the socket) and `release_cycle_due` (`Some(0)` sentinel).
-    fn next_preemptible_timer_ns(&self) -> Option<u64> {
+    pub(super) fn next_preemptible_timer_ns(&self) -> Option<u64> {
         earliest_ns([
             self.event_loop.next_live_clock_ns(),
             self.runner.engine.next_deadline_ns(),
