@@ -114,7 +114,7 @@ Shared recorder runtime settings, supervision, and spool rules: [Live Recording 
 MARKET_DATA_ROOT/polymarket/events/<token_id>/YYYY/MM/DD/<start>_<end>.avro
 ```
 
-- Example: `polymarket/events/680365523289402212777539161929193033256950430613224179496882687630311948288/2026/12/11/1796977860579569000_1796977956299790000.avro`.
+- Example: `polymarket/events/680365523289402212777539161929193033256950430613224179496882687630311948288/2026/12/11/1796977860579569000_1796977890572629000.avro`.
 - **Schema:** [polymarket_market_event.avsc](../../../crates/market_data/schemas/polymarket_market_event.avsc), replayed via `crates/market_data/src/replay/polymarket.rs` and the shared `level_archive` reader.
 - **Public venue docs:** [Polymarket CLOB WebSocket market channel](https://docs.polymarket.com/developers/CLOB/websocket/market-channel) · [Polymarket CLOB REST API](https://docs.polymarket.com/developers/CLOB/introduction).
 

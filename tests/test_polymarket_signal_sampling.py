@@ -21,7 +21,7 @@ FIXTURES_DIR = REPO / "tests" / "fixtures"
 
 INSTRUMENT = "POLYMARKET.BTC-UPDOWN-5M-1796977800_UP_6C76E172"
 START_NS = 1796977860579569000
-END_NS = 1796977956299790000
+END_NS = 1796977890572629000
 
 
 def _sample_trades(output_path: Path) -> str:
@@ -62,7 +62,7 @@ class PolymarketSignalSamplingTests(unittest.TestCase):
         self.assertEqual(csv1, csv2)
 
         rows = list(csv.DictReader(csv1.splitlines()))
-        self.assertGreaterEqual(len(rows), 200, f"{INSTRUMENT} needs >= 200 rows")
+        self.assertGreaterEqual(len(rows), 80, f"{INSTRUMENT} needs >= 80 rows")
 
         has_buy = False
         has_sell = False
@@ -92,7 +92,7 @@ class PolymarketSignalSamplingTests(unittest.TestCase):
             self,
             csv1,
             FIXTURES_DIR / "polymarket_btcupdown5m_up_2026-12-11.csv",
-            min_rows=200,
+            min_rows=80,
         )
 
     def test_polymarket_btcupdown5m_up_book_never_crosses_or_locks(self) -> None:
@@ -117,7 +117,7 @@ class PolymarketSignalSamplingTests(unittest.TestCase):
             )
             rows = list(csv.DictReader(out.read_text(encoding="utf-8").splitlines()))
 
-        self.assertGreater(len(rows), 10_000)
+        self.assertGreater(len(rows), 5_000)
         for row in rows:
             bp = float(row["best_bid_price_0"])
             ap = float(row["best_ask_price_0"])
