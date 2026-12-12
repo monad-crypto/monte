@@ -102,6 +102,7 @@ update 0
   update_type:             LevelUpdate
   instrument:              KURU2.MONUSDC
   timestamp:               1782068416994000000 [2026-06-21T19:00:16.994000000Z]
+  venue_timestamp:         -
   source_event_type:       ...
   side:                    Buy
   price:                   0.123456
@@ -121,7 +122,9 @@ book instrument=KURU2.MONUSDC top_10:
   update.
 - `updates`: all updates in the packet, not just those matching the filter.
 - `update N`: display-local index among printed updates in the packet.
-- `timestamp`: nanoseconds and ISO-8601 UTC.
+- `timestamp`: replay/receive timestamp in nanoseconds and ISO-8601 UTC.
+- `venue_timestamp`: venue matching-engine/event timestamp when populated (`-`
+  otherwise, e.g. on chain).
 - The book is printed after the update is applied.
 - Level `0` is the innermost level on both sides. Asks print from farther
   levels toward the best ask; bids from the best bid outward.

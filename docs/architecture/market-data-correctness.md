@@ -235,6 +235,18 @@ Before accepting a new feed:
       changes, or periodic snapshots.
 - [ ] Snapshot and sequence-gap recovery behavior confirmed.
 - [ ] Hard invariants run on an active fixture window.
+- [ ] `feed_replay` run on a few seconds of data and output inspected against
+      expectations: level books do not print `orders=[...]` while
+      order-by-order books print real order IDs summing to `total`;
+      `timestamp` and `venue_timestamp` are populated (where the venue
+      provides them) and monotonic in nanoseconds; both sides populate
+      promptly without locked/crossed books or lingering zero-quantity levels;
+      `qty_before`/`qty_after` match book transitions; prices and quantities
+      use the right quote/base units; `trade_side` matches aggressor direction
+      against the book (and opposite-side reduction in the same packet for
+      combined feeds); `update_type`, `source_event_type`, and venue-specific
+      metadata fields are populated; and atomic events stay grouped in one
+      packet.
 - [ ] Locked/crossed examples, if any, inspected with `feed_replay`.
 - [ ] Trade-direction mismatches inspected against the pre-trade book.
 - [ ] Volume and update-rate statistics compared with source expectations.

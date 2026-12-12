@@ -124,10 +124,30 @@
   `src/monte/deployment/services.py`, `src/monte/deployment/cpu_isolation.py`,
   and `supportedExchanges` in `data-dashboard/index.html`.
 - Validate against a live recording before opening a PR: commit a short live
-  fixture under `tests/fixtures/market_data/<venue>/`, confirm deterministic
-  `feed_replay` and book/trade invariants (no crossed or locked books,
-  monotonic depth spreads, trade notional/size reconciliation), and add a
-  `tests/test_<venue>_signal_sampling.py` fixture test.
+  fixture under `tests/fixtures/market_data/<venue>/`, run `feed_replay` on a
+  few seconds of data and inspect the output to confirm it matches
+  expectations:
+  - book granularity: level books do not print `orders=[...]`, while
+    order-by-order books do print real venue order IDs (no stray
+    `aggregate:...` entries) whose quantities sum to `total`;
+  - timestamps: `timestamp` is monotonic in the right unit (nanoseconds) and
+    `venue_timestamp` is populated where the venue provides one;
+  - book state and updates: both sides populate promptly with plausible depth
+    and spreads, the book is never locked or crossed, `qty_before`/`qty_after`
+    match the book transition, and zero-quantity levels are removed;
+  - units and trades: prices, book quantities, and `trade_size` are in the
+    expected quote/base units (e.g. contract multipliers applied), and
+    `trade_side` is the aggressor side (`Buy` near/at ask, `Sell` near/at bid,
+    and reducing opposite-side liquidity in the same packet for combined
+    trade+book feeds);
+  - update types, metadata, and packets: `update_type` and `source_event_type`
+    match the feed model, venue-specific fields (such as on-chain
+    `block_number`/`transaction_index`/`log_index`/`transaction_hash` or
+    `trade_id`/`owner`/`maker`) are populated when available, and atomic venue
+    events stay grouped in one packet (`updates: N`).
+  Confirm deterministic replay and book/trade invariants (no crossed or locked
+  books, monotonic depth spreads, trade notional/size reconciliation), and add
+  a `tests/test_<venue>_signal_sampling.py` fixture test.
 - Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
   example one generated from the production services config (currently under
   `recorders`, as `monte-recorder-<name>.service`). Then confirm
