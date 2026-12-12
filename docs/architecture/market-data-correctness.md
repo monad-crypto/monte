@@ -246,7 +246,8 @@ Before accepting a new feed:
       against the book (and opposite-side reduction in the same packet for
       combined feeds); `update_type`, `source_event_type`, and venue-specific
       metadata fields are populated; and atomic events stay grouped in one
-      packet.
+      packet. Include a few packets of `feed_replay` output when reporting back
+      to the user on the integration.
 - [ ] Locked/crossed examples, if any, inspected with `feed_replay`.
 - [ ] Trade-direction mismatches inspected against the pre-trade book.
 - [ ] Volume and update-rate statistics compared with source expectations.

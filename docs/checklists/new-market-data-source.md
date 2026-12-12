@@ -145,9 +145,12 @@
     `block_number`/`transaction_index`/`log_index`/`transaction_hash` or
     `trade_id`/`owner`/`maker`) are populated when available, and atomic venue
     events stay grouped in one packet (`updates: N`).
-  Confirm deterministic replay and book/trade invariants (no crossed or locked
-  books, monotonic depth spreads, trade notional/size reconciliation), and add
-  a `tests/test_<venue>_signal_sampling.py` fixture test.
+  When reporting back to the user on the integration, include a few packets of
+  `feed_replay` output so the normalized updates and resulting book can be
+  reviewed directly. Confirm deterministic replay and book/trade invariants (no
+  crossed or locked books, monotonic depth spreads, trade notional/size
+  reconciliation), and add a `tests/test_<venue>_signal_sampling.py` fixture
+  test.
 - Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
   example one generated from the production services config (currently under
   `recorders`, as `monte-recorder-<name>.service`). Then confirm
