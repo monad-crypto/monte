@@ -76,6 +76,7 @@ impl App {
                         config: market.clone(),
                         instrument: market.instrument(),
                         l2_book: None,
+                        l2_timestamp_ns: None,
                         book: HyperliquidBookState::default(),
                         live: LiveBatcher::new(
                             publisher.clone(),
@@ -243,6 +244,7 @@ impl App {
                 config: market.clone(),
                 instrument: market.instrument(),
                 l2_book: None,
+                l2_timestamp_ns: None,
                 book: HyperliquidBookState::default(),
                 live: LiveBatcher::new(
                     self.publisher.clone(),
@@ -369,7 +371,16 @@ impl App {
             );
         };
         let timestamp_ns = timestamp_ms_to_ns(VENUE, diff.time)?;
+        // A subscription may deliver its snapshot and then the last diff
+        // that produced that same state. Applying it again corrupts indexes.
+        if market
+            .l2_timestamp_ns
+            .is_some_and(|previous| timestamp_ns <= previous)
+        {
+            return Ok(());
+        }
         l2_book.apply_diff(VENUE, &diff.removed, &diff.levels)?;
+        market.l2_timestamp_ns = Some(timestamp_ns);
         let (bids, asks) = l2_book.to_levels();
         let event = HyperliquidEvent {
             timestamp_ns,
@@ -402,6 +413,7 @@ impl App {
             .map(level_from_ws)
             .collect::<Result<Vec<_>>>()?;
         market.l2_book = Some(L2StreamBook::from_snapshot(&bids, &asks));
+        market.l2_timestamp_ns = Some(timestamp_ns);
         // Unlike trades, book snapshots are not dropped as older than the
         // lookback: a quiet market's initial l2 snapshot may carry an older
         // venue timestamp, and dropping it leaves the book unseeded.
@@ -490,6 +502,8 @@ struct MarketRuntime {
     /// The raw `l2` channel book state (untouched by `bbo`), so index-based
     /// removals in `WsL2Diff.r` always refer to the previous `l2` message.
     l2_book: Option<L2StreamBook>,
+    /// A startup diff can repeat the state already represented by its snapshot.
+    l2_timestamp_ns: Option<i64>,
     /// The book as replay builds it, so the live stream publishes every
     /// change a replayed book shows, `bbo` corrections included.
     book: HyperliquidBookState,
