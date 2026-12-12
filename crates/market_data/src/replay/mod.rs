@@ -7,6 +7,7 @@
 mod binance;
 mod bitget;
 mod bybit;
+pub mod candles;
 mod cdc;
 mod coinbase;
 pub(crate) mod continuation;

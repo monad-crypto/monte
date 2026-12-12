@@ -18,6 +18,7 @@ use monte_venues::kuru::{KuruExecutionLimits, KuruMarket};
 pub mod binance;
 pub mod bot;
 pub mod bybit;
+pub mod candle_replay;
 pub mod coinbase;
 pub mod crystal;
 pub mod extended;
