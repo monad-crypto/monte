@@ -191,8 +191,8 @@ pub struct DecisionContextRecord {
 
 impl DecisionContextRecord {
     /// `book` is `None` for a feed holding no levels, as after a lost diff's
-    /// empty snapshot: its cancels and fills still happen, so their records
-    /// carry an empty BBO rather than being dropped.
+    /// empty book snapshot: its cancels and fills still happen, so their
+    /// records carry an empty BBO rather than being dropped.
     pub fn new(
         strategy_id: impl Into<StrategyId>,
         prod_strategy_id: u64,

@@ -78,7 +78,7 @@ Each action record includes:
 - Side, price, quantity, order type, and time-in-force.
 - Instrument position at action time (`position_instr`).
 - Value and `is_valid` of the Actor's fair-value Signal.
-- Best bid, best bid quantity, best ask, and best ask quantity.
+- Best bid, best bid quantity, best ask, and best ask quantity, when available.
 - Live only: when the data behind it was received and when the order went
   out; see [Latency Timestamps](#latency-timestamps).
 
@@ -128,7 +128,8 @@ and post-trade edge. Each fill record includes:
 - Fee amount.
 - Instrument position after the fill (`position_instr_after_fill`).
 - That Actor's fair value and its `is_valid` at fill time.
-- Best bid, best bid quantity, best ask, and best ask quantity at fill time.
+- Best bid, best bid quantity, best ask, and best ask quantity at fill time,
+  when available.
 
 Fill edge uses the same sign convention as
 [order-generation edge](../concepts/actors/README.md#edge-and-position-skew):
