@@ -499,22 +499,34 @@ mod tests {
     /// systemd stops recorder units with SIGINT, and SIGTERM is the other
     /// usual stop. Each has to reach the recorder's loop, which then finalizes
     /// its files, rather than kill the process before it can.
-    #[tokio::test]
-    async fn a_stop_signal_reaches_the_recorder_loop_instead_of_killing_it() {
-        let mut shutdown = ShutdownSignal::new().expect("signal handlers");
-        for signal in ["-INT", "-TERM"] {
-            let status = {
-                let _guard = crate::test_env::spawning();
-                std::process::Command::new("kill")
-                    .args([signal, &std::process::id().to_string()])
-                    .status()
-                    .expect("kill")
-            };
-            assert!(status.success());
-            tokio::time::timeout(Duration::from_secs(5), shutdown.recv())
-                .await
-                .unwrap_or_else(|_| panic!("{signal} did not reach the loop"));
-        }
+    ///
+    /// The signals go to the whole test process, so they would also stop any
+    /// recorder another test is running. Recorder tests hold the environment
+    /// lock while they run; holding it here keeps the signals out of them.
+    #[test]
+    fn a_stop_signal_reaches_the_recorder_loop_instead_of_killing_it() {
+        crate::test_env::with_env(&[], || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let mut shutdown = ShutdownSignal::new().expect("signal handlers");
+                for signal in ["-INT", "-TERM"] {
+                    let status = {
+                        let _guard = crate::test_env::spawning();
+                        std::process::Command::new("kill")
+                            .args([signal, &std::process::id().to_string()])
+                            .status()
+                            .expect("kill")
+                    };
+                    assert!(status.success());
+                    tokio::time::timeout(Duration::from_secs(5), shutdown.recv())
+                        .await
+                        .unwrap_or_else(|_| panic!("{signal} did not reach the loop"));
+                }
+            });
+        });
     }
 
     #[test]

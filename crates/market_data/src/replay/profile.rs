@@ -1,3 +1,5 @@
+//! Profiling counters for historical market data replay.
+
 use monte_engine::MarketDataPacket;
 use monte_signals::TimedCounter;
 use std::fmt::Write as _;
@@ -17,15 +19,19 @@ pub(crate) struct HistoricalReplayProfile {
 }
 
 impl HistoricalReplayProfile {
-    pub(crate) fn enabled(&self) -> bool {
+    pub(super) fn enabled(&self) -> bool {
         self.enabled
     }
 
-    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+    pub(super) fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
-    pub(crate) fn record_instrument_load(&mut self, elapsed: Duration, packets: &[MarketDataPacket]) {
+    pub(super) fn record_instrument_load(
+        &mut self,
+        elapsed: Duration,
+        packets: &[MarketDataPacket],
+    ) {
         self.instrument_load.record(elapsed);
         self.instruments_loaded += 1;
         self.packets_emitted += packets.len() as u64;
@@ -35,20 +41,20 @@ impl HistoricalReplayProfile {
             .sum::<u64>();
     }
 
-    pub(crate) fn record_avro_read(&mut self, elapsed: Duration, raw_events_loaded: usize) {
+    pub(super) fn record_avro_read(&mut self, elapsed: Duration, raw_events_loaded: usize) {
         self.avro_read.record(elapsed);
         self.raw_events_loaded += raw_events_loaded as u64;
     }
 
-    pub(crate) fn record_packet_normalize(&mut self, elapsed: Duration) {
+    pub(super) fn record_packet_normalize(&mut self, elapsed: Duration) {
         self.packet_normalize.record(elapsed);
     }
 
-    pub(crate) fn record_packet_merge(&mut self, elapsed: Duration) {
+    pub(super) fn record_packet_merge(&mut self, elapsed: Duration) {
         self.packet_merge.record(elapsed);
     }
 
-    pub(crate) fn merge_from(&mut self, other: Self) {
+    pub(super) fn merge_from(&mut self, other: Self) {
         self.instrument_load.count += other.instrument_load.count;
         self.instrument_load.total += other.instrument_load.total;
         self.avro_read.count += other.avro_read.count;
@@ -63,7 +69,7 @@ impl HistoricalReplayProfile {
         self.updates_emitted += other.updates_emitted;
     }
 
-    pub(crate) fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         let mut output = String::new();
         writeln!(&mut output, "historical_replay:").expect("write to string");
         writeln!(

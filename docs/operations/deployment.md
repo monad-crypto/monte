@@ -471,6 +471,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Lighter | `lighter_recorder` | `{"market_index": 91}` | Hot-reloads |
 | Travix | `travix_recorder` | `{"symbol": "BTC-USDC"}` | Hot-reloads |
 | Databento | `databento_recorder` | `{"raw_symbol": "SPY"}` | Within `DATABENTO_DATASET` |
+| Pyth Pro | `pyth_recorder` | `{"pyth_lazer_id": 346, "comment": "PYTH.METAL.XAUUSD"}` | Within `PYTH_PRO_CHANNEL`; `"comment"` is optional and ignored |
 | HelloTrade | `hellotrade_recorder` | `{"native_id": "BTC"}` | Same name used in strategy venue config |
 | Kuru, KURU2, Crystal | `kuru_recorder`, `kuru2_recorder`, `crystal_recorder` | `{"market_address": "0x...", "comment": "KURU2.MONUSDC"}` | `"comment"` is optional and ignored |
 | Perpl | `perpl_recorder` | `{"market_id": 10, "comment": "PERPL.BTCP"}` | `"comment"` is optional and ignored |

@@ -33,6 +33,9 @@ use std::collections::BTreeMap;
 /// - **Lighter:** some trades' venue time is seconds before they arrive, not
 ///   when they matched.
 /// - **On chain and HelloTrade:** replay carries no venue time.
+/// - **Pyth Pro:** a price feed, not a venue to trade on; its venue time is
+///   when publishers last moved the price, which lags its tick time by the
+///   whole carry-forward while a market is closed.
 /// - **Travix:** `v1_orderbook` snapshots and deltas carry no venue timestamp
 ///   (only `v1_trades` carries a `timestamp`), so receive time is the only
 ///   common clock across book and trades.

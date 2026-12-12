@@ -49,6 +49,7 @@ and OKX, and one per Databento `(dataset, schema)` subscription).
 | Websocket, level-based | Binance, Bitget, Bybit, CDC, Coinbase, Gate, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
 | Websocket, level-based | HelloTrade | Its own archive writer | No |
 | Market-data API | Databento | `RotatingAvroWriter`; `databento_backfill` for history | Yes, through the historical API |
+| Market-data API, quotes only | [Pyth Pro](../venues/market-data/pyth.md) | `RotatingAvroWriter`; `pyth_backfill` for history | Yes, through the REST history API |
 | On-chain, order-by-order | Crystal, KURU2, Perpl | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
 | On-chain, levels drawn from a pool | UNIV3, UNIV4 | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
 
@@ -143,6 +144,9 @@ book.
 - **Hyperliquid, non-MBO Databento (`MBP-1`, `CMBP-1`, `MBP-10`), HelloTrade,
   and Upbit** receive a full top-N book on every book message, so every message
   is an image.
+- **Pyth Pro** sends one quote (best bid and ask) per feed per channel tick;
+  every fresh quote is a top-of-book image, and a carried-forward tick changes
+  nothing.
 - **Coinbase, OKX, and Lighter** send one snapshot, on subscribe. Replay
   builds their books from level updates and holds them invalid until enough
   have arrived.

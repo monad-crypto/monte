@@ -10,8 +10,8 @@ Related docs:
 - [Recording](../../architecture/recording.md) — why the recording contract is
   shaped this way.
 - [Finalizer And Repair](repair.md) — recovering files left open by a crash.
-- [Data Backfill](../data-backfill/README.md) — backfilling on-chain venues and
-  Databento.
+- [Data Backfill](../data-backfill/README.md) — backfilling on-chain venues,
+  Databento, and Pyth Pro.
 - [Host Tuning](../host-tuning.md) — CPU weights, CPU isolation, and off-thread
   segment compaction.
 
@@ -35,6 +35,7 @@ Related docs:
 | Binance, Bitget, Bybit, CDC, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
 | Crystal, KURU2, Perpl, UNIV3, UNIV4 *(on-chain)* | Backfillable from chain RPC; see [market data spec](../../reference/market-data-spec/README.md). |
 | Databento | Backfillable from Databento's historical API. |
+| Pyth Pro | Backfillable from Pyth Pro's REST history (`price/range`). |
 
 - **Kuru (v1)** is retired and no longer recorded (archived segments still
   replay).
@@ -105,6 +106,7 @@ segments fall back to `legacy-market.json`; see
 | [Crystal](../../venues/market-data/crystal.md) | `crystal_recorder` | `market_address` |
 | [Databento](../../venues/market-data/databento.md) / [NASDAQ](../../venues/market-data/nasdaq.md) / [NYSE](../../venues/market-data/nyse.md) / [NYSE Arca](../../venues/market-data/arca.md) / [Cboe BZX (BATS)](../../venues/market-data/bats.md) / [Cboe EDGX](../../venues/market-data/edgx.md) / [IEX](../../venues/market-data/iex.md) | `databento_recorder` | `raw_symbol` |
 | [HelloTrade](../../venues/market-data/hellotrade.md) | `hellotrade_recorder` | `native_id` |
+| [Pyth Pro](../../venues/market-data/pyth.md) | `pyth_recorder` | `pyth_lazer_id` |
 | [Hyperliquid](../../venues/market-data/hyperliquid.md) | `hyperliquid_recorder` | `coin` |
 | [Kraken](../../venues/market-data/kraken.md) | `kraken_recorder` | `pair` |
 | [KuCoin](../../venues/market-data/kucoin.md) | `kucoin_recorder` | `category`, `symbol` |

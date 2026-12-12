@@ -682,6 +682,8 @@ def env_example(config: DeploymentConfig) -> str:
         "# MONTE_MANIFEST_DATE=2026-06-21",
         "# Databento live client key. Required only for Databento recorders.",
         "# DATABENTO_API_KEY=replace-me",
+        "# Pyth Pro access token. Required only for Pyth recorders.",
+        "# PYTH_PRO_API_KEY=replace-me",
     ]
     if config.rclone_config_path:
         lines.append(f"RCLONE_CONFIG={config.rclone_config_path}")

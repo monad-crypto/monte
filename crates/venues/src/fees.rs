@@ -29,8 +29,8 @@ const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
 }
 
 /// `instrument`'s default fees, or `None` where there is no fee to default
-/// to: a venue that is not a trading venue (Databento), or one this does not
-/// know.
+/// to: a venue that is not a trading venue (Databento, Pyth), or one this
+/// does not know.
 pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
     let instrument = monte_core::canonical_id(instrument);
     let (venue, symbol) = instrument.split_once('.')?;
@@ -182,6 +182,7 @@ mod tests {
     fn non_trading_and_unknown_venues_have_no_default() {
         for instrument in [
             "DB.EQUSM.AAPL",
+            "PYTH.METAL.XAUUSD",
             "NOWHERE.BTCUSD",
             "BTCUSD",
             "TRAVIX.BTCUSDCP",

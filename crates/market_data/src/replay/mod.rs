@@ -23,12 +23,16 @@ mod okx;
 pub(crate) mod onchain;
 #[cfg(feature = "profiling")]
 mod profile;
+mod pyth;
 mod receive_time;
 pub(crate) mod recorded_markets;
 pub(crate) mod segments;
 mod size_rules;
 mod travix;
 mod upbit;
+
+#[cfg(feature = "profiling")]
+pub(crate) use profile::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 
 /// For the Binance recorder's replay-seeding test.
 #[cfg(test)]
@@ -71,10 +75,7 @@ use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
-#[cfg(feature = "profiling")]
-pub(crate) use profile::{
-    HistoricalReplayProfile, record_replay_avro_read, replay_profile_start,
-};
+use pyth::PythHistoricalSource;
 use receive_time::ReceiveClock;
 use travix::TravixHistoricalSource;
 use upbit::UpbitHistoricalSource;
@@ -529,6 +530,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "COINBASE" => CoinbaseHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            monte_venues::pyth::VENUE => PythHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

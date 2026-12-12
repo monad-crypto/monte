@@ -41,4 +41,5 @@ changes the recorder.
 | [Cboe EDGX](edgx.md) (via Databento) | Off-chain | Levels, order by order | No |
 | [IEX](iex.md) (via Databento) | Off-chain | Top of book | No |
 | [Databento blended markets](databento.md) (`EQUS.MINI`) | Off-chain | Top of book | No |
+| [Pyth Pro](pyth.md) (price feed) | Off-chain | Top of book (aggregate, no sizes) | No |
 | [Kuru](kuru.md) (retired; archived data only) | Monad | Order by order | No |

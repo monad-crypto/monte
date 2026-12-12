@@ -38,8 +38,11 @@ class ExchangeBackfillDefinition:
     block_based: bool = True
     writer_finalizes_segments: bool = False
     # Cargo package that builds `binary`: on-chain venues backfill with their
-    # recorder; Databento has a separate historical-API binary.
+    # recorder; Databento and Pyth have separate historical-API binaries.
     package: str = RECORDER_PACKAGE
+    # The variable that tells the writer which archive a staged run will be
+    # promoted into, so it can check what is recorded there.
+    archive_root_env: str | None = None
 
 
 EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
@@ -108,6 +111,19 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
         block_based=False,
         writer_finalizes_segments=True,
         package=BACKFILL_PACKAGE,
+    ),
+    # Pyth Pro's REST history; PYTH_PRO_API_KEY comes from the caller's
+    # environment, and PYTH_PRO_CHANNEL must match the channel recorded in
+    # the archive, which the writer reads from PYTH_PRO_ARCHIVE_ROOT.
+    "pyth": ExchangeBackfillDefinition(
+        exchange="pyth",
+        binary="pyth_backfill",
+        data_subdir="pyth",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+        archive_root_env="PYTH_PRO_ARCHIVE_ROOT",
     ),
     "kuru": ExchangeBackfillDefinition(
         exchange="kuru",
@@ -640,6 +656,8 @@ def _writer_env(
         env["SEGMENT_SECONDS"] = str(request.segment_seconds)
     if request.rpc_url is not None:
         env["RPC_URL"] = request.rpc_url
+    if definition.archive_root_env is not None:
+        env[definition.archive_root_env] = str(request.market_data_root)
     env.update(definition.extra_env)
     return env
 

@@ -44,6 +44,7 @@ message" does not mean "whole book"; see
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
 | Databento | `MBP-1` (EQUS.MINI, IEXG.TOPS), `CMBP-1` (XNAS.BASIC), `MBP-10` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH, XNYS.PILLAR, EDGX.PITCH) + `Trades`; or `MBO` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH, XNYS.PILLAR, EDGX.PITCH) | A venue snapshot of the top 1 or 10 levels every time (`MBP-1`/`CMBP-1`/`MBP-10`), or order-by-order updates with minute recorder book snapshots (`MBO`) | Every book message (`MBO`: on start and every minute) | Not measured | One |
+| Pyth Pro | `stream`, one channel (`fixed_rate@200ms` by default) | One aggregate quote per feed per tick: best bid, best ask and price, with no sizes; a tick whose price was not regenerated carries the last one forward | Every fresh quote (top of book only, at a nominal size) | 5 at `fixed_rate@200ms` | None: Pyth sends no trades |
 | HelloTrade | `orderbook` and `trades` | A venue snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
 | Hyperliquid | `l2`, `bbo`, and `trades` (`l2Book` before 2026-12-09) | Initial 20-level venue snapshot then ~540 ms diffs, materialized by the recorder into full `L2Book` images; once seeded, each `bbo` emits compact level deltas for the top | Every `L2Book` (~540 ms; ~5.4 s before 2026-12-09) | About 4 on ETH, 2 on MON | Several |
 | Upbit | `orderbook` and `trade` | A venue snapshot of the top 30 levels a side, every time | Every book message | About 10 | One |
@@ -175,6 +176,10 @@ What the Engine keeps:
   not capped, waits for a book snapshot, and applies no trade to its book.
 - Shallow full-image level venues (HelloTrade, Hyperliquid, Upbit): not
   capped, wait for a book image (HelloTrade also applies leading trades).
+- Pyth Pro resolves to `SourceExchange::Other`, as non-MBO Databento does: not
+  capped, does not wait for a book image (every fresh quote is one), and has
+  no trades to apply. The simulator refuses its instruments: they drive
+  Signals only.
 
 ## Public venue documentation
 
