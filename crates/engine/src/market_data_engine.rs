@@ -1,27 +1,20 @@
 use crate::feeds::{FeedIndex, Feeds};
 use crate::market_data::*;
+#[cfg(feature = "profiling")]
+pub use crate::profile::MarketDataEngineProfile;
 use monte_config::{FeedConfig, FeedSettings, SignalConfig};
 use monte_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use monte_feed::{
     BookUpdate, CrossingEvidence, DEFAULT_MAX_BOOK_DEPTH_BPS, Feed, FeedBookUpdate,
-    FeedMultiLevelBookUpdate, FeedTradeUpdate, MultiLevelBookUpdate, OrderBookUpdate,
-    StaleOrderRemoval, TradeUpdate,
+    FeedMultiLevelBookUpdate, FeedScalarUpdate, FeedTradeUpdate, MultiLevelBookUpdate,
+    OrderBookUpdate, ScalarUpdate, StaleOrderRemoval, TradeUpdate,
 };
 use monte_signals::{
     BuildError as SignalGraphBuildError, OwnRestingOrders, SignalGraph, SignalNotification,
     SignalRegistry, SignalSnapshot,
 };
-#[cfg(feature = "profiling")]
-use monte_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
-#[cfg(feature = "profiling")]
-use monte_signals::{
-    format_profile_duration as format_duration, format_profile_ns as format_ns,
-    write_indented_profile_counter_line, write_profile_counter_line as write_counter_line,
-};
 use serde_json::Value;
 use std::collections::BTreeMap;
-#[cfg(feature = "profiling")]
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "profiling")]
 use std::time::{Duration, Instant};
@@ -38,6 +31,10 @@ pub enum MarketDataEngineCycle {
     },
     Trade {
         update: TradeCycleUpdate,
+        signal_notifications: Vec<SignalNotification>,
+    },
+    Scalar {
+        update: ScalarCycleUpdate,
         signal_notifications: Vec<SignalNotification>,
     },
 }
@@ -100,6 +97,23 @@ pub struct TradeCycleUpdate {
 
 impl From<FeedTradeUpdate<'_>> for TradeCycleUpdate {
     fn from(update: FeedTradeUpdate<'_>) -> Self {
+        Self {
+            instrument: update.feed.instrument().clone(),
+            update: update.update,
+        }
+    }
+}
+
+/// The scalar update a cycle applied, without the feed it left, as for
+/// [`TradeCycleUpdate`].
+#[derive(Clone, Debug)]
+pub struct ScalarCycleUpdate {
+    pub instrument: InstrumentId,
+    pub update: ScalarUpdate,
+}
+
+impl From<FeedScalarUpdate<'_>> for ScalarCycleUpdate {
+    fn from(update: FeedScalarUpdate<'_>) -> Self {
         Self {
             instrument: update.feed.instrument().clone(),
             update: update.update,
@@ -176,6 +190,20 @@ impl CycleSink<'_> {
             }),
         }
     }
+
+    fn scalar(
+        &mut self,
+        update: FeedScalarUpdate<'_>,
+        signal_notifications: Vec<SignalNotification>,
+    ) {
+        match self {
+            Self::Notifications(all) => append_notifications(all, signal_notifications),
+            _ => self.keep(update.feed, || MarketDataEngineCycle::Scalar {
+                update: update.into(),
+                signal_notifications,
+            }),
+        }
+    }
 }
 
 /// Append `notifications` to `all`, taking the `Vec` when `all` is empty.
@@ -193,6 +221,7 @@ impl MarketDataEngineCycle {
             Self::Book { update, .. } => update.timestamp,
             Self::MultiLevelBook { update, .. } => update.timestamp,
             Self::Trade { update, .. } => update.update.timestamp,
+            Self::Scalar { update, .. } => update.update.timestamp,
         }
     }
 
@@ -209,6 +238,10 @@ impl MarketDataEngineCycle {
             | Self::Trade {
                 signal_notifications,
                 ..
+            }
+            | Self::Scalar {
+                signal_notifications,
+                ..
             } => signal_notifications,
         }
     }
@@ -218,6 +251,7 @@ impl MarketDataEngineCycle {
             Self::Book { update, .. } => &update.instrument,
             Self::MultiLevelBook { update, .. } => &update.instrument,
             Self::Trade { update, .. } => &update.instrument,
+            Self::Scalar { update, .. } => &update.instrument,
         }
     }
 
@@ -232,6 +266,10 @@ impl MarketDataEngineCycle {
                 ..
             }
             | Self::Trade {
+                signal_notifications,
+                ..
+            }
+            | Self::Scalar {
                 signal_notifications,
                 ..
             } => signal_notifications,
@@ -251,6 +289,10 @@ impl MarketDataEngineCycle {
             | Self::Trade {
                 signal_notifications,
                 ..
+            }
+            | Self::Scalar {
+                signal_notifications,
+                ..
             } => signal_notifications,
         }
     }
@@ -267,254 +309,6 @@ pub fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<S
         notifications.extend(cycle.into_signal_notifications());
     }
     notifications
-}
-
-#[cfg(feature = "profiling")]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MarketDataEngineProfile {
-    enabled: bool,
-    pub packets: TimedCounter,
-    pub packet_updates: u64,
-    pub book_snapshots: TimedCounter,
-    pub book_updates: TimedCounter,
-    pub order_book_updates: TimedCounter,
-    pub trade_updates: TimedCounter,
-    pub after_packets: TimedCounter,
-    pub feed_apply: TimedCounter,
-    pub feed_mutate: TimedCounter,
-    pub signal_graph_book: TimedCounter,
-    pub signal_graph_trade: TimedCounter,
-    pub signal_graph_after_packet: TimedCounter,
-}
-
-#[cfg(feature = "profiling")]
-impl MarketDataEngineProfile {
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    fn record_packet(&mut self, update_count: usize, elapsed: Duration) {
-        self.packets.record(elapsed);
-        self.packet_updates += update_count as u64;
-    }
-
-    pub fn summary(&self, signal_graph: &SignalGraphProfile) -> String {
-        let mut output = String::new();
-        writeln!(&mut output, "profile:").expect("write to string");
-        write_counter_line(&mut output, "packets", &self.packets);
-        writeln!(&mut output, "  packet_updates: {}", self.packet_updates)
-            .expect("write to string");
-        write_counter_line(&mut output, "book_snapshots", &self.book_snapshots);
-        write_counter_line(&mut output, "book_updates", &self.book_updates);
-        write_counter_line(&mut output, "order_book_updates", &self.order_book_updates);
-        write_counter_line(&mut output, "trade_updates", &self.trade_updates);
-        write_counter_line(&mut output, "after_packets", &self.after_packets);
-        write_counter_line(&mut output, "feed_apply", &self.feed_apply);
-        write_counter_line(&mut output, "feed_mutate", &self.feed_mutate);
-        write_counter_line(&mut output, "signal_graph_book", &self.signal_graph_book);
-        write_counter_line(&mut output, "signal_graph_trade", &self.signal_graph_trade);
-        write_counter_line(
-            &mut output,
-            "signal_graph_after_packet",
-            &self.signal_graph_after_packet,
-        );
-        writeln!(&mut output, "signal_graph:").expect("write to string");
-        write_counter_line(&mut output, "book_updates", &signal_graph.book_updates);
-        write_counter_line(&mut output, "trade_updates", &signal_graph.trade_updates);
-        write_counter_line(&mut output, "after_packets", &signal_graph.after_packets);
-        write_counter_line(&mut output, "feed_callbacks", &signal_graph.feed_callbacks);
-        write_counter_line(&mut output, "signal_updates", &signal_graph.signal_updates);
-        write_counter_line(
-            &mut output,
-            "signal_valid_updates",
-            &signal_graph.signal_valid_updates,
-        );
-        write_counter_line(
-            &mut output,
-            "context_refresh",
-            &signal_graph.context_refresh,
-        );
-        writeln!(
-            &mut output,
-            "  context_refresh_skipped: {}",
-            signal_graph.context_refresh_skipped
-        )
-        .expect("write to string");
-        write_counter_line(
-            &mut output,
-            "after_packet_callbacks",
-            &signal_graph.after_packet_callbacks,
-        );
-        write_counter_line(
-            &mut output,
-            "after_packet_signal_changes",
-            &signal_graph.after_packet_signal_changes,
-        );
-        write_event_phase_profile(
-            &mut output,
-            "signal_graph_book_phases",
-            &signal_graph.book_event,
-        );
-        write_event_phase_profile(
-            &mut output,
-            "signal_graph_trade_phases",
-            &signal_graph.trade_event,
-        );
-
-        let mut signal_rows = signal_graph
-            .signals
-            .iter()
-            .filter_map(|(id, profile)| {
-                let count = profile.feed_callbacks.count
-                    + profile.signal_updates.count
-                    + profile.signal_valid_updates.count
-                    + profile.after_packet_callbacks.count
-                    + profile.after_packet_signal_changes.count;
-                let total = profile.feed_callbacks.total
-                    + profile.signal_updates.total
-                    + profile.signal_valid_updates.total
-                    + profile.after_packet_callbacks.total
-                    + profile.after_packet_signal_changes.total;
-                (count > 0).then_some((id, profile, count, total))
-            })
-            .collect::<Vec<_>>();
-        signal_rows.sort_by(|left, right| {
-            right
-                .3
-                .cmp(&left.3)
-                .then_with(|| left.0.as_str().cmp(right.0.as_str()))
-        });
-
-        if !signal_rows.is_empty() {
-            writeln!(&mut output, "signals:").expect("write to string");
-            for (id, profile, count, total) in signal_rows {
-                writeln!(
-                    &mut output,
-                    "  {id}: count={count} total={} avg={}",
-                    format_duration(total),
-                    format_average(total, count),
-                )
-                .expect("write to string");
-                write_indented_profile_counter_line(
-                    &mut output,
-                    4,
-                    "feed_callbacks",
-                    &profile.feed_callbacks,
-                );
-                write_indented_profile_counter_line(
-                    &mut output,
-                    4,
-                    "signal_updates",
-                    &profile.signal_updates,
-                );
-                write_indented_profile_counter_line(
-                    &mut output,
-                    4,
-                    "signal_valid_updates",
-                    &profile.signal_valid_updates,
-                );
-                write_indented_profile_counter_line(
-                    &mut output,
-                    4,
-                    "after_packet_callbacks",
-                    &profile.after_packet_callbacks,
-                );
-                write_indented_profile_counter_line(
-                    &mut output,
-                    4,
-                    "after_packet_signal_changes",
-                    &profile.after_packet_signal_changes,
-                );
-            }
-        }
-        output
-    }
-}
-
-#[cfg(feature = "profiling")]
-fn write_event_phase_profile(output: &mut String, label: &str, profile: &SignalEventPhaseProfile) {
-    writeln!(output, "{label}:").expect("write to string");
-    write_counter_line(output, "subscriber_clone", &profile.subscriber_clone);
-    write_counter_line(
-        output,
-        "subscriber_set_build",
-        &profile.subscriber_set_build,
-    );
-    write_counter_line(output, "order_clone", &profile.order_clone);
-    write_counter_line(output, "subscriber_scan", &profile.subscriber_scan);
-    write_counter_line(output, "context_build", &profile.context_build);
-    write_counter_line(output, "feed_callback", &profile.feed_callback);
-    write_counter_line(
-        output,
-        "feed_context_refresh",
-        &profile.feed_context_refresh,
-    );
-    write_counter_line(output, "feed_record_update", &profile.feed_record_update);
-    write_counter_line(output, "dependency_total", &profile.dependency_total);
-    write_counter_line(
-        output,
-        "dependency_order_clone",
-        &profile.dependency_order_clone,
-    );
-    write_counter_line(output, "dependency_clone", &profile.dependency_clone);
-    write_counter_line(
-        output,
-        "dependency_dirty_check",
-        &profile.dependency_dirty_check,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_context_build",
-        &profile.dependency_value_context_build,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_callback",
-        &profile.dependency_value_callback,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_context_refresh",
-        &profile.dependency_value_context_refresh,
-    );
-    write_counter_line(
-        output,
-        "dependency_value_record_update",
-        &profile.dependency_value_record_update,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_context_build",
-        &profile.dependency_valid_context_build,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_callback",
-        &profile.dependency_valid_callback,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_context_refresh",
-        &profile.dependency_valid_context_refresh,
-    );
-    write_counter_line(
-        output,
-        "dependency_valid_record_update",
-        &profile.dependency_valid_record_update,
-    );
-}
-
-#[cfg(feature = "profiling")]
-fn format_average(total: Duration, count: u64) -> String {
-    if count == 0 {
-        "n/a".to_owned()
-    } else {
-        format_ns(total.as_nanos() / u128::from(count))
-    }
 }
 
 /// Owns feed state and the signal graph for normalized market-data packets.
@@ -611,7 +405,21 @@ impl MarketDataEngine {
             .with_max_book_depth_bps(self.max_book_depth_bps_for(&instrument))
             .with_level_updates_seed(level_updates_seed(&instrument));
         self.signal_graph.apply_feed_subscriptions(&mut feed);
+        let subs = feed.subscriptions();
+        let scalar_only = !subs.scalar_update_subscribers().is_empty()
+            && subs.book_update_subscribers().is_empty()
+            && subs.trade_update_subscribers().is_empty();
+        feed.set_seed_on_scalar(scalar_only);
         self.feeds.push(feed);
+    }
+
+    /// Override whether `instrument`'s feed may seed from a finite scalar
+    /// update when no book updates have arrived. Strategies disable this on
+    /// instruments whose order book an actor reads directly.
+    pub fn set_feed_seed_on_scalar(&mut self, instrument: &InstrumentId, seed_on_scalar: bool) {
+        if let Some(index) = self.feeds.index_of(instrument) {
+            self.feeds.at_mut(index).set_seed_on_scalar(seed_on_scalar);
+        }
     }
 
     /// Tells this engine apart from every other in the process.
@@ -851,6 +659,9 @@ impl MarketDataEngine {
             MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
                 self.apply_trade_update(instrument, update, evidence, out);
             }
+            MarketDataUpdatePayload::Scalar(update) => {
+                self.apply_scalar_update(instrument, update, out);
+            }
             MarketDataUpdatePayload::OrderLifecycle(update) => match update {},
         }
         if !now_notifications.is_empty() {
@@ -984,13 +795,22 @@ impl MarketDataEngine {
         let instrument = snapshot.instrument.clone();
         #[cfg(feature = "profiling")]
         let mutate_start = self.profile.enabled().then(Instant::now);
-        // A snapshot replaces the book, so the feed's own settings have to
-        // be carried over rather than rebuilt at their defaults.
+        // A snapshot replaces the book, so the feed's own settings and scalars
+        // have to be carried over rather than reset.
+        let (scalars, seed_on_scalar) = {
+            let existing = self.feeds.at_mut(index);
+            (
+                std::mem::take(existing.scalars_mut()),
+                existing.seed_on_scalar(),
+            )
+        };
         let max_book_depth_bps = self.max_book_depth_bps_for(&instrument);
         let mut feed = Feed::from_levels(instrument.clone(), snapshot.bids, snapshot.asks)
             .with_curves(snapshot.curves.as_deref())
+            .with_scalars(scalars)
             .with_max_book_depth_bps(max_book_depth_bps)
-            .with_level_updates_seed(level_updates_seed(&instrument));
+            .with_level_updates_seed(level_updates_seed(&instrument))
+            .with_seed_on_scalar(seed_on_scalar);
         self.signal_graph.apply_feed_subscriptions(&mut feed);
         #[cfg(feature = "profiling")]
         if let Some(mutate_start) = mutate_start {
@@ -1229,6 +1049,54 @@ impl MarketDataEngine {
                 .record(update_start.elapsed());
         }
         out.book(feed_update, signal_notifications);
+    }
+
+    pub fn on_scalar_update(&mut self, update: ScalarUpdate) -> MarketDataEngineCycle {
+        let instrument = self.feed_index(&update.instrument);
+        self.one_cycle(|engine, out| engine.apply_scalar_update(instrument, update, out))
+    }
+
+    fn apply_scalar_update(
+        &mut self,
+        instrument: FeedIndex,
+        update: ScalarUpdate,
+        out: &mut CycleSink<'_>,
+    ) {
+        #[cfg(feature = "profiling")]
+        let profiling_enabled = self.profile.enabled();
+        #[cfg(feature = "profiling")]
+        let update_start = profiling_enabled.then(Instant::now);
+        #[cfg(feature = "profiling")]
+        let feed_start = profiling_enabled.then(Instant::now);
+        {
+            let feed = self.feeds.at_mut(instrument);
+            #[cfg(feature = "profiling")]
+            let mutate_start = profiling_enabled.then(Instant::now);
+            feed.apply_scalar_update(&update);
+            #[cfg(feature = "profiling")]
+            if let Some(mutate_start) = mutate_start {
+                self.profile.feed_mutate.record(mutate_start.elapsed());
+            }
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(feed_start) = feed_start {
+            self.profile.feed_apply.record(feed_start.elapsed());
+        }
+        let feed_update = FeedScalarUpdate::new(self.feeds.at(instrument), update);
+        #[cfg(feature = "profiling")]
+        let signal_graph_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.signal_graph.on_scalar_update(&feed_update);
+        #[cfg(feature = "profiling")]
+        if let Some(signal_graph_start) = signal_graph_start {
+            self.profile
+                .signal_graph_scalar
+                .record(signal_graph_start.elapsed());
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(update_start) = update_start {
+            self.profile.scalar_updates.record(update_start.elapsed());
+        }
+        out.scalar(feed_update, signal_notifications);
     }
 
     pub fn on_after_packet(&mut self) -> Vec<SignalNotification> {
@@ -1574,6 +1442,7 @@ mod depth_cap_tests {
                 InstrumentId::from(instrument),
                 FeedSettings {
                     max_book_depth_bps: Some(bps),
+                    ..Default::default()
                 },
             )])));
         }
@@ -1741,6 +1610,10 @@ mod now_ns_tests {
                     ..
                 }
                 | MarketDataEngineCycle::Trade {
+                    signal_notifications,
+                    ..
+                }
+                | MarketDataEngineCycle::Scalar {
                     signal_notifications,
                     ..
                 } => signal_notifications,
@@ -2025,5 +1898,203 @@ mod packet_signal_notifications_tests {
             }
             assert_eq!(direct.feeds, by_cycles.feeds);
         }
+    }
+}
+
+#[cfg(test)]
+mod scalar_feed_tests {
+    use super::*;
+    use monte_feed::{FeedBookLevel, ScalarUpdate};
+    use monte_signals::SignalValue;
+    use serde_json::json;
+
+    #[test]
+    fn scalar_only_feed_seeds_on_finite_value_and_feed_health_gates_feed_is_valid() {
+        let instrument = InstrumentId::from("EXT_MODEL.MONUSDC");
+        let signal_id = SignalId::from("ExternalScalar:fair");
+        let configs: Vec<SignalConfig> = vec![
+            serde_json::from_value(json!({
+                "id": "ExternalScalar:fair",
+                "type": "ExternalScalar",
+                "instrument": "EXT_MODEL.MONUSDC",
+                "key": "fair"
+            }))
+            .unwrap(),
+        ];
+        let mut engine = MarketDataEngine::from_signal_configs(
+            &configs,
+            vec![instrument.clone()],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        assert!(engine.feeds[&instrument].seed_on_scalar());
+        assert!(!engine.feed_is_valid(&instrument));
+        assert!(!engine.signal_snapshot(&signal_id).unwrap().is_valid);
+
+        // Leading None invalidation must NOT seed the feed.
+        engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+            900,
+            instrument.clone(),
+            "fair",
+            None,
+        )));
+        assert!(!engine.feed_is_valid(&instrument));
+        assert!(!engine.signal_snapshot(&signal_id).unwrap().is_valid);
+
+        // First finite scalar seeds both the feed and ExternalScalar.
+        let cycles = engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+            1_000,
+            instrument.clone(),
+            "fair",
+            Some(0.025),
+        )));
+        assert_eq!(cycles.len(), 1);
+        assert!(matches!(cycles[0], MarketDataEngineCycle::Scalar { .. }));
+        assert!(engine.feed_is_valid(&instrument));
+        let snap = engine.signal_snapshot(&signal_id).unwrap();
+        assert!(snap.is_valid);
+        assert_eq!(snap.value, SignalValue::Number(0.025));
+
+        // Feed-level stale/gapped marks gate `feed_is_valid` uniformly (without
+        // mutating signal validity directly), matching book and trade signals.
+        assert!(engine.set_feed_stale(&instrument, true));
+        assert!(!engine.feed_is_valid(&instrument));
+        assert!(engine.signal_snapshot(&signal_id).unwrap().is_valid);
+
+        assert!(engine.set_feed_stale(&instrument, false));
+        assert!(engine.feed_is_valid(&instrument));
+
+        assert!(engine.set_feed_gapped(&instrument, true));
+        assert!(!engine.feed_is_valid(&instrument));
+        assert!(engine.signal_snapshot(&signal_id).unwrap().is_valid);
+
+        assert!(engine.set_feed_gapped(&instrument, false));
+        assert!(engine.feed_is_valid(&instrument));
+
+        // Explicit None invalidates the ExternalScalar key while keeping the
+        // feed seeded for other keys.
+        engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+            1_100,
+            instrument.clone(),
+            "fair",
+            None,
+        )));
+        assert!(engine.feed_is_valid(&instrument));
+        assert!(!engine.signal_snapshot(&signal_id).unwrap().is_valid);
+    }
+
+    #[test]
+    fn trade_subscribed_or_explicitly_disabled_feed_does_not_seed_on_scalar() {
+        let trade_inst = InstrumentId::from("EXT_TRADE.MONUSDC");
+        let scalar_inst = InstrumentId::from("EXT_ACTOR.MONUSDC");
+        let configs: Vec<SignalConfig> = vec![
+            serde_json::from_value(json!({
+                "id": "ExternalScalar:t",
+                "type": "ExternalScalar",
+                "instrument": "EXT_TRADE.MONUSDC",
+                "key": "fair"
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "id": "TradeAttrImpulse:t",
+                "type": "TradeAttrImpulse",
+                "instrument": "EXT_TRADE.MONUSDC",
+                "attr": "price"
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "id": "ExternalScalar:a",
+                "type": "ExternalScalar",
+                "instrument": "EXT_ACTOR.MONUSDC",
+                "key": "fair"
+            }))
+            .unwrap(),
+        ];
+        let mut engine = MarketDataEngine::from_signal_configs(
+            &configs,
+            vec![trade_inst.clone(), scalar_inst.clone()],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        assert!(!engine.feeds[&trade_inst].seed_on_scalar());
+        assert!(engine.feeds[&scalar_inst].seed_on_scalar());
+
+        // Simulates StrategyEngine disabling scalar-seeding for an actor-traded instrument.
+        engine.set_feed_seed_on_scalar(&scalar_inst, false);
+        assert!(!engine.feeds[&scalar_inst].seed_on_scalar());
+
+        engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+            1_000,
+            trade_inst.clone(),
+            "fair",
+            Some(1.0),
+        )));
+        engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+            1_000,
+            scalar_inst.clone(),
+            "fair",
+            Some(1.0),
+        )));
+        assert!(!engine.feed_is_valid(&trade_inst));
+        assert!(!engine.feed_is_valid(&scalar_inst));
+    }
+
+    #[test]
+    fn book_snapshot_preserves_scalars_and_health_on_combined_feed() {
+        let instrument = InstrumentId::from("EXT_MIX.MONUSDC");
+        let scalar_id = SignalId::from("ExternalScalar:fair");
+        let mid_id = SignalId::from("Midpoint:mid");
+        let configs: Vec<SignalConfig> = vec![
+            serde_json::from_value(json!({
+                "id": "ExternalScalar:fair",
+                "type": "ExternalScalar",
+                "instrument": "EXT_MIX.MONUSDC",
+                "key": "fair"
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "id": "Midpoint:mid",
+                "type": "Midpoint",
+                "instrument": "EXT_MIX.MONUSDC"
+            }))
+            .unwrap(),
+        ];
+        let mut engine = MarketDataEngine::from_signal_configs(
+            &configs,
+            vec![instrument.clone()],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        engine.on_packet(MarketDataPacket::scalar_update(ScalarUpdate::new(
+            1_000,
+            instrument.clone(),
+            "fair",
+            Some(100.5),
+        )));
+        assert!(
+            !engine.feed_is_valid(&instrument),
+            "combined feed with book subscribers must wait for its book snapshot"
+        );
+        assert!(engine.signal_snapshot(&scalar_id).unwrap().is_valid);
+
+        engine.on_book_snapshot(BookSnapshot::new(
+            2_000,
+            instrument.clone(),
+            vec![FeedBookLevel::aggregate(100.0, 5.0)],
+            vec![FeedBookLevel::aggregate(101.0, 5.0)],
+        ));
+        assert!(engine.feed_is_valid(&instrument));
+        assert_eq!(
+            engine.feeds[&instrument].scalar("fair"),
+            Some(100.5),
+            "book snapshot must preserve previously stored scalars"
+        );
+        assert_eq!(
+            engine.signal_snapshot(&mid_id).unwrap().value,
+            SignalValue::Number(100.5)
+        );
     }
 }
