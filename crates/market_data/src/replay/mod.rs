@@ -51,6 +51,7 @@ pub(crate) use kraken::load_test_packets as load_kraken_test_packets;
 
 pub use size_rules::{RecordedSizeRules, recorded_base_asset, recorded_size_rules, units_per_step};
 
+use crate::aftermath_perps::replay::AftermathPerpsHistoricalSource;
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
 use crate::perpl::replay::PerplHistoricalSource;
@@ -660,6 +661,10 @@ impl HistoricalMarketDataReader {
                 continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
+            ),
+            "AFPERPS" => AftermathPerpsHistoricalSource.load_packets(
+                &self.market_data_root, instrument, start_ns, end_ns, require_end_coverage,
+                continuation.as_deref_mut(), #[cfg(feature = "profiling")] profile.as_deref_mut(),
             ),
             "CRYSTAL" => CrystalHistoricalSource.load_packets(
                 &self.market_data_root,

@@ -1,3 +1,4 @@
+pub mod aftermath_perps;
 pub mod binance;
 pub mod bitget;
 pub mod bybit;
@@ -26,6 +27,7 @@ pub mod pyth;
 pub mod resting_at_startup;
 pub mod signing;
 pub mod strategy_key;
+pub mod sui;
 pub mod travix;
 mod units;
 pub mod univ3;

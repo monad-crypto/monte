@@ -41,7 +41,8 @@ impl QueueModel {
             }))
         };
         match SourceExchange::from_instrument(instrument) {
-            SourceExchange::Kuru
+            SourceExchange::AftermathPerps
+            | SourceExchange::Kuru
             | SourceExchange::Kuru2
             | SourceExchange::Perpl
             | SourceExchange::Crystal => Some(Self::OrderByOrder),

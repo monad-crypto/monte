@@ -87,7 +87,7 @@ Key guarantees:
   path; only the execution client differs.
 - All start in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
-  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`,
+  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `AftermathPerps`, `HelloTrade`, `Hyperliquid`,
   `Kraken`, `Lighter`, `Extended`, `Okx`, `Binance`, `Bybit`, `Coinbase`, or
   `Travix`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
 
@@ -255,7 +255,7 @@ are uniform across venues:
 
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
-| `STRATEGY_PRIVATE_KEY` | Kuru2, Crystal, Perpl (`direct`), HelloTrade, Hyperliquid, Lighter, Extended, Kraken, Coinbase, Travix | Yes, or each venue's `private_key_env` | |
+| `STRATEGY_PRIVATE_KEY` | Kuru2, Crystal, Perpl (`direct`), Aftermath Perps, HelloTrade, Hyperliquid, Lighter, Extended, Kraken, Coinbase, Travix | Yes, or each venue's `private_key_env` (Aftermath Perps accepts Ed25519 or ML-DSA-65 `suiprivkey1...` / Base64 / 32-byte hex, plus optional `pq_private_key_env` for Hybrid multisig) | |
 | `EXTENDED_API_KEY` | Extended | Yes, or `api_key_env` | |
 | `KRAKEN_API_KEY` | Kraken | Yes, or `api_key_env` | |
 | `COINBASE_API_KEY_NAME` | Coinbase | Yes, or `api_key_name_env` | |
@@ -336,7 +336,7 @@ are uniform across venues:
 
 A run that terminates without landing its cancels (for example, a fatal venue
 error while RPC is down) can leave orders resting on the book. Before trading on
-KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, Lighter, Extended, OKX,
+KURU2, Crystal, Perpl, Aftermath Perps, HelloTrade, Hyperliquid, Kraken, Lighter, Extended, OKX,
 Binance, Bybit, Coinbase, or Travix, startup:
 
 - cancels every order its account rests in the strategy's market;
@@ -383,7 +383,7 @@ account read would quote as if flat. After clearing resting orders, startup
 reads the account and initializes position from it (feeding the Quoter's
 position limits, skew, and PnL starting position):
 
-- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter, Extended perps, OKX perps,
+- **Perps** (Perpl, Aftermath Perps, HelloTrade, Hyperliquid, Lighter, Extended perps, OKX perps,
   Binance perps, Bybit linear, Travix): account position in the instrument.
 - **Spot** (KURU2, Crystal, Kraken, Extended spot, OKX spot, Binance spot, Bybit
   spot, Coinbase): account base balance minus `target_base_quantity` in `runtime.json`
@@ -404,8 +404,9 @@ The read uses the same venue queries as wallet balances (HelloTrade
 `account`, Extended `balance` / `positions` / `spot/balances`, OKX `balance` /
 `positions`, Binance `/api/v3/account` or `/fapi/v2/account`, Bybit
 `wallet-balance` and `position/list`, Coinbase `accounts`, Travix
-`account/balance` and `position`, Perpl `getPosition`, KURU2 AccountCore
-balances, Crystal deposited/wallet balances) and logs the result:
+`account/balance` and `position`, Perpl `getPosition`, Aftermath Perps
+`/api/perpetuals/accounts/positions`, KURU2 AccountCore balances, Crystal
+deposited/wallet balances) and logs the result:
 
 ```text
 WETH: base balance 0.046 less target_base_quantity 0.04
@@ -460,7 +461,7 @@ In this example, KURU2 uses Relay so both venues can sign with
   transactions directly (Perpl, Crystal, KURU2 `direct`) consume the key's
   account nonce and cannot share a key with each other. KURU2 via Relay signs
   intents on separate intent nonces, so it may share a key with one direct
-  on-chain venue (but not another Relay venue). HelloTrade, Hyperliquid,
+  on-chain venue (but not another Relay venue). Aftermath Perps, HelloTrade, Hyperliquid,
   Kraken, Lighter, Extended, Coinbase, and Travix never share keys. Validation checks `private_key_env`
   names (default `STRATEGY_PRIVATE_KEY`), and startup checks resolved keys
   before locking. Put all keys in the strategy's single `secrets.env`.

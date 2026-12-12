@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceExchange {
+    AftermathPerps,
     Binance,
     Bitget,
     Bybit,
@@ -50,7 +51,7 @@ impl SourceExchange {
     /// `SourceExchange::from_instrument(instrument).is_order_by_order()`.
     pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
         match instrument.as_str().split_once('.') {
-            Some(("KURU1" | "KURU2" | "PERPL" | "CRYSTAL", _)) => true,
+            Some(("AFPERPS" | "KURU1" | "KURU2" | "PERPL" | "CRYSTAL", _)) => true,
             Some((venue, rest)) if is_databento_mbo_instrument(venue, rest) => true,
             _ => false,
         }
@@ -58,6 +59,7 @@ impl SourceExchange {
 
     pub fn from_instrument(instrument: &InstrumentId) -> Self {
         match instrument.as_str().split_once('.') {
+            Some(("AFPERPS", _)) => Self::AftermathPerps,
             Some(("BINANCE", _)) => Self::Binance,
             Some(("BITGET", _)) => Self::Bitget,
             Some(("BYBIT", _)) => Self::Bybit,
@@ -89,13 +91,18 @@ impl SourceExchange {
     }
 
     /// Whether this venue's events are chain events. Those are timestamped by
-    /// the block that contains them; everywhere else the honest clock is when
-    /// the feed was received, which is what a live strategy actually had.
+    /// the block or checkpoint that contains them; everywhere else the honest
+    /// clock is when the feed was received, which is what a live strategy
+    /// actually had.
     pub fn is_onchain(&self) -> bool {
         match self {
-            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Crystal | Self::Univ3 | Self::Univ4 => {
-                true
-            }
+            Self::AftermathPerps
+            | Self::Kuru
+            | Self::Kuru2
+            | Self::Perpl
+            | Self::Crystal
+            | Self::Univ3
+            | Self::Univ4 => true,
             Self::Binance
             | Self::Bitget
             | Self::Bybit
@@ -123,7 +130,8 @@ impl SourceExchange {
     /// simulator queues an order of ours behind.
     pub fn is_order_by_order(&self) -> bool {
         match self {
-            Self::Kuru
+            Self::AftermathPerps
+            | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
@@ -176,7 +184,8 @@ impl SourceExchange {
             | Self::Travix
             | Self::Univ3
             | Self::Univ4 => true,
-            Self::Hyperliquid
+            Self::AftermathPerps
+            | Self::Hyperliquid
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
@@ -224,7 +233,8 @@ impl SourceExchange {
     /// venue.
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
-            Self::Binance
+            Self::AftermathPerps
+            | Self::Binance
             | Self::Bitget
             | Self::Cdc
             | Self::Extended
@@ -264,7 +274,8 @@ impl SourceExchange {
             | Self::Kraken
             | Self::Lighter
             | Self::Okx => true,
-            Self::Coinbase
+            Self::AftermathPerps
+            | Self::Coinbase
             | Self::Extended
             | Self::Gate
             | Self::Hyperliquid

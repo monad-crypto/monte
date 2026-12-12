@@ -3,8 +3,8 @@
 //! them, and the size limits each sits behind.
 
 use crate::{
-    RuntimeBuildError, binance, bybit, coinbase, crystal, hellotrade, hyperliquid, kraken, lighter,
-    okx, perpl, univ3, univ4,
+    RuntimeBuildError, aftermath_perps, binance, bybit, coinbase, crystal, hellotrade,
+    hyperliquid, kraken, lighter, okx, perpl, univ3, univ4,
 };
 use monte_config::VenueConfig;
 use monte_execution::{ExecutionLimits, GuardedExecutionVenue};
@@ -30,6 +30,14 @@ pub fn build_worker_live_venue(
     config: &VenueConfig,
 ) -> Result<(WorkerLiveExecutionVenue, Duration, OrderSizeRules), RuntimeBuildError> {
     match config {
+        VenueConfig::AftermathPerps(venue) => {
+            let (live, order_rules) = aftermath_perps::build_aftermath_perps_live_venue(config)?;
+            Ok((
+                live,
+                aftermath_perps::aftermath_perps_shutdown_grace(venue),
+                order_rules,
+            ))
+        }
         VenueConfig::Crystal(venue) => Ok((
             crystal::build_crystal_live_venue(config)?,
             crystal::crystal_shutdown_grace(venue),

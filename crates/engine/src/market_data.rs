@@ -1,3 +1,8 @@
+pub use crate::aftermath_perps::{
+    AftermathPerpsMakerOrderRemovedUpdate, AftermathPerpsSourceEventType,
+    AftermathPerpsTradeOrderUpdate, AftermathPerpsUnheldOrderFillUpdate,
+};
+pub use crate::source_exchange::SourceExchange;
 use monte_core::{InstrumentId, Side, Timestamp};
 use monte_feed::{
     BookCurves, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
@@ -47,8 +52,6 @@ impl BookSnapshot {
         self
     }
 }
-
-pub use crate::source_exchange::SourceExchange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GenericSourceEventType {
@@ -125,6 +128,7 @@ pub enum CrystalSourceEventType {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceEventType {
     Generic(GenericSourceEventType),
+    AftermathPerps(AftermathPerpsSourceEventType),
     Kuru(KuruSourceEventType),
     Kuru2(Kuru2SourceEventType),
     Perpl(PerplSourceEventType),
@@ -218,10 +222,12 @@ pub enum ChangeOrderUpdate {
 pub enum CancelOrderUpdate {
     Kuru(KuruCancelOrderUpdate),
     BookUpdate(OrderBookUpdate),
+    AftermathPerps(AftermathPerpsMakerOrderRemovedUpdate),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TradeOrderUpdate {
+    AftermathPerps(AftermathPerpsTradeOrderUpdate),
     Kuru(KuruTradeOrderUpdate),
     Kuru2(Kuru2TradeOrderUpdate),
     Perpl(PerplMakerOrderFilledUpdate),
@@ -231,6 +237,7 @@ pub enum TradeOrderUpdate {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PublicTradeUpdate {
     TradeUpdate(TradeUpdate),
+    AftermathPerps(AftermathPerpsUnheldOrderFillUpdate),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -767,11 +774,20 @@ impl MarketDataUpdate {
             ))) => {
                 order(&mut update.order_book_update);
             }
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(
+                CancelOrderUpdate::AftermathPerps(update),
+            )) => {
+                order(&mut update.order_book_update);
+            }
             MarketDataUpdatePayload::Order(
                 OrderUpdate::Add(AddOrderUpdate::BookUpdate(update))
                 | OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(update))
                 | OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(update)),
             ) => order(update),
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::AftermathPerps(update)) => {
+                order(&mut update.order_book_update);
+                update.trade_update.timestamp = timestamp_ns;
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 order(&mut update.order_book_update);
                 update.trade_update.timestamp = timestamp_ns;
@@ -791,6 +807,9 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update))
             | MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
                 update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::AftermathPerps(update)) => {
+                update.trade_update.timestamp = timestamp_ns;
             }
             MarketDataUpdatePayload::OrderLifecycle(update) => match *update {},
         }
@@ -826,6 +845,7 @@ impl MarketDataUpdate {
         matches!(
             self.header.source_event_type,
             SourceEventType::Generic(GenericSourceEventType::RecorderBookSnapshot)
+                | SourceEventType::AftermathPerps(AftermathPerpsSourceEventType::OrderBookSnapshot)
                 | SourceEventType::Kuru(KuruSourceEventType::OrderBookSnapshot)
                 | SourceEventType::Kuru2(Kuru2SourceEventType::OrderBookSnapshot)
                 | SourceEventType::Perpl(PerplSourceEventType::OrderBookSnapshot)
@@ -851,6 +871,12 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
                 update,
             ))) => Some(&update.book_update),
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(
+                CancelOrderUpdate::AftermathPerps(update),
+            )) => Some(&update.order_book_update.book_update),
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::AftermathPerps(update)) => {
+                Some(&update.order_book_update.book_update)
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 Some(&update.order_book_update.book_update)
             }
@@ -893,6 +919,12 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
                 update,
             ))) => Some(update),
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(
+                CancelOrderUpdate::AftermathPerps(update),
+            )) => Some(&update.order_book_update),
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::AftermathPerps(update)) => {
+                Some(&update.order_book_update)
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 Some(&update.order_book_update)
             }
@@ -936,8 +968,14 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update)) => {
                 Some(update)
             }
+            MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::AftermathPerps(update)) => {
+                Some(&update.trade_update)
+            }
             MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
                 Some(update)
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::AftermathPerps(update)) => {
+                Some(&update.trade_update)
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 Some(&update.trade_update)
@@ -1047,6 +1085,7 @@ mod tests {
     #[test]
     fn instrument_is_order_by_order_matches_every_venue() {
         for venue in [
+            "AFPERPS",
             "BINANCE",
             "BITGET",
             "BYBIT",

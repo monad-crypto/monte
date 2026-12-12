@@ -91,6 +91,32 @@ impl WorkerCommand {
     }
 }
 
+/// The events the order manager expects when a venue refuses a flattened
+/// [`monte_execution::OrderRequest`] before sending it.
+pub(crate) fn reject_order_request(
+    request: &monte_execution::OrderRequest,
+    timestamp: Timestamp,
+    reason: RejectReason,
+) -> Vec<OrderEvent> {
+    match request {
+        monte_execution::OrderRequest::Submit(req) => vec![OrderEvent::Rejected {
+            timestamp,
+            internal_order_id: req.internal_order_id.clone(),
+            reason,
+            transaction_hash: None,
+        }],
+        monte_execution::OrderRequest::Cancel(req) => vec![OrderEvent::CancelRejected {
+            timestamp,
+            internal_order_id: req.internal_order_id.clone(),
+            reason,
+            transaction_hash: None,
+        }],
+        monte_execution::OrderRequest::Replace(req) => {
+            req.replacement().rejected(timestamp, reason, None).into()
+        }
+    }
+}
+
 pub(crate) enum QueueError {
     Full,
     Disconnected,

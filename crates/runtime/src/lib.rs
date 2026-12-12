@@ -15,6 +15,7 @@ use monte_strategy::{
     cancel_identifier_for_exchange,
 };
 use monte_venues::kuru::{KuruExecutionLimits, KuruMarket};
+pub mod aftermath_perps;
 pub mod binance;
 pub mod bot;
 pub mod bybit;
@@ -407,6 +408,7 @@ pub fn build_runtime_options_with_prod_strategy_id(
 
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     cancel_identifier_for_exchange(&match venue {
+        VenueConfig::AftermathPerps(_) => SourceExchange::AftermathPerps,
         VenueConfig::Kuru2(_) => SourceExchange::Kuru2,
         VenueConfig::Perpl(_) => SourceExchange::Perpl,
         VenueConfig::Crystal(_) => SourceExchange::Crystal,
