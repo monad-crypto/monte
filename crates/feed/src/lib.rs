@@ -362,6 +362,10 @@ impl FeedSubscriptions {
     pub fn trade_update_subscribers(&self) -> &[SignalId] {
         &self.0.trade_update_subscribers
     }
+
+    pub fn contains_subscriber(&self, id: &SignalId) -> bool {
+        self.0.book_update_subscribers.contains(id) || self.0.trade_update_subscribers.contains(id)
+    }
 }
 
 impl fmt::Debug for FeedSubscriptions {
