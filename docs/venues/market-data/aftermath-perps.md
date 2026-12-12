@@ -1,102 +1,101 @@
-# Aftermath Perps market data
+# Aftermath Perps Market Data
 
-Aftermath Perpetuals is an order-by-order perpetuals book on Sui. Every order
-placement, cancel, and fill is a Move event in a finalized checkpoint, so a
-market's book is rebuilt from checkpoints alone, read from a Sui full node over
-gRPC v2.
+On-chain order-by-order perpetuals feed for Aftermath Perpetuals on Sui mainnet, rebuilt from Move events in finalized checkpoints read over gRPC v2.
 
-> **Low-latency streaming coming soon:** Live market data and passive fill
-> ingestion currently run over finalized Sui gRPC v2 checkpoints (~225 ms
-> Mysticeti cadence). Pre-checkpoint executed-finality streaming via
-> Aftermath's upcoming streaming API (`AftermathExecutedFeed` in
-> `monte-sui-chain`) is **coming soon**; `AftermathExecutedFeed` currently
-> returns `FeedError::NotYetAvailable` rather than falling back silently.
-> Recorders never connect directly to Sui validators.
+| | |
+| --- | --- |
+| **Products & IDs** | Sui perpetuals (`AFPERPS.BTCUSDCP`, `AFPERPS.ETHUSDCP`, `AFPERPS.SUIUSDCP`, etc. — `AFPERPS.<BASE><COLLATERAL>P`) |
+| **Chain & finality** | Sui mainnet · `default` records **finalized** checkpoints (~225 ms Mysticeti cadence) over gRPC v2; pre-checkpoint `executed` streaming (`AftermathExecutedFeed`) is **coming soon** |
+| **Book** | Full **order-by-order** book keyed by priority-encoded `u128` order IDs; three streams (`order_events`, 1-minute `orderbook_snapshots`, and `funding`); not depth-capped |
+| **Trades vs. book** | **Atomic** — each `FilledMakerOrders` entry arrives as a combined `TradeOrderUpdate::AftermathPerps` with its maker order's remaining size |
+| **Clock** | Following runs on `receivedTimestampNs`; backfills run on checkpoint millisecond time (`timestampNs`); UTC; `supports_venue_time`: **no** |
+| **Seeding & backfill** | Walks the on-chain B+ tree over Sui GraphQL by default (`AFPERPS_SEED_FROM_CHAIN=true`), falling back to archived snapshots; **backfillable** via `START_CHECKPOINT` / `END_CHECKPOINT` |
+| **Simulation & trading** | Order-by-order queue model · [Aftermath Perps Order Entry](../order-entry/aftermath-perps.md) |
+| **Units** | Base units (no `instrument-metadata.json` entry needed); raw prices and sizes are `1e9`-scaled integers |
+| **Config hot-reload** | No — restart `monte-recorder-aftermath-perps` after editing `instruments` |
 
-## What the venue publishes
+::: warning Watch out
+- **Expired orders stay on-chain until touched:** Aftermath does not emit a cancel when an order's `expiration_timestamp_ms` passes. An expired order remains in the on-chain book (and in this feed) until a match removes it — arriving as a `FilledMakerOrders` entry with `filled_size == 0` (also used for expire-maker self-trade prevention) rather than a `CanceledOrder`, printing no trade. A top-of-book quote can therefore be an unfillable expired order.
+- **Pre-checkpoint streaming is not live yet:** `SUI_FEED_MODE=executed` (`AftermathExecutedFeed` in `monte-sui-chain`) currently returns `FeedError::NotYetAvailable` rather than falling back silently. Live market data and passive fill ingestion currently run on finalized Sui gRPC v2 checkpoints (~225 ms cadence); recorders never connect directly to Sui validators.
+- **Funding rows omit index/mark prices today:** `UpdatedFunding` and `SettledFunding` archive cumulative funding rates and per-account settlements to the `funding` stream, while `index_price_e9` and `mark_price_e9` are currently `null`.
+:::
 
-Events come from the `events` module of the original package
-`0x3ec740df8428aa9c93aaef7f8cc1542ac3194fd014826b51bfe245346d64efc7`. Move event
-types keep the package that first defined them, so filter on this ID whichever
-upgraded package a transaction called. A market is named by its clearing house
-object ID (`ch_id`).
+Shared on-chain recording behavior (modes, windows, snapshots, resume): [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md). On-chain B+ tree seeding details: [Aftermath Perps Book Seed](aftermath-perps-seed.md). Order entry: [Aftermath Perps Order Entry](../order-entry/aftermath-perps.md).
+
+## How the Feed Works
+
+### Instruments
+
+- **Native ID:** the market's Sui clearing house object ID (`ch_id`), e.g. `{"clearing_house_id": "0x05b5c3bea84c4b8f33cf592d899008336dcbae8c9c6c75b2f8e7b8f7878744c1", "comment": "AFPERPS.BTCUSDCP"}`.
+- **Instrument ID:** `AFPERPS.<BASE><COLLATERAL>P`, resolved at startup by `aftermath_perps_recorder` from Sui GraphQL (`ClearingHouse` object + `CreatedClearingHouse` event) and the Aftermath Perpetuals HTTP API (`POST /api/perpetuals/markets`).
+- **Units:** quantities are in base units after decoding from raw `1e9`-scaled integers, so Aftermath Perps needs no `instrument-metadata.json` entry. Fees, PnL, and mark prices in events are signed 18-decimal values carried as a two's-complement `u256` (a negative maker fee is a rebate).
+- **Market definitions:** every Avro segment header embeds the resolved `market_definition` JSON, which `HistoricalMarketDataReader` and the segment catalog use to resolve `AFPERPS.<SYMBOL>`. See [Market Definitions](../../architecture/market-definitions.md).
+
+### Book
+
+Events come from the `events` module of the original package `0x3ec740df8428aa9c93aaef7f8cc1542ac3194fd014826b51bfe245346d64efc7`. Move event types keep the package that first defined them, so the recorder filters on this package ID regardless of which upgraded package a transaction called, and routes each event by its clearing house object ID (`ch_id`).
 
 | Event | Effect on the book |
 | --- | --- |
-| `PostedOrder` | An order's remaining size rests. |
+| `PostedOrder` | An order's remaining size rests on the book. |
 | `CanceledOrder` | A resting order leaves without trading. |
-| `FilledMakerOrders` | Each fill leaves one resting order at its stated remaining size, and prints a trade. |
-| `FilledTakerOrder` | None: the taker's totals over the fills before it. |
-| `UpdatedFunding`, `SettledFunding` | Archived to the `funding` stream (`cum_funding_rate_long_ifixed`, `cum_funding_rate_short_ifixed`, plus per-account settlement fields on `SettledFunding`; `index_price_e9` and `mark_price_e9` are currently `null`); does not mutate the book. |
+| `FilledMakerOrders` | Each fill updates or removes one resting maker order at its stated remaining size and prints a trade (entries with `filled_size == 0` remove expired or self-trade-prevented orders without printing a trade). |
+| `FilledTakerOrder` | None — summarizes the taker's totals across the maker fills immediately before it. |
+| `UpdatedFunding`, `SettledFunding` | Archived to the separate `funding` stream (`cum_funding_rate_long_ifixed`, `cum_funding_rate_short_ifixed`, plus per-account settlement fields on `SettledFunding`; `index_price_e9` and `mark_price_e9` are currently `null`); does not mutate the book. |
 
-Other events in the module (collateral, TWAP and stop tickets, liquidations) do
-not change the book and are skipped.
+Other events in the module (collateral, TWAP and stop tickets, liquidations) do not change the book and are skipped.
 
-## Instruments
+Book-building rules (`SourceExchange::AftermathPerps`):
 
-Canonical instrument IDs follow `AFPERPS.<BASE><COLLATERAL>P`, e.g.
-`AFPERPS.BTCUSDCP`. At startup, `aftermath_perps_recorder` resolves each
-configured `clearing_house_id` from Sui GraphQL (`ClearingHouse` object +
-`CreatedClearingHouse` event) and the Aftermath Perpetuals HTTP API
-(`POST /api/perpetuals/markets`), writing the resolved `MarketDefinition` JSON
-into every Avro segment header.
+- **Order IDs:** a `u128` encoding side, price, and priority:
+  - ask: `price << 64 | counter`
+  - bid: `(price ^ u64::MAX) << 64 | counter`
+  The top bit distinguishes sides; a smaller ID has higher priority on either side, and `counter` orders two orders at the same price.
+- **Scale:** prices in order IDs and sizes in events are raw integers with 9 decimals (`1e9` scale).
+- **Live stream subjects:** publishes on `md.afperps.<symbol>.default` (e.g. `md.afperps.btcusdcp.default`).
 
-## Order IDs, prices, and sizes
+### Trades and book alignment
 
-An order ID is a `u128` that carries the order's side, price, and priority:
+- **Maker fills are atomic with book updates:** each non-zero `FilledMakerOrders` entry becomes a combined `TradeOrderUpdate::AftermathPerps`, so the trade and the resting maker depth it consumed arrive together in the same packet.
+- **Zero-size removals print no trade:** expired-order and expire-maker self-trade-prevention removals arrive as `FilledMakerOrders` entries with `filled_size == 0` and remove the resting order without emitting a trade.
+- **Order entry fills:** maker fills in live trading come from the finalized Sui `CheckpointFeed`, while taker fills come from transaction events (`FilledMakerOrders` + `FilledTakerOrder`). See [Aftermath Perps Order Entry](../order-entry/aftermath-perps.md).
 
-- ask: `price << 64 | counter`
-- bid: `(price ^ u64::MAX) << 64 | counter`
+### Clock and latency
 
-The top bit tells the sides apart. A smaller ID has higher priority on either
-side, and `counter` orders two orders at one price.
+- **Following vs. backfill timestamps:** Sui Move events carry no per-event clock of their own, so every event in a checkpoint takes the checkpoint's millisecond timestamp (`timestampNs`). A following recorder stamps each checkpoint on receipt as `receivedTimestampNs`; backfilled rows have no receive time and replay on `timestampNs`. All timestamps are UTC. See [Timestamp Basis](../../reference/market-data-spec/README.md#timestamp-basis).
+- **No simulator venue-time mode:** because every event in a checkpoint shares the checkpoint timestamp, `supports_venue_time` is `false`.
+- **Finality lag:** finalized checkpoints arrive on Sui's ~225 ms Mysticeti cadence over gRPC v2.
 
-Prices in an order ID and sizes in events are raw integers with 9 decimals
-(`1e9` scale). Fees, PnL, and mark prices are signed 18-decimal values carried
-as a `u256` in two's complement; a negative maker fee is a rebate.
+## Gaps and Validity
 
-## Gaps and validity
+- **No data loss on restarts:** on restart or disconnect, the recorder resumes from its newest archived snapshot or re-seeds from chain state and continues into UTC-aligned 15-minute segments without splitting them; see [Resume](../../reference/market-data-spec/onchain-engine.md#resume).
+- **Backfillable:** bounded historical ranges can be backfilled by setting both `START_CHECKPOINT` and `END_CHECKPOINT`. Keep `SUI_CHECKPOINTS_IN_FLIGHT` low (e.g. `2`) against public Sui full nodes to avoid HTTP 429 throttling.
+- **Quiet-market staleness:** the recorder publishes only checkpoints that touch a market plus 1-minute book snapshots, so a live feed goes stale after **90 s** without an envelope; see [Feed Validity](../../architecture/feed-validity.md).
+- **Mid-stream unseeded behavior:** a book started mid-stream without seeding misses orders posted earlier; cancels or fills of unknown orders do not mutate the book (fills still print their trade) and are reported rather than applied.
 
-A book that starts mid-stream does not hold the orders posted before it
-started. A cancel or fill of such an order changes nothing (a fill still prints
-its trade) and is reported, not applied. A book seeded from the on-chain
-order book holds every resting order: see [seeding](aftermath-perps-seed.md).
-With `AFPERPS_SEED_FROM_CHAIN=true` (the default), the recorder walks the
-on-chain B+ tree at checkpoint `start - 1` before processing events, and
-writes a full `orderbook_snapshots` row every minute.
+### Seeding
 
-A match also reports the resting orders it removed without trading: an expired
-order, or the taker's own order (expire-maker self-trade prevention). Those
-arrive as a `FilledMakerOrders` entry with `filled_size == 0`, not as a
-`CanceledOrder`, and print no trade. An expired order that no match meets stays
-in the on-chain book, and in this one, until something removes it, so a best
-price can be an order nobody can fill.
-
-Sui Move events carry no clock of their own, so every event in a checkpoint
-takes the checkpoint's millisecond timestamp (`timestampNs`), and `receivedTimestampNs`
-records when the recorder received the checkpoint. Because checkpoint
-timestamps are shared across all events in a checkpoint, simulator venue-time
-mode is disabled (`supports_venue_time = false`).
+- **On-chain B+ tree walk by default:** with `AFPERPS_SEED_FROM_CHAIN=true` (the default), the recorder walks each market's on-chain B+ tree over Sui GraphQL at checkpoint `start - 1` before applying events, and writes a full `orderbook_snapshots` row every minute. See [Aftermath Perps Book Seed](aftermath-perps-seed.md) for the Move object layout, consistency checks, and verification tool.
+- **Snapshot fallback & empty-start guard:** if chain seeding is disabled (`AFPERPS_SEED_FROM_CHAIN=false`), the recorder recovers from the newest archived snapshot; starting with an empty book requires `ALLOW_EMPTY_BOOK_START=true`.
+- **Replay:** `HistoricalMarketDataReader` resolves `AFPERPS.<SYMBOL>` from segment headers, seeds from the newest `orderbook_snapshots` row at or before the start time, and replays `order_events` from checkpoints strictly after the snapshot through the same `PerpsBook` and `normalize` functions as the live recorder.
 
 ## Recording and Development
 
-Code: `crates/market_data/src/aftermath_perps/` (`events.rs` decodes BCS,
-`book.rs` keeps the L3 book, `normalize.rs` emits `MarketDataUpdate`s,
-`seed.rs` walks on-chain order books over Sui GraphQL, `avro.rs` encodes
-Avro segments, `funding.rs` archives funding updates, `venue.rs` implements
-`sui_onchain::SuiVenue`, `recover.rs` restores from archived snapshots, and
-`replay.rs` implements `AftermathPerpsHistoricalSource`). Binary:
-`crates/market_data_recorder/src/bin/aftermath_perps_recorder.rs`.
+Shared on-chain recorder setup: [On-chain Venue Recording](../../operations/recorder-setup/onchain.md) and [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md).
 
-### Recorder setup
+### Configuration
 
-Run `aftermath_perps_recorder` with:
+- **Binary & code:** `aftermath_perps_recorder` (`monte-market-data-recorder`), run as `monte-recorder-aftermath-perps.service`. BCS decoding (`events.rs`), L3 book (`book.rs`), normalization (`normalize.rs`), GraphQL chain seeding (`seed.rs`), Avro encoding (`avro.rs`), funding archival (`funding.rs`), `sui_onchain::SuiVenue` (`venue.rs`), snapshot recovery (`recover.rs`), and replay (`replay.rs`) live in `crates/market_data/src/aftermath_perps/`.
+- **`production-services.json` recorder entry:**
 
-- `MARKET_DATA_ROOT`: archive root (writes under `<root>/afperps/`).
-- `MARKET_DATA_SEGMENT_SPOOL`: segment spool directory, or `none` for local/test runs.
-- `MARKET_DATA_RECORDED_INSTRUMENTS`: JSON file listing clearing house object IDs, e.g.:
   ```json
   {
+    "name": "aftermath-perps",
+    "binary": "aftermath_perps_recorder",
+    "extra_env": {
+      "SUI_GRPC_URL": "https://fullnode.mainnet.sui.io:443",
+      "SUI_CHECKPOINTS_IN_FLIGHT": "2"
+    },
     "instruments": [
       {
         "clearing_house_id": "0x05b5c3bea84c4b8f33cf592d899008336dcbae8c9c6c75b2f8e7b8f7878744c1",
@@ -105,33 +104,51 @@ Run `aftermath_perps_recorder` with:
     ]
   }
   ```
-- `SUI_GRPC_URL`: Sui full node gRPC endpoint (e.g. `https://fullnode.mainnet.sui.io:443`).
-- `SUI_GRAPHQL_URL` (optional): Sui GraphQL endpoint for market resolution and chain seeding (defaults to `https://graphql.mainnet.sui.io/graphql`).
-- `AFPERPS_API_URL` (optional): Aftermath API base URL for market symbol lookup (defaults to `https://aftermath.finance`).
-- `AFPERPS_SEED_FROM_CHAIN` (optional, default `true`): walk on-chain order books over GraphQL before falling back to archived snapshots.
-- `SUI_CHECKPOINTS_IN_FLIGHT` (optional): concurrent `GetCheckpoint` requests during backfill (keep low, e.g. `2`, against public full nodes to avoid HTTP 429 throttling).
-- `SUI_FEED_MODE` (optional, default `finalized`): `finalized` for finalized Sui gRPC v2 checkpoints, or `executed` once Aftermath releases its pre-checkpoint streaming API (paired with `AFPERPS_STREAM_URL` and optional `AFPERPS_STREAM_API_KEY`).
-- `START_CHECKPOINT` / `END_CHECKPOINT` (optional): set both for a bounded backfill; omit `END_CHECKPOINT` to follow checkpoints live.
 
-### Segment layout and replay
+  `"comment"` is optional and ignored by the recorder. For manual runs or backfills, pass the same `{"instruments": [...]}` object via `MARKET_DATA_RECORDED_INSTRUMENTS`. Restart `monte-recorder-aftermath-perps` after changing `instruments`.
 
-Segments are written as immutable UTC-aligned 15-minute Avro files
-(`SEGMENT_SECONDS=900`) carrying `market_definition`, `last_checkpoint`, and
-`last_checkpoint_digest` in their file headers:
+- **Environment variables:**
+  - Data is stored under `MARKET_DATA_ROOT/afperps`; `MARKET_DATA_ROOT` is required.
 
-- `<root>/afperps/order_events/<clearing_house_id>/YYYY/MM/DD/<start_ns>_<end_ns>.avro`
-- `<root>/afperps/orderbook_snapshots/<clearing_house_id>/YYYY/MM/DD/<start_ns>_<end_ns>.avro`
-- `<root>/afperps/funding/<clearing_house_id>/YYYY/MM/DD/<start_ns>_<end_ns>.avro`
+  | Variable | Effect |
+  | --- | --- |
+  | `SUI_GRPC_URL` | Required; Sui full node gRPC v2 endpoint (e.g. `https://fullnode.mainnet.sui.io:443`) |
+  | `SUI_GRAPHQL_URL` | Sui GraphQL endpoint for market resolution and chain seeding (default `https://graphql.mainnet.sui.io/graphql`) |
+  | `AFPERPS_API_URL` | Aftermath API base URL for market symbol lookup (default `https://aftermath.finance`) |
+  | `AFPERPS_SEED_FROM_CHAIN` | Walk on-chain order books over GraphQL before falling back to archived snapshots (default `true`) |
+  | `ALLOW_EMPTY_BOOK_START` | Set `true` to start a bounded backfill or fresh live run with an empty book when seeding is unavailable |
+  | `SUI_CHECKPOINTS_IN_FLIGHT` | Concurrent `GetCheckpoint` requests during backfill (keep low, e.g. `2`, on public full nodes to avoid HTTP 429) |
+  | `SUI_FEED_MODE` | `finalized` (default) for finalized gRPC v2 checkpoints, or `executed` once Aftermath releases its pre-checkpoint streaming API (paired with `AFPERPS_STREAM_URL` and optional `AFPERPS_STREAM_API_KEY`) |
+  | `START_CHECKPOINT` | First checkpoint for a bounded backfill (required with `END_CHECKPOINT`); live fallback when nothing is archived |
+  | `END_CHECKPOINT` | Final checkpoint for a bounded backfill; omitted runs live |
+  | `SEGMENT_SECONDS` | File rotation interval in seconds (default `900`) |
+  | `MARKET_DATA_ROOT` | Required; archive root (writes under `<root>/afperps/`) |
+  | `MARKET_DATA_SEGMENT_SPOOL` | Required; segment spool directory, or `none` to run unregistered on purpose |
+  | `MARKET_DATA_RECORDED_INSTRUMENTS` | Required; path of a JSON file (`{"instruments": [...]}`) listing clearing house object IDs |
 
-`HistoricalMarketDataReader` resolves `AFPERPS.<SYMBOL>` from segment headers,
-seeds from the newest `orderbook_snapshots` row at or before the start time,
-and replays `order_events` from checkpoints strictly after the snapshot through
-the same `PerpsBook` and `normalize` functions as the live recorder.
+### Output
+
+```text
+MARKET_DATA_ROOT/
+  afperps/
+    order_events/<clearing_house_id>/YYYY/MM/DD/<start_ns>_<end_ns>.avro
+    orderbook_snapshots/<clearing_house_id>/YYYY/MM/DD/<start_ns>_<end_ns>.avro
+    funding/<clearing_house_id>/YYYY/MM/DD/<start_ns>_<end_ns>.avro
+```
+
+- `<clearing_house_id>` is the market's Sui clearing house object ID; `YYYY/MM/DD` is the UTC segment start date.
+- **OCF metadata:** segments are immutable UTC-aligned 15-minute Avro files (`SEGMENT_SECONDS=900`) carrying `market_definition`, `last_checkpoint`, and `last_checkpoint_digest` in their file headers.
+- **Schemas:** [aftermath_perps_order_event.avsc](../../../crates/market_data/schemas/aftermath_perps_order_event.avsc), [aftermath_perps_snapshot.avsc](../../../crates/market_data/schemas/aftermath_perps_snapshot.avsc), and [aftermath_perps_funding.avsc](../../../crates/market_data/schemas/aftermath_perps_funding.avsc).
+
+::: details Avro Event, Snapshot & Funding Schema Summary
+- **Order event schema (`aftermath_perps_order_event.avsc`):** stores decoded BCS Move events (`PostedOrder`, `CanceledOrder`, `FilledMakerOrders`, `FilledTakerOrder`) with checkpoint sequence, checkpoint digest, transaction digest, event index, clearing house ID, `timestampNs`, and optional `receivedTimestampNs`.
+- **Snapshot schema (`aftermath_perps_snapshot.avsc`):** full order-by-order book once per minute (`bids` and `asks` keyed by `u128` order ID with account ID and remaining size) plus the last included checkpoint and digest.
+- **Funding schema (`aftermath_perps_funding.avsc`):** `UpdatedFunding` and `SettledFunding` rows carrying `cum_funding_rate_long_ifixed`, `cum_funding_rate_short_ifixed`, per-account settlement fields, and nullable `index_price_e9` / `mark_price_e9`.
+:::
 
 ### Inspection tools
 
-Rebuild every market's book from recent mainnet checkpoints and check that each
-event reconciles:
+Rebuild every market's book from recent mainnet checkpoints and check that each event reconciles:
 
 ```sh
 cargo run -p monte-market-data --example aftermath_perps_book -- \
@@ -143,6 +160,3 @@ List the event types in one checkpoint:
 ```sh
 cargo run -p monte-sui-chain --example checkpoint_events -- "$SUI_GRPC_URL" "$CHECKPOINT"
 ```
-
-See [order entry](../order-entry/aftermath-perps.md) for live trading and PTB
-execution details.
