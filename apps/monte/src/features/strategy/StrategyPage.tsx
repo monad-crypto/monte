@@ -2,8 +2,10 @@
 // the market), then its figures, charts, orders, log and controls.
 
 import {
-  Badge, Button, EmptyState, Grip, IconButton, PageHeader, Stepper, Tabs, cx, holdHeight, useAutoHeight, type Reorderable, type TabItem,
+  Badge, Button, EmptyState, IconButton, PageHeader, Stepper, Tabs, animateLayout, holdHeight, useAutoHeight, type TabItem,
 } from "../../ds/index.ts";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { arrange, moved } from "../../lib/layout.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
 import {
@@ -49,7 +51,7 @@ export function neighbour(id: string, step: number): string | null {
 }
 
 /** A strategy's books, every one the same width, in the order they were dragged into. */
-function Books({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderable }) {
+function Books({ strategy, move }: { strategy: Strategy; move?: ReactNode }) {
   useTopics("books", "prefs", "tick");
   const traded = new Set(tradedInstruments(strategy));
   const instruments = strategyInstruments(strategy);
@@ -78,11 +80,10 @@ function Books({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderabl
   );
   return (
     <section className="books-flat" aria-labelledby="books-title">
-      <header className={cx("books-flat__head", reorder && "ds-movable")} {...reorder?.handle}>
-        {reorder ? <Grip {...reorder.grip} /> : null}
+      <header className="books-flat__head">
         <h2 id="books-title">Books</h2>
         <span className="muted">{subtitle}</span>
-        <span className="books-flat__actions">{stepper}</span>
+        <span className="books-flat__actions">{stepper}{move}</span>
       </header>
       {grid}
     </section>
@@ -90,7 +91,7 @@ function Books({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderabl
 }
 
 /** The tabbed group: performance, orders, log and controls. */
-function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderable }) {
+function SectionTabs({ strategy, move }: { strategy: Strategy; move?: ReactNode }) {
   const id = strategy.strategy_id;
   const tab = state.prefs.strategyTab;
   const unread = state.unreadErrors.get(id) ?? 0;
@@ -101,9 +102,9 @@ function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reor
   }));
   return (
     <section className="strategy__sections" aria-label="Strategy sections">
-      <div className={cx("strategy__tabs-bar", reorder && "ds-movable")} {...reorder?.handle}>
-        {reorder ? <Grip {...reorder.grip} /> : null}
+      <div className="strategy__tabs-bar">
         <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => { holdHeight(panelBox.current); setPref("strategyTab", value); }} />
+        {move}
       </div>
       <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined} ref={panelBox}>
         {/* Keyed by tab: the new section fades in while the box eases to its height. */}
@@ -118,22 +119,60 @@ function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reor
   );
 }
 
-const SECTION_LABEL: Record<string, string> = { market: "Price chart", books: "Books", tabs: "Performance, orders, log and controls" };
+const SECTION_LABEL: Record<string, string> = { market: "Price chart", books: "Books", tabs: "Tabs" };
 
-/** The page's sections, in the order they were dragged into. */
+const SECTIONS = ["market", "books", "tabs"];
+
+/**
+ * The page's sections, in the order the operator put them. Whole sections
+ * move with a pair of arrows in their headers rather than by dragging: three
+ * tall blocks are awkward to drag past one another, and a step at a time is
+ * all that three need.
+ */
 function Sections({ strategy }: { strategy: Strategy }) {
-  const ids = ["market", "books", "tabs"];
-  const sortable = useSortable("strategy", ids, { label: id => SECTION_LABEL[id] ?? id });
+  const stack = useRef<HTMLDivElement>(null);
+  const [message, setMessage] = useState("");
+  /** The arrow to keep focus on once the sections have moved. */
+  const refocus = useRef<{ id: string; dir: "up" | "down" } | null>(null);
+  const order = arrange(state.prefs.layouts.strategy, SECTIONS);
+  const move = (id: string, dir: "up" | "down") => {
+    const from = order.indexOf(id);
+    const to = dir === "up" ? from - 1 : from + 1;
+    if (to < 0 || to >= order.length) return;
+    refocus.current = { id, dir };
+    animateLayout([stack.current]);
+    setPref("layouts", { ...state.prefs.layouts, strategy: moved(order, from, to, false) });
+    setMessage(`${SECTION_LABEL[id]} moved to ${to + 1} of ${order.length}`);
+  };
+  useLayoutEffect(() => {
+    const want = refocus.current;
+    if (!want) return;
+    refocus.current = null;
+    const button = (dir: string) => stack.current?.querySelector<HTMLButtonElement>(`[data-move="${want.id}:${dir}"]`);
+    // At the top or the bottom the arrow just pressed is off: its twin takes focus.
+    const target = button(want.dir);
+    (target && !target.disabled ? target : button(want.dir === "up" ? "down" : "up"))?.focus();
+  });
+  const arrows = (id: string) => {
+    const index = order.indexOf(id);
+    const name = SECTION_LABEL[id] ?? id;
+    return (
+      <span className="section-move">
+        <IconButton variant="ghost" size="sm" icon="chevronUp" label={`Move ${name.toLowerCase()} up`} data-move={`${id}:up`} disabled={index === 0} onClick={() => move(id, "up")} />
+        <IconButton variant="ghost" size="sm" icon="chevronDown" label={`Move ${name.toLowerCase()} down`} data-move={`${id}:down`} disabled={index === order.length - 1} onClick={() => move(id, "down")} />
+      </span>
+    );
+  };
   return (
-    <div ref={sortable.container} className="strategy__stack">
-      {sortable.order.map(id => (
-        <div key={id} {...sortable.slot()}>
-          {id === "market" ? <MarketChart strategy={strategy} reorder={sortable.reorder(id)} /> : null}
-          {id === "books" ? <Books strategy={strategy} reorder={sortable.reorder(id)} /> : null}
-          {id === "tabs" ? <SectionTabs strategy={strategy} reorder={sortable.reorder(id)} /> : null}
+    <div ref={stack} className="strategy__stack">
+      {order.map(id => (
+        <div key={id} className="ds-slot" data-section={id}>
+          {id === "market" ? <MarketChart strategy={strategy} move={arrows(id)} /> : null}
+          {id === "books" ? <Books strategy={strategy} move={arrows(id)} /> : null}
+          {id === "tabs" ? <SectionTabs strategy={strategy} move={arrows(id)} /> : null}
         </div>
       ))}
-      {sortable.live}
+      <div className="sr-only" aria-live="polite">{message}</div>
     </div>
   );
 }
