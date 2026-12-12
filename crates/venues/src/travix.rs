@@ -23,7 +23,6 @@ mod signing;
 mod units;
 
 pub use live::{TravixLiveConfig, connect_travix_live_venue};
-pub use rest::{fetch_balances_blocking, fetch_position_blocking};
 pub use signing::wallet_address_from_private_key;
 
 use serde::{Deserialize, Serialize};

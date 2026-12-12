@@ -4,8 +4,8 @@
 //! `POST /api/v1/auth/nonce` and verifying an EIP-191 personal signature over
 //! the `Travix wallet login v1` message submitted to `POST /api/v1/auth/connect`.
 
+use crate::evm::eip712::personal_message_digest;
 use crate::evm::signer::EvmLocalSigner;
-use sha3::{Digest, Keccak256};
 
 #[derive(Clone)]
 pub(crate) struct TravixSigner {
@@ -56,21 +56,13 @@ impl TravixSigner {
     /// EIP-191 `personal_sign` signature (`0x` + 65 bytes `r || s || v` with
     /// `v` in `{27, 28}`).
     pub(crate) fn personal_sign(&self, message: &str) -> Result<String, String> {
-        let digest = eip191_digest(message.as_bytes());
+        let digest = personal_message_digest(message.as_bytes());
         let sig = self
             .signer
             .sign_digest(&digest)
             .map_err(|err| err.to_string())?;
         Ok(format!("0x{}", hex::encode(sig)))
     }
-}
-
-pub(crate) fn eip191_digest(message: &[u8]) -> [u8; 32] {
-    let prefix = format!("\x19Ethereum Signed Message:\n{}", message.len());
-    let mut hasher = Keccak256::new();
-    hasher.update(prefix.as_bytes());
-    hasher.update(message);
-    hasher.finalize().into()
 }
 
 /// Derive the lowercase `0x...` wallet address from a private key hex string
@@ -82,6 +74,7 @@ pub fn wallet_address_from_private_key(private_key_hex: &str) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha3::{Digest, Keccak256};
 
     /// Anvil / Hardhat test key #0 (`0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266`).
     const TEST_KEY: &str = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -114,7 +107,7 @@ mod tests {
     #[test]
     fn personal_sign_matches_eip191_and_recovers_signer_address() {
         let signer = TravixSigner::from_private_key_hex(TEST_KEY).unwrap();
-        let digest = eip191_digest(b"hello");
+        let digest = personal_message_digest(b"hello");
         // Standard EIP-191 digest: keccak256("\x19Ethereum Signed Message:\n5hello").
         assert_eq!(
             hex::encode(digest),

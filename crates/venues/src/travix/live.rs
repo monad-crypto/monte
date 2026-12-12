@@ -32,15 +32,16 @@ use super::rest::{AuthSession, RestClient, net_position_for_pair};
 use super::signing::TravixSigner;
 use super::units::MarketUnits;
 use crate::live_session::{
-    RecoveryLimits, SessionEnd, Socket, connect, disconnected, fatal, next_json, read_frame,
-    send_json, spawn_session, within,
+    Interrupt, RecoveryLimits, SessionEnd, Socket, connect, disconnected,
+    drain_commands_during_recovery, fatal, next_json, read_frame, send_json, spawn_session,
+    wait_poll_commands, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
 use futures_util::StreamExt;
-use monte_core::{ActionLifecycleTimestamps, InstrumentId};
+use monte_core::InstrumentId;
 use monte_execution::{ExecutionError, RejectReason};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -452,51 +453,8 @@ impl Session {
                 }
             }
             WorkerCommand::Cancel(req) => {
-                let (venue_id, pair_id) = match self.orders.prepare_cancel(&req) {
-                    Ok(pair) => pair,
-                    Err(reason) => {
-                        self.untimed.not_sent(&self.output, &req.internal_order_id);
-                        self.output.emit(crate::worker::VenueEvent::local(
-                            monte_execution::OrderEvent::CancelRejected {
-                                timestamp: now_timestamp_ns(),
-                                internal_order_id: req.internal_order_id,
-                                reason,
-                                transaction_hash: None,
-                            },
-                        ));
-                        return None;
-                    }
-                };
-                let send_start_ts = now_timestamp_ns();
-                let resp = self
-                    .rest
-                    .cancel_order(&self.auth.token, &venue_id, pair_id)
-                    .await;
-                let send_done_ts = now_timestamp_ns();
-                self.untimed.sent(
-                    &self.output,
-                    [&req.internal_order_id],
-                    send_start_ts,
-                    resp.is_ok().then_some(send_done_ts),
-                );
-                match resp {
-                    Ok(Ok(_ack)) => {
-                        // CancelAccepted is emitted when WS v1_orders confirms CANCELED
-                        // (or during recovery if the order is no longer open).
-                    }
-                    Ok(Err(reason)) => {
-                        let events = self.orders.on_cancel_reject(
-                            &req.internal_order_id,
-                            reason,
-                            send_done_ts,
-                        );
-                        for ev in events {
-                            self.output.emit(ev);
-                        }
-                    }
-                    Err(err) => {
-                        return Some(disconnected(err));
-                    }
+                if let Err(err) = self.send_cancel(req).await {
+                    return Some(disconnected(err));
                 }
             }
             WorkerCommand::Replace(req) => {
@@ -516,69 +474,76 @@ impl Session {
                 // process each cancel without double-taking.
                 let mut iter = requests.into_iter();
                 while let Some(req) = iter.next() {
-                    let (venue_id, pair_id) = match self.orders.prepare_cancel(&req) {
-                        Ok(pair) => pair,
-                        Err(reason) => {
-                            self.untimed.not_sent(&self.output, &req.internal_order_id);
+                    if let Err(err) = self.send_cancel(req).await {
+                        let now = now_timestamp_ns();
+                        for remaining in iter {
+                            self.untimed
+                                .not_sent(&self.output, &remaining.internal_order_id);
                             self.output.emit(crate::worker::VenueEvent::local(
                                 monte_execution::OrderEvent::CancelRejected {
-                                    timestamp: now_timestamp_ns(),
-                                    internal_order_id: req.internal_order_id,
-                                    reason,
+                                    timestamp: now,
+                                    internal_order_id: remaining.internal_order_id,
+                                    reason: RejectReason::NotSent(
+                                        "Travix disconnected during cancel-all".to_string(),
+                                    ),
                                     transaction_hash: None,
                                 },
                             ));
-                            continue;
                         }
-                    };
-                    let send_start_ts = now_timestamp_ns();
-                    let resp = self
-                        .rest
-                        .cancel_order(&self.auth.token, &venue_id, pair_id)
-                        .await;
-                    let send_done_ts = now_timestamp_ns();
-                    self.untimed.sent(
-                        &self.output,
-                        [&req.internal_order_id],
-                        send_start_ts,
-                        resp.is_ok().then_some(send_done_ts),
-                    );
-                    match resp {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(reason)) => {
-                            let events = self.orders.on_cancel_reject(
-                                &req.internal_order_id,
-                                reason,
-                                send_done_ts,
-                            );
-                            for ev in events {
-                                self.output.emit(ev);
-                            }
-                        }
-                        Err(err) => {
-                            let now = now_timestamp_ns();
-                            for remaining in iter {
-                                self.untimed
-                                    .not_sent(&self.output, &remaining.internal_order_id);
-                                self.output.emit(crate::worker::VenueEvent::local(
-                                    monte_execution::OrderEvent::CancelRejected {
-                                        timestamp: now,
-                                        internal_order_id: remaining.internal_order_id,
-                                        reason: RejectReason::NotSent(
-                                            "Travix disconnected during cancel-all".to_string(),
-                                        ),
-                                        transaction_hash: None,
-                                    },
-                                ));
-                            }
-                            self.drain_untimed_with_default();
-                            return Some(disconnected(err));
-                        }
+                        self.drain_untimed_with_default();
+                        return Some(disconnected(err));
                     }
                 }
             }
         }
         None
+    }
+
+    async fn send_cancel(&mut self, req: monte_execution::CancelOrderRequest) -> Result<(), String> {
+        let (venue_id, pair_id) = match self.orders.prepare_cancel(&req) {
+            Ok(pair) => pair,
+            Err(reason) => {
+                self.untimed.not_sent(&self.output, &req.internal_order_id);
+                self.output.emit(crate::worker::VenueEvent::local(
+                    monte_execution::OrderEvent::CancelRejected {
+                        timestamp: now_timestamp_ns(),
+                        internal_order_id: req.internal_order_id,
+                        reason,
+                        transaction_hash: None,
+                    },
+                ));
+                return Ok(());
+            }
+        };
+        let send_start_ts = now_timestamp_ns();
+        let resp = self
+            .rest
+            .cancel_order(&self.auth.token, &venue_id, pair_id)
+            .await;
+        let send_done_ts = now_timestamp_ns();
+        self.untimed.sent(
+            &self.output,
+            [&req.internal_order_id],
+            send_start_ts,
+            resp.is_ok().then_some(send_done_ts),
+        );
+        match resp {
+            Ok(Ok(_ack)) => {
+                // CancelAccepted is emitted when WS v1_orders confirms CANCELED
+                // (or during recovery if the order is no longer open).
+                Ok(())
+            }
+            Ok(Err(reason)) => {
+                let events =
+                    self.orders
+                        .on_cancel_reject(&req.internal_order_id, reason, send_done_ts);
+                for ev in events {
+                    self.output.emit(ev);
+                }
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
     }
 
     async fn handle_ws_text(&mut self, text: &str) -> Option<SessionEnd> {
@@ -661,48 +626,14 @@ impl Session {
         }
     }
 
-    fn reject_during_recovery(&self, cmd: WorkerCommand) {
-        let now = now_timestamp_ns();
-        for id in cmd.internal_order_ids() {
-            self.output
-                .time(id.clone(), ActionLifecycleTimestamps::default());
-        }
-        for ev in cmd.rejected(
-            now,
-            RejectReason::NotSent("Travix reconnecting".to_string()),
-        ) {
-            self.output.emit(ev);
-        }
-    }
-
-    /// Sleep for `duration` while rejecting any incoming commands as `NotSent`.
-    /// Returns `true` if the command channel closed (graceful shutdown).
-    async fn wait_or_drain(&mut self, duration: Duration) -> bool {
-        let sleep = tokio::time::sleep(duration);
-        tokio::pin!(sleep);
-        loop {
-            tokio::select! {
-                _ = &mut sleep => return false,
-                cmd = self.commands.recv() => match cmd {
-                    Some(cmd) => self.reject_during_recovery(cmd),
-                    None => return true,
-                },
-            }
-        }
-    }
-
     async fn recover(&mut self) -> Result<Option<Socket>, ExecutionError> {
         let deadline = Instant::now() + self.limits.reconnect;
         let mut backoff = Duration::from_millis(250);
         let mut last_error;
 
         loop {
-            loop {
-                match self.commands.try_recv() {
-                    Ok(cmd) => self.reject_during_recovery(cmd),
-                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
-                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return Ok(None),
-                }
+            if drain_commands_during_recovery(&mut self.commands, &self.output, VENUE) {
+                return Ok(None);
             }
 
             match self.try_recover_once().await {
@@ -718,7 +649,10 @@ impl Session {
                     "Travix recovery timed out: {last_error}"
                 )));
             }
-            if self.wait_or_drain(backoff).await {
+            if matches!(
+                wait_poll_commands(backoff, &mut self.commands, &self.output, VENUE).await,
+                Err(Interrupt::Shutdown)
+            ) {
                 return Ok(None);
             }
             backoff = (backoff * 2).min(Duration::from_secs(5));
@@ -771,7 +705,11 @@ impl Session {
                     if Instant::now() >= settle_deadline {
                         return Err(RecoveryAttemptError::Fatal(mismatch));
                     }
-                    if self.wait_or_drain(self.limits.poll).await {
+                    if matches!(
+                        wait_poll_commands(self.limits.poll, &mut self.commands, &self.output, VENUE)
+                            .await,
+                        Err(Interrupt::Shutdown)
+                    ) {
                         return Ok(None);
                     }
                     let more_trades = self

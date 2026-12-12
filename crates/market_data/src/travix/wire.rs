@@ -2,7 +2,9 @@
 //! public WebSocket market data.
 
 use crate::level_events::{LevelPayload, TradeExtra};
-use crate::recorder_common::{optional_long_value, parse_decimal_f64};
+use crate::recorder_common::{
+    json_scalar_to_string, optional_long_value, optional_value, parse_decimal_f64,
+};
 use anyhow::Result;
 use apache_avro::types::Value;
 use serde::Deserialize;
@@ -100,8 +102,8 @@ pub(crate) fn encode_avro_event(
         ("eventType".to_string(), event_type),
         ("sequenceNumber".to_string(), Value::Long(sequence_number)),
         ("sourceSequence".to_string(), optional_long_value(source_sequence)),
-        ("bookEpoch".to_string(), optional_string_value(book_epoch)),
-        ("checksum".to_string(), optional_string_value(checksum)),
+        ("bookEpoch".to_string(), optional_value(book_epoch.map(Value::String))),
+        ("checksum".to_string(), optional_value(checksum.map(Value::String))),
         ("timestampNs".to_string(), Value::Long(timestamp_ns)),
         (
             "receivedTimestampNs".to_string(),
@@ -111,13 +113,6 @@ pub(crate) fn encode_avro_event(
         ("pairId".to_string(), Value::Long(pair_id)),
         ("payload".to_string(), payload.to_avro()),
     ])
-}
-
-fn optional_string_value(value: Option<String>) -> Value {
-    match value {
-        Some(v) => Value::Union(1, Box::new(Value::String(v))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -222,10 +217,10 @@ impl TradeItem {
     }
 
     pub(crate) fn trade_id_str(&self) -> String {
-        match self.trade_id.as_ref() {
-            Some(serde_json::Value::String(s)) => s.clone(),
-            Some(serde_json::Value::Number(n)) => n.to_string(),
-            _ => String::new(),
-        }
+        self.trade_id
+            .as_ref()
+            .filter(|v| !v.is_null())
+            .map(json_scalar_to_string)
+            .unwrap_or_default()
     }
 }

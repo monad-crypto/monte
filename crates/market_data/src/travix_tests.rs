@@ -94,14 +94,27 @@ fn live_captured_snapshot_and_deltas_match_fnv1a64_checksum() {
             packets[0].updates()[0].payload,
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(_))
         ));
+        assert_eq!(packets[0].updates()[0].header.venue_timestamp_ns, None);
         assert!(matches!(
             packets[1].updates()[0].payload,
             MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(_))
         ));
-        assert!(matches!(
-            packets[3].updates()[0].payload,
-            MarketDataUpdatePayload::PublicTrade(_)
-        ));
+        assert_eq!(packets[1].updates()[0].header.venue_timestamp_ns, None);
+        let trade_update = &packets[3].updates()[0];
+        assert_eq!(
+            trade_update.header.venue_timestamp_ns,
+            Some((trade_ms * 1_000_000) as u64)
+        );
+        match &trade_update.payload {
+            MarketDataUpdatePayload::PublicTrade(
+                monte_engine::PublicTradeUpdate::TradeUpdate(trade),
+            ) => {
+                assert_eq!(trade.side, Side::Buy);
+                assert!((trade.price - 0.00656).abs() < 1e-12);
+                assert!((trade.size - 2610.0).abs() < 1e-12);
+            }
+            other => panic!("expected PublicTrade, got {other:?}"),
+        }
 
         let rules = crate::replay::recorded_size_rules(&temp, "TRAVIX.MONUSDCP")
             .unwrap()

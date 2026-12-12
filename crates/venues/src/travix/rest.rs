@@ -9,6 +9,7 @@ use super::ApiError;
 use super::signing::TravixSigner;
 use monte_core::Side;
 use monte_execution::RejectReason;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -162,6 +163,41 @@ impl RestClient {
         parse_order_response("DELETE /api/v1/order", status, &body)
     }
 
+    async fn get_text(
+        &self,
+        path_and_query: &str,
+        context: &str,
+        token: &str,
+    ) -> Result<String, String> {
+        let url = format!("{}{path_and_query}", self.base_url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|err| format!("Travix {context}: {}", err.without_url()))?;
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|err| format!("Travix {context} body: {err}"))?;
+        if !status.is_success() {
+            return Err(format!("Travix {context} HTTP {status}: {text}"));
+        }
+        Ok(text)
+    }
+
+    async fn get_json<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        context: &str,
+        token: &str,
+    ) -> Result<T, String> {
+        let text = self.get_text(path_and_query, context, token).await?;
+        serde_json::from_str(&text).map_err(|err| format!("Travix {context} JSON: {err}"))
+    }
+
     /// List open orders across all markets (when `pair_name` is `None`) or for
     /// one market, paginating up to 20 pages of 100.
     pub(crate) async fn open_orders(
@@ -171,27 +207,11 @@ impl RestClient {
     ) -> Result<Vec<OpenOrderRecord>, String> {
         let mut all = Vec::new();
         for page in 1..=20u32 {
-            let mut url = format!("{}/api/v1/order?limit=100&page={page}", self.base_url);
+            let mut path = format!("/api/v1/order?limit=100&page={page}");
             if let Some(pair) = pair_name {
-                url.push_str(&format!("&pair_name={pair}"));
+                path.push_str(&format!("&pair_name={pair}"));
             }
-            let resp = self
-                .http
-                .get(&url)
-                .bearer_auth(token)
-                .send()
-                .await
-                .map_err(|err| format!("Travix GET /api/v1/order: {}", err.without_url()))?;
-            let status = resp.status();
-            let text = resp
-                .text()
-                .await
-                .map_err(|err| format!("Travix GET /api/v1/order body: {err}"))?;
-            if !status.is_success() {
-                return Err(format!("Travix GET /api/v1/order HTTP {status}: {text}"));
-            }
-            let parsed: OpenOrdersResponse = serde_json::from_str(&text)
-                .map_err(|err| format!("Travix GET /api/v1/order JSON: {err}"))?;
+            let parsed: OpenOrdersResponse = self.get_json(&path, "GET /api/v1/order", token).await?;
             check_error("GET /api/v1/order", parsed.error.as_ref())?;
             let count = parsed.orders.len();
             all.extend(parsed.orders);
@@ -208,73 +228,26 @@ impl RestClient {
         pair_name: &str,
         limit: u32,
     ) -> Result<Vec<UserTradeRecord>, String> {
-        let url = format!(
-            "{}/api/v1/order/trades?pair_name={pair_name}&limit={limit}",
-            self.base_url
-        );
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|err| format!("Travix GET /api/v1/order/trades: {}", err.without_url()))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|err| format!("Travix GET /api/v1/order/trades body: {err}"))?;
-        if !status.is_success() {
-            return Err(format!("Travix GET /api/v1/order/trades HTTP {status}: {text}"));
-        }
-        let parsed: UserTradesResponse = serde_json::from_str(&text)
-            .map_err(|err| format!("Travix GET /api/v1/order/trades JSON: {err}"))?;
+        let path = format!("/api/v1/order/trades?pair_name={pair_name}&limit={limit}");
+        let parsed: UserTradesResponse = self
+            .get_json(&path, "GET /api/v1/order/trades", token)
+            .await?;
         check_error("GET /api/v1/order/trades", parsed.error.as_ref())?;
         Ok(parsed.trades)
     }
 
     pub(crate) async fn positions(&self, token: &str) -> Result<Vec<PositionRecord>, String> {
-        let url = format!("{}/api/v1/position", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|err| format!("Travix GET /api/v1/position: {}", err.without_url()))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|err| format!("Travix GET /api/v1/position body: {err}"))?;
-        if !status.is_success() {
-            return Err(format!("Travix GET /api/v1/position HTTP {status}: {text}"));
-        }
-        let parsed: PositionsResponse = serde_json::from_str(&text)
-            .map_err(|err| format!("Travix GET /api/v1/position JSON: {err}"))?;
+        let parsed: PositionsResponse = self
+            .get_json("/api/v1/position", "GET /api/v1/position", token)
+            .await?;
         check_error("GET /api/v1/position", parsed.error.as_ref())?;
         Ok(parsed.positions)
     }
 
     pub(crate) async fn balances(&self, token: &str) -> Result<Vec<BalanceRecord>, String> {
-        let url = format!("{}/api/v1/account/balance", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(token)
-            .send()
-            .await
-            .map_err(|err| format!("Travix GET /api/v1/account/balance: {}", err.without_url()))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|err| format!("Travix GET /api/v1/account/balance body: {err}"))?;
-        if !status.is_success() {
-            return Err(format!(
-                "Travix GET /api/v1/account/balance HTTP {status}: {text}"
-            ));
-        }
+        let text = self
+            .get_text("/api/v1/account/balance", "GET /api/v1/account/balance", token)
+            .await?;
         // Balance endpoint returns either an object `{ balances: [...] }` or a bare array.
         if let Ok(list) = serde_json::from_str::<Vec<BalanceRecord>>(&text) {
             return Ok(list);
@@ -695,60 +668,6 @@ pub(crate) fn net_position_for_pair(
         }
     }
     Ok(net)
-}
-
-/// Blocking helper for `venue_position` / `wallet_balances` to query Travix
-/// positions or balances at startup or telemetry polling.
-pub fn fetch_position_blocking(
-    rest_url: &str,
-    private_key_hex: &str,
-    pair_name: &str,
-) -> Result<f64, String> {
-    let signer = TravixSigner::from_private_key_hex(private_key_hex)?;
-    let rest = RestClient::new(rest_url)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|err| format!("Travix tokio runtime: {err}"))?;
-    runtime.block_on(async {
-        let session = rest.login(&signer).await?;
-        let positions = rest.positions(&session.token).await?;
-        net_position_for_pair(&positions, pair_name)
-    })
-}
-
-/// Blocking helper for `wallet_balances` to query Travix USDC account balance.
-pub fn fetch_balances_blocking(
-    rest_url: &str,
-    private_key_hex: &str,
-) -> Result<Vec<(String, f64)>, String> {
-    let signer = TravixSigner::from_private_key_hex(private_key_hex)?;
-    let rest = RestClient::new(rest_url)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|err| format!("Travix tokio runtime: {err}"))?;
-    runtime.block_on(async {
-        let session = rest.login(&signer).await?;
-        let balances = rest.balances(&session.token).await?;
-        let mut out = Vec::new();
-        for bal in balances {
-            let symbol = if bal.symbol.is_empty() {
-                "USDC".to_owned()
-            } else {
-                bal.symbol.to_ascii_uppercase()
-            };
-            let amount = bal
-                .balance
-                .parse::<f64>()
-                .or_else(|_| bal.available_balance.parse::<f64>())
-                .unwrap_or(0.0);
-            if amount.is_finite() {
-                out.push((symbol, amount));
-            }
-        }
-        Ok(out)
-    })
 }
 
 /// Fetch Travix USDC deposited collateral and signed market position in a

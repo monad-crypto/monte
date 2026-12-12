@@ -129,6 +129,20 @@ pub fn bybit_order_rules(
     )
 }
 
+/// Travix: whole steps of `quantity_step`, at least `min_quantity`, and worth
+/// at least `min_notional`, matching what `recorded_size_rules` gives
+/// simulation.
+pub fn travix_order_rules(
+    definition: &monte_venues::travix::MarketDefinition,
+) -> Result<OrderSizeRules, String> {
+    step_order_rules(
+        "quantity_step",
+        &definition.quantity_step,
+        &definition.min_quantity,
+        &definition.min_notional,
+    )
+}
+
 fn step_order_rules(
     step_field: &str,
     step_text: &str,

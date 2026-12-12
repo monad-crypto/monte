@@ -8,12 +8,13 @@
 //! signs the EIP-191 wallet-login challenge.
 
 use crate::RuntimeBuildError;
+use crate::order_rules::travix_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use monte_config::{TravixNetworkConfig, TravixVenueConfig, VenueConfig};
 use monte_strategy::OrderSizeRules;
 use monte_venues::strategy_key;
 use monte_venues::travix::{
-    self, MarketDefinition, TravixLiveConfig, connect_travix_live_venue, fetch_definition_blocking,
+    self, TravixLiveConfig, connect_travix_live_venue, fetch_definition_blocking,
 };
 use std::time::Duration;
 
@@ -53,28 +54,6 @@ pub fn travix_shutdown_grace(venue: &TravixVenueConfig) -> Duration {
     crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
-/// The market's order size rules from Travix's `MarketDefinition`: whole steps
-/// of `quantity_step`, at least `min_quantity`, and worth at least
-/// `min_notional`. Matches `recorded_size_rules` in simulation.
-pub fn travix_order_rules(definition: &MarketDefinition) -> OrderSizeRules {
-    let number = |text: &Option<String>| {
-        text.as_deref()
-            .and_then(|text| text.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(0.0)
-    };
-    let size_units = definition
-        .quantity_step
-        .parse::<f64>()
-        .ok()
-        .and_then(monte_market_data::replay::units_per_step);
-    OrderSizeRules {
-        size_units,
-        min_notional: number(&definition.min_notional),
-        min_quantity: number(&definition.min_quantity),
-    }
-}
-
 /// Connect to Travix and start the order-entry worker thread.
 pub fn build_travix_live_venue(
     venue_config: &VenueConfig,
@@ -103,7 +82,7 @@ pub fn build_travix_live_venue(
 
     let definition =
         fetch_definition_blocking(&endpoints.rest_url, pair_name).map_err(venue_error)?;
-    let order_rules = travix_order_rules(&definition);
+    let order_rules = travix_order_rules(&definition).map_err(venue_error)?;
     let live = connect_travix_live_venue(TravixLiveConfig {
         instrument,
         definition,
