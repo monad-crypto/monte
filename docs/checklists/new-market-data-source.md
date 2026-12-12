@@ -156,12 +156,16 @@
   example one generated from the production services config (currently under
   `recorders`, as `monte-recorder-<name>.service`). Then confirm
   its rows appear in `market_data_segments` with status `uploaded`.
-- Document it: a page under `docs/venues/market-data/`, written for someone
-  learning what the venue publishes (instruments, book and trades, gaps and
-  validity), with recorder setup, segment layout, and parser details in a
-  final Recording and Development section. Add it to that README's table,
-  to the venue table in `docs/README.md`, and to the sidebar in
-  `apps/docs/.vitepress/config.mts`.
+- Document it: add a page under `docs/venues/market-data/` following the
+  standard **Feed Briefing** format (see `binance.md`, `kuru2.md`, or
+  `nasdaq.md` as templates): 1-line summary + **At a Glance** spec table,
+  `::: warning Watch out` caveats callout, `## How the Feed Works`
+  (`Instruments`, `Book`, `Trades and book alignment`, `Clock and latency`),
+  `## Gaps and Validity`, and `## Recording and Development` (copy-pasteable
+  `production-services.json` `recorders[]` JSON entry, env vars, output layout,
+  and `::: details` blocks for wire/benchmark tables). Add it to
+  `docs/venues/market-data/README.md`, to the venue table in `docs/README.md`,
+  and to the sidebar in `apps/docs/.vitepress/config.mts`.
 - In the PR description, flag notable design decisions, trade-offs, and
   exchange-specific quirks (for example, feed/transport choices, timestamp
   behavior, contract multipliers, sequence-gap or snapshot quirks, and any

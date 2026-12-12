@@ -3,15 +3,15 @@
 The conclusion from the sampled MON data is:
 
 - Enable local leading-trade handling for `BINANCE`, `BITGET` (see
-  [Bitget](../venues/market-data/bitget.md#trades-against-the-book)), `BYBIT`,
+  [Bitget](../venues/market-data/bitget.md#trades-and-book-alignment)), `BYBIT`,
   `LIGHTER`, and `OKX`, where trades often lead the next matching book
   reduction, and for `HELLOTRADE`, measured separately on BTC (see
   [HelloTrade](#hellotrade)), `KRAKEN`, measured on each of USDC/USD,
   BTC/USD and ETH/USD (see [Kraken](#kraken)), and `CDC`, measured on BTC spot
   and perpetual (see [CDC](#cdc)).
 - Leave it disabled for `COINBASE`, `GATE` (see
-  [Gate](../venues/market-data/gate.md#trades-against-the-book)), `HYPERLIQUID`,
-  `KUCOIN` (see [KuCoin](../venues/market-data/kucoin.md#trades-against-the-book)),
+  [Gate](../venues/market-data/gate.md#trades-and-book-alignment)), `HYPERLIQUID`,
+  `KUCOIN` (see [KuCoin](../venues/market-data/kucoin.md#trades-and-book-alignment)),
   `TRAVIX` (unmeasured pending live production volume), and `UPBIT` (see
   [Upbit](#upbit)), where the observed relationship is less consistently a clean
   leading-trade pattern.
