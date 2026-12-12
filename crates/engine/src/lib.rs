@@ -1,4 +1,5 @@
 pub mod aftermath_perps;
+pub mod candles;
 mod decimal_string;
 pub mod event_loop;
 pub mod feeds;

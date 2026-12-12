@@ -13,7 +13,7 @@
 //! before `on_after_packet`.
 
 use monte_config::{SignalConfig, ValidationRegistry};
-use monte_core::{InstrumentId, SignalId};
+use monte_core::{Candle, InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedSubscriptions, FeedTradeUpdate,
 };
@@ -25,6 +25,7 @@ use std::fmt;
 use std::time::Instant;
 
 mod book_pricing;
+mod candles;
 mod context;
 mod own_orders;
 mod pending;
@@ -45,11 +46,11 @@ pub use profile::{
 pub use signals::time_clock_interval_ns;
 use signals::{
     build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
-    build_bollinger_band_signal, build_book_field_signal, build_cond_signal, build_constant_signal,
-    build_ema_signal, build_expression_signal, build_hold_signal, build_invalid_signal,
-    build_linear_combination_signal, build_market_data_counter_signal, build_microprice_signal,
-    build_midpoint_signal, build_now_signal, build_passive_ofi_impulse_signal,
-    build_previous_packet_signal,
+    build_bollinger_band_signal, build_book_field_signal, build_candle_field_signal,
+    build_cond_signal, build_constant_signal, build_ema_signal, build_expression_signal,
+    build_hold_signal, build_invalid_signal, build_linear_combination_signal,
+    build_market_data_counter_signal, build_microprice_signal, build_midpoint_signal,
+    build_now_signal, build_passive_ofi_impulse_signal, build_previous_packet_signal,
     build_price_for_notional_signal, build_price_for_resting_quantity_signal,
     build_price_for_size_signal, build_time_clock_signal, build_trade_attr_impulse_signal,
     build_trade_packet_accumulator_impulse_signal, build_tree_ensemble_signal,
@@ -73,6 +74,10 @@ pub trait Signal {
 
     fn trade_update_subscriptions(&self) -> &[InstrumentId] {
         &[]
+    }
+
+    fn candle_instrument(&self) -> Option<&InstrumentId> {
+        None
     }
 
     fn after_packet_subscribed(&self) -> bool {
@@ -126,6 +131,10 @@ pub trait Signal {
     }
 
     fn on_trade_update(&mut self, _ctx: &SignalContext, _event: &FeedTradeUpdate) -> SignalUpdate {
+        SignalUpdate::none()
+    }
+
+    fn on_candle(&mut self, _ctx: &SignalContext, _candle: &Candle) -> SignalUpdate {
         SignalUpdate::none()
     }
 
@@ -210,6 +219,7 @@ impl SignalRegistry {
         registry.register("Hold", build_hold_signal);
         registry.register("PreviousPacket", build_previous_packet_signal);
         registry.register("BookField", build_book_field_signal);
+        registry.register("CandleField", build_candle_field_signal);
         registry.register("PassiveOFIImpulse", build_passive_ofi_impulse_signal);
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
@@ -262,6 +272,7 @@ pub struct SignalGraph {
     before_end_of_packet_subscribers: Vec<usize>,
     time_clock_subscribers: Vec<usize>,
     now_subscribers: Vec<usize>,
+    candle_subscribers: Vec<usize>,
     own_resting_order_subscribers: Vec<usize>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
     /// The sets every propagation schedules into, kept between events so it
@@ -329,6 +340,11 @@ impl SignalGraph {
         for signal in &mut signals {
             signal.resolve_dependencies(&context);
         }
+        let candle_subscribers = signals
+            .iter()
+            .enumerate()
+            .filter_map(|(index, signal)| signal.candle_instrument().map(|_| index))
+            .collect();
         let mut runtime = Self {
             signals,
             context,
@@ -339,6 +355,7 @@ impl SignalGraph {
             before_end_of_packet_subscribers,
             time_clock_subscribers,
             now_subscribers,
+            candle_subscribers,
             own_resting_order_subscribers,
             feed_subscriptions,
             value_pending: PendingSignals::default(),
@@ -456,6 +473,10 @@ impl SignalGraph {
     }
 
     pub fn on_after_packet(&mut self) -> Vec<SignalNotification> {
+        self.finish_packet(false)
+    }
+
+    fn finish_packet(&mut self, reset_clocks: bool) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
         let (mut value_pending, mut validity_pending) = self.take_pending();
@@ -483,6 +504,21 @@ impl SignalGraph {
                 &mut value_pending,
                 &mut validity_pending,
             );
+        }
+
+        if reset_clocks {
+            for subscriber in 0..self.time_clock_subscribers.len() {
+                let index = self.time_clock_subscribers[subscriber];
+                let update = self.signals[index].on_time_clock_cleanup(&self.context);
+                self.refresh_context_snapshot_for_update(index, update, None, None);
+                Self::record_update(&mut notifications, &self.order[index], update);
+                self.schedule_dependents_for_update(
+                    index,
+                    update,
+                    &mut value_pending,
+                    &mut validity_pending,
+                );
+            }
         }
 
         self.process_after_packet_signal_changes(
