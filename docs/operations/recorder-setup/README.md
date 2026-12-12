@@ -112,6 +112,7 @@ segments fall back to `legacy-market.json`; see
 | [KuCoin](../../venues/market-data/kucoin.md) | `kucoin_recorder` | `category`, `symbol` |
 | [KURU2](../../venues/market-data/kuru2.md) | `kuru2_recorder` | `market_address` |
 | [Lighter](../../venues/market-data/lighter.md) | `lighter_recorder` | `market_index` |
+| [Extended](../../venues/market-data/extended.md) | `extended_recorder` | `market` |
 | [Travix](../../venues/market-data/travix.md) | `travix_recorder` | `symbol` |
 | [OKX](../../venues/market-data/okx.md) | `okx_recorder` | `inst_id` |
 | [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | `market_id` |

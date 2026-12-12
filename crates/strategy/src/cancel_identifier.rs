@@ -17,6 +17,7 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::Bybit => "BYBIT",
         SourceExchange::Cdc => "CDC",
         SourceExchange::Coinbase => "COINBASE",
+        SourceExchange::Extended => "EXTENDED",
         SourceExchange::Gate => "GATE",
         SourceExchange::Hyperliquid => "HYPERLIQUID",
         SourceExchange::Kraken => "KRAKEN",
@@ -76,6 +77,7 @@ mod tests {
             "HELLOTRADE.BTCUSD",
             "HYPERLIQUID.MONUSDCP",
             "LIGHTER.MONUSDCP",
+            "EXTENDED.BTCUSDCP",
             "BINANCE.MONUSDTP",
             "MONUSDC",
         ] {

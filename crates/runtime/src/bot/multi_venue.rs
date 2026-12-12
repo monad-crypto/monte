@@ -514,6 +514,7 @@ pub(super) fn live_runtime(
             | VenueConfig::Perpl(_)
             | VenueConfig::HelloTrade(_)
             | VenueConfig::Hyperliquid(_)
+            | VenueConfig::Extended(_)
             | VenueConfig::Kraken(_)
             | VenueConfig::Lighter(_)
             | VenueConfig::Okx(_)
@@ -620,6 +621,20 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                     .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;
                 format!("coinbase:{}", strategy_key::api_key_fingerprint(&key_name))
             }
+            VenueConfig::Extended(ext) => {
+                let api_key = strategy_key::from_env_named(ext.api_key_env())
+                    .map_err(|error| CliError::Live(format!("Extended: {error}")))?;
+                let stark_key = strategy_key::from_env_named(venue.private_key_env())
+                    .map_err(|error| CliError::Live(format!("Extended: {error}")))?;
+                let signer = monte_venues::extended::signing::StarkSigner::from_hex(&stark_key)
+                    .map_err(|error| CliError::Live(format!("Extended: {error}")))?;
+                let api_fp = format!("extended:api:{}", strategy_key::api_key_fingerprint(&api_key));
+                by_address.entry(api_fp).or_default().push(venue);
+                format!(
+                    "extended:stark:{}",
+                    strategy_key::api_key_fingerprint(&signer.public_key_hex())
+                )
+            }
             _ if venue.signs_with_key() => strategy_key::from_env_named(venue.private_key_env())
                 .and_then(|key| strategy_key::address(&key))
                 .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?,
@@ -639,6 +654,10 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                         VenueConfig::Binance(binance) => binance.api_key_env(),
                         VenueConfig::Bybit(bybit) => bybit.api_key_env(),
                         VenueConfig::Coinbase(cb) => cb.api_key_name_env(),
+                        VenueConfig::Extended(_) if address.starts_with("extended:stark:") => {
+                            venue.private_key_env()
+                        }
+                        VenueConfig::Extended(ext) => ext.api_key_env(),
                         _ => venue.private_key_env(),
                     };
                     format!("{} ({key_env})", venue.venue_type())

@@ -34,6 +34,15 @@ pub fn venue_starting_positions(
         | VenueConfig::Hyperliquid(_)
         | VenueConfig::Lighter(_)
         | VenueConfig::Travix(_) => AccountRead::Position,
+        VenueConfig::Extended(venue)
+            if venue
+                .instrument
+                .as_ref()
+                .and_then(|i| i.as_str().split_once('.'))
+                .is_some_and(|(_, sym)| monte_core::is_perp_symbol(sym)) =>
+        {
+            AccountRead::Position
+        }
         VenueConfig::Okx(venue) if venue.is_perp() => AccountRead::Position,
         VenueConfig::Binance(venue) if venue.is_perp() => AccountRead::Position,
         VenueConfig::Bybit(venue)
@@ -44,6 +53,7 @@ pub fn venue_starting_positions(
         VenueConfig::Kuru2(_)
         | VenueConfig::Crystal(_)
         | VenueConfig::Kraken(_)
+        | VenueConfig::Extended(_)
         | VenueConfig::Okx(_)
         | VenueConfig::Binance(_)
         | VenueConfig::Bybit(_)
@@ -88,6 +98,9 @@ pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
             .ok_or_else(|| {
                 "venue.account_address is required with order_entry forwarded".to_owned()
             });
+    }
+    if let VenueConfig::Extended(venue) = config {
+        return crate::extended::extended_account_label(venue);
     }
     if let VenueConfig::Lighter(venue) = config {
         strategy_key::from_env_named(config.private_key_env())?;

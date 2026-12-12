@@ -234,6 +234,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         let mut recorder = MarketRuntime {
             instrument: market.instrument(),
             l2_book: None,
+            l2_timestamp_ns: None,
             book: HyperliquidBookState::default(),
             live: LiveBatcher::new(
                 BestEffortNatsPublisher::disabled(),
@@ -864,3 +865,66 @@ fn l2_decompress_rejects_malformed_and_oversized_payloads() {
         "{oversized:#}"
     );
 }
+
+/// Public MON wire frames captured 2026-12-11: initial snapshot, the already
+/// reflected same-time diff, then a later valid diff. Replay must preserve
+/// the snapshot and next real state without applying the duplicate twice.
+#[test]
+fn recorded_duplicate_initial_l2_diff_preserves_book_and_replay() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let messages: Vec<JsonValue> = include_str!(
+        "../../../tests/fixtures/hyperliquid_l2_duplicate_startup_2026-12-11.jsonl"
+    )
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
+    let socket = runtime.block_on(scripted_socket(3, messages));
+    with_recorder_env(
+        &runtime,
+        "hyperliquid_duplicate_initial_diff",
+        &["MON"],
+        &[("HYPERLIQUID_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            let before = now_timestamp_ns().unwrap() - 60_000_000_000;
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .unwrap()
+                .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("closed by the venue"),
+                "{error:#}"
+            );
+            let after = now_timestamp_ns().unwrap() + 60_000_000_000;
+            let reader =
+                crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data")))
+                    .unwrap();
+            let packets = reader
+                .load_packets(
+                    &InstrumentId::from("HYPERLIQUID.MONUSDCP"),
+                    before as u64,
+                    after as u64,
+                )
+                .unwrap();
+            let books: Vec<_> = packets
+                .iter()
+                .flat_map(|p| p.updates())
+                .filter_map(|u| u.as_book_snapshot())
+                .collect();
+            assert_eq!(books.len(), 2);
+            assert_eq!(books[0].bids.len(), 20);
+            assert_eq!(
+                books[1].bids.len(),
+                20,
+                "duplicate diff is already represented by the initial snapshot"
+            );
+            assert_eq!(books[1].asks.len(), 20);
+            assert_eq!(books[1].bids[0].price, 0.006462);
+            assert_eq!(books[1].bids[0].quantity(), 24832.0);
+            assert_eq!(books[1].asks[0].price, 0.006466);
+            assert_eq!(books[1].bids.last().unwrap().price, 0.006433);
+        },
+    );
+}
+

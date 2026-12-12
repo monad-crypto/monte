@@ -137,7 +137,7 @@ impl ActionTriggerType {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BboRecord {
     pub best_bid_price: Option<f64>,
     pub best_bid_quantity: Option<f64>,
@@ -190,6 +190,9 @@ pub struct DecisionContextRecord {
 }
 
 impl DecisionContextRecord {
+    /// `book` is `None` for a feed holding no levels, as after a lost diff's
+    /// empty snapshot: its cancels and fills still happen, so their records
+    /// carry an empty BBO rather than being dropped.
     pub fn new(
         strategy_id: impl Into<StrategyId>,
         prod_strategy_id: u64,
@@ -198,7 +201,7 @@ impl DecisionContextRecord {
         position_instr: f64,
         fair_value_signal_id: impl Into<SignalId>,
         fair_value: &SignalSnapshot,
-        book: &BookEvent,
+        book: Option<&BookEvent>,
     ) -> Self {
         Self {
             strategy_id: strategy_id.into(),
@@ -209,7 +212,7 @@ impl DecisionContextRecord {
             fair_value_signal_id: fair_value_signal_id.into(),
             fair_value: fair_value.value.as_f64().unwrap_or(0.0),
             fair_value_is_valid: fair_value.is_valid,
-            bbo: BboRecord::from_book(book),
+            bbo: book.map(BboRecord::from_book).unwrap_or_default(),
             top_level_signals: Vec::new(),
         }
     }
@@ -811,11 +814,11 @@ mod tests {
                 value: SignalValue::Number(100.0),
                 is_valid: true,
             },
-            &BookEvent::new(
+            Some(&BookEvent::new(
                 "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],
                 vec![BookLevel::new(101.0, 2000.0)],
-            ),
+            )),
         )
         .with_top_level_signals(vec![SignalRecord {
             signal_id: SignalId::from("Midpoint:fair"),

@@ -1847,6 +1847,93 @@ fn lighter_venue_names_its_market_account_and_key() {
     );
 }
 
+fn extended_runtime_json(instrument: &str, venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            DEFAULT_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Extended\",\n{venue}\n  }}"),
+        )
+        .replace("KURU2.MONUSDC", instrument)
+}
+
+const EXTENDED_VENUE: &str = r#"    "instrument": "EXTENDED.BTCUSDCP",
+    "market_name": "BTC-USD",
+    "tick_size": 1.0,
+    "max_order_quantity": 0.5"#;
+
+#[test]
+fn parses_extended_venue() {
+    let config =
+        RuntimeConfig::from_json(&extended_runtime_json("EXTENDED.BTCUSDCP", EXTENDED_VENUE))
+            .unwrap();
+    assert_eq!(config.venues[0].venue_type(), "Extended");
+    assert_eq!(
+        config.venues[0].instrument(),
+        Some(&InstrumentId::from("EXTENDED.BTCUSDCP"))
+    );
+    assert_eq!(config.venues[0].tick_size(), Some(1.0));
+    assert_eq!(config.venues[0].target_base_quantity(), None);
+    assert_eq!(config.venues[0].key_use(), KeyUse::Unshared);
+    let venue = config.venues[0].as_extended().unwrap();
+    assert_eq!(venue.market_name.as_deref(), Some("BTC-USD"));
+    assert_eq!(venue.network, None);
+    assert_eq!(venue.api_key_env, None);
+
+    let spot_venue = r#"    "instrument": "EXTENDED.BTCUSDC",
+    "market_name": "BTCSPOT-USD",
+    "tick_size": 1.0,
+    "target_base_quantity": 0.1,
+    "network": "testnet",
+    "api_key_env": "MY_EXTENDED_KEY",
+    "max_order_quantity": 0.5"#;
+    let config =
+        RuntimeConfig::from_json(&extended_runtime_json("EXTENDED.BTCUSDC", spot_venue)).unwrap();
+    assert_eq!(config.venues[0].target_base_quantity(), Some(0.1));
+    let venue = config.venues[0].as_extended().unwrap();
+    assert_eq!(venue.market_name.as_deref(), Some("BTCSPOT-USD"));
+    assert_eq!(venue.network, Some(ExtendedNetworkConfig::Testnet));
+    assert_eq!(venue.api_key_env.as_deref(), Some("MY_EXTENDED_KEY"));
+}
+
+#[test]
+fn extended_venue_validates_fields() {
+    for (instrument, venue, expected) in [
+        (
+            "OTHER.BTCUSDCP",
+            EXTENDED_VENUE.replace("EXTENDED.BTCUSDCP", "OTHER.BTCUSDCP"),
+            "venue.instrument: Extended instruments start with EXTENDED.",
+        ),
+        (
+            "EXTENDED.BTCUSDCP",
+            EXTENDED_VENUE.replace("    \"market_name\": \"BTC-USD\",\n", ""),
+            "venue.market_name: missing string field",
+        ),
+        (
+            "EXTENDED.BTCUSDCP",
+            format!("{EXTENDED_VENUE},\n    \"leverage\": 0"),
+            "venue.leverage: must be at least 1",
+        ),
+        (
+            "EXTENDED.BTCUSDC",
+            EXTENDED_VENUE
+                .replace("EXTENDED.BTCUSDCP", "EXTENDED.BTCUSDC")
+                .replace("BTC-USD", "BTCSPOT-USD")
+                + ",\n    \"leverage\": 2",
+            "venue.leverage: spot markets on Extended always trade at 1x leverage",
+        ),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&extended_runtime_json(instrument, &venue)),
+            expected,
+        );
+    }
+    let venue = format!("{EXTENDED_VENUE},\n    \"maker_fee_bps\": 0");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&extended_runtime_json("EXTENDED.BTCUSDCP", &venue)),
+        "venue.maker_fee_bps: Extended fills report their own fee, so it is not configurable",
+    );
+}
+
 fn binance_runtime_json(instrument: &str, venue: &str) -> String {
     valid_runtime_json()
         .replace(

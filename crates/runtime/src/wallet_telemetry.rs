@@ -100,6 +100,7 @@ impl WalletMonitor {
             VenueConfig::AftermathPerps(v) => v.instrument.clone(),
             VenueConfig::Kuru2(v) => v.instrument.clone(),
             VenueConfig::Crystal(v) => v.instrument.clone(),
+            VenueConfig::Extended(v) => v.instrument.clone(),
             VenueConfig::Perpl(v) => v.instrument.clone(),
             VenueConfig::HelloTrade(v) => v.instrument.clone(),
             VenueConfig::Hyperliquid(v) => v.instrument.clone(),
@@ -295,6 +296,35 @@ pub(crate) fn balance_reader(
                 creds,
             }
         }
+        VenueConfig::Extended(v) => {
+            let market_name = v
+                .market_name
+                .clone()
+                .ok_or("Missing Extended market_name")?;
+            let instrument = v
+                .instrument
+                .as_ref()
+                .map(|i| i.to_string())
+                .ok_or("Missing Extended instrument")?;
+            let is_perp = instrument
+                .split_once('.')
+                .is_some_and(|(_, sym)| monte_core::is_perp_symbol(sym));
+            let raw_base = market_name.split('-').next().unwrap_or(&market_name);
+            let base = if is_perp {
+                raw_base.to_owned()
+            } else {
+                raw_base.strip_suffix("SPOT").unwrap_or(raw_base).to_owned()
+            };
+            let api_key = monte_venues::strategy_key::from_env_named(v.api_key_env())?;
+            BalanceSource::Extended(monte_venues::extended::ExtendedBalanceParams {
+                rest_url: crate::extended::extended_network(v).rest_url().into(),
+                api_key,
+                market_name,
+                instrument,
+                base,
+                is_perp,
+            })
+        }
         VenueConfig::Lighter(v) => BalanceSource::Lighter {
             rest_url: crate::lighter::lighter_network(v).rest_url.into(),
             market_index: v.market_index.ok_or("Missing Lighter market")?,
@@ -386,6 +416,7 @@ pub(crate) fn balance_reader(
         source,
         BalanceSource::HelloTrade { .. }
             | BalanceSource::Hyperliquid { .. }
+            | BalanceSource::Extended(_)
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }

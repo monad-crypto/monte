@@ -23,6 +23,8 @@ pub mod databento;
 pub mod diagnostics;
 mod evm_abi;
 pub mod evm_rpc;
+pub mod extended;
+mod extended_merger;
 pub mod feed_thread;
 pub mod gate;
 pub mod hellotrade;

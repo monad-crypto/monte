@@ -1719,7 +1719,7 @@ impl StrategyEngine {
     ) -> Option<DecisionContextRecord> {
         let slot = self.strategy.actor_slot(actor_id, instrument)?;
         let fair_value = fair_values.get(&slot.valuation)?;
-        let book = books.get(instrument)?;
+        let book = books.get(instrument);
         Some(
             DecisionContextRecord::new(
                 self.order_manager.strategy_id().clone(),

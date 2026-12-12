@@ -51,6 +51,10 @@ impl QueueModel {
             // reads the feed as one once the first arrives.
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
+            // Measured 2026-12-11 on live BTC-USD (7-min recording, 9 seeded trades):
+            // 7/9 trades arrived 5.6-13.2 ms before the 10 ms BBO update, while 2/9
+            // arrived 0.7-3.2 ms after the BBO update that already reflected them.
+            SourceExchange::Extended => levels(false, 5_000_000),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
             SourceExchange::Gate => levels(false, GATE_BOOK_LEAD_NS),
             SourceExchange::Bitget

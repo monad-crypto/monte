@@ -1054,7 +1054,7 @@ fn validate_separate_signing_keys(
             format!(
                 "{} all sign with {name}, and their nonces would collide; give each venue \
                  that sends its own transactions (Perpl, Crystal, Kuru2 direct, Univ3, Univ4) or trades \
-                 HelloTrade, Hyperliquid, Kraken, Lighter, or Coinbase its own key. A Kuru2 venue through Relay may share \
+                 HelloTrade, Hyperliquid, Kraken, Lighter, Extended, Coinbase, or Travix its own key. A Kuru2 venue through Relay may share \
                  one",
                 paths.join(", ")
             ),
@@ -1183,6 +1183,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
         VenueConfig::Hyperliquid(config) => validate_hyperliquid_venue(config, errors),
         VenueConfig::Kraken(config) => validate_kraken_venue(config, errors),
+        VenueConfig::Extended(config) => crate::extended::validate_extended_venue(config, errors),
         VenueConfig::Lighter(config) => validate_lighter_venue(config, errors),
         VenueConfig::Okx(config) => validate_okx_venue(config, errors),
         VenueConfig::Coinbase(config) => validate_coinbase_venue(config, errors),

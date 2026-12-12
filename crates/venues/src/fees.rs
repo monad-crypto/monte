@@ -10,8 +10,8 @@
 //! A venue with no fee confirmed has no default, so a simulation must give one.
 
 use crate::{
-    binance, bitget, bybit, cdc, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kucoin,
-    kuru, kuru2, lighter, okx, perpl, travix, univ3, univ4,
+    binance, bitget, bybit, cdc, coinbase, crystal, extended, gate, hellotrade, hyperliquid,
+    kraken, kucoin, kuru, kuru2, lighter, okx, perpl, travix, univ3, univ4,
 };
 use monte_execution::FeeBps;
 
@@ -49,6 +49,12 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // and derivatives rates, 2026-12.
         cdc::VENUE if perp => bps(2.0, 4.0),
         cdc::VENUE => bps(25.0, 50.0),
+        // Extended Tier 1 (< $5M 30-day volume, no XTEN stake, no referral;
+        // docs.extended.exchange/trading/trading-fees-and-rebates, 2026-12):
+        // maker is 0 bps on every market; crypto perps taker is 3.5 bps
+        // (RWA perps are 1.5 bps, specify in simulation spec); spot taker is 5.5 bps.
+        extended::VENUE if perp => bps(0.0, 3.5),
+        extended::VENUE => bps(0.0, 5.5),
         // Gate's VIP 0 spot and USDT perpetual rates (gate.com/fee), 2026-12.
         gate::VENUE if perp => bps(2.0, 5.0),
         gate::VENUE => bps(10.0, 10.0),
@@ -147,6 +153,8 @@ mod tests {
             ("CDC.BTCUSDP", (2.0, 4.0)),
             ("BYBIT.BTCUSDTP", (2.0, 5.5)),
             ("BYBIT.ETHGBP", (10.0, 10.0)),
+            ("EXTENDED.BTCUSDC", (0.0, 5.5)),
+            ("EXTENDED.BTCUSDCP", (0.0, 3.5)),
             ("GATE.BTCUSDT", (10.0, 10.0)),
             ("GATE.BTCUSDTP", (2.0, 5.0)),
             ("KUCOIN.BTCUSDT", (10.0, 10.0)),
