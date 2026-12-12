@@ -256,6 +256,8 @@ Before accepting a new feed:
       exactly (see [Live Stream](#live-stream)).
 - [ ] Signal sampling tests added or updated so the feed behavior is
       reviewable.
+- [ ] Audited new recorder, parser, and replay code against existing venues
+      for duplicated logic and refactored shared pieces into common helpers.
 
 Background: [Market Data](../concepts/market-data.md),
 [Market Update Types](market-update-types.md),

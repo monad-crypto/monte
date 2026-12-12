@@ -29,8 +29,9 @@
 - Avoid duplicating recorder, parser, or replay logic across venues. Reuse
   existing shared helpers (`OnchainVenue`, `SequencedObuVenue`,
   `RotatingAvroWriter`, `LiveBatcher`, `ReadyFrames`, `BackgroundAvroWriter`,
-  etc.), and when a new venue shares logic with existing ones, factor it into a
-  shared helper rather than copy-pasting.
+  etc.), and before opening a PR, audit the new code against existing venues
+  for duplicated logic or boilerplate and refactor shared pieces into common
+  helpers rather than copy-pasting.
 - Do not throw away exchange timestamps. Map venue timestamps onto the common
   archive fields in `docs/reference/market-data-spec/README.md` ("Clock field
   per venue"): `receivedTimestampNs` (recorder receive time, the replay
