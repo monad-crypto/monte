@@ -382,10 +382,14 @@ pub struct Feed {
     subscriptions: FeedSubscriptions,
     valid: bool,
     level_updates: u32,
-    /// Whether `LEVEL_UPDATES_TO_SEED` level updates may seed this feed. False
+    /// Whether `level_updates_to_seed` level updates may seed this feed. False
     /// for a venue that has a whole book coming on its own, which waits for it
     /// instead: see `SourceExchange::feed_waits_for_a_snapshot`.
     level_updates_seed: bool,
+    /// Number of level updates required to seed when `level_updates_seed` is
+    /// true. Defaults to [`LEVEL_UPDATES_TO_SEED`]; `1` seeds immediately on
+    /// the first book update.
+    level_updates_to_seed: u32,
     /// `None` keeps every level, which is what an order feed always does:
     /// its levels carry the venue order ids the simulator queues against.
     max_book_depth_bps: Option<f64>,
@@ -402,6 +406,7 @@ impl Feed {
             valid: false,
             level_updates: 0,
             level_updates_seed: true,
+            level_updates_to_seed: LEVEL_UPDATES_TO_SEED,
             max_book_depth_bps: None,
         }
     }
@@ -416,6 +421,23 @@ impl Feed {
 
     pub fn level_updates_seed(&self) -> bool {
         self.level_updates_seed
+    }
+
+    /// How many level updates seed this feed when `level_updates_seed` is true
+    /// (clamped to at least 1). `1` seeds immediately on the first book update.
+    pub fn with_level_updates_to_seed(mut self, level_updates_to_seed: u32) -> Self {
+        self.level_updates_to_seed = level_updates_to_seed.max(1);
+        self
+    }
+
+    pub fn level_updates_to_seed(&self) -> u32 {
+        self.level_updates_to_seed
+    }
+
+    /// Update the feed's seeding policy in place.
+    pub fn set_seeding(&mut self, level_updates_seed: bool, level_updates_to_seed: u32) {
+        self.level_updates_seed = level_updates_seed;
+        self.level_updates_to_seed = level_updates_to_seed.max(1);
     }
 
     /// How far from the midpoint this feed keeps levels. `None` keeps every
@@ -456,6 +478,7 @@ impl Feed {
             valid,
             level_updates: 0,
             level_updates_seed: true,
+            level_updates_to_seed: LEVEL_UPDATES_TO_SEED,
             max_book_depth_bps: None,
         }
     }
@@ -608,7 +631,7 @@ impl Feed {
     /// What a level update does to the feed besides changing its level.
     fn record_level_update(&mut self, update: &BookUpdate) {
         self.level_updates = self.level_updates.saturating_add(1);
-        if self.level_updates_seed && self.level_updates >= LEVEL_UPDATES_TO_SEED {
+        if self.level_updates_seed && self.level_updates >= self.level_updates_to_seed {
             self.valid = true;
         }
         if let Some(attrs) = update.blockchain_attrs.clone() {
@@ -852,6 +875,9 @@ impl Feed {
                     sort_orders(orders);
                 });
             }
+        }
+        if self.level_updates_seed && self.level_updates_to_seed == 1 && self.has_book_data() {
+            self.valid = true;
         }
     }
 
@@ -2348,6 +2374,16 @@ mod tests {
 
         assert!(feed.has_book_data());
         assert!(!feed.is_valid());
+    }
+
+    #[test]
+    fn immediate_seeding_marks_feed_valid_on_first_book_update() {
+        let mut feed = Feed::new("BINANCE.BTCUSDT")
+            .with_level_updates_seed(true)
+            .with_level_updates_to_seed(1);
+        assert!(!feed.is_valid());
+        feed.apply_book_update(&BookUpdate::new(1, Side::Buy, 100.0, 0.0, 1.0));
+        assert!(feed.is_valid());
     }
 }
 
