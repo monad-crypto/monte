@@ -121,7 +121,7 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   problem. The console records the hour itself, as the backend keeps no
   such history, and keeps it between launches. A strategy's own hour is in
   its side panel.
-- **Settings** (`g` `,`): every preference in one place (theme,
+- **Settings** (`g` `,`): every preference in one place (theme, sounds,
   notifications, single-key shortcuts, chart ranges, book depth, card
   order), and the backend and controls this console runs with.
 - **Appearance** (in Settings): dark, light or as the system is set; a

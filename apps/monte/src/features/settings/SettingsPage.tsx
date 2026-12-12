@@ -9,6 +9,7 @@ import { isDesktop, toggleDrawer, toggleWatch } from "../../lib/desktop.ts";
 import { LEVELS, MARKET_WINDOWS, setPref, state, useTopics } from "../../lib/store.ts";
 import { toggleNotifications } from "../../app/notifications.ts";
 import { RANGES } from "../strategy/PerformanceTab.tsx";
+import { preloadSounds } from "../../lib/sounds.ts";
 import { AppearanceSettings } from "./Appearance.tsx";
 import "./settings.css";
 
@@ -54,6 +55,9 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
               </Row>
               <Row icon="bell" title="Desktop notifications" detail={`New critical alerts and a lost connection, while ${isDesktop ? "monte" : "this tab"} is not in front.`}>
                 <Toggle label="Desktop notifications" checked={prefs.notify} onChange={() => void toggleNotifications(toast)} />
+              </Row>
+              <Row icon="pulse" title="Sounds" detail="A soft click when buttons, tabs and switches are pressed.">
+                <Toggle label="Sounds" checked={prefs.sounds} onChange={on => { if (on) preloadSounds(); setPref("sounds", on); }} />
               </Row>
               <Row icon="sidebar" title="Folded navigation" detail={<>Only icons and status dots down the left. Also <KeyCombo keys="mod+b" /></>}>
                 <Toggle label="Folded navigation" checked={prefs.navCollapsed} onChange={on => setPref("navCollapsed", on)} />

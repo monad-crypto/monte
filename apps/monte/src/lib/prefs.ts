@@ -60,6 +60,8 @@ export interface Prefs {
   characterKeys: boolean;
   /** Overview: the selected strategy's traded books open under the table. */
   overviewBooks: boolean;
+  /** Soft sounds when buttons, tabs and switches are pressed. */
+  sounds: boolean;
 }
 
 export type MarketView = "ladders" | "price" | "both";
@@ -104,6 +106,7 @@ export const DEFAULT_PREFS: Prefs = {
   notify: isDesktop,
   characterKeys: true,
   overviewBooks: true,
+  sounds: true,
 };
 
 /** What is stored, over the defaults; not yet checked (see validPrefs). */
@@ -140,6 +143,7 @@ export function validPrefs(prefs: Prefs): Prefs {
   out.notify = out.notify === true;
   out.characterKeys = out.characterKeys !== false;
   out.overviewBooks = out.overviewBooks !== false;
+  out.sounds = out.sounds !== false;
   const width = Number(out.railWidth);
   out.railWidth = Number.isFinite(width) ? Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, width)) : RAIL_WIDTH.initial;
   return out;

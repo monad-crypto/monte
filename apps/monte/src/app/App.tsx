@@ -22,6 +22,7 @@ import { useUrlState } from "./urlState.ts";
 import { buildShortcuts, NARROW_RAIL } from "./shortcuts.ts";
 import { available, cancelPending, dispatch, type Scope, type Shortcut } from "./keys.ts";
 import { SequenceHint, ShortcutSheet } from "./ShortcutSheet.tsx";
+import { initSounds } from "../lib/sounds.ts";
 
 // Pages that are not on screen when the console opens load when first shown:
 // the drawer and the watch window are windows of their own, Settings is rare.
@@ -78,6 +79,8 @@ function useBackend(route: Route) {
     );
     return stream;
   }, []);
+
+  useEffect(() => initSounds(), []);
 
   useEffect(() => {
     void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(refused); });
