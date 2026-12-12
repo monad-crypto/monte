@@ -23,6 +23,7 @@ pub mod perpl;
 pub mod resting_at_startup;
 pub mod signing;
 pub mod strategy_key;
+pub mod travix;
 mod units;
 pub mod univ3;
 pub mod univ4;

@@ -518,6 +518,7 @@ pub(super) fn live_runtime(
             | VenueConfig::Binance(_)
             | VenueConfig::Bybit(_)
             | VenueConfig::Coinbase(_)
+            | VenueConfig::Travix(_)
             | VenueConfig::Univ3(_)
             | VenueConfig::Univ4(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;

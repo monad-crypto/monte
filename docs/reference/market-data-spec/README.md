@@ -135,6 +135,8 @@ nanoseconds:
 | **Lighter** — book (`order_book`) | `receivedTimestampNs` | `last_updated_at` (μs) | — (not archived separately) |
 | **Lighter** — trades (`trade`) | `receivedTimestampNs` | `transaction_time` (μs) | — (not archived separately) |
 | **OKX** — book & trades | `receivedTimestampNs` | `ts` (ms) | — (not archived separately) |
+| **Travix** — book (`v1_orderbook`) | `receivedTimestampNs` | — (no venue timestamp on book frames; `timestampNs` stores receive/image time) | — (not archived separately) |
+| **Travix** — trades (`v1_trades`) | `receivedTimestampNs` | `timestamp` (ms; falls back to receive time if absent) | — (not archived separately) |
 | **Upbit** — book (`orderbook`) | `receivedTimestampNs` | `timestamp` (`tms`, ms) | `timestamp` (`tms`, ms) |
 | **Upbit** — trades (`trade`) | `receivedTimestampNs` | `trade_timestamp` (`ttms`, matching-engine execution time, ms) | `timestamp` (`tms`, message publish time, ms) |
 | **Databento** — events | `tsRecvNs` (Databento gateway `ts_recv`) | `tsEventNs` (`ts_event`) | `tsInDelta` (optional ns delta; not a separate epoch timestamp) |

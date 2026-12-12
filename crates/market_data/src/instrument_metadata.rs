@@ -52,6 +52,7 @@ const BASE_UNIT_VENUES: &[&str] = &[
     monte_venues::univ3::definition::VENUE,
     monte_venues::univ4::definition::VENUE,
     monte_venues::upbit::VENUE,
+    monte_venues::travix::VENUE,
 ];
 
 /// Venues where an instrument can size in contracts, and which of their

@@ -236,6 +236,8 @@ The other venues are refused:
 - **On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) and HelloTrade:** an
   on-chain event's time is its block's whole second and its place in the block
   decides its order, and HelloTrade's replay does not read its venue time.
+- **Travix:** `v1_orderbook` frames carry no venue timestamp, and Travix has no
+  simulator queue model until live book-vs-trade ordering is measured.
 - **Upbit and Databento:** market-data-only (no simulator queue model).
 
 Replay holds the whole run's packets for a simulator on venue time, as it

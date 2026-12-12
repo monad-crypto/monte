@@ -31,7 +31,8 @@ pub fn venue_starting_positions(
         VenueConfig::Perpl(_)
         | VenueConfig::HelloTrade(_)
         | VenueConfig::Hyperliquid(_)
-        | VenueConfig::Lighter(_) => AccountRead::Position,
+        | VenueConfig::Lighter(_)
+        | VenueConfig::Travix(_) => AccountRead::Position,
         VenueConfig::Okx(venue) if venue.is_perp() => AccountRead::Position,
         VenueConfig::Binance(venue) if venue.is_perp() => AccountRead::Position,
         VenueConfig::Bybit(venue)

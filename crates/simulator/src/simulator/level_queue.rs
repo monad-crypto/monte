@@ -55,19 +55,18 @@ impl QueueModel {
             SourceExchange::Bitget
             | SourceExchange::Bybit
             | SourceExchange::Kraken
-            | SourceExchange::Okx => {
-                levels(false, 0)
-            }
+            | SourceExchange::Okx => levels(false, 0),
             SourceExchange::Lighter => Some(Self::Levels(LevelFeed {
                 images: false,
                 book_lead_ns: 0,
                 crossing_spares_canceling: true,
             })),
             SourceExchange::Univ3 | SourceExchange::Univ4 => Some(Self::Clmm),
-            // CDC, KuCoin, and Upbit are market-data-only until their
-            // multi-hour level-queue measurements are established.
+            // CDC, KuCoin, Travix, and Upbit have no simulator queue model
+            // until their multi-hour level-queue measurements are established.
             SourceExchange::Cdc
             | SourceExchange::Kucoin
+            | SourceExchange::Travix
             | SourceExchange::Upbit
             | SourceExchange::DatabentoMbo(_)
             | SourceExchange::Other(_) => None,

@@ -25,6 +25,7 @@ mod receive_time;
 pub(crate) mod recorded_markets;
 pub(crate) mod segments;
 mod size_rules;
+mod travix;
 mod upbit;
 
 /// For the Binance recorder's replay-seeding test.
@@ -70,6 +71,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
 use receive_time::ReceiveClock;
+use travix::TravixHistoricalSource;
 use upbit::UpbitHistoricalSource;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
@@ -630,6 +632,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "HELLOTRADE" => HelloTradeHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "TRAVIX" => TravixHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

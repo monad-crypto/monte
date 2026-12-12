@@ -108,6 +108,7 @@ impl WalletMonitor {
             VenueConfig::Binance(v) => v.instrument.clone(),
             VenueConfig::Bybit(v) => v.instrument.clone(),
             VenueConfig::Coinbase(v) => v.instrument.clone(),
+            VenueConfig::Travix(v) => v.instrument.clone(),
             VenueConfig::Univ3(v) => v.instrument.clone(),
             VenueConfig::Univ4(v) => v.instrument.clone(),
         };
@@ -334,6 +335,26 @@ pub(crate) fn balance_reader(
                 signer,
             }
         }
+        VenueConfig::Travix(v) => {
+            let rest_url = crate::travix::travix_endpoints(v).rest_url;
+            let pair_name = v
+                .pair_name
+                .clone()
+                .ok_or("Missing Travix pair_name (contract pair symbol)")?;
+            let instrument = v
+                .instrument
+                .as_ref()
+                .map(|instrument| instrument.to_string())
+                .ok_or("Missing Travix instrument")?;
+            let private_key_hex =
+                monte_venues::strategy_key::from_env_named(config.private_key_env())?;
+            BalanceSource::Travix {
+                rest_url,
+                pair_name,
+                instrument,
+                private_key_hex,
+            }
+        }
     };
     let rpc_url = if matches!(
         source,
@@ -345,6 +366,7 @@ pub(crate) fn balance_reader(
             | BalanceSource::Binance { .. }
             | BalanceSource::Bybit { .. }
             | BalanceSource::Coinbase { .. }
+            | BalanceSource::Travix { .. }
     ) {
         None
     } else {

@@ -69,6 +69,7 @@ pub enum SourceExchange {
     Perpl,
     Crystal,
     HelloTrade,
+    Travix,
     /// Uniswap v3 pools, drawn as a book of one-tick levels.
     Univ3,
     /// Uniswap v4 pools, drawn as a book of one-tick levels.
@@ -118,6 +119,7 @@ impl SourceExchange {
             Some(("PERPL", _)) => Self::Perpl,
             Some(("CRYSTAL", _)) => Self::Crystal,
             Some(("HELLOTRADE", _)) => Self::HelloTrade,
+            Some(("TRAVIX", _)) => Self::Travix,
             Some(("UNIV3", _)) => Self::Univ3,
             Some(("UNIV4", _)) => Self::Univ4,
             Some(("UPBIT", _)) => Self::Upbit,
@@ -149,6 +151,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
+            | Self::Travix
             | Self::Upbit
             | Self::DatabentoMbo(_)
             | Self::Other(_) => false,
@@ -178,6 +181,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
@@ -207,6 +211,7 @@ impl SourceExchange {
             | Self::Kucoin
             | Self::Lighter
             | Self::Okx
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4 => true,
             Self::Hyperliquid
@@ -234,15 +239,16 @@ impl SourceExchange {
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
     /// every book message, Binance's diff-depth recorder, Bitget's recorder,
-    /// CDC's book recorder, Gate's OBU recorder, KuCoin's OBU recorder, and the
-    /// Kraken recorder archive an image of their own book every minute and
-    /// publish it as a venue snapshot (Bitget's, CDC's, Gate's, KuCoin's, and
-    /// Kraken's from their first recording), and the order-keyed recorders and
-    /// the UNIV3 and UNIV4 recorders publish one a minute as a recorder
-    /// snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All three
-    /// wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
+    /// CDC's book recorder, Gate's OBU recorder, KuCoin's OBU recorder, the
+    /// Kraken recorder, and the Travix recorder archive an image of their own
+    /// book every minute and publish it as a venue snapshot (Bitget's, CDC's,
+    /// Gate's, KuCoin's, Kraken's, and Travix's from their first recording),
+    /// and the order-keyed recorders and the UNIV3 and UNIV4 recorders publish
+    /// one a minute as a recorder snapshot
+    /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
+    /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance, Bitget, CDC, Gate, KuCoin, and Kraken are held back by this. Every other venue answering true
+    /// Only Binance, Bitget, CDC, Gate, KuCoin, Kraken, and Travix are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
@@ -265,6 +271,7 @@ impl SourceExchange {
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
@@ -298,6 +305,7 @@ impl SourceExchange {
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit

@@ -31,6 +31,7 @@ changes the recorder.
 | [Kraken](kraken.md) | Off-chain | Levels | [Yes](../order-entry/kraken.md) |
 | [KuCoin](kucoin.md) | Off-chain | Levels | No |
 | [OKX](okx.md) | Off-chain | Levels | [Yes](../order-entry/okx.md) |
+| [Travix](travix.md) | Off-chain | Levels | [Yes](../order-entry/travix.md) |
 | [Upbit](upbit.md) | Off-chain | Levels | No |
 | [NASDAQ](nasdaq.md) (via Databento) | Off-chain | Top of book, levels, order by order | No |
 | [NYSE](nyse.md) (via Databento) | Off-chain | Levels, order by order | No |
