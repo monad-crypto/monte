@@ -9,9 +9,11 @@ The conclusion from the sampled MON data is:
   [HelloTrade](#hellotrade)), `KRAKEN`, measured on each of USDC/USD,
   BTC/USD and ETH/USD (see [Kraken](#kraken)), and `CDC`, measured on BTC spot
   and perpetual (see [CDC](#cdc)).
-- Leave it disabled for `COINBASE`, `GATE` (see
-  [Gate](../venues/market-data/gate.md#trades-and-book-alignment)), `HYPERLIQUID`,
-  `KUCOIN` (see [KuCoin](../venues/market-data/kucoin.md#trades-and-book-alignment)),
+- Leave it disabled for `COINBASE`, `EXTENDED` (see
+  [Extended](../venues/market-data/extended.md#trades-and-book-alignment)),
+  `GATE` (see [Gate](../venues/market-data/gate.md#trades-and-book-alignment)),
+  `HYPERLIQUID`, `KUCOIN` (see
+  [KuCoin](../venues/market-data/kucoin.md#trades-and-book-alignment)),
   `TRAVIX` (unmeasured pending live production volume), and `UPBIT` (see
   [Upbit](#upbit)), where the observed relationship is less consistently a clean
   leading-trade pattern.
@@ -298,4 +300,23 @@ Because over half of Upbit trades arrive after the book snapshot that already
 reflects them, enabling local leading-trade subtraction would double-subtract
 on those trades. `SourceExchange::trades_lead_the_book` is therefore left
 disabled for `UPBIT`.
+
+### Extended
+
+Extended was measured live on `BTC-USD` over a 7-minute recording on
+2026-12-11 (9 seeded real-time trades with merged 100 ms full book + 10 ms BBO).
+
+- **Book cadence:** `orderbooks/BTC-USD` pushes full-book deltas every 100 ms
+  (lag p50 = 86 ms, p95 = 130 ms) while `orderbooks/BTC-USD?depth=1` pushes BBO
+  snapshots every 10 ms (lag p50 = 76 ms, p95 = 76 ms).
+- **Ordering against the book:** 7 of 9 matched trades arrived before the 10 ms
+  BBO update showing the level drop (+5.6 ms to +13.2 ms, median +8.9 ms),
+  while 2 of 9 arrived after the 10 ms BBO update that already reflected them
+  (-0.7 ms and -3.2 ms).
+
+Because over 20% of trades arrive after the 10 ms BBO update has already
+removed or shrunk the level, enabling local leading-trade subtraction on the
+live Engine would double-subtract those fills. `SourceExchange::trades_lead_the_book`
+is therefore `false` for `EXTENDED`, and the simulator uses `book_lead_ns = 5 ms`
+to cover the observed 3.2 ms book lead without double-counting trades.
 

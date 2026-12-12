@@ -55,6 +55,7 @@ pub enum SourceExchange {
     Bybit,
     Cdc,
     Coinbase,
+    Extended,
     Gate,
     Hyperliquid,
     Kraken,
@@ -108,6 +109,7 @@ impl SourceExchange {
             Some(("BYBIT", _)) => Self::Bybit,
             Some(("CDC", _)) => Self::Cdc,
             Some(("COINBASE", _)) => Self::Coinbase,
+            Some(("EXTENDED", _)) => Self::Extended,
             Some(("GATE", _)) => Self::Gate,
             Some(("HYPERLIQUID", _)) => Self::Hyperliquid,
             Some(("KRAKEN", _)) => Self::Kraken,
@@ -141,12 +143,8 @@ impl SourceExchange {
             }
             Self::Binance
             | Self::Bitget
-            | Self::Bybit
-            | Self::Cdc
-            | Self::Coinbase
-            | Self::Gate
-            | Self::Hyperliquid
-            | Self::Kraken
+            | Self::Bybit | Self::Cdc | Self::Coinbase | Self::Extended
+            | Self::Gate | Self::Hyperliquid | Self::Kraken
             | Self::Kucoin
             | Self::Lighter
             | Self::Okx
@@ -174,6 +172,7 @@ impl SourceExchange {
             | Self::Bybit
             | Self::Cdc
             | Self::Coinbase
+            | Self::Extended
             | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
@@ -206,6 +205,7 @@ impl SourceExchange {
             | Self::Bybit
             | Self::Cdc
             | Self::Coinbase
+            | Self::Extended
             | Self::Gate
             | Self::Kraken
             | Self::Kucoin
@@ -239,16 +239,17 @@ impl SourceExchange {
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
     /// every book message, Binance's diff-depth recorder, Bitget's recorder,
-    /// CDC's book recorder, Gate's OBU recorder, KuCoin's OBU recorder, the
-    /// Kraken recorder, and the Travix recorder archive an image of their own
-    /// book every minute and publish it as a venue snapshot (Bitget's, CDC's,
-    /// Gate's, KuCoin's, Kraken's, and Travix's from their first recording),
-    /// and the order-keyed recorders and the UNIV3 and UNIV4 recorders publish
-    /// one a minute as a recorder snapshot
+    /// CDC's book recorder, Extended's recorder (1-minute merged-book snapshots),
+    /// Gate's OBU recorder, KuCoin's OBU recorder, the Kraken recorder, and the
+    /// Travix recorder archive an image of their own book every minute and
+    /// publish it as a venue snapshot (Bitget's, CDC's, Extended's, Gate's,
+    /// KuCoin's, Kraken's, and Travix's from their first recording), and the
+    /// order-keyed recorders and the UNIV3 and UNIV4 recorders publish one a
+    /// minute as a recorder snapshot
     /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
     /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance, Bitget, CDC, Gate, KuCoin, Kraken, and Travix are held back by this. Every other venue answering true
+    /// Only Binance, Bitget, CDC, Extended, Gate, KuCoin, Kraken, and Travix are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
@@ -262,6 +263,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bitget
             | Self::Cdc
+            | Self::Extended
             | Self::Gate
             | Self::Hyperliquid
             | Self::HelloTrade
@@ -298,6 +300,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx => true,
             Self::Coinbase
+            | Self::Extended
             | Self::Gate
             | Self::Hyperliquid
             | Self::Kucoin

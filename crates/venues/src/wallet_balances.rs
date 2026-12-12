@@ -88,6 +88,8 @@ pub enum BalanceSource {
         api_key: String,
         api_secret: String,
     },
+    /// Extended Exchange perpetual or spot sub-account (authenticated via `X-Api-Key`).
+    Extended(crate::extended::ExtendedBalanceParams),
     /// Coinbase Advanced Trade spot account (authenticated via CDP JWT).
     Coinbase {
         rest_url: String,
@@ -132,7 +134,7 @@ impl BalanceReader {
                 }
             }
             BalanceSource::Binance { .. } | BalanceSource::Bybit { .. } => {}
-            BalanceSource::Coinbase { .. } | BalanceSource::Travix { .. } => {
+            BalanceSource::Extended(_) | BalanceSource::Coinbase { .. } | BalanceSource::Travix { .. } => {
                 if owner.trim().is_empty() {
                     return Err(EvmError::new("account identifier is empty"));
                 }
@@ -148,6 +150,9 @@ impl BalanceReader {
     }
 
     pub fn read(&self) -> Result<Vec<WalletBalance>> {
+        if let BalanceSource::Extended(params) = &self.source {
+            return crate::extended::read_extended_wallet_balances(params).map_err(EvmError::new);
+        }
         if let BalanceSource::HelloTrade { api_url, native_id } = &self.source {
             let response: Value = reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(5))
@@ -453,6 +458,7 @@ impl BalanceReader {
             BalanceSource::HelloTrade { .. }
             | BalanceSource::Hyperliquid { .. }
             | BalanceSource::Kraken { .. }
+            | BalanceSource::Extended(_)
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
             | BalanceSource::Binance { .. }

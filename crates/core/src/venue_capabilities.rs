@@ -196,6 +196,26 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             modify_pipelining: ModifyPipelining::Unordered,
             ..NO_ADAPTER
         },
+        // Orders are named by client external ID (`id`), assigned before
+        // sending, and cancelled (`DELETE /api/v1/user/order?externalId=...`)
+        // or replaced (`POST /api/v1/user/order` with `cancelId`) by it
+        // (api.docs.extended.exchange, Order management). A matching-engine
+        // rejection on an edit cancels both the replacement and the parent
+        // order, so `rejected_modify_keeps_parent` is `false`. Modifies are
+        // not pipelined until live ordering is verified. Resting orders need
+        // not be post-only. Each fill on the account WS (`TRADE`) and REST
+        // trades endpoint reports its `fee`. `POST /api/v1/user/order/massCancel`
+        // accepts `markets: [market]` scoped to one instrument and reports each
+        // cancelled order individually on the account stream.
+        "EXTENDED" => VenueCapabilities {
+            client_order_ids: true,
+            modify: ModifySupport::Supported,
+            rejected_modify_keeps_parent: false,
+            modify_pipelining: ModifyPipelining::None,
+            requires_post_only: false,
+            fills_report_fees: true,
+            cancel_all: true,
+        },
         // Orders are named by client order index, assigned before sending;
         // cancels take it (docs.lighter.xyz, Signing Transactions: "Cancel
         // and modify accept either your client_order_index or the
@@ -468,6 +488,16 @@ mod tests {
                 true,
                 ModifyPipelining::None,
                 true,
+                true,
+                true,
+            ),
+            (
+                "EXTENDED",
+                true,
+                ModifySupport::Supported,
+                false,
+                ModifyPipelining::None,
+                false,
                 true,
                 true,
             ),

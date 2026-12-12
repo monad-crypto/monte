@@ -1,0 +1,821 @@
+//! Fake Extended HTTP + WebSocket venue tests for order entry:
+//! startup verification, resting-order cancel & foreign-market refusal,
+//! submit/ack/fill/fee/venue_ts, post-only reject, modify (`cancelId`),
+//! cancel, market-scoped `massCancel`, reconnect recovery with missed fill,
+//! fatal on liquidation/unknown fill, shutdown cancel, and request timing.
+
+use super::live::{ExtendedLiveConfig, ExtendedNetwork, connect_extended_live_venue};
+use futures_util::{SinkExt, StreamExt};
+use monte_core::{ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce};
+use monte_execution::{
+    CancelOrderRequest, ExecutionVenue, OrderEvent, RejectReason, ReplaceOrderRequest,
+    SubmitOrderRequest,
+};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::Message;
+
+const TEST_PRIV: &str =
+    "0x7a7ff6fd3cab02ccdcd4a572563f5976f8976899b03a39773795a3c486d4986";
+const TEST_PUB: &str =
+    "0x61c5e7e8339b7d56f197f54ea91b776776690e3232313de0f2ecbd0ef76f466";
+
+fn submit_req(id: &str, side: Side, price: f64, quantity: f64, post_only: bool) -> SubmitOrderRequest {
+    SubmitOrderRequest {
+        timestamp: 0,
+        internal_order_id: InternalOrderId::from(id),
+        actor_id: ActorId::from("test"),
+        instrument: InstrumentId::from("EXTENDED.BTCUSDCP"),
+        side,
+        order_type: OrderType::Limit,
+        time_in_force: TimeInForce::Gtc,
+        price,
+        quantity,
+        post_only,
+        reference_price: None,
+    }
+}
+
+fn cancel_req(id: &str, side: Side) -> CancelOrderRequest {
+    CancelOrderRequest {
+        timestamp: 0,
+        internal_order_id: InternalOrderId::from(id),
+        venue_order_id: None,
+        actor_id: ActorId::from("test"),
+        instrument: InstrumentId::from("EXTENDED.BTCUSDCP"),
+        side,
+    }
+}
+
+#[derive(Default)]
+struct FakeState {
+    open_orders: Vec<Value>,
+    order_history: Vec<Value>,
+    trades: Vec<Value>,
+    positions: Vec<Value>,
+    placed_bodies: Vec<Value>,
+    cancelled_external_ids: Vec<String>,
+    mass_cancel_count: usize,
+    dms_countdowns: Vec<u64>,
+    next_venue_id: u64,
+    reject_next_place: Option<(u16, Value)>,
+}
+
+struct FakeServer {
+    base_http: String,
+    base_ws: String,
+    state: Arc<Mutex<FakeState>>,
+    ws_push_tx: mpsc::UnboundedSender<WsCtrl>,
+}
+
+enum WsCtrl {
+    Send(String),
+    Close,
+}
+
+impl FakeServer {
+    fn start(initial: FakeState) -> Self {
+        let state = Arc::new(Mutex::new(initial));
+        let (ws_push_tx, ws_push_rx) = mpsc::unbounded_channel::<WsCtrl>();
+        let ws_push_rx = Arc::new(tokio::sync::Mutex::new(ws_push_rx));
+        let (ports_tx, ports_rx) = std::sync::mpsc::sync_channel::<(u16, u16)>(1);
+        let thread_state = Arc::clone(&state);
+
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let http_port = http_listener.local_addr().unwrap().port();
+                let ws_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let ws_port = ws_listener.local_addr().unwrap().port();
+                let _ = ports_tx.send((http_port, ws_port));
+
+                let http_state = Arc::clone(&thread_state);
+                tokio::spawn(async move {
+                    while let Ok((mut sock, _)) = http_listener.accept().await {
+                        let st = Arc::clone(&http_state);
+                        tokio::spawn(async move {
+                            let mut buf = vec![0u8; 65536];
+                            let n = match sock.read(&mut buf).await {
+                                Ok(n) if n > 0 => n,
+                                _ => return,
+                            };
+                            let req = String::from_utf8_lossy(&buf[..n]);
+                            let first_line = req.lines().next().unwrap_or("");
+                            let mut parts = first_line.split_whitespace();
+                            let method = parts.next().unwrap_or("");
+                            let path = parts.next().unwrap_or("");
+                            let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("");
+
+                            let (code, resp_body) = handle_http(method, path, body_str, &st);
+                            let response = format!(
+                                "HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                resp_body.len(),
+                                resp_body
+                            );
+                            let _ = sock.write_all(response.as_bytes()).await;
+                        });
+                    }
+                });
+
+                let rx_shared = Arc::clone(&ws_push_rx);
+                while let Ok((stream, _)) = ws_listener.accept().await {
+                    let rx_shared = Arc::clone(&rx_shared);
+                    tokio::spawn(async move {
+                        let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                            return;
+                        };
+                        let mut rx = rx_shared.lock().await;
+                        loop {
+                            tokio::select! {
+                                ctrl = rx.recv() => {
+                                    match ctrl {
+                                        Some(WsCtrl::Send(text)) => {
+                                            if ws.send(Message::Text(text.into())).await.is_err() {
+                                                break;
+                                            }
+                                        }
+                                        Some(WsCtrl::Close) | None => {
+                                            let _ = ws.send(Message::Close(None)).await;
+                                            break;
+                                        }
+                                    }
+                                }
+                                inbound = ws.next() => {
+                                    if inbound.is_none() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        });
+
+        let (http_port, ws_port) = ports_rx.recv().unwrap();
+        Self {
+            base_http: format!("http://127.0.0.1:{http_port}"),
+            base_ws: format!("ws://127.0.0.1:{ws_port}"),
+            state,
+            ws_push_tx,
+        }
+    }
+
+    fn config(&self) -> ExtendedLiveConfig {
+        ExtendedLiveConfig {
+            instrument: InstrumentId::from("EXTENDED.BTCUSDCP"),
+            market_name: "BTC-USD".to_owned(),
+            network: ExtendedNetwork::Testnet,
+            rest_url_override: Some(self.base_http.clone()),
+            ws_url_override: Some(self.base_ws.clone()),
+            api_key: "test-api-key".to_owned(),
+            stark_private_key: TEST_PRIV.to_owned(),
+            tick_size: 1.0,
+            leverage: Some(10),
+        }
+    }
+
+    fn push_ws(&self, v: Value) {
+        let _ = self.ws_push_tx.send(WsCtrl::Send(v.to_string()));
+    }
+
+    fn close_ws(&self) {
+        let _ = self.ws_push_tx.send(WsCtrl::Close);
+    }
+}
+
+fn handle_http(method: &str, path: &str, body: &str, state: &Arc<Mutex<FakeState>>) -> (u16, String) {
+    let mut st = state.lock().unwrap();
+    if method == "GET" && path.starts_with("/api/v1/info/markets") {
+        let resp = json!({
+            "status": "OK",
+            "data": [{
+                "name": "BTC-USD",
+                "type": "PERPETUAL",
+                "category": "Crypto",
+                "assetName": "BTC",
+                "assetPrecision": 5,
+                "collateralAssetName": "USD",
+                "collateralAssetPrecision": 6,
+                "active": true,
+                "status": "ACTIVE",
+                "isRfq": false,
+                "tradingConfig": {
+                    "minOrderSize": "0.0001",
+                    "minOrderSizeChange": "0.00001",
+                    "minPriceChange": "1",
+                    "maxLimitOrderValue": "15000000"
+                },
+                "l2Config": {
+                    "type": "STARKX",
+                    "collateralId": "0x1",
+                    "collateralResolution": 1000000,
+                    "syntheticId": "0x4254432d3600000000000000000000",
+                    "syntheticResolution": 1000000
+                }
+            }]
+        });
+        return (200, resp.to_string());
+    }
+    if method == "GET" && path == "/api/v1/user/account/info" {
+        return (
+            200,
+            json!({
+                "status": "OK",
+                "data": {
+                    "status": "ACTIVE",
+                    "l2Key": TEST_PUB,
+                    "l2Vault": 10002,
+                    "accountId": 42
+                }
+            })
+            .to_string(),
+        );
+    }
+    if method == "GET" && path.starts_with("/api/v1/user/fees") {
+        return (
+            200,
+            json!({
+                "status": "OK",
+                "data": [{
+                    "market": "BTC-USD",
+                    "makerFeeRate": "0.00000",
+                    "takerFeeRate": "0.00035"
+                }]
+            })
+            .to_string(),
+        );
+    }
+    if method == "PATCH" && path == "/api/v1/user/leverage" {
+        return (200, json!({"status": "OK", "data": {"market": "BTC-USD", "leverage": "10"}}).to_string());
+    }
+    if method == "GET" && path.starts_with("/api/v1/user/orders/history") {
+        return (200, json!({"status": "OK", "data": st.order_history}).to_string());
+    }
+    if method == "GET" && path.starts_with("/api/v1/user/orders") {
+        return (200, json!({"status": "OK", "data": st.open_orders}).to_string());
+    }
+    if method == "GET" && path.starts_with("/api/v1/user/trades") {
+        return (200, json!({"status": "OK", "data": st.trades}).to_string());
+    }
+    if method == "GET" && path.starts_with("/api/v1/user/positions") {
+        return (200, json!({"status": "OK", "data": st.positions}).to_string());
+    }
+    if method == "GET" && path == "/api/v1/user/balance" {
+        return (200, json!({"status": "OK", "data": {"balance": "1000.5"}}).to_string());
+    }
+    if method == "GET" && path == "/api/v1/user/spot/balances" {
+        return (
+            200,
+            json!({"status": "OK", "data": [{"asset": "BTC", "balance": "0.125"}]}).to_string(),
+        );
+    }
+    if method == "POST" && path.starts_with("/api/v1/user/deadmanswitch") {
+        if let Some(v) = path.split("countdownTime=").nth(1)
+            && let Ok(n) = v.parse::<u64>()
+        {
+            st.dms_countdowns.push(n);
+        }
+        return (200, json!({"status": "OK"}).to_string());
+    }
+    if method == "POST" && path == "/api/v1/user/order/massCancel" {
+        st.mass_cancel_count += 1;
+        st.open_orders.retain(|o| o["market"] != "BTC-USD");
+        return (200, json!({"status": "OK"}).to_string());
+    }
+    if method == "POST" && path == "/api/v1/user/order" {
+        if let Some((status, err_body)) = st.reject_next_place.take() {
+            return (status, err_body.to_string());
+        }
+        let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let ext_id = parsed["id"].as_str().unwrap_or("").to_owned();
+        st.placed_bodies.push(parsed);
+        st.next_venue_id += 1;
+        let vid = st.next_venue_id;
+        return (
+            200,
+            json!({"status": "OK", "data": {"id": vid, "externalId": ext_id}}).to_string(),
+        );
+    }
+    if method == "DELETE" && path.starts_with("/api/v1/user/order?externalId=") {
+        let ext = path.trim_start_matches("/api/v1/user/order?externalId=");
+        st.cancelled_external_ids.push(ext.to_owned());
+        return (200, json!({"status": "OK"}).to_string());
+    }
+    (404, json!({"status": "ERROR", "error": {"code": 404, "message": "not found"}}).to_string())
+}
+
+fn poll_events(venue: &mut crate::WorkerVenue, want: usize) -> Vec<OrderEvent> {
+    let mut all = Vec::new();
+    for _ in 0..100 {
+        all.extend(venue.poll());
+        if all.len() >= want {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    all
+}
+
+#[test]
+fn startup_cancels_own_orders_and_refuses_foreign_market_orders() {
+    let server = FakeServer::start(FakeState {
+        open_orders: vec![
+            json!({"id": 1, "externalId": "own-1", "market": "BTC-USD", "side": "BUY", "status": "NEW"}),
+            json!({"id": 2, "externalId": "other-1", "market": "ETH-USD", "side": "SELL", "status": "NEW"}),
+        ],
+        ..Default::default()
+    });
+    let err = connect_extended_live_venue(server.config())
+        .err()
+        .expect("expected foreign market startup refusal");
+    assert!(
+        err.to_string().contains("ETH-USD"),
+        "expected foreign market refusal, got: {err}"
+    );
+    assert!(
+        server.state.lock().unwrap().mass_cancel_count >= 1,
+        "own market orders must be cancelled before refusing on foreign market"
+    );
+}
+
+#[test]
+fn submit_ack_fill_modify_cancel_and_every_request_is_timed() {
+    let server = FakeServer::start(FakeState {
+        next_venue_id: 100,
+        ..Default::default()
+    });
+    let (mut venue, info) = connect_extended_live_venue(server.config()).unwrap();
+    assert_eq!(info.l2_vault, 10002);
+    assert_eq!(info.starting_position, 0.0);
+
+    // 1. Submit valid post-only buy order.
+    let id1 = InternalOrderId::from("Strategy:test|Quoter:q|buy|1");
+    venue
+        .submit(submit_req(id1.as_str(), Side::Buy, 46700.0, 0.001, true))
+        .unwrap();
+
+    for _ in 0..50 {
+        if !server.state.lock().unwrap().placed_bodies.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let placed = server.state.lock().unwrap().placed_bodies[0].clone();
+    let ext1 = placed["id"].as_str().unwrap().to_owned();
+    assert!(
+        ext1.starts_with("monte-") && !ext1.contains('|') && !ext1.contains(':'),
+        "externalId must be URL-safe and restart-unique, got {ext1}"
+    );
+    assert_eq!(placed["market"], "BTC-USD");
+    assert_eq!(placed["postOnly"], true);
+    assert_eq!(placed["fee"], "0.00035");
+    assert!(placed["settlement"]["signature"]["r"].as_str().unwrap().starts_with("0x"));
+
+    server.push_ws(json!({
+        "type": "ORDER",
+        "data": {"orders": [{
+            "id": 101,
+            "externalId": ext1,
+            "market": "BTC-USD",
+            "side": "BUY",
+            "status": "NEW",
+            "updatedTime": 1700000000100u64
+        }]}
+    }));
+    server.push_ws(json!({
+        "type": "TRADE",
+        "data": {"trades": [{
+            "id": 9001,
+            "market": "BTC-USD",
+            "orderId": 101,
+            "externalOrderId": ext1,
+            "side": "BUY",
+            "price": "46700",
+            "qty": "0.001",
+            "fee": "0.0",
+            "tradeType": "TRADE",
+            "createdTime": 1700000000200u64,
+            "isTaker": false
+        }]}
+    }));
+
+    let evs = poll_events(&mut venue, 2);
+    assert!(matches!(&evs[0], OrderEvent::Accepted { internal_order_id, .. } if internal_order_id == &id1));
+    assert!(matches!(&evs[1], OrderEvent::Filled { internal_order_id, quantity, left_book, .. } if internal_order_id == &id1 && (*quantity - 0.001).abs() < 1e-9 && *left_book));
+
+    // 2. Local reject (off-tick price) is timed and rejected without hitting REST.
+    venue
+        .submit(submit_req("ord-bad", Side::Buy, 46700.5, 0.001, true))
+        .unwrap();
+    let bad_evs = poll_events(&mut venue, 1);
+    assert!(matches!(
+        &bad_evs[0],
+        OrderEvent::Rejected {
+            reason: RejectReason::InvalidPrice(_),
+            ..
+        }
+    ));
+
+    // 3. Submit + replace (`cancelId`) + cancel by externalId.
+    venue
+        .submit(submit_req("ord-2", Side::Sell, 46710.0, 0.002, true))
+        .unwrap();
+    for _ in 0..50 {
+        if server.state.lock().unwrap().placed_bodies.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ext2 = server.state.lock().unwrap().placed_bodies[1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    server.push_ws(json!({
+        "type": "ORDER",
+        "data": {"orders": [{"id": 102, "externalId": ext2, "market": "BTC-USD", "side": "SELL", "status": "NEW", "updatedTime": 1700000000300u64}]}
+    }));
+    let _ = poll_events(&mut venue, 1);
+
+    venue
+        .replace(ReplaceOrderRequest {
+            cancel: cancel_req("ord-2", Side::Sell),
+            submit: submit_req("ord-3", Side::Sell, 46711.0, 0.002, true),
+        })
+        .unwrap();
+    for _ in 0..50 {
+        if server.state.lock().unwrap().placed_bodies.len() >= 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let placed3 = server.state.lock().unwrap().placed_bodies[2].clone();
+    let ext3 = placed3["id"].as_str().unwrap().to_owned();
+    assert_eq!(placed3["cancelId"], ext2);
+
+    venue.cancel(cancel_req("ord-3", Side::Sell)).unwrap();
+    for _ in 0..50 {
+        if !server.state.lock().unwrap().cancelled_external_ids.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(server.state.lock().unwrap().cancelled_external_ids[0], ext3);
+
+    // Every request (ord-1, ord-bad, ord-2, ord-3 replace, ord-3 cancel) must have a timing record.
+    let mut timed = Vec::new();
+    for _ in 0..50 {
+        timed.extend(venue.poll_action_lifecycle_timestamps());
+        if timed.len() >= 5 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(timed.len(), 5, "every request must be timed sent or not");
+    assert!(venue.check_health().is_ok());
+
+    // 4. Graceful shutdown drops the venue: sends massCancel + clears DMS (countdownTime=0).
+    drop(venue);
+    for _ in 0..50 {
+        let st = server.state.lock().unwrap();
+        if st.dms_countdowns.contains(&0) {
+            break;
+        }
+        drop(st);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let st = server.state.lock().unwrap();
+    assert!(st.mass_cancel_count >= 1, "shutdown must massCancel live orders");
+    assert!(st.dms_countdowns.contains(&0), "shutdown must clear DMS");
+}
+
+#[test]
+fn failed_replace_emits_cancel_rejected_for_parent_and_rest_ws_rejects_map() {
+    let server = FakeServer::start(FakeState {
+        next_venue_id: 300,
+        ..Default::default()
+    });
+    let (mut venue, _) = connect_extended_live_venue(server.config()).unwrap();
+
+    // Place parent order and ack it.
+    venue
+        .submit(submit_req("parent-1", Side::Buy, 46700.0, 0.001, true))
+        .unwrap();
+    for _ in 0..50 {
+        if !server.state.lock().unwrap().placed_bodies.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ext_p = server.state.lock().unwrap().placed_bodies[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    server.push_ws(json!({
+        "type": "ORDER",
+        "data": {"orders": [{"id": 301, "externalId": ext_p, "market": "BTC-USD", "side": "BUY", "status": "NEW", "updatedTime": 1700000000100u64}]}
+    }));
+    let _ = poll_events(&mut venue, 1);
+
+    // 1. Local replace failure (off-tick child) must emit CancelRejected(BatchRolledBack) for parent + Rejected for child.
+    venue
+        .replace(ReplaceOrderRequest {
+            cancel: cancel_req("parent-1", Side::Buy),
+            submit: submit_req("child-bad", Side::Buy, 46700.5, 0.001, true),
+        })
+        .unwrap();
+    let evs = poll_events(&mut venue, 2);
+    assert!(
+        evs.iter().any(|e| matches!(
+            e,
+            OrderEvent::CancelRejected {
+                internal_order_id,
+                reason: RejectReason::BatchRolledBack,
+                ..
+            } if internal_order_id.as_str() == "parent-1"
+        )),
+        "expected CancelRejected(BatchRolledBack) for parent, got {evs:?}"
+    );
+    assert!(
+        evs.iter().any(|e| matches!(
+            e,
+            OrderEvent::Rejected {
+                internal_order_id,
+                reason: RejectReason::InvalidPrice(_),
+                ..
+            } if internal_order_id.as_str() == "child-bad"
+        )),
+        "expected InvalidPrice reject for child, got {evs:?}"
+    );
+
+    // 2. REST 429 rate-limit reject on submit.
+    server.state.lock().unwrap().reject_next_place = Some((
+        429,
+        json!({"status": "ERROR", "error": {"code": 429, "message": "rate limit"}}),
+    ));
+    venue
+        .submit(submit_req("rl-1", Side::Buy, 46700.0, 0.001, true))
+        .unwrap();
+    let rl_evs = poll_events(&mut venue, 1);
+    assert!(matches!(
+        &rl_evs[0],
+        OrderEvent::Rejected {
+            reason: RejectReason::RateLimited(_),
+            ..
+        }
+    ));
+
+    // 3. WS POST_ONLY_FAILED maps to PostOnlyWouldCross.
+    venue
+        .submit(submit_req("po-1", Side::Buy, 46700.0, 0.001, true))
+        .unwrap();
+    for _ in 0..50 {
+        if server.state.lock().unwrap().placed_bodies.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ext_po = server.state.lock().unwrap().placed_bodies[1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    server.push_ws(json!({
+        "type": "ORDER",
+        "data": {"orders": [{
+            "id": 302,
+            "externalId": ext_po,
+            "market": "BTC-USD",
+            "side": "BUY",
+            "status": "CANCELLED",
+            "statusReason": "POST_ONLY_FAILED",
+            "updatedTime": 1700000000400u64
+        }]}
+    }));
+    let po_evs = poll_events(&mut venue, 1);
+    assert!(matches!(
+        &po_evs[0],
+        OrderEvent::Rejected {
+            reason: RejectReason::PostOnlyWouldCross(_),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn reconnect_ignores_prior_history_recovers_missed_fill_and_reconciles_position() {
+    let server = FakeServer::start(FakeState {
+        next_venue_id: 200,
+        // Pre-existing historical trade from a prior run must be seeded at startup, not fatal on reconnect!
+        trades: vec![json!({
+            "id": 100,
+            "market": "BTC-USD",
+            "orderId": 50,
+            "externalOrderId": "old-run-order",
+            "side": "BUY",
+            "price": "45000",
+            "qty": "0.005",
+            "fee": "0.0",
+            "tradeType": "TRADE",
+            "createdTime": 1699999000000u64,
+            "isTaker": false
+        })],
+        ..Default::default()
+    });
+    let (mut venue, _) = connect_extended_live_venue(server.config()).unwrap();
+    let id1 = InternalOrderId::from("rec-1");
+    venue
+        .submit(submit_req("rec-1", Side::Buy, 46700.0, 0.001, true))
+        .unwrap();
+    for _ in 0..50 {
+        if !server.state.lock().unwrap().placed_bodies.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ext1 = server.state.lock().unwrap().placed_bodies[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    {
+        let mut st = server.state.lock().unwrap();
+        st.trades.push(json!({
+            "id": 777,
+            "market": "BTC-USD",
+            "orderId": 201,
+            "externalOrderId": ext1,
+            "side": "BUY",
+            "price": "46700",
+            "qty": "0.001",
+            "fee": "0.0",
+            "tradeType": "TRADE",
+            "createdTime": 1700000001000u64,
+            "isTaker": false
+        }));
+        st.positions.push(json!({
+            "market": "BTC-USD",
+            "side": "LONG",
+            "size": "0.001"
+        }));
+    }
+    server.close_ws();
+
+    let evs = poll_events(&mut venue, 2);
+    assert!(evs.iter().any(|e| matches!(e, OrderEvent::Filled { internal_order_id, .. } if internal_order_id == &id1)));
+    assert!(venue.check_health().is_ok());
+}
+
+#[test]
+fn reconnect_position_mismatch_is_fatal() {
+    let server = FakeServer::start(FakeState::default());
+    let (mut venue, _) = connect_extended_live_venue(server.config()).unwrap();
+    server.state.lock().unwrap().positions.push(json!({
+        "market": "BTC-USD",
+        "side": "LONG",
+        "size": "0.5"
+    }));
+    server.close_ws();
+    let mut fatal_seen = false;
+    for _ in 0..50 {
+        if let Err(err) = venue.check_health() {
+            assert!(err.to_string().contains("position mismatch"), "{err}");
+            fatal_seen = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(fatal_seen, "position mismatch on reconnect must be fatal");
+}
+
+#[test]
+fn unknown_normal_trade_and_cross_market_liquidation_are_fatal() {
+    // 1. Unknown normal TRADE on our market is fatal.
+    let server1 = FakeServer::start(FakeState::default());
+    let (mut venue1, _) = connect_extended_live_venue(server1.config()).unwrap();
+    server1.push_ws(json!({
+        "type": "TRADE",
+        "data": {"trades": [{
+            "id": 8888,
+            "market": "BTC-USD",
+            "orderId": 888,
+            "externalOrderId": "foreign-order",
+            "side": "BUY",
+            "price": "46700",
+            "qty": "0.001",
+            "fee": "0.0",
+            "tradeType": "TRADE",
+            "createdTime": 1700000002000u64,
+            "isTaker": true
+        }]}
+    }));
+    let mut fatal1 = false;
+    for _ in 0..50 {
+        if let Err(err) = venue1.check_health() {
+            assert!(err.to_string().contains("unknown order_id"), "{err}");
+            fatal1 = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(fatal1, "unknown normal TRADE must latch venue fatal");
+
+    // 2. LIQUIDATION trade even on another market is fatal.
+    let server2 = FakeServer::start(FakeState::default());
+    let (mut venue2, _) = connect_extended_live_venue(server2.config()).unwrap();
+    server2.push_ws(json!({
+        "type": "TRADE",
+        "data": {"trades": [{
+            "id": 9999,
+            "market": "ETH-USD",
+            "orderId": 999,
+            "externalOrderId": "liq-order",
+            "side": "SELL",
+            "price": "2500",
+            "qty": "1.0",
+            "fee": "0.0",
+            "tradeType": "LIQUIDATION",
+            "createdTime": 1700000002000u64,
+            "isTaker": true
+        }]}
+    }));
+    let mut fatal2 = false;
+    for _ in 0..50 {
+        if let Err(err) = venue2.check_health() {
+            assert!(err.to_string().contains("LIQUIDATION"), "{err}");
+            fatal2 = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(fatal2, "liquidation trade must latch venue fatal");
+}
+
+#[test]
+fn startup_accepts_tick_multiple_and_refuses_l2_key_mismatch() {
+    let server = FakeServer::start(FakeState::default());
+    // Tick multiple (2.0 on minPriceChange=1) is accepted.
+    let mut cfg = server.config();
+    cfg.tick_size = 2.0;
+    let (venue, _) = connect_extended_live_venue(cfg).unwrap();
+    drop(venue);
+
+    // Wrong Stark private key fails l2Key check at startup.
+    let mut bad_cfg = server.config();
+    bad_cfg.stark_private_key = "0x123456789abcdef".to_owned();
+    let err = match connect_extended_live_venue(bad_cfg) {
+        Ok(_) => panic!("mismatched l2Key must fail startup"),
+        Err(err) => err,
+    };
+    assert!(err.to_string().contains("l2Key"), "{err}");
+}
+
+#[test]
+fn wallet_balances_return_spot_base_first_and_perp_deposited_collateral() {
+    let server = FakeServer::start(FakeState {
+        positions: vec![json!({
+            "market": "BTC-USD",
+            "side": "SHORT",
+            "size": "0.25"
+        })],
+        ..Default::default()
+    });
+    let perp = super::read_extended_wallet_balances(&super::ExtendedBalanceParams {
+        rest_url: server.base_http.clone(),
+        api_key: "test-key".to_owned(),
+        market_name: "BTC-USD".to_owned(),
+        instrument: "EXTENDED.BTCUSDCP".to_owned(),
+        base: "BTC".to_owned(),
+        is_perp: true,
+    })
+    .unwrap();
+    assert_eq!(perp[0].asset, "USDC");
+    assert_eq!(perp[0].amount, "1000.5");
+    assert_eq!(perp[0].kind, "deposited collateral");
+    assert_eq!(perp[1].asset, "EXTENDED.BTCUSDCP");
+    assert_eq!(perp[1].amount, "-0.25");
+    assert_eq!(perp[1].kind, "position");
+
+    let spot = super::read_extended_wallet_balances(&super::ExtendedBalanceParams {
+        rest_url: server.base_http.clone(),
+        api_key: "test-key".to_owned(),
+        market_name: "BTCSPOT-USD".to_owned(),
+        instrument: "EXTENDED.BTCUSDC".to_owned(),
+        base: "BTC".to_owned(),
+        is_perp: false,
+    })
+    .unwrap();
+    assert_eq!(spot[0].asset, "BTC");
+    assert_eq!(spot[0].amount, "0.125");
+    assert_eq!(spot[0].kind, "deposited");
+    assert_eq!(spot[1].asset, "USDC");
+    assert_eq!(spot[1].amount, "1000.5");
+    assert_eq!(spot[1].kind, "deposited");
+}

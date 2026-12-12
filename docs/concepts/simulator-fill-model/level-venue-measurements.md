@@ -24,6 +24,7 @@ Each venue's book messages and book lead are set in
 | Bybit (spot, perpetual) | Changes every 20 ms | Trades first | none |
 | OKX (spot, swap) | Changes every 100 ms | Trades first | none |
 | Lighter | Changes | Trades first | none |
+| Extended (spot, perpetual) | Changes (100 ms full + 10 ms BBO) | Mixed (7/9 trades first, 2/9 book first up to 3.2 ms) | 5 ms |
 | Kraken (spot) | Changes | Trades first | none |
 | Coinbase | Changes | Book usually first | 100 ms |
 | Gate (spot, perpetual) | Changes every 20 ms | Mixed; book leads in bursts | 200 ms |
@@ -115,6 +116,20 @@ Each venue's book messages and book lead are set in
 
 - **Trades first.** 2,589 of 2,592 matched BTC trades came first, their
   changes within 143 ms.
+
+### Extended
+
+- **Merged 100 ms full book + 10 ms BBO.** Measured live on `BTC-USD` on
+  2026-12-11: full book (`orderbooks/BTC-USD`, 100 ms) had lag p50 = 86 ms,
+  p95 = 130 ms (1,461 bids / 4,512 asks); BBO (`orderbooks/BTC-USD?depth=1`,
+  10 ms) had lag p50 = 76 ms, p95 = 76 ms.
+- **Trade-vs-book ordering (7-minute live `BTC-USD` recording, 9 seeded trades):**
+  7 of 9 matched trades arrived **before** the 10 ms BBO update that showed them
+  (+5.6 ms to +13.2 ms, median +8.9 ms), while 2 of 9 arrived **after** the
+  10 ms BBO update that already reflected them (-0.7 ms and -3.2 ms). Because
+  over 20% of trades arrive after the BBO tick, `trades_lead_the_book` is
+  `false` on the live Engine.
+- **Book lead:** `5 ms` (`5_000_000` ns), `crossing_spares_canceling: false`.
 
 ### Kraken (spot)
 

@@ -7,6 +7,7 @@ pub mod coinbase;
 pub mod crystal;
 pub mod databento;
 pub mod evm;
+pub mod extended;
 pub mod fees;
 pub mod gate;
 pub mod hellotrade;

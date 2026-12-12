@@ -188,6 +188,29 @@ pub fn coinbase_order_rules(
     })
 }
 
+/// Extended: whole steps of `size_step` (`minOrderSizeChange`) and at least
+/// `min_order_size`, matching what `recorded_size_rules` gives simulation.
+pub fn extended_order_rules(
+    info: &monte_venues::extended::ExtendedStartupInfo,
+) -> Result<OrderSizeRules, String> {
+    let step = info.units.size_step;
+    let size_units = if let Some(units) = units_per_step(step) {
+        units
+    } else if step.is_finite() && step > 0.0 && (step - step.round()).abs() < 1e-9 {
+        1.0 / step.round()
+    } else {
+        return Err(format!(
+            "Extended {} size_step {step} is neither 1/N nor a whole number",
+            info.base
+        ));
+    };
+    Ok(OrderSizeRules {
+        size_units: Some(size_units),
+        min_notional: 0.0,
+        min_quantity: info.units.min_order_size,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +387,28 @@ mod tests {
         assert!(!rules.meets_minimum(0.5, 5.0));
         assert!(!rules.meets_minimum(1.0, 0.5));
         assert!(rules.meets_minimum(2.0, 0.5));
+    }
+
+    #[test]
+    fn extended_rules_use_exact_units_per_step() {
+        let info = monte_venues::extended::ExtendedStartupInfo {
+            kind: monte_venues::extended::MarketKind::Perp,
+            base: "BTC".to_owned(),
+            l2_vault: 1,
+            l2_key: "0x1".to_owned(),
+            units: monte_venues::extended::units::MarketUnits {
+                price_tick: 1.0,
+                price_decimals: 0,
+                size_step: 0.00001,
+                size_decimals: 5,
+                min_order_size: 0.0001,
+                max_limit_order_value: None,
+            },
+            starting_position: 0.0,
+        };
+        let rules = extended_order_rules(&info).unwrap();
+        assert_eq!(rules.size_units, Some(100_000.0));
+        assert_eq!(rules.min_quantity, 0.0001);
+        assert_eq!(rules.min_notional, 0.0);
     }
 }

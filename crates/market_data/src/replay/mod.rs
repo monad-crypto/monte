@@ -11,6 +11,7 @@ mod cdc;
 mod coinbase;
 pub(crate) mod continuation;
 mod databento;
+mod extended;
 mod gate;
 pub(crate) mod hellotrade;
 pub(crate) mod hyperliquid;
@@ -64,6 +65,7 @@ use cdc::CdcHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
 use continuation::ReplayContinuation;
 use databento::DatabentoHistoricalSource;
+use extended::ExtendedHistoricalSource;
 use gate::GateHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
@@ -477,37 +479,25 @@ impl HistoricalMarketDataReader {
             .split_once('.')
             .ok_or_else(|| anyhow!("instrument must have exchange prefix: {instrument}"))?;
         let mut continuation = continuation;
+        macro_rules! load {
+            ($source:expr) => {
+                $source.load_packets(
+                    &self.market_data_root,
+                    instrument,
+                    start_ns,
+                    end_ns,
+                    require_end_coverage,
+                    continuation.as_deref_mut(),
+                    #[cfg(feature = "profiling")]
+                    profile.as_deref_mut(),
+                )
+            };
+        }
         let packets = match exchange {
-            "KURU1" => KuruHistoricalSource.load_packets(
-                &self.market_data_root,
-                instrument,
-                start_ns,
-                end_ns,
-                require_end_coverage,
-                continuation.as_deref_mut(),
-                #[cfg(feature = "profiling")]
-                profile.as_deref_mut(),
-            ),
-            "LIGHTER" => LighterHistoricalSource.load_packets(
-                &self.market_data_root,
-                instrument,
-                start_ns,
-                end_ns,
-                require_end_coverage,
-                continuation.as_deref_mut(),
-                #[cfg(feature = "profiling")]
-                profile.as_deref_mut(),
-            ),
-            "HELLOTRADE" => HelloTradeHistoricalSource.load_packets(
-                &self.market_data_root,
-                instrument,
-                start_ns,
-                end_ns,
-                require_end_coverage,
-                continuation.as_deref_mut(),
-                #[cfg(feature = "profiling")]
-                profile.as_deref_mut(),
-            ),
+            "KURU1" => load!(KuruHistoricalSource),
+            "EXTENDED" => load!(ExtendedHistoricalSource),
+            "LIGHTER" => load!(LighterHistoricalSource),
+            "HELLOTRADE" => load!(HelloTradeHistoricalSource),
             "TRAVIX" => TravixHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,

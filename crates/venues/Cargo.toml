@@ -26,6 +26,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha3.workspace = true
 sha2.workspace = true
+starknet-curve.workspace = true
+starknet-types-core.workspace = true
 subtle.workspace = true
 ed25519-dalek.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

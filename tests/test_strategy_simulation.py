@@ -2418,6 +2418,44 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(len(swept), 4)
         self.assertAlmostEqual(sum(float(row["quantity"]) for row in swept), 0.00084)
 
+    def test_extended_btcusdcp_simulation_matches_fixtures(self) -> None:
+        """EXTENDED.BTCUSDCP, a level venue merging 100 ms full-depth deltas
+        with 10 ms BBO snapshots and a 5 ms book lead. A post-only modify
+        Quoter over 65 s of 2026-12-11 live data produces 17 passive fills
+        (0.016 BTC at 0 bps maker fee, including a partial fill at 46827).
+        """
+        fixture = self.FIXTURES / "simulations" / "extended_btcusdcp_2026-12-11"
+        spec = json.loads((fixture / "simulation.json").read_text(encoding="utf-8"))
+        with TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / "strategy.json").write_text(
+                (fixture / "strategy.json").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            spec["market_data_root"] = str(self.FIXTURES / "market_data")
+            spec["output"] = {
+                "actions_csv": str(tmp / "actions.csv"),
+                "responses_csv": str(tmp / "responses.csv"),
+                "fills_csv": str(tmp / "fills.csv"),
+                "states_csv": str(tmp / "states.csv"),
+            }
+            spec_path = tmp / "simulation.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            result = run_strategy_simulation_binary(spec_path, self.REPO_ROOT)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            summary = json.loads(result.stdout)
+            stats = summary["instr_stats"]["EXTENDED.BTCUSDCP"]
+            self.assertEqual(stats["num_fills"], 17)
+            self.assertAlmostEqual(stats["pass_volume"], 0.016)
+            self.assertEqual(stats["aggr_volume"], 0.0)
+            self.assertEqual(stats["num_submit_rejects"], 18)
+            for name in ("actions.csv", "responses.csv", "fills.csv", "states.csv"):
+                self.assertEqual(
+                    (tmp / name).read_text(encoding="utf-8"),
+                    (fixture / name).read_text(encoding="utf-8"),
+                    f"Extended simulation fixture mismatch in {name}",
+                )
+
     def test_lighter_account_type_standard_applies_zero_fees_and_cancel_speed_bump(self) -> None:
         fixture = self.FIXTURES / "simulations" / "lighter_btcusdcp_2026-10-26_023020_023120"
         spec = json.loads((fixture / "simulation.json").read_text(encoding="utf-8"))

@@ -108,6 +108,10 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "BYBIT" => ("bybit/spot/events", bybit_rules),
         "COINBASE" => ("coinbase/events", coinbase_rules),
         "TRAVIX" => ("travix/events", travix_rules),
+        "EXTENDED" if monte_core::is_perp_symbol(symbol) => {
+            ("extended/perp/events", extended_rules)
+        }
+        "EXTENDED" => ("extended/spot/events", extended_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
@@ -218,6 +222,30 @@ fn hyperliquid_rules(definition: &Value) -> Result<RecordedSizeRules> {
         size_units,
         min_notional: None,
         min_quantity: None,
+    })
+}
+
+/// Whole steps of `size_step` (`minOrderSizeChange`) and minimum quantity
+/// `min_order_size` (`minOrderSize`) from Extended's recorded market definition.
+fn extended_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let size_units = decimal_field(definition, "size_step")?
+        .map(|step| {
+            (step.is_finite() && step > 0.0)
+                .then(|| units_per_step(step).unwrap_or(1.0 / step))
+                .with_context(|| format!("size_step {step} is not a positive number"))
+        })
+        .transpose()?;
+    let min_quantity = decimal_field(definition, "min_order_size")?
+        .map(|min| {
+            (min.is_finite() && min > 0.0)
+                .then_some(min)
+                .with_context(|| format!("min_order_size {min} is not a positive number"))
+        })
+        .transpose()?;
+    Ok(RecordedSizeRules {
+        size_units,
+        min_notional: None,
+        min_quantity,
     })
 }
 
@@ -727,6 +755,34 @@ mod tests {
                 size_units: Some(1_000_000.0),
                 min_notional: Some(1.0),
                 min_quantity: None,
+            }
+        );
+    }
+
+    #[test]
+    fn extended_rules_read_size_step_and_min_order_size() {
+        assert_eq!(
+            extended_rules(&json!({
+                "size_step": "0.00001",
+                "min_order_size": "0.0001"
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: Some(100_000.0),
+                min_notional: None,
+                min_quantity: Some(0.0001),
+            }
+        );
+        assert_eq!(
+            extended_rules(&json!({
+                "size_step": "10",
+                "min_order_size": "10"
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: Some(0.1),
+                min_notional: None,
+                min_quantity: Some(10.0),
             }
         );
     }

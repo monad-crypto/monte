@@ -69,6 +69,10 @@ pub fn build_worker_live_venue(
             let (live, order_rules) = kraken::build_kraken_live_venue(config)?;
             Ok((live, kraken::kraken_shutdown_grace(venue), order_rules))
         }
+        VenueConfig::Extended(venue) => {
+            let (live, order_rules) = crate::extended::build_extended_live_venue(config)?;
+            Ok((live, crate::extended::extended_shutdown_grace(venue), order_rules))
+        }
         VenueConfig::Lighter(venue) => {
             let (live, order_rules) = lighter::build_lighter_live_venue(config)?;
             Ok((live, lighter::lighter_shutdown_grace(venue), order_rules))

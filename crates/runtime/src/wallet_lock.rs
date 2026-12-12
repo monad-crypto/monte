@@ -111,6 +111,38 @@ pub fn claim_lighter_account(account_index: i64) -> Result<(), RuntimeBuildError
     })
 }
 
+/// Claim Extended API key fingerprint `key_fp` for this process until it exits.
+pub fn claim_extended_key(key_fp: &str) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("extended-key-{key_fp}"), |holder| {
+        format!(
+            "Extended API key {key_fp} is already trading under {holder}. Each strategy \
+             needs its own sub-account and API key; give this one a separate sub-account or stop the other first."
+        )
+    })
+}
+
+/// Claim Extended Starknet account public key fingerprint for this process until it exits.
+/// An Extended sub-account can hold multiple API keys, so locking the Stark account key
+/// prevents two API keys on the same sub-account from trading concurrently.
+pub fn claim_extended_account(pub_fp: &str) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("extended-account-{pub_fp}"), |holder| {
+        format!(
+            "Extended Stark account {pub_fp} is already trading under {holder}. Each strategy \
+             needs its own sub-account; stop the other first."
+        )
+    })
+}
+
+/// Claim Extended `l2Vault` ID for this process until it exits.
+pub fn claim_extended_vault(l2_vault: u32) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("extended-vault-{l2_vault}"), |holder| {
+        format!(
+            "Extended vault {l2_vault} is already trading under {holder}. Each strategy \
+             needs its own sub-account; stop the other first."
+        )
+    })
+}
+
 fn claim_api_key(
     venue: &str,
     lock_prefix: &str,
