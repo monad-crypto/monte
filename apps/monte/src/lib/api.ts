@@ -4,7 +4,7 @@
 
 import type { ControlPayload, ControlRefusal, History, LogLine, SimulationDetail, SimulationList, Snapshot, Strategy } from "./types.ts";
 
-declare const __MONTE__: { controlsEnabled: boolean; backendLabel: string; backendUrl: string };
+declare const __MONTE__: { controlsEnabled: boolean; clickTrading?: boolean; backendLabel: string; backendUrl: string };
 
 const config = typeof __MONTE__ === "undefined"
   ? { controlsEnabled: false, backendLabel: "", backendUrl: "" }
@@ -12,6 +12,13 @@ const config = typeof __MONTE__ === "undefined"
 const base = String(config.backendUrl || "").replace(/\/+$/, "");
 
 export const controlsEnabled = config.controlsEnabled === true;
+/**
+ * Click trading is built in only on request (MONTE_CLICK_TRADING=1): the
+ * runtime must take order commands, and today's refuses them. Without it the
+ * console offers no way to arm it; manual orders already on a book still
+ * show and cancel.
+ */
+export const clickTradingBuilt = controlsEnabled && config.clickTrading === true;
 export const backendLabel = config.backendLabel || window.location.host;
 
 const url = (path: string) => `${base}${path}`;

@@ -4,7 +4,7 @@
 // once the backend refuses controls. Every order goes through a ticket first.
 
 import * as api from "./api.ts";
-import { controlsEnabled } from "./api.ts";
+import { clickTradingBuilt, controlsEnabled } from "./api.ts";
 import { feedProblems, isStopped, telemetry } from "./health.ts";
 import { isManual, type Draft } from "./orderChecks.ts";
 import { ownState, strategiesOn } from "./ownOrders.ts";
@@ -49,6 +49,7 @@ let idleTimer: number | null = null;
 /** Whether click trading can be armed at all, and if not why. */
 export function armable(): string | null {
   if (!controlsEnabled) return "This console is read-only: it was started without MONTE_CONTROLS=1";
+  if (!clickTradingBuilt) return "Not in this build: it needs MONTE_CLICK_TRADING=1 and a runtime that takes orders";
   if (state.controlsRefused) return refusalText(state.controlsRefused);
   return null;
 }

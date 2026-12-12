@@ -4,7 +4,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Button, KeyCombo, type IconName, Segmented, Select, Stepper, Switch, Tabs, useToast, ListItem, PageHeader, SectionLabel } from "../../ds/index.ts";
-import { backendLabel, controlsEnabled } from "../../lib/api.ts";
+import { backendLabel, clickTradingBuilt, controlsEnabled } from "../../lib/api.ts";
 import { isDesktop, toggleDrawer, toggleWatch } from "../../lib/desktop.ts";
 import { LEVELS, MARKET_WINDOWS, setPref, state, useTopics } from "../../lib/store.ts";
 import { toggleNotifications } from "../../app/notifications.ts";
@@ -130,13 +130,15 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
               >
                 <span className="settings__value">{!controlsEnabled ? "Off" : state.controlsRefused ? "Refused" : "On"}</span>
               </Row>
-              <Row
-                icon="target"
-                title="Click trading"
-                detail={armable() ?? `Orders placed from a book's price grid, each through a ticket, into the strategy that trades it. Off at every launch, and again after ${IDLE_DISARM_MS / 60_000} minutes unused.`}
-              >
-                <Toggle label="Click trading" checked={trading.armed} disabled={!!armable() && !trading.armed} onChange={setArmed} />
-              </Row>
+              {clickTradingBuilt ? (
+                <Row
+                  icon="target"
+                  title="Click trading"
+                  detail={armable() ?? `Orders placed from a book's price grid, each through a ticket, into the strategy that trades it. Off at every launch, and again after ${IDLE_DISARM_MS / 60_000} minutes unused.`}
+                >
+                  <Toggle label="Click trading" checked={trading.armed} disabled={!!armable() && !trading.armed} onChange={setArmed} />
+                </Row>
+              ) : null}
               <Row icon="info" title="State" detail={state.connection.message || undefined}>
                 <span className="settings__value">{{ live: "Live", degraded: "Degraded", down: "Disconnected", connecting: "Connecting" }[state.connection.state]}</span>
               </Row>

@@ -272,6 +272,7 @@ the console passes and one from any other site is still refused. `npm run build`
 | `MONTE_BACKEND` | `http://127.0.0.1:8787` | LiveViewer backend the API paths go to |
 | `MONTE_PORT` | `8790` | Port the console is served on |
 | `MONTE_CONTROLS` | off | `1` shows working strategy controls |
+| `MONTE_CLICK_TRADING` | off | `1` (with `MONTE_CONTROLS=1`) builds in click trading; only for a runtime that takes order commands |
 | `MONTE_CONTROL_TOKEN` | empty | The backend's control token, added to controls on their way to it |
 | `MONTE_BACKEND_URL` | empty | Call the backend directly instead of through the dev server |
 
@@ -296,7 +297,9 @@ console's controls.
 ### Click trading
 
 Orders placed by hand from a book's price grid (a ladder opened wide), into
-the strategy that trades the book. Off until armed in Settings → Connection,
+the strategy that trades the book. Built in only with `MONTE_CLICK_TRADING=1`
+(and `MONTE_CONTROLS=1`): it needs a runtime that takes order commands, and
+today's refuses them. Off until armed in Settings → Connection,
 next to Controls, and never kept: every launch starts disarmed, and it
 disarms itself after 15 minutes unused or once the backend refuses controls
 (the bar above the grid then says why). While armed, the top bar says so in
@@ -334,7 +337,7 @@ price never moves from under the pointer.
 The strategy takes them as `place_order`, `cancel_order` and
 `cancel_manual_orders` controls under its `Manual` actor, so its own actors
 leave them alone; it cancels them when it stops. `MOCK_CONTROL_TOKEN=x npm run
-mock` with `MONTE_CONTROL_TOKEN=x MONTE_CONTROLS=1 npm run dev` tries it all
+mock` with `MONTE_CONTROL_TOKEN=x MONTE_CONTROLS=1 MONTE_CLICK_TRADING=1 npm run dev` tries it all
 on synthetic data.
 
 ## Desktop app

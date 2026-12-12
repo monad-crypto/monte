@@ -33,6 +33,8 @@ export default defineConfig({
   define: {
     __MONTE__: JSON.stringify({
       controlsEnabled: process.env.MONTE_CONTROLS === "1",
+      // Placing orders needs a runtime that takes them; off until it does.
+      clickTrading: process.env.MONTE_CLICK_TRADING === "1",
       backendLabel: new URL(backend).host,
       backendUrl: process.env.MONTE_BACKEND_URL || "",
     }),
