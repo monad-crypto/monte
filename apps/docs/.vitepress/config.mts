@@ -454,6 +454,7 @@ const config = withMermaid({
           { text: "Data Dashboard", link: "/operations/dashboard" },
           { text: "Market Stats", link: "/operations/market-stats" },
           { text: "Running Live Strategies", link: "/operations/live-strategies" },
+          { text: "Headless Signal Runner", link: "/operations/signal-runner" },
           { text: "Strategy Repo", link: "/operations/strategy-repo" },
           { text: "LiveViewer", link: "/core-workflow/live-viewer/" },
         ],

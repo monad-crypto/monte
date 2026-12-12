@@ -33,6 +33,7 @@ pub mod order_rules;
 pub mod output_access;
 pub mod perpl;
 pub mod secrets_env;
+pub mod signal_runner;
 pub mod strategy_simulation;
 pub mod travix;
 pub mod univ3;
