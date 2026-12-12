@@ -441,7 +441,7 @@ In this example, KURU2 uses Relay so both venues can sign with
   transactions directly (Perpl, Crystal, KURU2 `direct`) consume the key's
   account nonce and cannot share a key with each other. KURU2 via Relay signs
   intents on separate intent nonces, so it may share a key with one direct
-  on-chain venue (but not another Relay venue). HelloTrade, Hyperliquid,
+  on-chain venue (but not another Relay venue). Aftermath Perps, HelloTrade, Hyperliquid,
   Kraken, Lighter, Coinbase, and Travix never share keys. Validation checks `private_key_env`
   names (default `STRATEGY_PRIVATE_KEY`), and startup checks resolved keys
   before locking. Put all keys in the strategy's single `secrets.env`.

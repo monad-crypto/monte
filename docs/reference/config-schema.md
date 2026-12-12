@@ -109,9 +109,9 @@ signing key is read from (default `STRATEGY_PRIVATE_KEY`), except `Okx`,
 API credentials instead of a wallet key. Venues may share a
 key only where their nonces cannot collide: at most one venue per key sends
 its own transactions (Perpl, Crystal, `Kuru2` with `order_entry` `direct`),
-at most one signs Kuru Relay intents (`Kuru2` through Relay), and a
-HelloTrade, Hyperliquid, Kraken, Lighter, Coinbase, or Travix venue shares its
-key with nothing.
+at most one signs Kuru Relay intents (`Kuru2` through Relay), and an
+AftermathPerps, HelloTrade, Hyperliquid, Kraken, Lighter, Coinbase, or Travix
+venue shares its key with nothing.
 
 `venue` fields by `type`:
 

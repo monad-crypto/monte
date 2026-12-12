@@ -21,6 +21,8 @@ pub(crate) mod level_archive;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
+#[cfg(feature = "profiling")]
+mod profile;
 mod receive_time;
 pub(crate) mod recorded_markets;
 pub(crate) mod segments;
@@ -51,8 +53,6 @@ use crate::recorder_common::env_var_any;
 use monte_core::{InstrumentId, Side, Timestamp};
 use monte_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
 use monte_feed::BlockchainAttrs;
-#[cfg(feature = "profiling")]
-use monte_signals::TimedCounter;
 use anyhow::{Result, anyhow, bail};
 use binance::BinanceHistoricalSource;
 use bitget::BitgetHistoricalSource;
@@ -71,15 +71,17 @@ use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
+#[cfg(feature = "profiling")]
+pub(crate) use profile::{
+    HistoricalReplayProfile, record_replay_avro_read, replay_profile_start,
+};
 use receive_time::ReceiveClock;
 use travix::TravixHistoricalSource;
 use upbit::UpbitHistoricalSource;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
 #[cfg(feature = "profiling")]
-use std::fmt::Write as _;
-#[cfg(feature = "profiling")]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use std::{path::PathBuf, sync::mpsc, thread};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,142 +109,6 @@ const SNAPSHOT_INCREMENTAL_LOOKBACK_NS: i64 = 10 * 1_000_000_000;
 /// strategy simulation share it: within a window a feed replays in file order,
 /// so where an archive is out of order the window size shows in the output.
 pub const CONTINUOUS_REPLAY_WINDOW_NS: Timestamp = 60 * 1_000_000_000;
-
-#[cfg(feature = "profiling")]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HistoricalReplayProfile {
-    enabled: bool,
-    instrument_load: TimedCounter,
-    avro_read: TimedCounter,
-    packet_normalize: TimedCounter,
-    packet_merge: TimedCounter,
-    instruments_loaded: u64,
-    raw_events_loaded: u64,
-    packets_emitted: u64,
-    updates_emitted: u64,
-}
-
-#[cfg(feature = "profiling")]
-impl HistoricalReplayProfile {
-    fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    fn record_instrument_load(&mut self, elapsed: Duration, packets: &[MarketDataPacket]) {
-        self.instrument_load.record(elapsed);
-        self.instruments_loaded += 1;
-        self.packets_emitted += packets.len() as u64;
-        self.updates_emitted += packets
-            .iter()
-            .map(|packet| packet.len() as u64)
-            .sum::<u64>();
-    }
-
-    fn record_avro_read(&mut self, elapsed: Duration, raw_events_loaded: usize) {
-        self.avro_read.record(elapsed);
-        self.raw_events_loaded += raw_events_loaded as u64;
-    }
-
-    fn record_packet_normalize(&mut self, elapsed: Duration) {
-        self.packet_normalize.record(elapsed);
-    }
-
-    fn record_packet_merge(&mut self, elapsed: Duration) {
-        self.packet_merge.record(elapsed);
-    }
-
-    fn merge_from(&mut self, other: Self) {
-        self.instrument_load.count += other.instrument_load.count;
-        self.instrument_load.total += other.instrument_load.total;
-        self.avro_read.count += other.avro_read.count;
-        self.avro_read.total += other.avro_read.total;
-        self.packet_normalize.count += other.packet_normalize.count;
-        self.packet_normalize.total += other.packet_normalize.total;
-        self.packet_merge.count += other.packet_merge.count;
-        self.packet_merge.total += other.packet_merge.total;
-        self.instruments_loaded += other.instruments_loaded;
-        self.raw_events_loaded += other.raw_events_loaded;
-        self.packets_emitted += other.packets_emitted;
-        self.updates_emitted += other.updates_emitted;
-    }
-
-    fn summary(&self) -> String {
-        let mut output = String::new();
-        writeln!(&mut output, "historical_replay:").expect("write to string");
-        writeln!(
-            &mut output,
-            "  instruments_loaded: {}",
-            self.instruments_loaded
-        )
-        .expect("write to string");
-        writeln!(
-            &mut output,
-            "  raw_events_loaded: {}",
-            self.raw_events_loaded
-        )
-        .expect("write to string");
-        writeln!(&mut output, "  packets_emitted: {}", self.packets_emitted)
-            .expect("write to string");
-        writeln!(&mut output, "  updates_emitted: {}", self.updates_emitted)
-            .expect("write to string");
-        write_replay_profile_counter_line(&mut output, "instrument_load", &self.instrument_load);
-        write_replay_profile_counter_line(&mut output, "avro_read", &self.avro_read);
-        write_replay_profile_counter_line(&mut output, "packet_normalize", &self.packet_normalize);
-        write_replay_profile_counter_line(&mut output, "packet_merge", &self.packet_merge);
-        output
-    }
-}
-
-#[cfg(feature = "profiling")]
-pub(crate) fn replay_profile_start(profile: Option<&HistoricalReplayProfile>) -> Option<Instant> {
-    profile.and_then(|profile| profile.enabled().then(Instant::now))
-}
-
-#[cfg(feature = "profiling")]
-pub(crate) fn record_replay_avro_read(
-    profile: Option<&mut HistoricalReplayProfile>,
-    start: Option<Instant>,
-    raw_events_loaded: usize,
-) {
-    if let (Some(profile), Some(start)) = (profile, start) {
-        profile.record_avro_read(start.elapsed(), raw_events_loaded);
-    }
-}
-
-#[cfg(feature = "profiling")]
-fn write_replay_profile_counter_line(output: &mut String, label: &str, counter: &TimedCounter) {
-    writeln!(
-        output,
-        "  {label}: count={} total={} avg={}",
-        counter.count,
-        format_replay_profile_duration(counter.total),
-        counter
-            .average_ns()
-            .map(format_replay_profile_ns)
-            .unwrap_or_else(|| "n/a".to_owned())
-    )
-    .expect("write to string");
-}
-
-#[cfg(feature = "profiling")]
-fn format_replay_profile_duration(duration: Duration) -> String {
-    format!("{:.3}ms", duration.as_secs_f64() * 1_000.0)
-}
-
-#[cfg(feature = "profiling")]
-fn format_replay_profile_ns(ns: u128) -> String {
-    if ns >= 1_000_000 {
-        format!("{:.3}ms", ns as f64 / 1_000_000.0)
-    } else if ns >= 1_000 {
-        format!("{:.3}us", ns as f64 / 1_000.0)
-    } else {
-        format!("{ns}ns")
-    }
-}
 
 #[derive(Clone)]
 pub struct HistoricalMarketDataReader {

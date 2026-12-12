@@ -273,8 +273,13 @@ fn reject_fee_fields(venue_type: &str, venue: &Map<String, Value>) -> Result<(),
     let Some(field) = set else {
         return Ok(());
     };
-    // A venue type is its venue ID in another case: `Kuru2` trades `KURU2`.
-    if venue_capabilities(&venue_type.to_ascii_uppercase()).fills_report_fees {
+    // A venue type is its venue ID in another case: `Kuru2` trades `KURU2`
+    // (except `AftermathPerps`, whose venue ID is `AFPERPS`).
+    let venue_id = match venue_type {
+        "AftermathPerps" => "AFPERPS",
+        other => other,
+    };
+    if venue_capabilities(&venue_id.to_ascii_uppercase()).fills_report_fees {
         return Err(format!(
             "venue.{field}: {venue_type} fills report their own fee, so it is not configurable"
         ));
