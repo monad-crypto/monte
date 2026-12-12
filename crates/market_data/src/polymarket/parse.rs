@@ -3,7 +3,10 @@
 //! `PONG` keepalive replies).
 
 use crate::level_events::{Level, LevelChange, LevelPayload, TradeExtra};
-use crate::recorder_common::{optional_string_value, parse_decimal_f64, timestamp_ms_to_ns};
+use crate::recorder_common::{
+    optional_string_value, parse_buy_sell_side, parse_non_negative_decimal_f64,
+    parse_positive_decimal_f64, timestamp_ms_to_ns,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::types::Value;
 use monte_core::Side;
@@ -168,25 +171,11 @@ fn parse_timestamp_ms_str(raw: &str, field: &str) -> Result<i64> {
     timestamp_ms_to_ns("Polymarket", ms)
 }
 
-fn parse_side(raw: &str) -> Result<Side> {
-    match raw {
-        "BUY" | "buy" => Ok(Side::Buy),
-        "SELL" | "sell" => Ok(Side::Sell),
-        other => bail!("unsupported Polymarket side {other:?}"),
-    }
-}
-
 fn parse_levels(raw: &[WsBookLevel<'_>], field: &str) -> Result<Vec<Level>> {
     let mut levels = Vec::with_capacity(raw.len());
     for entry in raw {
-        let price = parse_decimal_f64("Polymarket", entry.price, field)?;
-        let size = parse_decimal_f64("Polymarket", entry.size, field)?;
-        if !price.is_finite() || price <= 0.0 {
-            bail!("Polymarket {field} price must be positive, got {price}");
-        }
-        if !size.is_finite() || size < 0.0 {
-            bail!("Polymarket {field} size must be non-negative, got {size}");
-        }
+        let price = parse_positive_decimal_f64("Polymarket", entry.price, field)?;
+        let size = parse_non_negative_decimal_f64("Polymarket", entry.size, field)?;
         if size > 0.0 {
             levels.push(Level { price, size });
         }
@@ -203,10 +192,7 @@ fn parse_reported_bbo(raw: Option<&str>, field: &str) -> Result<ReportedBbo> {
     if trimmed.is_empty() {
         return Ok(ReportedBbo::Empty);
     }
-    let price = parse_decimal_f64("Polymarket", trimmed, field)?;
-    if !price.is_finite() || price < 0.0 {
-        bail!("Polymarket {field} must be non-negative, got {price}");
-    }
+    let price = parse_non_negative_decimal_f64("Polymarket", trimmed, field)?;
     if price == 0.0 {
         Ok(ReportedBbo::Empty)
     } else {
@@ -245,15 +231,11 @@ fn parse_event_object(raw: &str) -> Result<ParsedEvent> {
             let mut order: Vec<String> = Vec::new();
             let mut grouped: BTreeMap<String, AssetPriceChanges> = BTreeMap::new();
             for entry in msg.price_changes {
-                let side = parse_side(entry.side)?;
-                let price = parse_decimal_f64("Polymarket", entry.price, "price_change price")?;
-                let size = parse_decimal_f64("Polymarket", entry.size, "price_change size")?;
-                if !price.is_finite() || price <= 0.0 {
-                    bail!("Polymarket price_change price must be positive, got {price}");
-                }
-                if !size.is_finite() || size < 0.0 {
-                    bail!("Polymarket price_change size must be non-negative, got {size}");
-                }
+                let side = parse_buy_sell_side("Polymarket", entry.side)?;
+                let price =
+                    parse_positive_decimal_f64("Polymarket", entry.price, "price_change price")?;
+                let size =
+                    parse_non_negative_decimal_f64("Polymarket", entry.size, "price_change size")?;
                 let best_bid = parse_reported_bbo(entry.best_bid, "price_change best_bid")?;
                 let best_ask = parse_reported_bbo(entry.best_ask, "price_change best_ask")?;
                 let hash = entry.hash.filter(|h| !h.is_empty()).map(str::to_string);
@@ -292,15 +274,9 @@ fn parse_event_object(raw: &str) -> Result<ParsedEvent> {
             let msg: WsLastTradePriceMsg<'_> = serde_json::from_str(raw)
                 .context("failed to parse Polymarket last_trade_price message")?;
             let timestamp_ns = parse_timestamp_ms_str(msg.timestamp, "last_trade_price")?;
-            let side = parse_side(msg.side)?;
-            let price = parse_decimal_f64("Polymarket", msg.price, "trade price")?;
-            let size = parse_decimal_f64("Polymarket", msg.size, "trade size")?;
-            if !price.is_finite() || price <= 0.0 {
-                bail!("Polymarket trade price must be positive, got {price}");
-            }
-            if !size.is_finite() || size <= 0.0 {
-                bail!("Polymarket trade size must be positive, got {size}");
-            }
+            let side = parse_buy_sell_side("Polymarket", msg.side)?;
+            let price = parse_positive_decimal_f64("Polymarket", msg.price, "trade price")?;
+            let size = parse_positive_decimal_f64("Polymarket", msg.size, "trade size")?;
             Ok(ParsedEvent::Trade(ParsedTrade {
                 asset_id: msg.asset_id.to_string(),
                 timestamp_ns,

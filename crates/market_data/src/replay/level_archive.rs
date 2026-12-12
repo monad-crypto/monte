@@ -16,13 +16,14 @@
 //! start.
 
 use super::continuation::ReplayContinuation;
+use super::recorded_markets::market_dir_name;
 use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, is_print};
 use monte_core::{InstrumentId, Side, Timestamp};
 use monte_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use monte_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -50,6 +51,41 @@ pub(super) struct LevelArchive {
 /// which a snapshot every minute always reaches. An older one, from before a
 /// gap in the recording, would replay the gap as if nothing had happened.
 const SEED_LOOKBACK_NS: i64 = 15 * 60 * 1_000_000_000;
+
+/// Load packets for a single-category venue whose segments live under
+/// `<market_data_root>/<venue_dir>/events/<market_dir>/`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn load_venue_events_packets(
+    archive: &LevelArchive,
+    market_data_root: &Path,
+    venue_dir: &str,
+    venue_label: &str,
+    instrument: &InstrumentId,
+    start_ns: Timestamp,
+    end_ns: Timestamp,
+    require_end_coverage: bool,
+    continuation: Option<&mut ReplayContinuation>,
+    #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
+) -> Result<Vec<MarketDataPacket>> {
+    let events = market_data_root.join(venue_dir).join("events");
+    let dir = market_dir_name(&events, instrument.as_str())?.ok_or_else(|| {
+        anyhow!(
+            "no {venue_label} market recorded under {} for instrument {instrument}",
+            events.display()
+        )
+    })?;
+    load_level_packets(
+        archive,
+        &events.join(dir),
+        instrument,
+        start_ns,
+        end_ns,
+        require_end_coverage,
+        continuation,
+        #[cfg(feature = "profiling")]
+        profile,
+    )
+}
 
 /// Each event replays on its own, so a chunk needs nothing parsed from the
 /// one before it; the continuation only keeps the segments chunks share.

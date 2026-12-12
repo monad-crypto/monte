@@ -10,10 +10,11 @@
 //!
 //! The naming rule:
 //! `POLYMARKET.<SLUG>_<OUTCOME>_<HASH8>`, where:
-//! - `<SLUG>` is the market's `market_slug` stripped to ASCII alphanumerics,
-//!   uppercased, and truncated to at most 32 characters;
-//! - `<OUTCOME>` is the token's `outcome` label stripped to ASCII alphanumerics,
-//!   uppercased, and truncated to at most 12 characters;
+//! - `<SLUG>` is the market's `market_slug` uppercased, keeping ASCII
+//!   alphanumerics and dashes (collapsing repeated/edge dashes), truncated to
+//!   at most 32 characters;
+//! - `<OUTCOME>` is the token's `outcome` label sanitized the same way and
+//!   truncated to at most 12 characters;
 //! - `<HASH8>` is the first 8 uppercase hex characters of `SHA-256(token_id)`.
 //!
 //! The hex hash suffix guarantees collision-freedom across truncated slugs and
@@ -105,18 +106,31 @@ pub fn token_id_hash8(token_id: &str) -> String {
 }
 
 fn sanitize_part(raw: &str, max_len: usize, field: &str) -> Result<String, String> {
-    let cleaned: String = raw
-        .bytes()
-        .filter(u8::is_ascii_alphanumeric)
-        .take(max_len)
-        .map(|byte| (byte as char).to_ascii_uppercase())
-        .collect();
-    if cleaned.is_empty() {
+    let mut out = String::with_capacity(raw.len().min(max_len));
+    let mut pending_dash = false;
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            if pending_dash && !out.is_empty() {
+                if out.len() + 1 >= max_len {
+                    break;
+                }
+                out.push('-');
+            }
+            pending_dash = false;
+            if out.len() >= max_len {
+                break;
+            }
+            out.push((byte as char).to_ascii_uppercase());
+        } else if byte == b'-' || byte == b' ' {
+            pending_dash = true;
+        }
+    }
+    if out.is_empty() {
         return Err(format!(
             "Polymarket {field} {raw:?} has no ASCII letters or digits"
         ));
     }
-    Ok(cleaned)
+    Ok(out)
 }
 
 /// The deterministic instrument ID the naming rule gives a Polymarket token:
@@ -426,14 +440,14 @@ mod tests {
         assert_eq!(expected_hash.len(), 8);
         assert_eq!(
             fed_yes,
-            format!("POLYMARKET.WILLTHEREBENOCHANGEINFEDINTEREST_YES_{expected_hash}")
+            format!("POLYMARKET.WILL-THERE-BE-NO-CHANGE-IN-FED-I_YES_{expected_hash}")
         );
 
         let cs2 = instrument_id("cs2-furia-ts7-2026-12-11", "FURIA", CS2_FURIA_TOKEN).unwrap();
         assert_eq!(
             cs2,
             format!(
-                "POLYMARKET.CS2FURIATS720261211_FURIA_{}",
+                "POLYMARKET.CS2-FURIA-TS7-2026-12-11_FURIA_{}",
                 token_id_hash8(CS2_FURIA_TOKEN)
             )
         );
@@ -451,7 +465,7 @@ mod tests {
             "btc-updown-5m-1796977800",
             "Up",
             "680365523289402212777539161929193033256950430613224179496882687630311948288",
-            "POLYMARKET.BTCUPDOWN5M1796977800_UP_6C76E172",
+            "POLYMARKET.BTC-UPDOWN-5M-1796977800_UP_6C76E172",
         )];
         for (slug, outcome, token_id, expected) in pinned {
             assert_eq!(
@@ -488,7 +502,7 @@ mod tests {
         assert_eq!(
             def.instrument,
             format!(
-                "POLYMARKET.WILLTHEREBENOCHANGEINFEDINTEREST_YES_{}",
+                "POLYMARKET.WILL-THERE-BE-NO-CHANGE-IN-FED-I_YES_{}",
                 token_id_hash8(FED_YES_TOKEN)
             )
         );

@@ -6,7 +6,7 @@ use crate::recorder_common::{
     AvroCodecChoice, env_var_any, initial_lookback_env, market_data_root_env,
     parse_segment_duration_env, rest_client, run_seconds_env,
 };
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use monte_venues::polymarket::{self, MarketId};
 use std::path::PathBuf;
 use tokio::time::Duration;
@@ -31,7 +31,7 @@ pub(crate) struct MarketConfig {
     pub(crate) token_id: String,
     /// Normalized instrument symbol after `POLYMARKET.`.
     pub(crate) instrument_symbol: String,
-    /// Full instrument ID, e.g. `POLYMARKET.CS2FURIATS720261211_FURIA_A1B2C3D4`.
+    /// Full instrument ID, e.g. `POLYMARKET.CS2-FURIA-TS7-2026-12-11_FURIA_A1B2C3D4`.
     pub(crate) instrument: String,
     /// Serialized `MarketDefinition` written into each segment's Avro header.
     pub(crate) definition_json: String,
@@ -53,9 +53,6 @@ impl Config {
         let avro_codec = AvroCodecChoice::from_env()?;
 
         let recorded: Vec<MarketId> = load_recorded()?;
-        if recorded.is_empty() {
-            bail!("the recorded instruments list no Polymarket token");
-        }
         let client = rest_client("Polymarket")?;
         let definitions = polymarket::fetch_definitions(&client, &rest_url, &recorded)
             .await

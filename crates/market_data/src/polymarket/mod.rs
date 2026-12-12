@@ -225,18 +225,18 @@ impl App {
         S: Sink<Message, Error = WsError> + Unpin,
     {
         for (idx, chunk) in token_ids.chunks(SUBSCRIBE_CHUNK_SIZE).enumerate() {
-            let body = if idx == 0 {
-                json!({
-                    "assets_ids": chunk,
-                    "type": "market",
-                })
+            if idx == 0 {
+                self.send_ws(
+                    ws,
+                    json!({
+                        "assets_ids": chunk,
+                        "type": "market",
+                    }),
+                )
+                .await?;
             } else {
-                json!({
-                    "assets_ids": chunk,
-                    "operation": "subscribe",
-                })
-            };
-            self.send_ws(ws, body).await?;
+                self.send_asset_op(ws, chunk, "subscribe").await?;
+            }
         }
         Ok(())
     }
@@ -245,17 +245,7 @@ impl App {
     where
         S: Sink<Message, Error = WsError> + Unpin,
     {
-        for chunk in token_ids.chunks(SUBSCRIBE_CHUNK_SIZE) {
-            self.send_ws(
-                ws,
-                json!({
-                    "assets_ids": chunk,
-                    "operation": "subscribe",
-                }),
-            )
-            .await?;
-        }
-        Ok(())
+        self.send_asset_op(ws, token_ids, "subscribe").await
     }
 
     async fn resubscribe_lost_books<S>(&mut self, ws: &mut S) -> Result<()>
@@ -267,19 +257,22 @@ impl App {
         }
         let token_ids = std::mem::take(&mut self.resubscribe);
         for chunk in token_ids.chunks(SUBSCRIBE_CHUNK_SIZE) {
+            self.send_asset_op(ws, chunk, "unsubscribe").await?;
+            self.send_asset_op(ws, chunk, "subscribe").await?;
+        }
+        Ok(())
+    }
+
+    async fn send_asset_op<S>(&self, ws: &mut S, token_ids: &[String], operation: &str) -> Result<()>
+    where
+        S: Sink<Message, Error = WsError> + Unpin,
+    {
+        for chunk in token_ids.chunks(SUBSCRIBE_CHUNK_SIZE) {
             self.send_ws(
                 ws,
                 json!({
                     "assets_ids": chunk,
-                    "operation": "unsubscribe",
-                }),
-            )
-            .await?;
-            self.send_ws(
-                ws,
-                json!({
-                    "assets_ids": chunk,
-                    "operation": "subscribe",
+                    "operation": operation,
                 }),
             )
             .await?;
@@ -498,7 +491,7 @@ impl App {
     }
 
     fn expire_stale_pending_batches(&mut self, now_ns: i64) -> Result<()> {
-        let stale: Vec<(String, i64, ReportedBbo, ReportedBbo)> = self
+        let stale: Vec<(String, ReportedBbo, ReportedBbo)> = self
             .markets
             .iter()
             .filter_map(|(asset_id, market)| {
@@ -506,7 +499,6 @@ impl App {
                 if now_ns.saturating_sub(pending.received_timestamp_ns) > PENDING_BATCH_TIMEOUT_NS {
                     Some((
                         asset_id.clone(),
-                        pending.timestamp_ns,
                         pending.reported_best_bid,
                         pending.reported_best_ask,
                     ))
@@ -515,8 +507,11 @@ impl App {
                 }
             })
             .collect();
-        for (asset_id, ts_ns, reported_bid, reported_ask) in stale {
-            self.trigger_bbo_mismatch(&asset_id, ts_ns, now_ns, reported_bid, reported_ask)?;
+        for (asset_id, reported_bid, reported_ask) in stale {
+            // Stamp the synthetic timeout unseed marker with `now_ns` for both
+            // timestamps so `replay::venue_time` returns `None` rather than a
+            // stale venue timestamp from the timed-out batch.
+            self.trigger_bbo_mismatch(&asset_id, now_ns, now_ns, reported_bid, reported_ask)?;
         }
         Ok(())
     }
@@ -663,6 +658,11 @@ fn bbo_matches(
     reported_bid: ReportedBbo,
     reported_ask: ReportedBbo,
 ) -> bool {
+    // Never treat a locked or crossed local book as reconciled, even if one
+    // reported BBO side was omitted or transiently locked.
+    if matches!((local_bid, local_ask), (Some(bid), Some(ask)) if bid + BBO_EPSILON >= ask) {
+        return false;
+    }
     bbo_side_matches(local_bid, reported_bid, false)
         && bbo_side_matches(local_ask, reported_ask, true)
 }

@@ -385,7 +385,7 @@ async fn records_from_fake_websocket_and_replays_from_segment_header() {
     assert_eq!(def.token_id, YES_TOKEN);
     assert_eq!(
         def.instrument,
-        format!("POLYMARKET.FEDJAN2027_YES_{}", token_id_hash8(YES_TOKEN))
+        format!("POLYMARKET.FED-JAN-2027_YES_{}", token_id_hash8(YES_TOKEN))
     );
 
     let reader = HistoricalMarketDataReader::new(Some(dir.clone())).expect("reader");
@@ -980,7 +980,7 @@ fn run_from_env_resolves_rest_and_records_segment() {
             assert_eq!(def.condition_id, CONDITION_ID);
             assert_eq!(
                 def.instrument,
-                format!("POLYMARKET.FEDJAN2027_YES_{}", token_id_hash8(YES_TOKEN))
+                format!("POLYMARKET.FED-JAN-2027_YES_{}", token_id_hash8(YES_TOKEN))
             );
         },
     );
@@ -1088,7 +1088,7 @@ fn live_updates_match_replayed_recording_for_snapshots_level_updates_and_trades(
             };
             let mut app = App::from_config(config, test_schema()).expect("app");
             let base_ns = now_timestamp_ns().expect("now");
-            let base_ms = base_ns / 1_000_000;
+            let base_ms = base_ns / 1_000_000 - 5;
 
             // 1. Initial book snapshot (wire bids ascending, asks descending).
             let snap = format!(
@@ -1214,4 +1214,353 @@ fn live_updates_match_replayed_recording_for_snapshots_level_updates_and_trades(
             }
         },
     );
+}
+
+#[test]
+fn locked_or_crossed_book_is_not_treated_as_reconciled() {
+    let dir = temp_test_dir("locked_crossed_bbo");
+    let market = test_market(YES_TOKEN, "locked-crossed", "Yes");
+    let instrument = market.instrument.clone();
+    let config = Config {
+        data_dir: dir.join("polymarket"),
+        ws_url: "ws://127.0.0.1:1".to_string(),
+        run_seconds: None,
+        segment_duration: Some(Duration::from_secs(900)),
+        initial_lookback: Duration::from_secs(5),
+        avro_codec: AvroCodecChoice::Null,
+        markets: vec![market],
+    };
+    let mut app = test_app(config);
+    let recv_ns = now_timestamp_ns().expect("now");
+    let base_ms = recv_ns / 1_000_000 - 10;
+
+    // Seed book: bid 0.35, ask 0.37.
+    let snap = format!(
+        r#"{{"event_type":"book","market":"{CONDITION_ID}","asset_id":"{YES_TOKEN}","timestamp":"{base_ms}","hash":"h0","bids":[{{"price":"0.35","size":"50"}}],"asks":[{{"price":"0.37","size":"100"}}]}}"#
+    );
+    app.handle_text(&snap, recv_ns).expect("seed");
+
+    // Frame 1 adds an ask at 0.35 (locking the book at 0.35/0.35) while
+    // omitting best_bid/best_ask. Must NOT reconcile yet.
+    let lock_ms = base_ms + 5;
+    let frame1 = format!(
+        r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{lock_ms}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.35","size":"20","side":"SELL"}}]}}"#
+    );
+    app.handle_text(&frame1, recv_ns + 5_000_000).expect("f1");
+    assert!(
+        app.markets[YES_TOKEN].pending.is_some(),
+        "locked book with absent reported BBO must stay pending"
+    );
+
+    // Frame 2 removes the 0.35 bid, restoring an uncrossed book (empty bid, ask 0.35).
+    let frame2 = format!(
+        r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{lock_ms}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.35","size":"0","side":"BUY","best_bid":"","best_ask":"0.35"}}]}}"#
+    );
+    app.handle_text(&frame2, recv_ns + 5_100_000).expect("f2");
+    assert!(app.markets[YES_TOKEN].pending.is_none());
+    assert!(app.markets[YES_TOKEN].synced);
+
+    // A frame that crosses the book and reports a crossed/locked BBO also stays
+    // pending and times out into an unseed marker with no venue_timestamp_ns.
+    let cross_ms = base_ms + 10;
+    let cross_recv = recv_ns + 10_000_000;
+    let cross = format!(
+        r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{cross_ms}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.36","size":"10","side":"BUY","best_bid":"0.36","best_ask":"0.35"}}]}}"#
+    );
+    app.handle_text(&cross, cross_recv).expect("cross");
+    assert!(app.markets[YES_TOKEN].pending.is_some());
+
+    let timeout_ns = cross_recv + PENDING_BATCH_TIMEOUT_NS + 1_000_000;
+    app.expire_stale_pending_batches(timeout_ns)
+        .expect("expire");
+    assert!(!app.markets[YES_TOKEN].synced);
+    assert_eq!(app.resubscribe, vec![YES_TOKEN.to_string()]);
+
+    app.flush_live().expect("flush");
+    app.close_writers().expect("close");
+
+    let reader = HistoricalMarketDataReader::new(Some(dir.clone())).expect("reader");
+    let packets = reader
+        .load_packets(
+            &InstrumentId::new(instrument),
+            (recv_ns - 1_000_000_000) as u64,
+            (timeout_ns + 1_000_000_000) as u64,
+        )
+        .expect("replay");
+    // Expect: initial snapshot, coalesced uncrossed L2Update, timeout unseed snapshot.
+    assert_eq!(packets.len(), 3);
+    let unseed = &packets[2].updates()[0];
+    let snap_upd = unseed.as_book_snapshot().expect("empty unseed snapshot");
+    assert!(snap_upd.bids.is_empty() && snap_upd.asks.is_empty());
+    assert_eq!(
+        unseed.header.venue_timestamp_ns, None,
+        "synthetic timeout unseed marker must not carry a stale venue_timestamp_ns"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mid_window_replay_seeds_from_prior_minute_image() {
+    let dir = temp_test_dir("mid_window_seed");
+    let market = test_market(YES_TOKEN, "mid-window-seed", "Yes");
+    let instrument = market.instrument.clone();
+    let config = Config {
+        data_dir: dir.join("polymarket"),
+        ws_url: "ws://127.0.0.1:1".to_string(),
+        run_seconds: None,
+        segment_duration: Some(Duration::from_secs(60)),
+        initial_lookback: Duration::from_secs(5),
+        avro_codec: AvroCodecChoice::Null,
+        markets: vec![market],
+    };
+    let mut app = test_app(config);
+    let recv_ns = now_timestamp_ns().expect("now");
+    let base_ms = recv_ns / 1_000_000 - 10;
+
+    let snap = format!(
+        r#"{{"event_type":"book","market":"{CONDITION_ID}","asset_id":"{YES_TOKEN}","timestamp":"{base_ms}","hash":"h0","bids":[{{"price":"0.40","size":"100"}}],"asks":[{{"price":"0.42","size":"120"}}]}}"#
+    );
+    app.handle_text(&snap, recv_ns).expect("seed");
+
+    let image_ns = app.markets[YES_TOKEN]
+        .next_image_ns
+        .expect("next_image_ns");
+    app.close_expired_writers(image_ns).expect("rotate before image");
+    app.write_due_images(image_ns);
+
+    let after_ns = image_ns + 2_000_000_000;
+    let after_ms = after_ns / 1_000_000 - 5;
+    let delta = format!(
+        r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{after_ms}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.41","size":"50","side":"BUY","best_bid":"0.41","best_ask":"0.42"}}]}}"#
+    );
+    app.handle_text(&delta, after_ns).expect("delta");
+    app.flush_live().expect("flush");
+    app.close_expired_writers(next_image_ns(after_ns))
+        .expect("finalize image segment");
+    app.close_writers().expect("close");
+
+    // Start replay strictly after the minute image and before the delta.
+    let reader = HistoricalMarketDataReader::new(Some(dir.clone())).expect("reader");
+    let packets = reader
+        .load_packets(
+            &InstrumentId::new(instrument),
+            (image_ns + 500_000_000) as u64,
+            (after_ns + 1_000_000_000) as u64,
+        )
+        .expect("replay");
+    assert_eq!(packets.len(), 2, "expected seed minute image + delta");
+    let seed = packets[0].updates()[0]
+        .as_book_snapshot()
+        .expect("seeded from minute image");
+    assert_eq!(seed.bids.len(), 1);
+    assert_eq!(seed.bids[0].price, 0.40);
+    assert_eq!(packets[0].updates()[0].header.venue_timestamp_ns, None);
+    assert!(packets[1].updates()[0].as_multi_level_book_update().is_some());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_and_replay_parity_for_same_timestamp_l2_updates_and_unseed_marker() {
+    let (nats_url, payloads) = crate::test_env::capturing_nats();
+    let market = test_market(YES_TOKEN, "same-ts-unseed-parity", "Yes");
+    let instrument = market.instrument.clone();
+    crate::test_env::with_recorder_env::<serde_json::Value>(
+        "polymarket_same_ts_unseed_parity",
+        &[],
+        &[("MARKET_DATA_NATS_URL", Some(nats_url.as_str()))],
+        |root| {
+            let config = Config {
+                data_dir: root.join("polymarket"),
+                ws_url: "ws://127.0.0.1:1".to_string(),
+                run_seconds: None,
+                segment_duration: Some(Duration::from_secs(900)),
+                initial_lookback: Duration::from_secs(5),
+                avro_codec: AvroCodecChoice::Null,
+                markets: vec![market.clone()],
+            };
+            let mut app = App::from_config(config, test_schema()).expect("app");
+            let base_ns = now_timestamp_ns().expect("now");
+            let base_ms = base_ns / 1_000_000 - 10;
+
+            let snap = format!(
+                r#"{{"event_type":"book","market":"{CONDITION_ID}","asset_id":"{YES_TOKEN}","timestamp":"{base_ms}","hash":"h0","bids":[{{"price":"0.35","size":"50"}}],"asks":[{{"price":"0.37","size":"100"}}]}}"#
+            );
+            app.handle_text(&snap, base_ns).expect("snap");
+
+            // Two reconciled price_change frames sharing one receive timestamp.
+            let same_recv = base_ns + 5_000_000;
+            let pc1 = format!(
+                r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.35","size":"60","side":"BUY","best_bid":"0.35","best_ask":"0.37"}}]}}"#,
+                base_ms + 1
+            );
+            let pc2 = format!(
+                r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.37","size":"90","side":"SELL","best_bid":"0.35","best_ask":"0.37"}}]}}"#,
+                base_ms + 2
+            );
+            app.handle_text(&pc1, same_recv).expect("pc1");
+            app.handle_text(&pc2, same_recv).expect("pc2");
+
+            // Mismatch + timeout emits an empty-snapshot unseed marker.
+            let bad_recv = base_ns + 10_000_000;
+            let bad = format!(
+                r#"{{"event_type":"price_change","market":"{CONDITION_ID}","timestamp":"{}","price_changes":[{{"asset_id":"{YES_TOKEN}","price":"0.35","size":"70","side":"BUY","best_bid":"0.36","best_ask":"0.37"}}]}}"#,
+                base_ms + 3
+            );
+            app.handle_text(&bad, bad_recv).expect("bad");
+            let timeout_ns = bad_recv + PENDING_BATCH_TIMEOUT_NS + 1_000_000;
+            app.expire_stale_pending_batches(timeout_ns)
+                .expect("expire");
+
+            app.flush_live().expect("flush");
+            app.close_writers().expect("close");
+
+            let collect = || {
+                payloads
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|raw| {
+                        crate::live_consume::parse_market_data_envelope(raw)
+                            .ok()
+                            .flatten()
+                    })
+                    .filter(|env| env.meta.instrument.as_str() == instrument)
+                    .map(|env| env.packet.expect("packet"))
+                    .collect::<Vec<_>>()
+            };
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let mut live_pkts = collect();
+            while live_pkts.len() < 3 && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+                live_pkts = collect();
+            }
+
+            let reader = HistoricalMarketDataReader::new(Some(root.to_path_buf())).expect("reader");
+            let replay_pkts = reader
+                .load_packets(
+                    &InstrumentId::new(instrument),
+                    (base_ns - 1_000_000_000) as u64,
+                    (timeout_ns + 1_000_000_000) as u64,
+                )
+                .expect("replay");
+
+            assert_eq!(live_pkts.len(), replay_pkts.len());
+            assert_eq!(replay_pkts.len(), 3);
+            assert_eq!(replay_pkts[1].updates().len(), 2);
+            for (lp, rp) in live_pkts.iter().zip(replay_pkts.iter()) {
+                assert_eq!(lp.timestamp(), rp.timestamp());
+                assert_eq!(lp.updates().len(), rp.updates().len());
+            }
+            let live_unseed = live_pkts[2].updates()[0]
+                .as_book_snapshot()
+                .expect("live unseed snapshot");
+            let replay_unseed = replay_pkts[2].updates()[0]
+                .as_book_snapshot()
+                .expect("replay unseed snapshot");
+            assert!(live_unseed.bids.is_empty() && live_unseed.asks.is_empty());
+            assert!(replay_unseed.bids.is_empty() && replay_unseed.asks.is_empty());
+        },
+    );
+}
+
+#[tokio::test]
+async fn resubscribe_lost_books_sends_unsubscribe_then_subscribe_frames() {
+    use futures_util::sink;
+
+    let dir = temp_test_dir("resubscribe_frames");
+    let config = Config {
+        data_dir: dir.join("polymarket"),
+        ws_url: "ws://127.0.0.1:1".to_string(),
+        run_seconds: None,
+        segment_duration: Some(Duration::from_secs(900)),
+        initial_lookback: Duration::from_secs(5),
+        avro_codec: AvroCodecChoice::Null,
+        markets: vec![test_market(YES_TOKEN, "resub-frames", "Yes")],
+    };
+    let mut app = test_app(config);
+    app.resubscribe.push(YES_TOKEN.to_string());
+
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let sent_clone = sent.clone();
+    let mut ws = Box::pin(sink::unfold((), move |(), msg: Message| {
+        let sent_clone = sent_clone.clone();
+        async move {
+            if let Message::Text(text) = msg {
+                sent_clone
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(&text).expect("json"));
+            }
+            Ok::<_, WsError>(())
+        }
+    }));
+
+    app.resubscribe_lost_books(&mut ws)
+        .await
+        .expect("resubscribe");
+    assert!(app.resubscribe.is_empty());
+
+    let frames = sent.lock().unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(
+        frames[0],
+        serde_json::json!({"assets_ids": [YES_TOKEN], "operation": "unsubscribe"})
+    );
+    assert_eq!(
+        frames[1],
+        serde_json::json!({"assets_ids": [YES_TOKEN], "operation": "subscribe"})
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn initial_lookback_drops_stale_trades_and_keeps_recent_trades() {
+    let dir = temp_test_dir("initial_lookback_trades");
+    let market = test_market(YES_TOKEN, "lookback-trades", "Yes");
+    let instrument = market.instrument.clone();
+    let config = Config {
+        data_dir: dir.join("polymarket"),
+        ws_url: "ws://127.0.0.1:1".to_string(),
+        run_seconds: None,
+        segment_duration: Some(Duration::from_secs(900)),
+        initial_lookback: Duration::from_secs(5),
+        avro_codec: AvroCodecChoice::Null,
+        markets: vec![market],
+    };
+    let mut app = test_app(config);
+    let recv_ns = now_timestamp_ns().expect("now");
+    let stale_ms = (recv_ns - 10_000_000_000) / 1_000_000;
+    let fresh_ms = recv_ns / 1_000_000 - 1_000;
+
+    let stale_trade = format!(
+        r#"{{"event_type":"last_trade_price","market":"{CONDITION_ID}","asset_id":"{YES_TOKEN}","price":"0.50","size":"10","side":"BUY","fee_rate_bps":"0","timestamp":"{stale_ms}","transaction_hash":"0xold"}}"#
+    );
+    let fresh_trade = format!(
+        r#"{{"event_type":"last_trade_price","market":"{CONDITION_ID}","asset_id":"{YES_TOKEN}","price":"0.51","size":"20","side":"SELL","fee_rate_bps":"0","timestamp":"{fresh_ms}","transaction_hash":"0xnew"}}"#
+    );
+    app.handle_text(&stale_trade, recv_ns).expect("stale");
+    app.handle_text(&fresh_trade, recv_ns + 1_000_000)
+        .expect("fresh");
+    app.flush_live().expect("flush");
+    app.close_writers().expect("close");
+
+    let reader = HistoricalMarketDataReader::new(Some(dir.clone())).expect("reader");
+    let packets = reader
+        .load_packets(
+            &InstrumentId::new(instrument),
+            (recv_ns - 1_000_000_000) as u64,
+            (recv_ns + 1_000_000_000) as u64,
+        )
+        .expect("replay");
+    assert_eq!(packets.len(), 1);
+    let trade = packets[0].updates()[0]
+        .as_trade_update()
+        .expect("fresh trade");
+    assert_eq!(trade.price, 0.51);
+    assert_eq!(trade.size, 20.0);
+
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -1534,7 +1534,7 @@ mod tests {
 
     #[test]
     fn polymarket_is_uncapped_waits_for_snapshot_and_does_not_clean_book_on_trades() {
-        let pm = exchange("POLYMARKET.FEDJAN2027_YES_01234567");
+        let pm = exchange("POLYMARKET.FED-JAN-2027_YES_01234567");
         assert_eq!(pm, SourceExchange::Polymarket);
         assert!(!pm.is_onchain());
         assert!(!pm.is_order_by_order());

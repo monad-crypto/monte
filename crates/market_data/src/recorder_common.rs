@@ -273,6 +273,35 @@ pub(crate) fn parse_decimal_f64(venue: &str, value: &str, field: &str) -> Result
     }
 }
 
+/// A venue-reported decimal string as a strictly positive finite `f64`.
+pub(crate) fn parse_positive_decimal_f64(venue: &str, value: &str, field: &str) -> Result<f64> {
+    let parsed = parse_decimal_f64(venue, value, field)?;
+    if parsed <= 0.0 {
+        bail!("{venue} {field} must be positive, got {parsed}");
+    }
+    Ok(parsed)
+}
+
+/// A venue-reported decimal string as a non-negative finite `f64`.
+pub(crate) fn parse_non_negative_decimal_f64(venue: &str, value: &str, field: &str) -> Result<f64> {
+    let parsed = parse_decimal_f64(venue, value, field)?;
+    if parsed < 0.0 {
+        bail!("{venue} {field} must be non-negative, got {parsed}");
+    }
+    Ok(parsed)
+}
+
+/// Parse a venue side token (`"BUY"`/`"buy"` or `"SELL"`/`"sell"`).
+pub(crate) fn parse_buy_sell_side(venue: &str, raw: &str) -> Result<Side> {
+    match raw.trim() {
+        "BUY" | "buy" => Ok(Side::Buy),
+        "SELL" | "sell" => Ok(Side::Sell),
+        other if other.eq_ignore_ascii_case("buy") => Ok(Side::Buy),
+        other if other.eq_ignore_ascii_case("sell") => Ok(Side::Sell),
+        other => bail!("unsupported {venue} side {other:?}"),
+    }
+}
+
 pub(crate) fn timestamp_ms_to_ns(venue: &str, value: i64) -> Result<i64> {
     value
         .checked_mul(1_000_000)

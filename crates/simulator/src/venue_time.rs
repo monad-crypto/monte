@@ -174,7 +174,7 @@ mod tests {
             "TRAVIX.BTCUSDCP",
             "HELLOTRADE.BTCUSDCP",
             "PERPL.MONAUSDP",
-            "POLYMARKET.FEDJAN2027_YES_01234567",
+            "POLYMARKET.FED-JAN-2027_YES_01234567",
             "KURU2.MONUSDC",
             "CRYSTAL.MONUSDC",
             "UNIV4.ETHUSDC",

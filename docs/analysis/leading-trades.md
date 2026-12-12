@@ -324,9 +324,9 @@ to cover the observed 3.2 ms book lead without double-counting trades.
 ### Polymarket
 
 Polymarket has no MON market, so it was measured on two live 5-minute BTC
-Up/Down outcome markets recorded on 2026-12-11: an initial 75.8 s capture of
-`btc-updown-5m-1796976900` (`Up`, 123 trades) and the checked-in 95.7 s fixture
-of `POLYMARKET.BTCUPDOWN5M1796977800_UP_6C76E172` under
+Up/Down outcome markets recorded on 2026-12-11: an initial 75.8 s recording of
+`btc-updown-5m-1796976900` (`Up`, 123 trades) and the checked-in 95.7 s test
+recording of `POLYMARKET.BTC-UPDOWN-5M-1796977800_UP_6C76E172` under
 `tests/fixtures/market_data/polymarket/` (08:31–08:32 UTC, 376 trades).
 
 On Polymarket's CLOB `market` WebSocket, matching-engine fills emit
@@ -339,9 +339,9 @@ trade to exact-size reductions on the passive side at the trade price within
 | Sample | Trades | Exact passive reduction before trade | Exact reduction after trade only | No exact match | `trade_rx - book_rx` p10 / p50 / p90 (ms) | `trade_ts - book_ts` p10 / p50 / p90 (ms) |
 | --- | ---: | ---: | ---: | ---: | --- | --- |
 | `btc-updown-5m-1796976900` (`Up`, 75.8 s) | 123 | 111 (90.2%) | 0 | 12 | 16.8 / 21.6 / 32.0 | 20.0 / 23.0 / 32.0 |
-| `POLYMARKET.BTCUPDOWN5M1796977800_UP_6C76E172` (fixture, 95.7 s) | 376 | 356 (94.7%) | 1 | 19 | 5.2 / 21.6 / 39.5 | 20.0 / 24.0 / 40.0 |
+| `POLYMARKET.BTC-UPDOWN-5M-1796977800_UP_6C76E172` (test recording, 95.7 s) | 376 | 356 (94.7%) | 1 | 19 | 5.2 / 21.6 / 39.5 | 20.0 / 24.0 / 40.0 |
 
-The single after-only match on the 376-trade fixture occurred 913.8 ms after the
+The single after-only match on the 376-trade test recording occurred 913.8 ms after the
 trade (an unrelated cancel at the same round size). Because Polymarket's book
 already reflects the fill ~22 ms before `last_trade_price` arrives, enabling
 local leading-trade subtraction would double-subtract resting liquidity on nearly

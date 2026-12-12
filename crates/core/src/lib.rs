@@ -46,12 +46,32 @@ const SPOT_QUOTES_ENDING_IN_P: &[&str] = &["GBP"];
 /// (`BTCUSDTP` in `BINANCE.BTCUSDTP`), names a perp. Naming rules end a
 /// perp's symbol in `P`, but on a venue that names spot by the raw pair
 /// (Binance, Bybit) a spot pair quoted in a currency ending in `P` does too;
-/// those are spot.
+/// those are spot. If a full `POLYMARKET.` instrument ID is passed, it always
+/// returns `false` because Polymarket lists only prediction-market tokens.
 pub fn is_perp_symbol(symbol: &str) -> bool {
+    if symbol
+        .split_once('.')
+        .is_some_and(|(venue, _)| venue.eq_ignore_ascii_case("POLYMARKET"))
+    {
+        return false;
+    }
     symbol.ends_with('P')
         && !SPOT_QUOTES_ENDING_IN_P
             .iter()
             .any(|quote| symbol.ends_with(quote))
+}
+
+/// Whether a full `EXCHANGE.SYMBOL` instrument ID names a perpetual swap.
+/// Venues that never list perpetuals (such as `POLYMARKET`) always return
+/// `false` regardless of the symbol suffix.
+pub fn is_perp_instrument(instrument: &str) -> bool {
+    let Some((venue, symbol)) = instrument.split_once('.') else {
+        return is_perp_symbol(instrument);
+    };
+    if venue.eq_ignore_ascii_case("POLYMARKET") {
+        return false;
+    }
+    is_perp_symbol(symbol)
 }
 
 fn keep_id(value: &str) -> std::borrow::Cow<'_, str> {
@@ -361,7 +381,7 @@ impl TradeEvent {
 
 #[cfg(test)]
 mod is_perp_symbol_tests {
-    use super::is_perp_symbol;
+    use super::{is_perp_instrument, is_perp_symbol};
 
     #[test]
     fn a_trailing_p_names_a_perp_unless_it_ends_a_spot_quote() {
@@ -373,8 +393,23 @@ mod is_perp_symbol_tests {
             ("BTCUSDT", false),
             ("HYPEUSDC", false),
             ("BTCGBP", false),
+            ("POLYMARKET.BTC-UPDOWN-5M-1796977800_UP", false),
+            ("POLYMARKET.BTC-UPDOWN-5M-1796977800_UP_6C76E172", false),
         ] {
             assert_eq!(is_perp_symbol(symbol), perp, "{symbol}");
+        }
+    }
+
+    #[test]
+    fn polymarket_instruments_are_never_perps() {
+        for (instrument, perp) in [
+            ("BINANCE.BTCUSDTP", true),
+            ("BINANCE.BTCGBP", false),
+            ("HYPERLIQUID.XYZ.TSLAUSDCP", true),
+            ("POLYMARKET.BTC-UPDOWN-5M-1796977800_UP", false),
+            ("POLYMARKET.BTC-UPDOWN-5M-1796977800_UP_6C76E172", false),
+        ] {
+            assert_eq!(is_perp_instrument(instrument), perp, "{instrument}");
         }
     }
 }
