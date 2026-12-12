@@ -153,7 +153,7 @@ Two things the field names do not say:
   the recorder's own clock.
 - **Pyth Pro** replays on `tsUpdateNs`, the channel tick Pyth published the
   quote at, not on receive time, so a backfill from Pyth's history replays
-  like the recording. See [Pyth Pro](../../venues/market-data/pyth.md#clock).
+  like the recording. See [Pyth Pro](../../venues/market-data/pyth.md#clock-and-latency).
 - **HelloTrade** is off-chain and stores receive time, but under
   `timestampNs`, the name on-chain venues use for block time. Its files carry a
   `timestamp_basis` metadata key saying which it is.
