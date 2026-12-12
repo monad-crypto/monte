@@ -1186,6 +1186,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
         VenueConfig::Binance(config) => validate_binance_venue(config, errors),
         VenueConfig::Bybit(config) => validate_bybit_venue(config, errors),
+        VenueConfig::Travix(config) => crate::travix::validate_travix_venue(config, errors),
         VenueConfig::Univ3(config) => crate::clmm_validation::validate_univ3_venue(config, errors),
         VenueConfig::Univ4(config) => crate::clmm_validation::validate_univ4_venue(config, errors),
     }

@@ -12,8 +12,9 @@ The conclusion from the sampled MON data is:
 - Leave it disabled for `COINBASE`, `GATE` (see
   [Gate](../venues/market-data/gate.md#trades-against-the-book)), `HYPERLIQUID`,
   `KUCOIN` (see [KuCoin](../venues/market-data/kucoin.md#trades-against-the-book)),
-  and `UPBIT` (see [Upbit](#upbit)), where the observed relationship is less
-  consistently a clean leading-trade pattern.
+  `TRAVIX` (unmeasured pending live production volume), and `UPBIT` (see
+  [Upbit](#upbit)), where the observed relationship is less consistently a clean
+  leading-trade pattern.
 - It is not needed for order-by-order venues such as `KURU1` and `PERPL`, where
   normalized order events already carry the book-state changes from the source
   event.

@@ -42,6 +42,8 @@ pub(crate) struct Univ4Market {
     /// The LP fee, in pips.
     pub lp_fee: u32,
     pub tick_spacing: i32,
+    /// The named base is `currency1`. Decimals stay in key order; the book flips.
+    pub inverted: bool,
 }
 
 impl Univ4Market {
@@ -62,6 +64,7 @@ impl Univ4Market {
             quote_decimals: definition.quote_decimals,
             lp_fee: definition.fee,
             tick_spacing: definition.tick_spacing,
+            inverted: definition.inverted,
         })
     }
 
@@ -74,6 +77,7 @@ impl Univ4Market {
             fees: Fees::Univ4 {
                 lp_fee: self.lp_fee,
             },
+            inverted: self.inverted,
         }
     }
 }

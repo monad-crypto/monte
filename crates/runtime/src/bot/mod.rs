@@ -217,15 +217,26 @@ fn run_with_registry(
         }
         // The config names the venues, so it alone picks order entry and fill
         // handling; the command line only says "trade".
-        CliMode::Live(settings) => run_live(
-            &config,
-            &args.config_path,
-            args.prod_strategy_id,
-            settings,
-            run_output(&config, args.output_dir.as_deref())?,
-            extension,
-            |sink| multi_venue::live_runtime(&config, sink, args.prod_strategy_id, registry),
-        ),
+        CliMode::Live(settings) => {
+            let disable_kuru2_reconcile = settings.disable_kuru2_reconcile;
+            run_live(
+                &config,
+                &args.config_path,
+                args.prod_strategy_id,
+                settings,
+                run_output(&config, args.output_dir.as_deref())?,
+                extension,
+                |sink| {
+                    multi_venue::live_runtime(
+                        &config,
+                        sink,
+                        args.prod_strategy_id,
+                        registry,
+                        disable_kuru2_reconcile,
+                    )
+                },
+            )
+        }
     }
 }
 
@@ -2201,6 +2212,7 @@ mod tests {
             initial_strategy_mode: Some(StrategyMode::Stopped),
             busy_poll: false,
             pin_cpu: None,
+            disable_kuru2_reconcile: false,
         }
     }
 
@@ -2336,6 +2348,21 @@ mod tests {
                 CliArgs {
                     output_dir: Some(PathBuf::from("/data/post_trade/kuru")),
                     mode: CliMode::Live(default_live_settings()),
+                    ..base()
+                },
+            ),
+            (
+                "disable kuru2 reconcile",
+                cli_args(&[
+                    "--live",
+                    "--allow-unauthenticated-nats",
+                    "--disable-kuru2-reconcile",
+                ]),
+                CliArgs {
+                    mode: CliMode::Live(ShadowLiveSettings {
+                        disable_kuru2_reconcile: true,
+                        ..default_live_settings()
+                    }),
                     ..base()
                 },
             ),

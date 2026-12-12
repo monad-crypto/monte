@@ -54,6 +54,7 @@ const BASE_UNIT_VENUES: &[&str] = &[
     monte_venues::upbit::VENUE,
     // No sizes: each side replays at `pyth::NOMINAL_QUANTITY` base units.
     monte_venues::pyth::VENUE,
+    monte_venues::travix::VENUE,
 ];
 
 /// Venues where an instrument can size in contracts, and which of their

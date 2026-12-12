@@ -209,6 +209,7 @@ MARKET_DIR_LAYOUTS: dict[str, tuple[frozenset[str], int, int]] = {
     "kraken": (frozenset({"events"}), 1, 3),
     "hellotrade": (frozenset({"events"}), 1, 3),
     "hyperliquid": (frozenset({"events"}), 1, 3),
+    "travix": (frozenset({"events"}), 1, 3),
     "upbit": (frozenset({"events"}), 1, 3),
     "pyth": (frozenset({"events"}), 1, 3),
     "arcx": (frozenset({"events", "snapshots"}), 2, 4),

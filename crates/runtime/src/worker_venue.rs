@@ -89,6 +89,10 @@ pub fn build_worker_live_venue(
             let (live, order_rules) = coinbase::build_coinbase_live_venue(config)?;
             Ok((live, coinbase::coinbase_shutdown_grace(venue), order_rules))
         }
+        VenueConfig::Travix(venue) => {
+            let (live, order_rules) = crate::travix::build_travix_live_venue(config)?;
+            Ok((live, crate::travix::travix_shutdown_grace(venue), order_rules))
+        }
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
         )),

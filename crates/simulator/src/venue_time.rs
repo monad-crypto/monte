@@ -36,6 +36,9 @@ use std::collections::BTreeMap;
 /// - **Pyth Pro:** a price feed, not a venue to trade on; its venue time is
 ///   when publishers last moved the price, which lags its tick time by the
 ///   whole carry-forward while a market is closed.
+/// - **Travix:** `v1_orderbook` snapshots and deltas carry no venue timestamp
+///   (only `v1_trades` carries a `timestamp`), so receive time is the only
+///   common clock across book and trades.
 ///
 /// See "Venue Time" in `docs/concepts/execution-and-simulator-semantics.md`.
 pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
@@ -61,6 +64,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
         | SourceExchange::Univ3
         | SourceExchange::Univ4
         | SourceExchange::HelloTrade
+        | SourceExchange::Travix
         | SourceExchange::Upbit
         | SourceExchange::DatabentoMbo(_)
         | SourceExchange::Other(_) => false,
@@ -158,6 +162,7 @@ mod tests {
             "GATE.BTCUSDTP",
             "KRAKEN.BTCUSD",
             "LIGHTER.BTCUSDCP",
+            "TRAVIX.BTCUSDCP",
             "HELLOTRADE.BTCUSDCP",
             "PERPL.MONAUSDP",
             "KURU2.MONUSDC",

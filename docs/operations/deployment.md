@@ -469,6 +469,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Kraken | `kraken_recorder` | `{"pair": "BTC/USD"}` | Hot-reloads |
 | Upbit | `upbit_recorder` | `{"market": "KRW-BTC"}` | Hot-reloads |
 | Lighter | `lighter_recorder` | `{"market_index": 91}` | Hot-reloads |
+| Travix | `travix_recorder` | `{"symbol": "BTC-USDC"}` | Hot-reloads |
 | Databento | `databento_recorder` | `{"raw_symbol": "SPY"}` | Within `DATABENTO_DATASET` |
 | Pyth Pro | `pyth_recorder` | `{"pyth_lazer_id": 346, "comment": "PYTH.METAL.XAUUSD"}` | Within `PYTH_PRO_CHANNEL`; `"comment"` is optional and ignored |
 | HelloTrade | `hellotrade_recorder` | `{"native_id": "BTC"}` | Same name used in strategy venue config |

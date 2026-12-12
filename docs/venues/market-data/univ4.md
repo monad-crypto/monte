@@ -2,7 +2,8 @@
 
 - **Uniswap v4 is an on-chain AMM on Monad.** A pool has no orders, only a
   price and the liquidity positions around it. We record its pools for their
-  prices and depth; nothing trades them.
+  prices and depth; live trading is documented in
+  [UNIV4 Order Entry](../order-entry/univ4.md).
 - **Levels, drawn from the pool.** The book has one level per tick (one basis
   point of price) out to 500 ticks (about 5%) either side of the price. Each
   level holds what the pool would trade across that tick, priced at the
@@ -57,18 +58,21 @@ finalized blocks, the proposed channel):
    "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
    "fee": 500, "tick_spacing": 10,
    "hooks": "0x0000000000000000000000000000000000000000",
+   "expected_instrument": "UNIV4.143.MONUSDC_500",
    "comment": "UNIV4.143.MONUSDC_500"}
   ```
 
   Deployment validation and the recorder both refuse a key that does not
   hash to its pool ID, so a field copied wrong fails before anything
-  records. A pool's key is in the `Initialize` event the pool manager logged
-  when the pool was created.
+  records. An optional `expected_instrument` asserts the instrument ID the
+  recorder resolves on chain and refuses to start if it disagrees. A pool's
+  key is in the `Initialize` event the pool manager logged when the pool was
+  created.
 - **Naming**: `UNIV4.<chain ID>.<BASE><QUOTE>_<fee>`, by the rule in
-  `crates/venues/src/clmm.rs`, shared with [UNIV3](univ3.md). `currency0` is
-  the base and `currency1` the quote, each by its token's `symbol()`
-  uppercased with only letters and digits kept; the native token and WMON
-  are both `MON`. The fee is the pool's LP fee in pips (millionths), so the
+  `crates/venues/src/clmm/mod.rs`, shared with [UNIV3](univ3.md). The base is
+  `currency0` and the quote `currency1`, unless the pool is inverted (below),
+  each by its token's `symbol()` uppercased with only letters and digits
+  kept; the native token and WMON are both `MON`. The fee is the pool's LP fee in pips (millionths), so the
   MON/USDC pool charging 0.05% on Monad is `UNIV4.143.MONUSDC_500`.
   - The chain ID is the namespace: Uniswap runs on many chains, and the same
     pair and fee on two of them are two pools. It is the chain's EIP-155 ID,
@@ -84,15 +88,23 @@ finalized blocks, the proposed channel):
 - **Pools refused** rather than named, so no name has to change when they are
   supported:
   - a pool with hooks, whose hooks can change what a swap does;
-  - a pool with a dynamic fee, which only hooks can set;
-  - a pool whose `currency0` is a quote currency (USDC, AUSD, USDT, USDT0)
-    and `currency1` is not, such as USDC/WETH, which would need its prices
-    inverted.
+  - a pool with a dynamic fee, which only hooks can set.
+- **An inverted pool is recorded and tradeable.** Quote currencies have two
+  priority tiers: USD stables (`USDC`, `AUSD`, `USDT`, `USDT0`) above `MON`
+  (native and WMON), above everything else. When `currency0` has strictly
+  higher quote priority than `currency1` (for example `USDC`/`cbBTC` or
+  `MON`/memecoin, while `MON`/`USDC` stays straight), the name puts
+  `currency1` first (`CBBTCUSDC`, `MEMEMON`). The pool key stays in address
+  order. The book inverts the price so the named base is `currency1`: each
+  level's price is the reciprocal, its quantity is the `currency1` the pool
+  trades over that tick, and both sides stay best first. Uniswap v3 still
+  refuses inverted pools.
 - **Market definition**: every segment's header carries the definition under
   `market_definition`: the pool manager, pool ID, both tokens and their
-  decimals, the fee, the tick spacing, and the hooks address.
-- **Quantities are in base units** (`currency0`), so UNIV4 needs no
-  `instrument-metadata.json` entry.
+  decimals (kept in pool key order), the fee, the tick spacing, the hooks
+  address, and `inverted` (omitted when false).
+- **Quantities are in units of the named base**: `currency0`, or `currency1`
+  for an inverted pool. UNIV4 needs no `instrument-metadata.json` entry.
 
 ## Book and Trades
 
@@ -116,7 +128,9 @@ chain order, block number then log index.
 ### How the Book Is Drawn
 
 A tick `t` covers prices `1.0001^t` to `1.0001^(t+1)`, one basis point, and the
-liquidity active over it is constant. Each level is keyed by its tick:
+liquidity active over it is constant. Each level is keyed by its tick. Base
+and quote here are the named base and quote; for a straight pool the base is
+`currency0` and a tick's price rises with it:
 
 - **A tick below the price is a bid**: the base a seller can sell into it,
   including the fee the seller pays in base, at the tick's lower edge net of
@@ -125,6 +139,13 @@ liquidity active over it is constant. Each level is keyed by its tick:
   the tick's upper edge grossed up by the fee.
 - **The tick the price is in splits at the price**: a bid for the part below
   and an ask for the part above.
+
+An inverted pool's own price is `currency1` per `currency0`: named base per
+quote, the reciprocal of the book's price. So a tick below the pool's price
+is an ask in the named base and a tick above it a bid. Each level's price is
+the reciprocal, its quantity is the `currency1` the pool trades over the
+tick, and the fee stays on the input: a seller of the named base pays it in
+that base, a buyer pays it in the quote.
 
 <img src="images/univ4-monusdc-book.webp" width="311" alt="LiveViewer ladder
 of the MON/USDC 0.05% pool: levels one basis point apart, the best bid and ask
@@ -199,8 +220,15 @@ and end; levels are always one tick wide.
   order).
 - **Each `Swap`** becomes a `TradeUpdate`, then a `MultiLevelBookUpdate` of
   the levels it moved, in one packet. The trade's side is the swapper's: a
-  swapper who got `currency0` bought. Its price is the swap's average,
-  `|amount1| / |amount0|` in token units, fee included. A swap that moved
+  swapper who got the named base bought. Its size is the named base's
+  amount and its price the swap's average, quote per base in token units,
+  fee included:
+  - a straight pool: bought when `amount0 > 0`, size `|amount0|`, price
+    `|amount1| / |amount0|`;
+  - an inverted pool: bought when `amount1 > 0`, size `|amount1|`, price
+    `|amount0| / |amount1|`.
+
+  Each amount is scaled by its own token's decimals. A swap that moved
   nothing of one currency prints no trade.
 - **Dust swaps print rounded prices**: a swap of 0.003 MON moves about 27 raw
   units of USDC, so rounding alone can move its price by a few percent.
@@ -272,7 +300,7 @@ The engine: [On-chain Recording Engine](../../reference/market-data-spec/onchain
   shared with [UNIV3](univ3.md) in `crates/market_data/src/clmm/`; the curve
   range is in `crates/feed/src/curve.rs`; the definition is in
   `crates/venues/src/univ4/` and the naming rule, shared with UNIV3, in
-  `crates/venues/src/clmm.rs`.
+  `crates/venues/src/clmm/mod.rs`.
 - **Batching:** log requests are chunked to `BATCH_BLOCKS` blocks because the
   RPC caps the `eth_getLogs` range at 100.
 

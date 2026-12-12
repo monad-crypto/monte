@@ -18,6 +18,7 @@ changes the recorder.
 | [Perpl](perpl.md) | Monad | Order by order | [Yes](../order-entry/perpl.md) |
 | [HelloTrade](hellotrade.md) | Monad | Levels | [Yes](../order-entry/hellotrade.md) |
 | [Crystal](crystal.md) | Monad | Order by order | [Yes](../order-entry/crystal.md) |
+| [Travix](travix.md) | Off-chain | Levels | [Yes](../order-entry/travix.md) |
 | [Hyperliquid](hyperliquid.md) | Hyperliquid | Levels | [Yes](../order-entry/hyperliquid.md) |
 | [Lighter](lighter.md) | Lighter | Levels | [Yes](../order-entry/lighter.md) |
 | [Uniswap v3 (UNIV3)](univ3.md) | Monad | Levels, drawn from each pool | No |

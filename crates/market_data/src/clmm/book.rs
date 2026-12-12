@@ -171,11 +171,18 @@ impl PoolBook {
         })
     }
 
-    /// A swap's trade, from the swapper's side: a swapper who got `currency0`
-    /// bought it. `None` for a swap that moved nothing of one side.
+    /// A swap's trade, from the swapper's side: a swapper who got the named
+    /// base (`currency0`, or `currency1` when inverted) bought it. `None` for
+    /// a swap that moved nothing of one side.
     fn trade(&self, amount0: i128, amount1: i128, timestamp_ns: u64) -> Option<TradeUpdate> {
         if amount0 == 0 || amount1 == 0 {
             return None;
+        }
+        if self.market.inverted {
+            let side = if amount1 > 0 { Side::Buy } else { Side::Sell };
+            let base = amount1.unsigned_abs() as f64 / self.quote_scale();
+            let quote = amount0.unsigned_abs() as f64 / self.base_scale();
+            return Some(TradeUpdate::new(timestamp_ns, side, quote / base, base));
         }
         let side = if amount0 > 0 { Side::Buy } else { Side::Sell };
         let base = amount0.unsigned_abs() as f64 / self.base_scale();
@@ -207,7 +214,11 @@ impl PoolBook {
         let to = (center + DEPTH_TICKS + 1).min(MAX_TICK);
         let liquidity = self.pool.liquidity_by_tick(from, to)?;
         let (bid_fee, ask_fee) = self.market.fees.swap_fees(self.pool.protocol_fee);
-        let pips = f64::from(monte_venues::univ4::PIPS_DENOMINATOR);
+        // A direction whose fee takes the whole input trades nothing: it
+        // shows no levels, rather than a zero or infinite price.
+        let denominator = monte_venues::univ4::PIPS_DENOMINATOR;
+        let (show_bids, show_asks) = (bid_fee < denominator, ask_fee < denominator);
+        let pips = f64::from(denominator);
         let bid_keep = 1.0 - f64::from(bid_fee) / pips;
         let ask_keep = 1.0 - f64::from(ask_fee) / pips;
         let price_scale =
@@ -235,7 +246,7 @@ impl PoolBook {
             // Ranges run from where a taker starts to where it ends: down
             // from the price for a bid, up from it for an ask.
             let sold = amount0(liquidity, bid_range.0, bid_range.1) / bid_keep / base_scale;
-            if sold > 0.0 {
+            if show_bids && sold > 0.0 {
                 let far = bid_range.0 * bid_range.0 * price_scale;
                 let near = bid_range.1 * bid_range.1 * price_scale;
                 bids.insert(
@@ -248,7 +259,7 @@ impl PoolBook {
                 );
             }
             let bought = amount0(liquidity, ask_range.0, ask_range.1) / base_scale;
-            if bought > 0.0 {
+            if show_asks && bought > 0.0 {
                 let near = ask_range.0 * ask_range.0 * price_scale;
                 let far = ask_range.1 * ask_range.1 * price_scale;
                 asks.insert(
@@ -261,7 +272,26 @@ impl PoolBook {
                 );
             }
         }
+        let (bids, asks) = self.orient(bids, asks);
         Ok((bids, asks))
+    }
+
+    /// A pool whose base is `currency1` is drawn with that token as the base.
+    /// The pool's own price is base per quote, so each level's price flips
+    /// and the two sides swap. Keys are negated so both maps still run in
+    /// ascending price order (bids worst-to-best, asks best-to-worst), as
+    /// `book_snapshot` expects.
+    fn orient(&self, bids: Levels, asks: Levels) -> (Levels, Levels) {
+        if !self.market.inverted {
+            return (bids, asks);
+        }
+        let flip = |levels: Levels, side: Side| -> Levels {
+            levels
+                .into_iter()
+                .map(|(tick, level)| (-tick, invert_level(&level, side)))
+                .collect()
+        };
+        (flip(asks, Side::Sell), flip(bids, Side::Buy))
     }
 
     /// Redraw the book, returning each level that changed, in book order.
@@ -284,6 +314,34 @@ impl PoolBook {
         self.bids = bids;
         self.asks = asks;
         Ok(changes)
+    }
+}
+
+/// The same level priced in the other currency: `currency0` per `currency1`.
+///
+/// `side` is the level's side before inverting. Over a range the pool
+/// trades `currency1` at the geometric mean of the range's edges before the
+/// fee: `amount1 = amount0 * sqrt(near * far)`. The fee is charged on the
+/// input, so it stays on the side that pays it:
+///
+/// - a straight bid (a seller puts in `currency0`, fee included) becomes an
+///   ask: a buyer takes `currency1` out, which carries no fee;
+/// - a straight ask (a buyer takes `currency0` out) becomes a bid: a seller
+///   puts `currency1` in and pays the fee on it.
+///
+/// The level's price and range flip; the range keeps its order, near to far.
+fn invert_level(level: &Level, side: Side) -> Level {
+    let mean = (level.curve.near_price * level.curve.far_price).sqrt();
+    let quantity = match side {
+        // price = far * keep, quantity = amount0 / keep.
+        Side::Buy => level.quantity * (level.price / level.curve.far_price) * mean,
+        // price = far / keep, quantity = amount0.
+        Side::Sell => level.quantity * mean / (level.curve.far_price / level.price),
+    };
+    Level {
+        price: 1.0 / level.price,
+        quantity,
+        curve: CurveRange::new(1.0 / level.curve.near_price, 1.0 / level.curve.far_price),
     }
 }
 

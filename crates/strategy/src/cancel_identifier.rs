@@ -25,6 +25,7 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::Lighter => "LIGHTER",
         SourceExchange::Okx => "OKX",
         SourceExchange::Perpl => "PERPL",
+        SourceExchange::Travix => "TRAVIX",
         SourceExchange::Crystal => "CRYSTAL",
         SourceExchange::HelloTrade => "HELLOTRADE",
         SourceExchange::Univ3 => "UNIV3",
@@ -60,6 +61,7 @@ mod tests {
             "KURU2.MONUSDC",
             "PERPL.MONAUSDP",
             "COINBASE.BTCUSD",
+            "TRAVIX.MONUSDCP",
         ] {
             assert_eq!(
                 cancel_identifier_for_instrument(&InstrumentId::from(instrument)),

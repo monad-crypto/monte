@@ -68,6 +68,7 @@ impl Univ3Market {
             base_decimals: self.base_decimals,
             quote_decimals: self.quote_decimals,
             fees: Fees::Univ3 { fee: self.fee },
+            inverted: false,
         }
     }
 }

@@ -18,6 +18,14 @@ pub(crate) fn update_to_string(update: &MarketDataUpdate) -> String {
     fields.push(("instrument", update.instrument().to_string()));
     fields.push(("timestamp", format_timestamp_pair(update.timestamp())));
     fields.push((
+        "venue_timestamp",
+        update
+            .header
+            .venue_timestamp_ns
+            .map(format_timestamp_pair)
+            .unwrap_or_else(|| "-".to_owned()),
+    ));
+    fields.push((
         "source_event_type",
         format!("{:?}", update.header.source_event_type),
     ));
@@ -213,5 +221,26 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("best_ask_quantity:       3.000000"), "{text}");
+        assert!(text.contains("venue_timestamp:         -"), "{text}");
+    }
+
+    #[test]
+    fn update_to_string_prints_venue_timestamp_when_present() {
+        let mut update = MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            1_700_000_000_000_000_000,
+            "COINBASE.A",
+            vec![FeedBookLevel::aggregate(10.0, 2.0)],
+            vec![FeedBookLevel::aggregate(11.0, 3.0)],
+        ));
+        update.header.venue_timestamp_ns = Some(1_700_000_000_123_456_789);
+
+        let text = update_to_string(&update);
+
+        assert!(
+            text.contains(
+                "venue_timestamp:         1700000000123456789 [2023-11-14T22:13:20.123456789Z]"
+            ),
+            "{text}"
+        );
     }
 }
