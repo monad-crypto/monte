@@ -108,7 +108,39 @@ pub(crate) trait ClmmProtocol: 'static {
     ) -> Result<Self::Snapshot>;
     fn from_snapshot(snapshot: &Self::Snapshot) -> Result<PoolState>;
     fn snapshot_block(snapshot: &Self::Snapshot) -> i64;
+    /// Returns `timestamp_ns` of a snapshot row.
     fn snapshot_timestamp_ns(snapshot: &Self::Snapshot) -> i64;
+}
+
+/// Deserialize an optional non-null string field for recorded instrument entries.
+pub(crate) fn deserialize_non_null_string<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// Refuse recording when a host asserts `expected_instrument` and chain resolution disagrees.
+pub(crate) fn check_expected_instrument(
+    venue: &str,
+    native_id: &str,
+    resolved: &str,
+    expected: Option<&str>,
+) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if expected.is_empty() || expected != expected.trim() {
+        anyhow::bail!("{venue} pool {native_id} has invalid expected_instrument {expected:?}");
+    }
+    if resolved != expected {
+        anyhow::bail!(
+            "{venue} pool {native_id} resolved to {resolved}, not expected_instrument {expected}"
+        );
+    }
+    Ok(())
 }
 
 fn partition_root<P: ClmmProtocol>(root: &Path, dataset: &str, pool: &P::Market) -> PathBuf {

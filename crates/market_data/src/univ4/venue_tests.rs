@@ -333,11 +333,17 @@ fn expected_instrument_is_parsed_and_enforced() {
         entry.expected_instrument.as_deref(),
         Some("UNIV4.143.MONUSDC_500")
     );
-    check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", entry.expected_instrument.as_deref())
-        .unwrap();
-    check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", None).unwrap();
+    check_expected_instrument(
+        "UNIV4",
+        POOL,
+        "UNIV4.143.MONUSDC_500",
+        entry.expected_instrument.as_deref(),
+    )
+    .unwrap();
+    check_expected_instrument("UNIV4", POOL, "UNIV4.143.MONUSDC_500", None).unwrap();
 
     let mismatch = check_expected_instrument(
+        "UNIV4",
         POOL,
         "UNIV4.143.CBBTCUSDC_500",
         Some("UNIV4.143.USDCCBBTC_500"),
@@ -345,10 +351,15 @@ fn expected_instrument_is_parsed_and_enforced() {
     .unwrap_err();
     assert!(mismatch.to_string().contains("not expected_instrument"), "{mismatch}");
 
-    assert!(check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", Some("")).is_err());
+    assert!(check_expected_instrument("UNIV4", POOL, "UNIV4.143.MONUSDC_500", Some("")).is_err());
     assert!(
-        check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", Some(" UNIV4.143.MONUSDC_500"))
-            .is_err()
+        check_expected_instrument(
+            "UNIV4",
+            POOL,
+            "UNIV4.143.MONUSDC_500",
+            Some(" UNIV4.143.MONUSDC_500"),
+        )
+        .is_err()
     );
 
     let null_json = format!(
@@ -364,6 +375,49 @@ fn expected_instrument_is_parsed_and_enforced() {
         }}"#
     );
     assert!(serde_json::from_str::<RecordedPool>(&null_json).is_err());
+}
+
+#[test]
+fn pool_manager_address_override_parses_rejects_null_and_groups_log_filters() {
+    let custom_manager = "0x9999999999999999999999999999999999999999";
+    let json = format!(
+        r#"{{
+            "chain_id": 143,
+            "pool_id": "{POOL}",
+            "currency0": "0x0000000000000000000000000000000000000000",
+            "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+            "fee": 500,
+            "tick_spacing": 10,
+            "hooks": "0x0000000000000000000000000000000000000000",
+            "pool_manager_address": "{custom_manager}"
+        }}"#
+    );
+    let entry: RecordedPool = serde_json::from_str(&json).unwrap();
+    assert_eq!(entry.pool_manager_address.as_deref(), Some(custom_manager));
+
+    let null_json = format!(
+        r#"{{
+            "chain_id": 143,
+            "pool_id": "{POOL}",
+            "currency0": "0x0000000000000000000000000000000000000000",
+            "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+            "fee": 500,
+            "tick_spacing": 10,
+            "hooks": "0x0000000000000000000000000000000000000000",
+            "pool_manager_address": null
+        }}"#
+    );
+    assert!(serde_json::from_str::<RecordedPool>(&null_json).is_err());
+
+    let mut other = mon_usdc();
+    other.pool_id = OTHER_POOL.to_owned();
+    other.pool_manager = custom_manager.to_owned();
+    let filters = Univ4::log_filters(&[other, mon_usdc()]);
+    assert_eq!(filters.len(), 2);
+    assert_eq!(filters[0]["address"], monte_venues::univ4::MONAD_POOL_MANAGER);
+    assert_eq!(filters[0]["topics"][1], serde_json::json!([POOL]));
+    assert_eq!(filters[1]["address"], custom_manager);
+    assert_eq!(filters[1]["topics"][1], serde_json::json!([OTHER_POOL]));
 }
 
 #[test]
