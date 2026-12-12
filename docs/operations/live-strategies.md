@@ -170,19 +170,23 @@ target/release/monte_bot \
   --initial-strategy-mode normal
 ```
 
-Optional `--sim-config` JSON (defaults to `50 ms` latencies and each venue's
-default maker/taker fees from `monte_venues::fees` when omitted):
+Optional `--sim-config` JSON (defaults to `50 ms` order latencies, `0 ms` fill
+delta, backlog recovery disabled, and each venue's default maker/taker fees
+from `monte_venues::fees` when omitted):
 
 ```json
 {
   "default_submit_latency_to_md_ms": 60,
   "default_cancel_latency_to_md_ms": 60,
   "default_modify_latency_to_md_ms": 60,
+  "default_fill_delta_vs_md_ms": 20,
+  "max_feed_age_seconds": 2.0,
   "simulators": [
     {
       "instrument": "LIGHTER.ETHUSDCP",
       "submit_latency_to_md_ms": 60,
-      "cancel_latency_to_md_ms": 60
+      "cancel_latency_to_md_ms": 60,
+      "fill_delta_vs_md_ms": 20
     }
   ],
   "fees_bps": { "LIGHTER.ETHUSDCP": { "maker": 0.4, "taker": 2.8 } },
@@ -197,6 +201,18 @@ default maker/taker fees from `monte_venues::fees` when omitted):
   default `/data/post_trade/<strategy_name>` directory so paper-trading
   commands and simulated fills cannot collide with a live run. Non-zero
   `--prod-strategy-id` values are refused under `--live-sim`.
+- **Fill latency & backlog recovery:** `default_fill_delta_vs_md_ms` /
+  `fill_delta_vs_md_ms` (must be `>= 0` in `--live-sim`) models delayed fill
+  notifications after market data. Setting `max_feed_age_seconds` enables
+  NATS delivery-backlog recovery: if incoming envelopes lag past that age,
+  open simulated orders are canceled, backlog is drained for one quiet window,
+  and feeds resume with existing simulated positions intact once cancels drain
+  (requiring a fresh non-empty `BookSnapshot` on snapshot-backed venues, while
+  incremental-only venues such as Lighter, OKX, and Coinbase resume directly
+  after the quiet window). Overdue strategy clock/markout timers and engine
+  deadlines (>= 100 ms) preempt pending feed packets so they do not starve
+  under busy feeds (without triggering feed-silence checks while packets are
+  waiting).
 - **Known limits:** simulated orders never impact the real order book, on-chain
   KURU2 gas is not metered in live-sim, and venue order size rules are not
   queried from exchange APIs (pass `size_steps` / `min_order_notionals` in

@@ -32,6 +32,10 @@ struct LiveSimConfig {
     #[serde(default)]
     default_modify_latency_to_md_ms: Option<u64>,
     #[serde(default)]
+    default_fill_delta_vs_md_ms: Option<i64>,
+    #[serde(default)]
+    max_feed_age_seconds: Option<f64>,
+    #[serde(default)]
     simulators: Vec<LiveSimInstrumentSpec>,
     #[serde(default)]
     fees_bps: BTreeMap<InstrumentId, FeeBpsSpec>,
@@ -54,6 +58,8 @@ struct LiveSimInstrumentSpec {
     #[serde(default)]
     modify_latency_to_md_ms: Option<u64>,
     #[serde(default)]
+    fill_delta_vs_md_ms: Option<i64>,
+    #[serde(default)]
     level_cancel_ahead_exponent: Option<f64>,
 }
 
@@ -67,14 +73,20 @@ pub(super) struct LiveSimVenue {
     simulator: MultiInstrumentOrderBookExchangeSimulator,
     venue_label: String,
     last_clock_ns: u64,
+    max_feed_age_seconds: Option<f64>,
 }
 
 impl LiveSimVenue {
-    fn new(simulator: MultiInstrumentOrderBookExchangeSimulator, venue_label: String) -> Self {
+    fn new(
+        simulator: MultiInstrumentOrderBookExchangeSimulator,
+        venue_label: String,
+        max_feed_age_seconds: Option<f64>,
+    ) -> Self {
         Self {
             simulator,
             venue_label,
             last_clock_ns: 0,
+            max_feed_age_seconds,
         }
     }
 
@@ -159,6 +171,14 @@ impl LiveVenue for LiveSimVenue {
         self.simulator.next_event_timestamp()
     }
 
+    fn prioritizes_overdue_timers(&self) -> bool {
+        true
+    }
+
+    fn backlog_max_feed_age_seconds(&self) -> Option<f64> {
+        self.max_feed_age_seconds
+    }
+
     fn starts_wallet_monitors(&self) -> bool {
         false
     }
@@ -234,6 +254,7 @@ pub(super) fn live_sim_runtime(
         .default_cancel_latency_to_md_ms
         .unwrap_or(DEFAULT_SIM_LATENCY_MS);
     let default_modify_ms = sim_config.default_modify_latency_to_md_ms;
+    let default_fill_delta_ms = sim_config.default_fill_delta_vs_md_ms.unwrap_or(0);
 
     let per_instrument: BTreeMap<InstrumentId, &LiveSimInstrumentSpec> = sim_config
         .simulators
@@ -242,7 +263,9 @@ pub(super) fn live_sim_runtime(
         .collect();
 
     let mut simulator_configs = Vec::with_capacity(instruments.len());
-    let mut max_order_latency_ms = default_submit_ms.max(default_cancel_ms);
+    let mut max_order_latency_ms = default_submit_ms
+        .max(default_cancel_ms)
+        .max(default_fill_delta_ms as u64);
     for instrument in &instruments {
         if !OrderBookExchangeSimulator::simulates(instrument) {
             return Err(CliError::Live(format!(
@@ -261,18 +284,23 @@ pub(super) fn live_sim_runtime(
             .and_then(|s| s.modify_latency_to_md_ms)
             .or(default_modify_ms)
             .unwrap_or(cancel_ms);
+        let fill_delta_ms = spec
+            .and_then(|s| s.fill_delta_vs_md_ms)
+            .unwrap_or(default_fill_delta_ms);
         let cancel_ahead_exponent = spec
             .and_then(|s| s.level_cancel_ahead_exponent)
             .unwrap_or(DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT);
 
         let sim_cfg = OrderBookExchangeSimulatorConfig::new(submit_ms, cancel_ms)
             .with_modify_latency_to_md_ms(modify_ms)
+            .with_fill_delta_vs_md_ms(fill_delta_ms)
             .with_fees(fees[instrument])
             .with_level_cancel_ahead_exponent(cancel_ahead_exponent);
         max_order_latency_ms = max_order_latency_ms
             .max(submit_ms)
             .max(cancel_ms)
-            .max(modify_ms);
+            .max(modify_ms)
+            .max(fill_delta_ms as u64);
         simulator_configs.push((instrument.clone(), sim_cfg));
     }
 
@@ -300,7 +328,7 @@ pub(super) fn live_sim_runtime(
     let shutdown_grace = MIN_SIM_SHUTDOWN_GRACE.max(Duration::from_millis(
         max_order_latency_ms.saturating_mul(3).saturating_add(1_000),
     ));
-    let venue = LiveSimVenue::new(simulator, venue_label);
+    let venue = LiveSimVenue::new(simulator, venue_label, sim_config.max_feed_age_seconds);
 
     LiveRuntime::new(
         StrategyRunner::new(engine, venue, sink),
@@ -335,12 +363,36 @@ fn validate_sim_config(
     sim_config: &LiveSimConfig,
     instruments: &BTreeSet<InstrumentId>,
 ) -> Result<(), CliError> {
+    if let Some(fill_delta_ms) = sim_config.default_fill_delta_vs_md_ms
+        && fill_delta_ms < 0
+    {
+        return Err(CliError::Usage(format!(
+            "--sim-config default_fill_delta_vs_md_ms must be non-negative in --live-sim, got \
+             {fill_delta_ms}"
+        )));
+    }
+    if let Some(max_age) = sim_config.max_feed_age_seconds
+        && (!max_age.is_finite() || max_age <= 0.0)
+    {
+        return Err(CliError::Usage(format!(
+            "--sim-config max_feed_age_seconds must be finite and positive, got {max_age}"
+        )));
+    }
     let mut seen_simulators = BTreeSet::new();
     for spec in &sim_config.simulators {
         ensure_traded_keys("simulators", [&spec.instrument], instruments)?;
         if !seen_simulators.insert(spec.instrument.clone()) {
             return Err(CliError::Usage(format!(
                 "--sim-config lists {} more than once in simulators",
+                spec.instrument
+            )));
+        }
+        if let Some(fill_delta_ms) = spec.fill_delta_vs_md_ms
+            && fill_delta_ms < 0
+        {
+            return Err(CliError::Usage(format!(
+                "--sim-config simulators.{}.fill_delta_vs_md_ms must be non-negative in \
+                 --live-sim, got {fill_delta_ms}",
                 spec.instrument
             )));
         }
