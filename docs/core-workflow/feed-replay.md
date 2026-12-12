@@ -125,6 +125,9 @@ book instrument=KURU2.MONUSDC top_10:
 - `timestamp`: replay/receive timestamp in nanoseconds and ISO-8601 UTC.
 - `venue_timestamp`: venue matching-engine/event timestamp when populated (`-`
   otherwise, e.g. on chain).
+- `MultiLevelUpdate` prints `level_update_count` followed by up to 20
+  `level_updates` entries (`side`, `price`, `qty_before`, `qty_after`, and
+  `level` when present), with `... (N more)` if truncated.
 - The book is printed after the update is applied.
 - Level `0` is the innermost level on both sides. Asks print from farther
   levels toward the best ask; bids from the best bid outward.

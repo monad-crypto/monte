@@ -10,7 +10,10 @@ use monte_engine::{
     AddOrderUpdate, BookSnapshot, CancelOrderUpdate, MarketDataUpdate, MarketDataUpdatePayload,
     OrderUpdate, TradeOrderUpdate,
 };
-use monte_feed::FeedBookLevel;
+use monte_feed::{BookUpdate, FeedBookLevel};
+
+const MAX_DISPLAYED_LEVEL_UPDATES: usize = 20;
+const LEVEL_UPDATE_INDEX_WIDTH: usize = 2;
 
 pub(crate) fn update_to_string(update: &MarketDataUpdate) -> String {
     let mut fields = Vec::new();
@@ -74,14 +77,44 @@ pub(crate) fn update_to_string(update: &MarketDataUpdate) -> String {
     }
     append_source_leaf_fields(&mut fields, update);
 
-    fields
+    let mut lines: Vec<String> = fields
         .into_iter()
         .map(|(name, value)| {
             let label = format!("{name}:");
             format!("  {label:<FIELD_NAME_WIDTH$} {value}")
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+
+    if let Some(multi) = update.as_multi_level_book_update()
+        && !multi.updates.is_empty()
+    {
+        append_multi_level_update_lines(&mut lines, &multi.updates);
+    }
+
+    lines.join("\n")
+}
+
+fn append_multi_level_update_lines(lines: &mut Vec<String>, updates: &[BookUpdate]) {
+    lines.push("  level_updates:".to_owned());
+    for (idx, entry) in updates.iter().take(MAX_DISPLAYED_LEVEL_UPDATES).enumerate() {
+        let mut line = format!(
+            "    {:>width$} side={:<4} price={} qty_before={} qty_after={}",
+            idx,
+            side_label(entry.side),
+            format_quantity(entry.price),
+            format_quantity(entry.qty_before),
+            format_quantity(entry.qty_after),
+            width = LEVEL_UPDATE_INDEX_WIDTH,
+        );
+        if let Some(level) = entry.level {
+            line.push_str(&format!(" level={level}"));
+        }
+        lines.push(line);
+    }
+    if updates.len() > MAX_DISPLAYED_LEVEL_UPDATES {
+        let omitted = updates.len() - MAX_DISPLAYED_LEVEL_UPDATES;
+        lines.push(format!("    ... ({omitted} more)"));
+    }
 }
 
 fn update_type(update: &MarketDataUpdate) -> &'static str {
@@ -242,5 +275,57 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn update_to_string_prints_multi_level_update_entries() {
+        use monte_feed::MultiLevelBookUpdate;
+
+        let mut second = BookUpdate::new(100, Side::Sell, 0.65, 10.78, 0.0);
+        second.level = Some(0);
+        let update = MarketDataUpdate::multi_level_book_update(
+            "COINBASE.A",
+            MultiLevelBookUpdate::new(
+                100,
+                vec![BookUpdate::new(100, Side::Buy, 0.64, 0.0, 2209.98), second],
+            ),
+        );
+
+        let text = update_to_string(&update);
+
+        assert!(text.contains("level_update_count:      2"), "{text}");
+        assert!(text.contains("  level_updates:"), "{text}");
+        assert!(
+            text.contains(
+                "     0 side=Buy  price=0.640000 qty_before=0.000000 qty_after=2209.980000"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "     1 side=Sell price=0.650000 qty_before=10.780000 qty_after=0.000000 level=0"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn update_to_string_truncates_large_multi_level_updates() {
+        use monte_feed::MultiLevelBookUpdate;
+
+        let entries = (0..25)
+            .map(|i| BookUpdate::new(100, Side::Buy, 1.0 + i as f64, 0.0, 5.0))
+            .collect();
+        let update = MarketDataUpdate::multi_level_book_update(
+            "COINBASE.A",
+            MultiLevelBookUpdate::new(100, entries),
+        );
+
+        let text = update_to_string(&update);
+
+        assert!(text.contains("level_update_count:      25"), "{text}");
+        assert!(text.contains("    19 side=Buy"), "{text}");
+        assert!(!text.contains("    20 side=Buy"), "{text}");
+        assert!(text.contains("    ... (5 more)"), "{text}");
     }
 }
