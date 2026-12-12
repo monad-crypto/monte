@@ -581,13 +581,34 @@ fn sim_config_validation_and_cli_parsing() {
     .unwrap_err();
     assert!(prod_id_err.to_string().contains("--prod-strategy-id"));
 
-    // Unknown field, duplicate simulator, and unknown instrument are rejected.
+    // Unknown field, negative fill delta, non-positive max_feed_age_seconds,
+    // duplicate simulator, and unknown instrument are rejected.
     let config = RuntimeConfig::from_json(lighter_runtime_config_json()).unwrap();
     for (label, body, expected_fragment) in [
         (
             "unknown_field",
-            r#"{ "simulators": [{ "instrument": "LIGHTER.ETHUSDCP", "fill_delta_vs_md_ms": -5 }] }"#,
+            r#"{ "simulators": [{ "instrument": "LIGHTER.ETHUSDCP", "unknown_latency_ms": 5 }] }"#,
             "unknown field",
+        ),
+        (
+            "negative_default_fill_delta",
+            r#"{ "default_fill_delta_vs_md_ms": -5 }"#,
+            "non-negative",
+        ),
+        (
+            "negative_per_instrument_fill_delta",
+            r#"{ "simulators": [{ "instrument": "LIGHTER.ETHUSDCP", "fill_delta_vs_md_ms": -5 }] }"#,
+            "non-negative",
+        ),
+        (
+            "zero_max_feed_age",
+            r#"{ "max_feed_age_seconds": 0.0 }"#,
+            "finite and positive",
+        ),
+        (
+            "negative_max_feed_age",
+            r#"{ "max_feed_age_seconds": -1.0 }"#,
+            "finite and positive",
         ),
         (
             "duplicate_simulator",
@@ -619,3 +640,256 @@ fn sim_config_validation_and_cli_parsing() {
         );
     }
 }
+
+#[test]
+fn fill_delta_vs_md_ms_delays_fill_notification_and_schedules_wakeup() {
+    let clock = SimulatedClock::install(BASE_NS);
+    let mut runtime = build_sim_runtime(
+        lighter_runtime_config_json(),
+        Some(
+            r#"{
+                "default_submit_latency_to_md_ms": 10,
+                "default_cancel_latency_to_md_ms": 10,
+                "default_fill_delta_vs_md_ms": 40
+            }"#,
+        ),
+    );
+    let comms = strategy_control::StrategyComms::offline("Strategy:fill_delta_test");
+    let mut stats = ShadowLiveStats::default();
+    let instrument = InstrumentId::from("LIGHTER.ETHUSDCP");
+
+    feed_snapshot(&mut runtime, "LIGHTER.ETHUSDCP", BASE_NS, BASE_NS, 2000.0, 2001.0);
+    clock.advance_to(BASE_NS + 10 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert!(runtime.open_order_count() >= 1);
+
+    // Aggressive sell through our resting bid fills at +20ms, but fill
+    // notification is delayed by 40ms (until +60ms).
+    let trade_ts = BASE_NS + 20 * MS;
+    clock.advance_to(trade_ts);
+    feed_trade(
+        &mut runtime,
+        "LIGHTER.ETHUSDCP",
+        trade_ts,
+        trade_ts,
+        Side::Sell,
+        1990.0,
+        1.0,
+    );
+    // Drain any immediate post-trade responses and advance past the 10ms order
+    // latency so only the 40ms delayed fill notification remains pending.
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    clock.advance_to(trade_ts + 10 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert_eq!(
+        runtime
+            .runner
+            .engine
+            .strategy
+            .position_for_instrument(&instrument),
+        0.0,
+        "fill notification should wait for fill_delta_vs_md_ms"
+    );
+    assert_eq!(
+        runtime.runner.venue.next_event_ns(),
+        Some(trade_ts + 40 * MS),
+        "simulator should schedule wakeup when delayed fill notification comes due"
+    );
+
+    // Just before +60ms: still not delivered.
+    clock.advance_to(trade_ts + 39 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert_eq!(
+        runtime
+            .runner
+            .engine
+            .strategy
+            .position_for_instrument(&instrument),
+        0.0
+    );
+
+    // At +60ms: fill notification arrives and updates position.
+    clock.advance_to(trade_ts + 40 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert!(
+        runtime
+            .runner
+            .engine
+            .strategy
+            .position_for_instrument(&instrument)
+            > 0.0,
+        "delayed fill notification should arrive at trade_ts + fill_delta_vs_md_ms"
+    );
+}
+
+#[test]
+fn overdue_timer_preempts_busy_feed_for_live_sim() {
+    use crate::bot::live::{OVERDUE_TIMER_PREEMPT_NS, overdue_timer_preempts_feed};
+
+    let runtime = build_sim_runtime(lighter_runtime_config_json(), None);
+    assert!(runtime.runner.venue.prioritizes_overdue_timers());
+
+    assert!(!overdue_timer_preempts_feed(
+        true,
+        Some(BASE_NS),
+        BASE_NS + OVERDUE_TIMER_PREEMPT_NS - 1
+    ));
+    assert!(overdue_timer_preempts_feed(
+        true,
+        Some(BASE_NS),
+        BASE_NS + OVERDUE_TIMER_PREEMPT_NS
+    ));
+    assert!(!overdue_timer_preempts_feed(
+        false,
+        Some(BASE_NS),
+        BASE_NS + OVERDUE_TIMER_PREEMPT_NS
+    ));
+    assert!(!overdue_timer_preempts_feed(true, None, BASE_NS));
+}
+
+#[test]
+fn backlog_recovery_cancels_orders_drains_quiet_window_and_resumes_on_fresh_snapshot() {
+    let clock = SimulatedClock::install(BASE_NS);
+    let mut runtime = build_sim_runtime(
+        lighter_runtime_config_json(),
+        Some(
+            r#"{
+                "default_submit_latency_to_md_ms": 10,
+                "default_cancel_latency_to_md_ms": 10,
+                "max_feed_age_seconds": 2.0,
+                "starting_positions": { "LIGHTER.ETHUSDCP": 0.75 }
+            }"#,
+        ),
+    );
+    let comms = strategy_control::StrategyComms::offline("Strategy:backlog_test");
+    let mut stats = ShadowLiveStats::default();
+    let instrument = InstrumentId::from("LIGHTER.ETHUSDCP");
+    let make_meta = |published_ns: u64, seq: u64| EnvelopeMeta {
+        feed_id: "lighter".to_owned(),
+        exchange: "LIGHTER".to_owned(),
+        instrument: instrument.clone(),
+        channel: "book".to_owned(),
+        publisher_sequence: Some(seq),
+        publisher_session_id: Some("sess-1".to_owned()),
+        event_ts_ns: Some(published_ns),
+        received_ts_ns: Some(published_ns),
+        normalized_ts_ns: Some(published_ns),
+        published_ts_ns: Some(published_ns),
+    };
+    let make_snapshot_envelope = |published_ns: u64, packet_ts: u64, seq: u64| ParsedEnvelope {
+        meta: make_meta(published_ns, seq),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+            BookSnapshot::new(
+                packet_ts,
+                "LIGHTER.ETHUSDCP",
+                vec![
+                    FeedBookLevel::aggregate(2000.0, 5.0),
+                    FeedBookLevel::aggregate(1980.0, 5.0),
+                ],
+                vec![
+                    FeedBookLevel::aggregate(2001.0, 5.0),
+                    FeedBookLevel::aggregate(2021.0, 5.0),
+                ],
+            ),
+        ))),
+    };
+
+    // Seed with a fresh snapshot; orders rest after submit latency.
+    let env0 = make_snapshot_envelope(BASE_NS, BASE_NS, 1);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&env0, BASE_NS)
+            .unwrap()
+            .is_none()
+    );
+    runtime.on_envelope(env0, BASE_NS).unwrap();
+    clock.advance_to(BASE_NS + 10 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert!(runtime.runner.engine.feeds_valid());
+    assert!(runtime.open_order_count() >= 1);
+
+    // Delivery lags > 2s behind: cancels orders and marks feed gapped.
+    let stale_recv = BASE_NS + 3_500 * MS;
+    clock.advance_to(stale_recv);
+    let stale_env = make_snapshot_envelope(BASE_NS + 100 * MS, BASE_NS + 100 * MS, 2);
+    let cancel_cycles = runtime
+        .backlog_delivery_gate(&stale_env, stale_recv)
+        .unwrap()
+        .expect("stale envelope should be discarded and trigger recovery");
+    assert!(!cancel_cycles.is_empty());
+    assert!(!runtime.runner.engine.feeds_valid());
+    assert_eq!(runtime.backlog_recovery.episodes(), 1);
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
+    assert!(runtime.backlog_recovery.is_draining());
+
+    // Advance past cancel latency so simulated cancels drain.
+    clock.advance_to(stale_recv + 20 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert_eq!(runtime.open_order_count(), 0);
+
+    // Fresh snapshot arriving inside the 2s quiet window is still discarded.
+    let during_quiet = stale_recv + 1_000 * MS;
+    clock.advance_to(during_quiet);
+    let quiet_env = make_snapshot_envelope(during_quiet, during_quiet, 3);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&quiet_env, during_quiet)
+            .unwrap()
+            .is_some()
+    );
+    assert!(runtime.backlog_recovery.is_draining());
+
+    // After the 2s quiet window, non-snapshot updates are still discarded.
+    let after_quiet = stale_recv + 2_100 * MS;
+    clock.advance_to(after_quiet);
+    let trade_env = ParsedEnvelope {
+        meta: make_meta(after_quiet, 4),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::trade_update(
+            "LIGHTER.ETHUSDCP",
+            TradeUpdate::new(after_quiet, Side::Buy, 2000.5, 0.1),
+        ))),
+    };
+    assert!(
+        runtime
+            .backlog_delivery_gate(&trade_env, after_quiet)
+            .unwrap()
+            .is_some()
+    );
+    assert!(!runtime.backlog_recovery.is_draining());
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
+
+    // A snapshot with a stale packet timestamp is also rejected.
+    let stale_pkt_env = make_snapshot_envelope(after_quiet, BASE_NS, 5);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&stale_pkt_env, after_quiet)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
+
+    // A fresh full snapshot resynchronizes the feed while preserving position.
+    let fresh_ts = after_quiet + 100 * MS;
+    clock.advance_to(fresh_ts);
+    let fresh_env = make_snapshot_envelope(fresh_ts, fresh_ts, 6);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&fresh_env, fresh_ts)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 0);
+    runtime.on_envelope(fresh_env, fresh_ts).unwrap();
+    assert!(runtime.runner.engine.feeds_valid());
+    assert_eq!(
+        runtime
+            .runner
+            .engine
+            .strategy
+            .position_for_instrument(&instrument),
+        0.75,
+        "backlog recovery must preserve simulated positions"
+    );
+    assert!(runtime.backlog_recovery.discarded() >= 4);
+}
+

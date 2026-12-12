@@ -7,6 +7,23 @@ use super::*;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 
+#[path = "backlog_recovery.rs"]
+mod backlog_recovery;
+use backlog_recovery::BacklogRecovery;
+
+/// Maximum delay before a due timed event preempts pending feed packets on
+/// venues that opt in (such as `--live-sim`).
+pub(super) const OVERDUE_TIMER_PREEMPT_NS: u64 = 100_000_000;
+
+pub(super) fn overdue_timer_preempts_feed(
+    prioritizes_overdue_timers: bool,
+    next_event_ns: Option<u64>,
+    now_ns: u64,
+) -> bool {
+    prioritizes_overdue_timers
+        && next_event_ns.is_some_and(|next| now_ns.saturating_sub(next) >= OVERDUE_TIMER_PREEMPT_NS)
+}
+
 /// What the live loop needs from a venue beyond [`ExecutionVenue`].
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the venue in startup logs, e.g. `kuru`.
@@ -29,6 +46,19 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
 
     /// Earliest timestamp (ns) of a scheduled internal venue event, if any.
     fn next_event_ns(&self) -> Option<u64> {
+        None
+    }
+
+    /// Whether due timed events preempt pending feed packets once overdue by
+    /// [`OVERDUE_TIMER_PREEMPT_NS`], preventing starvation under continuously
+    /// busy public feeds.
+    fn prioritizes_overdue_timers(&self) -> bool {
+        false
+    }
+
+    /// Maximum NATS delivery age (seconds) before draining stale backlog and
+    /// requiring fresh full snapshots to resume. `None` disables backlog recovery.
+    fn backlog_max_feed_age_seconds(&self) -> Option<f64> {
         None
     }
 
@@ -194,14 +224,20 @@ fn live_loop<V: LiveVenue>(
             return Ok(summary);
         }
 
-        // A timed event that has come due runs only once no packet is
-        // waiting: packets always go first.
+        // A timed event that has come due runs once no packet is waiting, or
+        // preempts pending packets once sufficiently overdue on venues that
+        // opt in (e.g. `--live-sim`) so timers cannot starve under busy feeds.
         let now = now_timestamp_ns();
-        let event_runs = live_event_due(runtime.next_timed_event_ns(), now)
-            && match feed.has_pending_data() {
+        let next_event = runtime.next_timed_event_ns();
+        let event_runs = live_event_due(next_event, now)
+            && (overdue_timer_preempts_feed(
+                runtime.runner.venue.prioritizes_overdue_timers(),
+                next_event,
+                now,
+            ) || match feed.has_pending_data() {
                 Ok(waiting) => !waiting,
                 Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
-            };
+            });
         if event_runs {
             let cycles = match runtime.on_timed_event(now) {
                 Ok(cycles) => cycles,
@@ -252,6 +288,24 @@ fn live_loop<V: LiveVenue>(
 
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
+                let recovery = match runtime.backlog_delivery_gate(&envelope, packet_receive_ts) {
+                    Ok(recovery) => recovery,
+                    Err(error) => {
+                        return Err(stop_after_error(
+                            runtime,
+                            stats,
+                            "backlog_recovery_error",
+                            error,
+                        ));
+                    }
+                };
+                if let Some(cycles) = recovery {
+                    if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
+                        return Ok(summary);
+                    }
+                    consecutive_bad_envelopes = 0;
+                    continue;
+                }
                 stats.record_meta(&envelope.meta);
                 stats
                     .delivery_timings
@@ -666,6 +720,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     feed_sequences: FeedSequences,
     feed_silence: FeedSilence,
     packet_order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
+    pub(super) backlog_recovery: BacklogRecovery,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -705,6 +760,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             feed_sequences: FeedSequences::default(),
             feed_silence: FeedSilence::from_config(config),
             packet_order_event_cycles: Vec::new(),
+            backlog_recovery: BacklogRecovery::default(),
         })
     }
 

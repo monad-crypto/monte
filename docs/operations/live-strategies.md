@@ -178,11 +178,14 @@ default maker/taker fees from `monte_venues::fees` when omitted):
   "default_submit_latency_to_md_ms": 60,
   "default_cancel_latency_to_md_ms": 60,
   "default_modify_latency_to_md_ms": 60,
+  "default_fill_delta_vs_md_ms": 20,
+  "max_feed_age_seconds": 2.0,
   "simulators": [
     {
       "instrument": "LIGHTER.ETHUSDCP",
       "submit_latency_to_md_ms": 60,
-      "cancel_latency_to_md_ms": 60
+      "cancel_latency_to_md_ms": 60,
+      "fill_delta_vs_md_ms": 20
     }
   ],
   "fees_bps": { "LIGHTER.ETHUSDCP": { "maker": 0.4, "taker": 2.8 } },
@@ -197,6 +200,14 @@ default maker/taker fees from `monte_venues::fees` when omitted):
   default `/data/post_trade/<strategy_name>` directory so paper-trading
   commands and simulated fills cannot collide with a live run. Non-zero
   `--prod-strategy-id` values are refused under `--live-sim`.
+- **Fill latency & backlog recovery:** `default_fill_delta_vs_md_ms` /
+  `fill_delta_vs_md_ms` (must be `>= 0` in `--live-sim`) models delayed fill
+  notifications after market data. Setting `max_feed_age_seconds` enables
+  NATS delivery-backlog recovery: if incoming envelopes lag past that age,
+  open simulated orders are canceled, backlog is drained for one quiet window,
+  and each feed waits for a fresh full book snapshot before resuming with
+  existing simulated positions intact. Overdue timers (>= 100 ms) preempt
+  pending feed packets so simulated latencies do not starve under busy feeds.
 - **Known limits:** simulated orders never impact the real order book, on-chain
   KURU2 gas is not metered in live-sim, and venue order size rules are not
   queried from exchange APIs (pass `size_steps` / `min_order_notionals` in
