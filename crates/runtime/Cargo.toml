@@ -26,6 +26,7 @@ monte-simulator.workspace = true
 monte-strategy.workspace = true
 monte-venues.workspace = true
 monte-signals.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
 anyhow.workspace = true
 chrono.workspace = true
 dotenvy.workspace = true

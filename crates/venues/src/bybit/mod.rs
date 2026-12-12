@@ -10,6 +10,7 @@
 //! `BYBIT.BTCUSDTP`. A symbol must be uppercase ASCII letters and digits. The
 //! rule has no exceptions; a test pins every market already recorded.
 
+pub(crate) mod balances;
 pub mod live;
 pub(crate) mod orders;
 pub mod signing;

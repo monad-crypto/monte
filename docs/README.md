@@ -60,9 +60,10 @@ and process layout.
 | Travix | [✓](venues/market-data/travix.md) | [✓](venues/order-entry/travix.md) | Off-chain | Perpetual | Levels |
 | Uniswap v3 (UNIV3) | [✓](venues/market-data/univ3.md) | [✓](venues/order-entry/univ3.md) | Monad | Spot (AMM) | Levels, drawn from each pool |
 | Uniswap v4 (UNIV4) | [✓](venues/market-data/univ4.md) | [✓](venues/order-entry/univ4.md) | Monad | Spot (AMM) | Levels, drawn from each pool |
+| Aftermath Perps (AFPERPS) | [✓](venues/market-data/aftermath-perps.md) | [✓](venues/order-entry/aftermath-perps.md) | Sui | Perpetual | Order by order |
+| Extended | [✓](venues/market-data/extended.md) | [✓](venues/order-entry/extended.md) | Starknet / Arc | Spot, perpetual | Levels |
 | Hyperliquid | [✓](venues/market-data/hyperliquid.md) | [✓](venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
 | Lighter | [✓](venues/market-data/lighter.md) | [✓](venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
-| Extended | [✓](venues/market-data/extended.md) | [✓](venues/order-entry/extended.md) | Starknet / Arc | Spot, perpetual | Levels |
 | Binance | [✓](venues/market-data/binance.md) | [✓](venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
 | Bitget | [✓](venues/market-data/bitget.md) |  | Off-chain | Spot, perpetual | Levels |
 | Bybit | [✓](venues/market-data/bybit.md) | [✓](venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |

@@ -199,6 +199,7 @@ def segment_from_path(
 # market's segments for one stream.
 MARKET_DIR_LAYOUTS: dict[str, tuple[frozenset[str], int, int]] = {
     "crystal": (frozenset({"incremental", "snapshot"}), 1, 3),
+    "afperps": (frozenset({"order_events", "orderbook_snapshots", "funding"}), 1, 3),
     "kuru": (frozenset({"incremental", "snapshot"}), 1, 3),
     "kuru2": (frozenset({"incremental", "snapshot"}), 1, 3),
     "perpl": (frozenset({"order_events", "orderbook_snapshots"}), 1, 3),

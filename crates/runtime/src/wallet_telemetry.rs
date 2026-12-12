@@ -97,6 +97,7 @@ impl WalletMonitor {
         }));
         let weak = Arc::downgrade(&state);
         let instrument = match config {
+            VenueConfig::AftermathPerps(v) => v.instrument.clone(),
             VenueConfig::Kuru2(v) => v.instrument.clone(),
             VenueConfig::Crystal(v) => v.instrument.clone(),
             VenueConfig::Extended(v) => v.instrument.clone(),
@@ -188,6 +189,31 @@ pub(crate) fn balance_reader(
             .ok_or_else(|| "Missing market address".to_owned())
     };
     let source = match config {
+        VenueConfig::AftermathPerps(v) => {
+            BalanceSource::AftermathPerps(monte_venues::aftermath_perps::balances::AftermathBalanceSource {
+                api_url: v
+                    .api_url
+                    .clone()
+                    .unwrap_or_else(|| "https://aftermath.finance".to_owned()),
+                graphql_url: v
+                    .graphql_url
+                    .clone()
+                    .unwrap_or_else(|| monte_venues::sui::chain::objects::MAINNET_GRAPHQL.to_owned()),
+                account_object_id: v
+                    .account_id
+                    .clone()
+                    .ok_or("Missing AftermathPerps account_id")?,
+                market_id: v
+                    .market_id
+                    .clone()
+                    .ok_or("Missing AftermathPerps market_id")?,
+                instrument: v
+                    .instrument
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .ok_or("Missing instrument")?,
+            })
+        }
         VenueConfig::Kuru2(v) => BalanceSource::Kuru2 {
             market: required(&v.market_address)?,
             account_id: v.params.get("account_id").and_then(|v| v.as_u64()),

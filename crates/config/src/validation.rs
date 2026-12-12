@@ -1199,6 +1199,9 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         errors,
     );
     match venue {
+        VenueConfig::AftermathPerps(config) => {
+            crate::aftermath_perps::validate_aftermath_perps_venue(config, errors)
+        }
         VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),

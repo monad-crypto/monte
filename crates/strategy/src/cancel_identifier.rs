@@ -11,6 +11,7 @@ use monte_execution::CancelOrderIdentifier;
 /// the adapter assigns before sending.
 pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderIdentifier {
     let venue = match exchange {
+        SourceExchange::AftermathPerps => "AFPERPS",
         SourceExchange::Binance => "BINANCE",
         SourceExchange::Bitget => "BITGET",
         SourceExchange::Bybit => "BYBIT",
@@ -59,6 +60,7 @@ mod tests {
     #[test]
     fn instruments_cancel_as_their_live_venue_does() {
         for instrument in [
+            "AFPERPS.BTCUSDCP",
             "KURU1.MONUSDC",
             "KURU2.MONUSDC",
             "PERPL.MONAUSDP",

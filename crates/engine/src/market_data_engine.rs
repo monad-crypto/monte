@@ -816,6 +816,15 @@ impl MarketDataEngine {
             ))) => {
                 self.apply_order_book_update(instrument, update, evidence, out);
             }
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(
+                CancelOrderUpdate::AftermathPerps(update),
+            )) => {
+                self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::AftermathPerps(update)) => {
+                self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
+                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, out);
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
                 self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, out);
@@ -834,6 +843,9 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update)) => {
                 self.apply_trade_update(instrument, update, evidence, out);
+            }
+            MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::AftermathPerps(update)) => {
+                self.apply_trade_update(instrument, update.trade_update, evidence, out);
             }
             MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
                 self.apply_trade_update(instrument, update, evidence, out);

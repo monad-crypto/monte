@@ -1012,6 +1012,7 @@ mod tests {
     #[test]
     fn accepts_a_simulator_on_an_order_by_order_or_level_venue() {
         for instrument in [
+            "AFPERPS.BTCUSDCP",
             "PERPL.MONAUSDP",
             "HELLOTRADE.BTCUSDCP",
             "BINANCE.BTCUSDT",

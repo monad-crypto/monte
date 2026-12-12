@@ -28,7 +28,8 @@ pub fn venue_starting_positions(
     config: &VenueConfig,
 ) -> Result<BTreeMap<InstrumentId, f64>, String> {
     let read = match config {
-        VenueConfig::Perpl(_)
+        VenueConfig::AftermathPerps(_)
+        | VenueConfig::Perpl(_)
         | VenueConfig::HelloTrade(_)
         | VenueConfig::Hyperliquid(_)
         | VenueConfig::Lighter(_)
@@ -84,6 +85,9 @@ pub fn venue_starting_positions(
 /// Binance, and Bybit a non-secret label once the API key and secret are in
 /// the environment, and on Coinbase the CDP API key name.
 pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
+    if let VenueConfig::AftermathPerps(venue) = config {
+        return crate::aftermath_perps::aftermath_perps_account(venue);
+    }
     if let VenueConfig::Perpl(venue) = config
         && venue.forwarded()
     {

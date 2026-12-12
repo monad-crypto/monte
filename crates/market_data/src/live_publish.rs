@@ -866,6 +866,8 @@ mod tests {
     #[test]
     fn every_update_round_trips_through_the_live_envelope() {
         use monte_engine::{
+            AftermathPerpsMakerOrderRemovedUpdate, AftermathPerpsSourceEventType,
+            AftermathPerpsTradeOrderUpdate, AftermathPerpsUnheldOrderFillUpdate,
             CrystalSourceEventType, CrystalTradeOrderUpdate, Kuru2SourceEventType,
         };
         let mut cases = typed_cases();
@@ -944,6 +946,82 @@ mod tests {
                     "CRYSTAL.MONUSDC",
                     CrystalSourceEventType::OrderCanceled,
                     order(Side::Buy, 0.0215, "21500:7", 0.0),
+                ),
+            ),
+            (
+                "afperps",
+                "BTCUSDCP",
+                MarketDataUpdate::aftermath_perps_order_update(
+                    "AFPERPS.BTCUSDCP",
+                    AftermathPerpsSourceEventType::OrderPosted,
+                    order(Side::Buy, 60_000.0, "18446744073709551617", 0.5),
+                ),
+            ),
+            (
+                "afperps",
+                "BTCUSDCP",
+                MarketDataUpdate::aftermath_perps_maker_order_filled(
+                    "AFPERPS.BTCUSDCP",
+                    AftermathPerpsTradeOrderUpdate {
+                        order_book_update: order(Side::Sell, 60_001.0, "18446744073709551618", 0.2),
+                        trade_update: trade(Side::Buy, 60_001.0, 0.3),
+                        fill_index: 1,
+                        order_id: (1u128 << 64) + 7,
+                        maker_account_id: 11,
+                        taker_account_id: 22,
+                        maker_side: Side::Sell,
+                        taker_side: Side::Buy,
+                        price_raw: 60_001_000_000_000,
+                        price: 60_001.0,
+                        filled_size_raw: 300_000_000,
+                        filled_size: 0.3,
+                        remaining_size_raw: 200_000_000,
+                        remaining_size: 0.2,
+                        notional: 18_000.3,
+                        maker_fee_quote: -0.9,
+                    },
+                ),
+            ),
+            (
+                "afperps",
+                "BTCUSDCP",
+                MarketDataUpdate::aftermath_perps_maker_order_removed(
+                    "AFPERPS.BTCUSDCP",
+                    AftermathPerpsMakerOrderRemovedUpdate {
+                        order_book_update: order(Side::Buy, 60_000.0, "18446744073709551619", 0.0),
+                        fill_index: 2,
+                        order_id: (1u128 << 127) + 9,
+                        maker_account_id: 11,
+                        maker_side: Side::Buy,
+                        price_raw: 60_000_000_000_000,
+                        price: 60_000.0,
+                        removed_size_raw: 500_000_000,
+                        removed_size: 0.5,
+                        remaining_size_raw: 0,
+                        remaining_size: 0.0,
+                    },
+                ),
+            ),
+            (
+                "afperps",
+                "BTCUSDCP",
+                MarketDataUpdate::aftermath_perps_unheld_order_filled(
+                    "AFPERPS.BTCUSDCP",
+                    AftermathPerpsUnheldOrderFillUpdate {
+                        trade_update: trade(Side::Buy, 60_001.0, 0.3),
+                        blockchain_attrs: BlockchainAttrs::new(100, 1, 2),
+                        fill_index: 3,
+                        order_id: (1u128 << 64) + 11,
+                        maker_account_id: 11,
+                        taker_account_id: 22,
+                        taker_side: Side::Buy,
+                        price_raw: 60_001_000_000_000,
+                        price: 60_001.0,
+                        filled_size_raw: 300_000_000,
+                        filled_size: 0.3,
+                        notional: 18_000.3,
+                        maker_fee_quote: -0.9,
+                    },
                 ),
             ),
             (

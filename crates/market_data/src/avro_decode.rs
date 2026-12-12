@@ -890,8 +890,10 @@ impl<'de> de::VariantAccess<'de> for Decoder<'_, 'de> {
 /// Avro bytes, fixed or decimal, as written. Short values -- hashes,
 /// addresses, decimals -- are held inline, so a row a reader decodes and then
 /// drops, such as one outside the requested window, costs no allocation.
+#[derive(Clone)]
 pub(crate) struct RawBytes(Stored);
 
+#[derive(Clone)]
 enum Stored {
     Inline { len: u8, buf: [u8; INLINE_BYTES] },
     Heap(Vec<u8>),

@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, de};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+pub mod aftermath_perps;
 mod actor_config;
 mod clmm_validation;
 mod component_config;
@@ -13,6 +14,10 @@ mod price_collar;
 mod trading_hours;
 mod validation;
 
+pub use aftermath_perps::{
+    AftermathBuilderCodeConfig, AftermathCapabilityRole, AftermathFeedMode, AftermathIocOrderType,
+    AftermathPerpsVenueConfig, DEFAULT_AFPERPS_MAX_GAS_BUDGET_MIST,
+};
 pub use actor_config::{
     ActorConfig, ActorFields, AggressorConfig, IterationConfig, PriceChangeMode, QuoterConfig,
 };
@@ -197,6 +202,7 @@ pub use key_use::KeyUse;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
+    AftermathPerps(AftermathPerpsVenueConfig),
     /// Kuru's second-generation spot protocol. Besides the market, it takes
     /// `order_entry` (`relay`, the default, or `direct`) and `account_id`, the
     /// AccountCore account to trade: required for `relay`; for `direct` it
@@ -234,84 +240,27 @@ impl<'de> Deserialize<'de> for VenueConfig {
             .as_str()
             .ok_or_else(|| de::Error::custom("venue.type: must be a string"))?;
         reject_fee_fields(venue_type, object).map_err(de::Error::custom)?;
+        let body = Value::Object(object.clone());
         match venue_type {
-            "Kuru2" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Kuru2(config))
-            }
-            "Crystal" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Crystal(config))
-            }
-            "Extended" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Extended(config))
-            }
-            "HelloTrade" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::HelloTrade(config))
-            }
-            "Hyperliquid" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Hyperliquid(config))
-            }
-            "Kraken" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Kraken(config))
-            }
-            "Lighter" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Lighter(config))
-            }
-            "Okx" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Okx(config))
-            }
-            "Coinbase" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Coinbase(config))
-            }
-            "Perpl" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Perpl(config))
-            }
-            "Binance" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Binance(config))
-            }
-            "Bybit" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Bybit(config))
-            }
-            "Travix" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Travix(config))
-            }
-            "Univ3" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Univ3(config))
-            }
-            "Univ4" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Univ4(config))
-            }
-            other => Err(de::Error::custom(format!("unknown venue type {other}"))),
+            "AftermathPerps" => serde_json::from_value(body).map(Self::AftermathPerps),
+            "Kuru2" => serde_json::from_value(body).map(Self::Kuru2),
+            "Crystal" => serde_json::from_value(body).map(Self::Crystal),
+            "Extended" => serde_json::from_value(body).map(Self::Extended),
+            "HelloTrade" => serde_json::from_value(body).map(Self::HelloTrade),
+            "Hyperliquid" => serde_json::from_value(body).map(Self::Hyperliquid),
+            "Kraken" => serde_json::from_value(body).map(Self::Kraken),
+            "Lighter" => serde_json::from_value(body).map(Self::Lighter),
+            "Okx" => serde_json::from_value(body).map(Self::Okx),
+            "Coinbase" => serde_json::from_value(body).map(Self::Coinbase),
+            "Perpl" => serde_json::from_value(body).map(Self::Perpl),
+            "Binance" => serde_json::from_value(body).map(Self::Binance),
+            "Bybit" => serde_json::from_value(body).map(Self::Bybit),
+            "Travix" => serde_json::from_value(body).map(Self::Travix),
+            "Univ3" => serde_json::from_value(body).map(Self::Univ3),
+            "Univ4" => serde_json::from_value(body).map(Self::Univ4),
+            other => return Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
+        .map_err(de::Error::custom)
     }
 }
 
@@ -333,8 +282,13 @@ fn reject_fee_fields(venue_type: &str, venue: &Map<String, Value>) -> Result<(),
     let Some(field) = set else {
         return Ok(());
     };
-    // A venue type is its venue ID in another case: `Kuru2` trades `KURU2`.
-    if venue_capabilities(&venue_type.to_ascii_uppercase()).fills_report_fees {
+    // A venue type is its venue ID in another case: `Kuru2` trades `KURU2`
+    // (except `AftermathPerps`, whose venue ID is `AFPERPS`).
+    let venue_id = match venue_type {
+        "AftermathPerps" => "AFPERPS",
+        other => other,
+    };
+    if venue_capabilities(&venue_id.to_ascii_uppercase()).fills_report_fees {
         return Err(format!(
             "venue.{field}: {venue_type} fills report their own fee, so it is not configurable"
         ));
@@ -350,6 +304,7 @@ fn reject_fee_fields(venue_type: &str, venue: &Map<String, Value>) -> Result<(),
 impl VenueConfig {
     pub fn venue_type(&self) -> &'static str {
         match self {
+            Self::AftermathPerps(_) => "AftermathPerps",
             Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
             Self::Extended(_) => "Extended",
@@ -370,6 +325,7 @@ impl VenueConfig {
 
     pub fn instrument(&self) -> Option<&InstrumentId> {
         match self {
+            Self::AftermathPerps(config) => config.instrument.as_ref(),
             Self::Kuru2(config) => config.instrument.as_ref(),
             Self::Crystal(config) => config.instrument.as_ref(),
             Self::Extended(config) => config.instrument.as_ref(),
@@ -405,7 +361,8 @@ impl VenueConfig {
             Self::Coinbase(venue) => venue.target_base_quantity,
             Self::Univ3(venue) => venue.target_base_quantity,
             Self::Univ4(venue) => venue.target_base_quantity,
-            Self::Bybit(_)
+            Self::AftermathPerps(_)
+            | Self::Bybit(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Lighter(_)
@@ -441,7 +398,8 @@ impl VenueConfig {
             Self::Crystal(_) | Self::Perpl(_) | Self::Univ3(_) | Self::Univ4(_) => {
                 KeyUse::AccountNonce
             }
-            Self::Extended(_)
+            Self::AftermathPerps(_)
+            | Self::Extended(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
@@ -457,6 +415,7 @@ impl VenueConfig {
     /// `private_key_env` as configured, `None` when it is left to default.
     pub fn configured_private_key_env(&self) -> Option<&str> {
         match self {
+            Self::AftermathPerps(config) => config.private_key_env.as_deref(),
             Self::Kuru2(config) => config.private_key_env.as_deref(),
             Self::Crystal(config) => config.private_key_env.as_deref(),
             Self::Extended(config) => config.private_key_env.as_deref(),
@@ -475,6 +434,7 @@ impl VenueConfig {
 
     pub fn tick_size(&self) -> Option<f64> {
         match self {
+            Self::AftermathPerps(config) => config.tick_size,
             Self::Kuru2(config) => config.tick_size,
             Self::Crystal(config) => config.tick_size,
             Self::Extended(config) => config.tick_size,

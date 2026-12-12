@@ -89,6 +89,7 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         return Ok(None);
     };
     let (stream, read): (&str, ReadRules) = match venue {
+        "AFPERPS" => ("afperps/order_events", afperps_rules),
         "KURU2" => ("kuru2/incremental", kuru2_rules),
         "PERPL" => ("perpl/order_events", perpl_rules),
         "KURU1" | "KURU" => ("kuru/incremental", kuru_rules),
@@ -139,6 +140,23 @@ fn kuru2_rules(definition: &Value) -> Result<RecordedSizeRules> {
         size_units: Some(size_precision),
         min_notional,
         min_quantity: None,
+    })
+}
+
+/// Whole lots of `lot_size * 10^-size_decimals`.
+fn afperps_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let decimals = definition["size_decimals"]
+        .as_u64()
+        .context("has no size_decimals")?;
+    let lot_size = definition["lot_size"]
+        .as_u64()
+        .filter(|&n| n > 0)
+        .context("has no positive lot_size")?;
+    let step = lot_size as f64 / 10f64.powi(i32::try_from(decimals)?);
+    Ok(RecordedSizeRules {
+        size_units: units_per_step(step),
+        min_notional: None,
+        min_quantity: Some(step),
     })
 }
 
@@ -755,6 +773,35 @@ mod tests {
                 size_units: Some(1_000_000.0),
                 min_notional: Some(1.0),
                 min_quantity: None,
+            }
+        );
+    }
+
+    #[test]
+    fn afperps_rules_read_lot_size_and_decimals() {
+        assert_eq!(
+            afperps_rules(&json!({
+                "size_decimals": 9,
+                "lot_size": 100_000
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: Some(10_000.0),
+                min_notional: None,
+                min_quantity: Some(0.0001),
+            }
+        );
+        // A lot step >= 1 (not 1/N for integer N) yields size_units: None.
+        assert_eq!(
+            afperps_rules(&json!({
+                "size_decimals": 9,
+                "lot_size": 10_000_000_000u64
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: None,
+                min_notional: None,
+                min_quantity: Some(10.0),
             }
         );
     }

@@ -7,6 +7,23 @@ use super::*;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 
+#[path = "backlog_recovery.rs"]
+mod backlog_recovery;
+use backlog_recovery::BacklogRecovery;
+
+/// Maximum delay before a due timed event preempts pending feed packets on
+/// venues that opt in (such as `--live-sim`).
+pub(super) const OVERDUE_TIMER_PREEMPT_NS: u64 = 100_000_000;
+
+pub(super) fn overdue_timer_preempts_feed(
+    prioritizes_overdue_timers: bool,
+    next_event_ns: Option<u64>,
+    now_ns: u64,
+) -> bool {
+    prioritizes_overdue_timers
+        && next_event_ns.is_some_and(|next| now_ns.saturating_sub(next) >= OVERDUE_TIMER_PREEMPT_NS)
+}
+
 /// What the live loop needs from a venue beyond [`ExecutionVenue`].
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the venue in startup logs, e.g. `kuru`.
@@ -29,6 +46,19 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
 
     /// Earliest timestamp (ns) of a scheduled internal venue event, if any.
     fn next_event_ns(&self) -> Option<u64> {
+        None
+    }
+
+    /// Whether due timed events preempt pending feed packets once overdue by
+    /// [`OVERDUE_TIMER_PREEMPT_NS`], preventing starvation under continuously
+    /// busy public feeds.
+    fn prioritizes_overdue_timers(&self) -> bool {
+        false
+    }
+
+    /// Maximum NATS delivery age (seconds) before draining stale backlog and
+    /// requiring fresh full snapshots to resume. `None` disables backlog recovery.
+    fn backlog_max_feed_age_seconds(&self) -> Option<f64> {
         None
     }
 
@@ -194,16 +224,24 @@ fn live_loop<V: LiveVenue>(
             return Ok(summary);
         }
 
-        // A timed event that has come due runs only once no packet is
-        // waiting: packets always go first.
+        // A timed event that has come due runs once no packet is waiting. On
+        // venues that opt in (e.g. `--live-sim`), overdue strategy clock/markout
+        // timers and engine deadlines preempt pending feed packets without
+        // running feed-silence checks while packets are waiting on the socket.
         let now = now_timestamp_ns();
-        let event_runs = live_event_due(runtime.next_timed_event_ns(), now)
-            && match feed.has_pending_data() {
-                Ok(waiting) => !waiting,
-                Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
-            };
+        let preempted = overdue_timer_preempts_feed(
+            runtime.runner.venue.prioritizes_overdue_timers(),
+            runtime.next_preemptible_timer_ns(),
+            now,
+        );
+        let event_runs = preempted
+            || (live_event_due(runtime.next_timed_event_ns(), now)
+                && match feed.has_pending_data() {
+                    Ok(waiting) => !waiting,
+                    Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
+                });
         if event_runs {
-            let cycles = match runtime.on_timed_event(now) {
+            let cycles = match runtime.on_timed_event_with_silence_check(now, !preempted) {
                 Ok(cycles) => cycles,
                 Err(error) => {
                     return Err(stop_after_error(runtime, stats, "time_clock_error", error));
@@ -252,32 +290,53 @@ fn live_loop<V: LiveVenue>(
 
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
-                stats.record_meta(&envelope.meta);
-                stats
-                    .delivery_timings
-                    .record_delivery(envelope.meta.published_ts_ns, packet_receive_ts);
-                stats.packets += u64::from(envelope.packet.is_some());
                 let instrument = envelope.meta.instrument.clone();
-                // Every envelope goes to the runtime, with or without a
-                // packet: one that normalizes to nothing still accounts for
-                // its publisher sequence, and the cancels a gap forces have
-                // to reach the venue like any others.
-                let cycles = match runtime.on_envelope(envelope, packet_receive_ts) {
-                    Ok(cycles) => cycles,
+                let recovery = match runtime.backlog_delivery_gate(&envelope, packet_receive_ts) {
+                    Ok(recovery) => recovery,
                     Err(error) => {
-                        return Err(stop_after_error(runtime, stats, "market_data_error", error));
+                        return Err(stop_after_error(
+                            runtime,
+                            stats,
+                            "backlog_recovery_error",
+                            error,
+                        ));
                     }
                 };
-                if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
-                    return Ok(summary);
+                if let Some(cycles) = recovery {
+                    if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
+                        return Ok(summary);
+                    }
+                    stats
+                        .busy
+                        .set_cause(envelope_timing::BusyCause::Envelope(instrument));
+                    consecutive_bad_envelopes = 0;
+                } else {
+                    stats.record_meta(&envelope.meta);
+                    stats
+                        .delivery_timings
+                        .record_delivery(envelope.meta.published_ts_ns, packet_receive_ts);
+                    stats.packets += u64::from(envelope.packet.is_some());
+                    // Every envelope goes to the runtime, with or without a
+                    // packet: one that normalizes to nothing still accounts for
+                    // its publisher sequence, and the cancels a gap forces have
+                    // to reach the venue like any others.
+                    let cycles = match runtime.on_envelope(envelope, packet_receive_ts) {
+                        Ok(cycles) => cycles,
+                        Err(error) => {
+                            return Err(stop_after_error(runtime, stats, "market_data_error", error));
+                        }
+                    };
+                    if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
+                        return Ok(summary);
+                    }
+                    stats
+                        .envelope_timings
+                        .record(received_at.elapsed(), instrument.as_str());
+                    stats
+                        .busy
+                        .set_cause(envelope_timing::BusyCause::Envelope(instrument));
+                    consecutive_bad_envelopes = 0;
                 }
-                stats
-                    .envelope_timings
-                    .record(received_at.elapsed(), instrument.as_str());
-                stats
-                    .busy
-                    .set_cause(envelope_timing::BusyCause::Envelope(instrument));
-                consecutive_bad_envelopes = 0;
             }
             Ok(None) => {
                 stats.heartbeats += 1;
@@ -666,6 +725,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     feed_sequences: FeedSequences,
     feed_silence: FeedSilence,
     packet_order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
+    pub(super) backlog_recovery: BacklogRecovery,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -705,6 +765,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             feed_sequences: FeedSequences::default(),
             feed_silence: FeedSilence::from_config(config),
             packet_order_event_cycles: Vec::new(),
+            backlog_recovery: BacklogRecovery::default(),
         })
     }
 
@@ -951,6 +1012,17 @@ impl<V: LiveVenue> LiveRuntime<V> {
         ])
     }
 
+    /// Subset of timed events allowed to preempt pending feed packets when
+    /// overdue on venues that opt in (`prioritizes_overdue_timers()`).
+    /// Excludes `feed_silence` (must not judge a feed silent while its packets
+    /// are waiting on the socket) and `release_cycle_due` (`Some(0)` sentinel).
+    pub(super) fn next_preemptible_timer_ns(&self) -> Option<u64> {
+        earliest_ns([
+            self.event_loop.next_live_clock_ns(),
+            self.runner.engine.next_deadline_ns(),
+        ])
+    }
+
     /// When the loop has to wake even with no message: its next timed event,
     /// a feed hold running out, or a scheduled venue event coming due.
     fn next_wakeup_ns(&self) -> Option<u64> {
@@ -962,13 +1034,25 @@ impl<V: LiveVenue> LiveRuntime<V> {
     }
 
     /// Run the timed event due by `now`, the wall clock: holding any feed gone
-    /// silent, then a clock event, whose cycle may also do what the others are
+    /// silent (when `check_silence` is true, i.e., no packet is waiting on the
+    /// feed), then a clock event, whose cycle may also do what the others are
     /// for, then the cycle a released feed hold is owed, then a PnL-mark
-    /// resume or trading hours boundary. The loop calls this only when no
-    /// packet is waiting, so a packet already here counts before its feed is
-    /// judged silent.
+    /// resume or trading hours boundary.
+    #[cfg(test)]
     fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
-        let mut cycles = self.hold_silent_feeds(now)?;
+        self.on_timed_event_with_silence_check(now, true)
+    }
+
+    fn on_timed_event_with_silence_check(
+        &mut self,
+        now: u64,
+        check_silence: bool,
+    ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let mut cycles = if check_silence {
+            self.hold_silent_feeds(now)?
+        } else {
+            Vec::new()
+        };
         if live_event_due(self.event_loop.next_live_clock_ns(), now) {
             let clock_cycles = self.on_live_clock(now)?;
             // Only a tick that ran a cycle has done what the events below are
@@ -979,7 +1063,9 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 return Ok(cycles);
             }
         }
-        let trigger = if std::mem::take(&mut self.feed_sequences.release_cycle_due) {
+        let trigger = if check_silence
+            && std::mem::take(&mut self.feed_sequences.release_cycle_due)
+        {
             ActionTriggerType::FeedHoldReleased
         } else if live_event_due(self.runner.engine.next_deadline_ns(), now) {
             self.runner.engine.deadline_trigger_at(now)
