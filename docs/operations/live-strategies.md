@@ -80,7 +80,7 @@ Key guarantees:
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
 | Live simulation | `--live-sim` | Never sent. Executed locally against the live NATS order book by `MultiInstrumentOrderBookExchangeSimulator` with queue modeling, latencies, and venue fees. |
-| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's, Hyperliquid's, Kraken's, OKX's, Binance's, or Bybit's websocket, or over Coinbase's, Extended's, Lighter's, or Travix's REST API. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's, Hyperliquid's, Kraken's, OKX's, Binance's, or Bybit's websocket, or over Based's, Coinbase's, Extended's, Lighter's, or Travix's REST API. |
 
 - All three live-stream modes share the runtime config, signal graph, actor
   logic, post-trade action records, and `VenueEventLoop::process_live_packet`
@@ -88,8 +88,8 @@ Key guarantees:
 - All start in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
   `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`,
-  `Kraken`, `Lighter`, `Extended`, `Okx`, `Binance`, `Bybit`, `Coinbase`, or
-  `Travix`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
+  `Kraken`, `Lighter`, `Extended`, `Okx`, `Binance`, `Based`, `Bybit`,
+  `Coinbase`, or `Travix`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
 
 ## Shadow Mode
 
@@ -245,6 +245,7 @@ are uniform across venues:
 | `COINBASE_API_KEY_NAME` | Coinbase | Yes, or `api_key_name_env` | |
 | `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE` | OKX | Yes, or `api_*_env` | |
 | `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Binance | Yes, or `api_*_env` | |
+| `BASED_API_KEY`, `BASED_API_SECRET` | Based | Yes, or `api_*_env` | |
 | `BYBIT_API_KEY`, `BYBIT_API_SECRET` | Bybit | Yes, or `api_*_env` | |
 | `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
 | `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes (`https://` required) | |
@@ -260,7 +261,7 @@ are uniform across venues:
   `STRATEGY_PRIVATE_KEY` (the Stark private key); Kraken needs `KRAKEN_API_KEY` and
   `STRATEGY_PRIVATE_KEY` (the base64 API secret); Coinbase needs
   `COINBASE_API_KEY_NAME` and `STRATEGY_PRIVATE_KEY` (the CDP private key);
-  OKX, Binance, and Bybit use their own API credential variables instead of
+  OKX, Binance, Based, and Bybit use their own API credential variables instead of
   `STRATEGY_PRIVATE_KEY`.
 - **Monad gas fees** (`gas_limit * min(max_fee, base_fee + priority_fee)`):
   - Neither gas variable set: `max_fee` follows `eth_gasPrice` (refreshed every
@@ -321,7 +322,7 @@ are uniform across venues:
 A run that terminates without landing its cancels (for example, a fatal venue
 error while RPC is down) can leave orders resting on the book. Before trading on
 KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, Lighter, Extended, OKX,
-Binance, Bybit, Coinbase, or Travix, startup:
+Binance, Based, Bybit, Coinbase, or Travix, startup:
 
 - cancels every order its account rests in the strategy's market;
 - re-reads the account and refuses to start unless it is empty;
@@ -347,7 +348,7 @@ Startup **refuses to start** when it detects:
 
 **Graceful shutdown** cancels every open order. Venues with cancel-all support
 (`cancel_all` in `crates/core/src/venue_capabilities.rs`, currently HelloTrade,
-Lighter, Extended, Binance, and Bybit) send one cancel-all per instrument so even untracked orders are
+Lighter, Extended, Binance, Based, and Bybit) send one cancel-all per instrument so even untracked orders are
 cleared, while still reporting each order individually.
 
 On **KURU2 through Relay**, graceful shutdown also runs a post-cancel sweep: it
@@ -368,9 +369,9 @@ reads the account and initializes position from it (feeding the Quoter's
 position limits, skew, and PnL starting position):
 
 - **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter, Extended perps, OKX perps,
-  Binance perps, Bybit linear, Travix): account position in the instrument.
-- **Spot** (KURU2, Crystal, Kraken, Extended spot, OKX spot, Binance spot, Bybit
-  spot, Coinbase): account base balance minus `target_base_quantity` in `runtime.json`
+  Binance perps, Based perps, Bybit linear, Travix): account position in the instrument.
+- **Spot** (KURU2, Crystal, Kraken, Extended spot, OKX spot, Binance spot, Based
+  spot, Bybit spot, Coinbase): account base balance minus `target_base_quantity` in `runtime.json`
   (the base balance held when flat):
   - Fills move base balance by exact fill size, so restarts preserve inventory;
     quote deposits and price moves do not affect it.
@@ -386,7 +387,7 @@ position limits, skew, and PnL starting position):
 The read uses the same venue queries as wallet balances (HelloTrade
 `account_summary`, Hyperliquid `clearinghouseState`, Kraken `Balance`, Lighter
 `account`, Extended `balance` / `positions` / `spot/balances`, OKX `balance` /
-`positions`, Binance `/api/v3/account` or `/fapi/v2/account`, Bybit
+`positions`, Binance and Based `/api/v3/account` or `/fapi/v2/account`, Bybit
 `wallet-balance` and `position/list`, Coinbase `accounts`, Travix
 `account/balance` and `position`, Perpl `getPosition`, KURU2 AccountCore
 balances, Crystal deposited/wallet balances) and logs the result:

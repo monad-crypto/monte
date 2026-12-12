@@ -4,6 +4,7 @@
 //! Signal sampling and historical strategy simulations should use this shared path
 //! so exchange parsing and book reconstruction stay consistent.
 
+pub(crate) mod based;
 mod binance;
 mod bitget;
 mod bybit;
@@ -59,6 +60,7 @@ use monte_core::{InstrumentId, Side, Timestamp};
 use monte_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
 use monte_feed::BlockchainAttrs;
 use anyhow::{Result, anyhow, bail};
+use based::BasedHistoricalSource;
 use binance::BinanceHistoricalSource;
 use bitget::BitgetHistoricalSource;
 use bybit::BybitHistoricalSource;
@@ -552,6 +554,16 @@ impl HistoricalMarketDataReader {
                     profile.as_deref_mut(),
                 ),
             "BYBIT" => BybitHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "BASED" => BasedHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

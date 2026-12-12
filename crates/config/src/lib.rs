@@ -5,32 +5,39 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 mod actor_config;
+mod based;
 mod clmm_validation;
 mod component_config;
 mod extended;
 mod iteration_validation;
 mod price_collar;
+mod signal_sampling;
 mod trading_hours;
 mod validation;
 
 pub use actor_config::{
     ActorConfig, ActorFields, AggressorConfig, IterationConfig, PriceChangeMode, QuoterConfig,
 };
+pub use based::{
+    BasedCategoryConfig, BasedNetworkConfig, BasedVenueConfig, DEFAULT_BASED_API_KEY_ENV,
+    DEFAULT_BASED_API_SECRET_ENV,
+};
 pub use component_config::{
     FeedConfig, GlobalPositionProjectorConfig, LookaheadConfig, PnlMonitorParams, SamplerConfig,
     SignalConfig,
 };
 pub use extended::{DEFAULT_EXTENDED_API_KEY_ENV, ExtendedNetworkConfig, ExtendedVenueConfig};
+pub use signal_sampling::SignalSamplingConfig;
 pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 
 use price_collar::validate_max_order_price_deviation_bps;
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
 use validation::{
     finish_validation, validate_actors, validate_feed_settings, validate_feeds,
-    validate_global_position_projectors, validate_lookaheads, validate_max_feed_silence,
-    validate_optional_non_negative_number, validate_output_format, validate_output_signals,
-    validate_pnl_mark_signal, validate_pnl_monitor_params, validate_post_trade, validate_samplers,
-    validate_signals, validate_strategy_id, validate_strategy_venue_compatibility, validate_venues,
+    validate_global_position_projectors, validate_max_feed_silence,
+    validate_optional_non_negative_number, validate_pnl_mark_signal, validate_pnl_monitor_params,
+    validate_post_trade, validate_signals, validate_strategy_id,
+    validate_strategy_venue_compatibility, validate_venues,
 };
 
 /// A live strategy's runtime config. It trades one venue per instrument its
@@ -211,6 +218,7 @@ pub enum VenueConfig {
     Okx(OkxVenueConfig),
     Coinbase(CoinbaseVenueConfig),
     Perpl(PerplVenueConfig),
+    Based(BasedVenueConfig),
     Binance(BinanceVenueConfig),
     Bybit(BybitVenueConfig),
     Travix(TravixVenueConfig),
@@ -285,6 +293,9 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Perpl(config))
             }
+            "Based" => serde_json::from_value(Value::Object(object.clone()))
+                .map(Self::Based)
+                .map_err(de::Error::custom),
             "Binance" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
@@ -360,6 +371,7 @@ impl VenueConfig {
             Self::Okx(_) => "Okx",
             Self::Coinbase(_) => "Coinbase",
             Self::Perpl(_) => "Perpl",
+            Self::Based(_) => "Based",
             Self::Binance(_) => "Binance",
             Self::Bybit(_) => "Bybit",
             Self::Travix(_) => "Travix",
@@ -380,6 +392,7 @@ impl VenueConfig {
             Self::Okx(config) => config.instrument.as_ref(),
             Self::Coinbase(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
+            Self::Based(config) => config.instrument.as_ref(),
             Self::Binance(config) => config.instrument.as_ref(),
             Self::Bybit(config) => config.instrument.as_ref(),
             Self::Travix(config) => config.instrument.as_ref(),
@@ -398,6 +411,7 @@ impl VenueConfig {
             Self::Extended(venue) => venue.target_base_quantity,
             Self::Kraken(venue) => venue.target_base_quantity,
             Self::Okx(venue) => venue.target_base_quantity,
+            Self::Based(venue) => venue.target_base_quantity,
             Self::Binance(venue) => venue.target_base_quantity,
             Self::Bybit(venue) if venue.category == Some(BybitCategoryConfig::Spot) => {
                 venue.target_base_quantity
@@ -427,8 +441,10 @@ impl VenueConfig {
     /// a Perpl venue whose orders are forwarded, or an OKX, Binance, or Bybit
     /// venue (which sign with API keys and secrets), holds none.
     pub fn signs_with_key(&self) -> bool {
-        !matches!(self, Self::Okx(_) | Self::Binance(_) | Self::Bybit(_))
-            && !matches!(self, Self::Perpl(config) if config.forwarded())
+        !matches!(
+            self,
+            Self::Okx(_) | Self::Based(_) | Self::Binance(_) | Self::Bybit(_)
+        ) && !matches!(self, Self::Perpl(config) if config.forwarded())
     }
 
     /// How the venue uses its signing key; see [`KeyUse`].
@@ -447,6 +463,7 @@ impl VenueConfig {
             | Self::Kraken(_)
             | Self::Lighter(_)
             | Self::Okx(_)
+            | Self::Based(_)
             | Self::Binance(_)
             | Self::Bybit(_)
             | Self::Coinbase(_)
@@ -464,7 +481,7 @@ impl VenueConfig {
             Self::Hyperliquid(config) => config.private_key_env.as_deref(),
             Self::Kraken(config) => config.private_key_env.as_deref(),
             Self::Lighter(config) => config.private_key_env.as_deref(),
-            Self::Okx(_) | Self::Binance(_) | Self::Bybit(_) => None,
+            Self::Okx(_) | Self::Based(_) | Self::Binance(_) | Self::Bybit(_) => None,
             Self::Coinbase(config) => config.private_key_env.as_deref(),
             Self::Perpl(config) => config.private_key_env.as_deref(),
             Self::Travix(config) => config.private_key_env.as_deref(),
@@ -485,6 +502,7 @@ impl VenueConfig {
             Self::Okx(config) => config.tick_size,
             Self::Coinbase(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
+            Self::Based(config) => config.tick_size,
             Self::Binance(config) => config.tick_size,
             Self::Bybit(config) => config.tick_size,
             Self::Travix(config) => config.tick_size,
@@ -561,6 +579,10 @@ impl VenueConfig {
             Self::Kraken(config) => Some(config),
             _ => None,
         }
+    }
+
+    pub fn as_based(&self) -> Option<&BasedVenueConfig> {
+        if let Self::Based(config) = self { Some(config) } else { None }
     }
 
     pub fn as_binance(&self) -> Option<&BinanceVenueConfig> {
@@ -1569,76 +1591,6 @@ impl StrategyRunConfig {
 
     pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
         self.strategy.validate_with_registry(registry)
-    }
-
-    fn validate_and_return(
-        config: Self,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        config.validate_with_registry(registry)?;
-        Ok(config)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct SignalSamplingConfig {
-    #[serde(default)]
-    pub samplers: Vec<SamplerConfig>,
-    #[serde(default)]
-    pub signals: Vec<SignalConfig>,
-    pub output_signals: Vec<SignalId>,
-    #[serde(default)]
-    pub lookaheads: Vec<LookaheadConfig>,
-    #[serde(default)]
-    pub feeds: Vec<FeedConfig>,
-    #[serde(default)]
-    pub feed_settings: BTreeMap<InstrumentId, FeedSettings>,
-    #[serde(default)]
-    pub init_ts: Option<Value>,
-    #[serde(default)]
-    pub start_ts: Option<Value>,
-    #[serde(default)]
-    pub end_ts: Option<Value>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub output_path: Option<String>,
-    #[serde(default)]
-    pub output_format: Option<String>,
-}
-
-impl SignalSamplingConfig {
-    pub fn from_json(input: &str) -> Result<Self, ConfigError> {
-        Self::from_json_with_registry(input, &ValidationRegistry::default())
-    }
-
-    pub fn from_json_with_registry(
-        input: &str,
-        registry: &ValidationRegistry,
-    ) -> Result<Self, ConfigError> {
-        let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, registry)
-    }
-
-    pub fn validate(&self) -> Result<(), ConfigError> {
-        self.validate_with_registry(&ValidationRegistry::default())
-    }
-
-    pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
-        let mut errors = Vec::new();
-        let signal_graph = validate_signals(&self.signals, registry, &mut errors);
-        validate_output_signals(&self.output_signals, &signal_graph.signal_ids, &mut errors);
-        validate_lookaheads(&self.lookaheads, &signal_graph.signal_ids, &mut errors);
-        validate_samplers(
-            &self.samplers,
-            registry,
-            &signal_graph.signal_ids,
-            &mut errors,
-        );
-        validate_feeds(&self.feeds, &mut errors);
-        validate_feed_settings(&self.feed_settings, &self.feeds, &mut errors);
-        validate_output_format(self.output_format.as_deref(), &mut errors);
-        finish_validation(errors)
     }
 
     fn validate_and_return(

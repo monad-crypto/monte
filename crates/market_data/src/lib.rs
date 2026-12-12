@@ -9,6 +9,7 @@ pub mod archive_lock;
 mod avro_decode;
 pub mod avro_files;
 mod background_avro_writer;
+pub mod based;
 pub mod binance;
 pub mod bitget;
 pub mod bybit;

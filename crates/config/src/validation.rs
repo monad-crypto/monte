@@ -1092,6 +1092,7 @@ fn validate_separate_signing_keys(
         },
         errors,
     );
+    crate::based::validate_distinct_based_api_keys(venues, listed_venues, errors);
     validate_distinct_api_key_envs(
         venues,
         listed_venues,
@@ -1139,7 +1140,7 @@ fn validate_separate_signing_keys(
     );
 }
 
-fn validate_distinct_api_key_envs<'a>(
+pub(crate) fn validate_distinct_api_key_envs<'a>(
     venues: &'a [VenueConfig],
     listed_venues: bool,
     field: &str,
@@ -1185,6 +1186,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Okx(config) => validate_okx_venue(config, errors),
         VenueConfig::Coinbase(config) => validate_coinbase_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
+        VenueConfig::Based(config) => crate::based::validate_based_venue(config, errors),
         VenueConfig::Binance(config) => validate_binance_venue(config, errors),
         VenueConfig::Bybit(config) => validate_bybit_venue(config, errors),
         VenueConfig::Travix(config) => crate::travix::validate_travix_venue(config, errors),
@@ -1575,7 +1577,7 @@ fn validate_coinbase_venue(venue: &CoinbaseVenueConfig, errors: &mut Vec<Validat
     );
 }
 
-fn validate_whole_leverage(leverage: Option<f64>, errors: &mut Vec<ValidationError>) {
+pub(crate) fn validate_whole_leverage(leverage: Option<f64>, errors: &mut Vec<ValidationError>) {
     if let Some(leverage) = validate_positive_option(leverage, "venue.leverage", errors)
         && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX))
     {
@@ -1586,7 +1588,7 @@ fn validate_whole_leverage(leverage: Option<f64>, errors: &mut Vec<ValidationErr
     }
 }
 
-fn validate_env_names(fields: &[(Option<&str>, &str)], errors: &mut Vec<ValidationError>) {
+pub(crate) fn validate_env_names(fields: &[(Option<&str>, &str)], errors: &mut Vec<ValidationError>) {
     for &(name, field) in fields {
         if name.is_some_and(|name| !is_env_name(name)) {
             errors.push(ValidationError::new(

@@ -106,6 +106,7 @@ impl WalletMonitor {
             VenueConfig::Kraken(v) => v.instrument.clone(),
             VenueConfig::Lighter(v) => v.instrument.clone(),
             VenueConfig::Okx(v) => v.instrument.clone(),
+            VenueConfig::Based(v) => v.instrument.clone(),
             VenueConfig::Binance(v) => v.instrument.clone(),
             VenueConfig::Bybit(v) => v.instrument.clone(),
             VenueConfig::Coinbase(v) => v.instrument.clone(),
@@ -313,6 +314,23 @@ pub(crate) fn balance_reader(
             inst_id: v.native_id.clone().ok_or("Missing OKX native_id")?,
             credentials: crate::okx::okx_credentials(v)?,
         },
+        VenueConfig::Based(v) => {
+            let category = crate::based::based_category(v)?;
+            let symbol = v.symbol.clone().ok_or("Missing Based symbol")?;
+            let rest_url = crate::based::based_network(v).rest_url().to_owned();
+            let api_key = monte_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = monte_venues::strategy_key::from_env_named(v.api_secret_env())?;
+            let def = monte_venues::based::fetch_definition_blocking(&rest_url, category, &symbol)?;
+            BalanceSource::Based(monte_venues::based::BalanceConfig {
+                rest_url,
+                category,
+                symbol,
+                base: def.base,
+                quote: def.quote,
+                api_key,
+                api_secret,
+            })
+        }
         VenueConfig::Binance(v) => {
             let category = crate::binance::binance_category(v)?;
             let symbol = v.symbol.clone().ok_or("Missing Binance symbol")?;
@@ -394,6 +412,7 @@ pub(crate) fn balance_reader(
             | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
+            | BalanceSource::Based(_)
             | BalanceSource::Binance { .. }
             | BalanceSource::Bybit { .. }
             | BalanceSource::Coinbase { .. }

@@ -11,6 +11,7 @@ use monte_execution::CancelOrderIdentifier;
 /// the adapter assigns before sending.
 pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderIdentifier {
     let venue = match exchange {
+        SourceExchange::Based => "BASED",
         SourceExchange::Binance => "BINANCE",
         SourceExchange::Bitget => "BITGET",
         SourceExchange::Bybit => "BYBIT",

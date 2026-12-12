@@ -100,6 +100,8 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "KRAKEN" => ("kraken/events", kraken_rules),
         "OKX" if monte_core::is_perp_symbol(symbol) => ("okx/swap/events", okx_rules),
         "OKX" => ("okx/spot/events", okx_rules),
+        "BASED" if monte_core::is_perp_symbol(symbol) => ("based/perp/events", binance_rules),
+        "BASED" => ("based/spot/events", binance_rules),
         "BINANCE" if monte_core::is_perp_symbol(symbol) => ("binance/usdm/events", binance_rules),
         "BINANCE" => ("binance/spot/events", binance_rules),
         "BITGET" if monte_core::is_perp_symbol(symbol) => ("bitget/perp/events", bitget_rules),

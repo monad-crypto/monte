@@ -68,6 +68,7 @@ pub enum BalanceSource {
         inst_id: String,
         credentials: crate::okx::OkxCredentials,
     },
+    Based(crate::based::BalanceConfig),
     /// Spot (`/api/v3/account`) or USD-M perpetual (`/fapi/v2/account`), signed
     /// with the strategy's Binance API key and secret.
     Binance {
@@ -133,7 +134,7 @@ impl BalanceReader {
                     return Err(EvmError::new("OKX account label empty"));
                 }
             }
-            BalanceSource::Binance { .. } | BalanceSource::Bybit { .. } => {}
+            BalanceSource::Based(_) | BalanceSource::Binance { .. } | BalanceSource::Bybit { .. } => {}
             BalanceSource::Extended(_) | BalanceSource::Coinbase { .. } | BalanceSource::Travix { .. } => {
                 if owner.trim().is_empty() {
                     return Err(EvmError::new("account identifier is empty"));
@@ -245,6 +246,9 @@ impl BalanceReader {
         {
             return read_okx_balances(rest_url, inst_id, credentials);
         }
+        if let BalanceSource::Based(cfg) = &self.source {
+            return cfg.read();
+        }
         if let BalanceSource::Binance {
             rest_url,
             category,
@@ -282,9 +286,11 @@ impl BalanceReader {
                     EvmError::new(format!("Binance balance request: {}", e.without_url()))
                 })?;
             return match category {
-                crate::binance::Category::Spot => binance_spot_balances(&response, base, quote),
+                crate::binance::Category::Spot => {
+                    crate::binance::spot_wallet_balances(&response, base, quote)
+                }
                 crate::binance::Category::Perp => {
-                    binance_perp_balances(&response, symbol, base, quote)
+                    crate::binance::perp_wallet_balances(&response, symbol, base, quote)
                 }
             };
         }
@@ -461,6 +467,7 @@ impl BalanceReader {
             | BalanceSource::Extended(_)
             | BalanceSource::Lighter { .. }
             | BalanceSource::Okx { .. }
+            | BalanceSource::Based(_)
             | BalanceSource::Binance { .. }
             | BalanceSource::Bybit { .. }
             | BalanceSource::Coinbase { .. }
@@ -804,56 +811,6 @@ fn parse_okx_perp_balances(
         WalletBalance {
             asset: base.to_owned(),
             amount: format!("{base_pos}"),
-            kind: "position".into(),
-        },
-    ])
-}
-
-/// A Binance Spot `/api/v3/account`: total (`free + locked`) of `base` then
-/// `quote`, both `"deposited"`.
-fn binance_spot_balances(response: &Value, base: &str, quote: &str) -> Result<Vec<WalletBalance>> {
-    let base_total = crate::binance::parse_spot_asset_total(response, base).map_err(EvmError::new)?;
-    let quote_total =
-        crate::binance::parse_spot_asset_total(response, quote).map_err(EvmError::new)?;
-    Ok(vec![
-        WalletBalance {
-            asset: base.to_owned(),
-            amount: base_total.to_string(),
-            kind: "deposited".into(),
-        },
-        WalletBalance {
-            asset: quote.to_owned(),
-            amount: quote_total.to_string(),
-            kind: "deposited".into(),
-        },
-    ])
-}
-
-/// A Binance USD-M Futures `/fapi/v2/account`: `totalWalletBalance` (wallet
-/// collateral excluding unrealized PnL, matching Hyperliquid and Lighter) as
-/// `"deposited collateral"`, and `symbol`'s `positionAmt` (`positionSide=BOTH`)
-/// as `"position"`.
-fn binance_perp_balances(
-    response: &Value,
-    symbol: &str,
-    base: &str,
-    quote: &str,
-) -> Result<Vec<WalletBalance>> {
-    let collateral = response["totalWalletBalance"]
-        .as_str()
-        .filter(|text| text.parse::<f64>().is_ok_and(f64::is_finite))
-        .ok_or_else(|| EvmError::new("Binance USD-M totalWalletBalance invalid"))?;
-    let position =
-        crate::binance::parse_perp_position_amt(response, symbol).map_err(EvmError::new)?;
-    Ok(vec![
-        WalletBalance {
-            asset: quote.to_owned(),
-            amount: collateral.to_owned(),
-            kind: "deposited collateral".into(),
-        },
-        WalletBalance {
-            asset: base.to_owned(),
-            amount: position.to_owned(),
             kind: "position".into(),
         },
     ])

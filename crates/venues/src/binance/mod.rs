@@ -466,6 +466,58 @@ pub fn fetch_spot_account_uid(
     Ok(body["uid"].as_u64())
 }
 
+/// A Binance Spot `/api/v3/account`: total (`free + locked`) of `base` then
+/// `quote`, both `"deposited"`.
+pub(crate) fn spot_wallet_balances(
+    response: &serde_json::Value,
+    base: &str,
+    quote: &str,
+) -> Result<Vec<crate::wallet_balances::WalletBalance>, crate::evm::EvmError> {
+    let base_total = parse_spot_asset_total(response, base).map_err(crate::evm::EvmError::new)?;
+    let quote_total = parse_spot_asset_total(response, quote).map_err(crate::evm::EvmError::new)?;
+    Ok(vec![
+        crate::wallet_balances::WalletBalance {
+            asset: base.to_owned(),
+            amount: base_total.to_string(),
+            kind: "deposited".into(),
+        },
+        crate::wallet_balances::WalletBalance {
+            asset: quote.to_owned(),
+            amount: quote_total.to_string(),
+            kind: "deposited".into(),
+        },
+    ])
+}
+
+/// A Binance USD-M Futures `/fapi/v2/account`: `totalWalletBalance` (wallet
+/// collateral excluding unrealized PnL, matching Hyperliquid and Lighter) as
+/// `"deposited collateral"`, and `symbol`'s `positionAmt` (`positionSide=BOTH`)
+/// as `"position"`.
+pub(crate) fn perp_wallet_balances(
+    response: &serde_json::Value,
+    symbol: &str,
+    base: &str,
+    quote: &str,
+) -> Result<Vec<crate::wallet_balances::WalletBalance>, crate::evm::EvmError> {
+    let collateral = response["totalWalletBalance"]
+        .as_str()
+        .filter(|text| text.parse::<f64>().is_ok_and(f64::is_finite))
+        .ok_or_else(|| crate::evm::EvmError::new("Binance USD-M totalWalletBalance invalid"))?;
+    let position = parse_perp_position_amt(response, symbol).map_err(crate::evm::EvmError::new)?;
+    Ok(vec![
+        crate::wallet_balances::WalletBalance {
+            asset: quote.to_owned(),
+            amount: collateral.to_owned(),
+            kind: "deposited collateral".into(),
+        },
+        crate::wallet_balances::WalletBalance {
+            asset: base.to_owned(),
+            amount: position.to_owned(),
+            kind: "position".into(),
+        },
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -18,6 +18,7 @@ recorder.
 | [Travix](travix.md) | Off-chain | Levels (diffs) | No local cleaning | Live-only | Signals only | [Yes](../order-entry/travix.md) |
 | [Hyperliquid](hyperliquid.md) | Hyperliquid | Levels (`l2` + `bbo`) | Book leads | Live-only | Yes (Levels) | [Yes](../order-entry/hyperliquid.md) |
 | [Lighter](lighter.md) | Lighter | Levels (diffs) | Trades lead | Live-only | Yes (Levels) | [Yes](../order-entry/lighter.md) |
+| [Based (Atlas)](based.md) | Zero | Levels (diffs) | No local cleaning | Live-only | Signals only | [Yes](../order-entry/based.md) |
 | [Extended](extended.md) | Starknet | Levels (diffs + BBO) | No local cleaning | Live-only | Yes (Levels) | [Yes](../order-entry/extended.md) |
 | [Uniswap v3 (UNIV3)](univ3.md) | Monad | Levels (AMM curve) | Atomic | Yes (RPC) | Yes (CLMM) | [Yes](../order-entry/univ3.md) |
 | [Uniswap v4 (UNIV4)](univ4.md) | Monad | Levels (AMM curve) | Atomic | Yes (RPC) | Yes (CLMM) | [Yes](../order-entry/univ4.md) |

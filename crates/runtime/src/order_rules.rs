@@ -102,6 +102,20 @@ pub fn okx_order_rules(info: &monte_venues::okx::OkxStartupInfo) -> OrderSizeRul
     }
 }
 
+/// Based: whole lots of `LOT_SIZE.stepSize`, at least `minQty`, and worth at
+/// least the `MIN_NOTIONAL` / `NOTIONAL` minimum, matching what simulation
+/// reads from the recorded market definition.
+pub fn based_order_rules(
+    definition: &monte_venues::based::MarketDefinition,
+) -> Result<OrderSizeRules, String> {
+    step_order_rules(
+        "step_size",
+        &definition.step_size,
+        &definition.min_qty,
+        &definition.min_notional,
+    )
+}
+
 /// Binance: whole lots of `LOT_SIZE.stepSize`, at least `minQty`, and worth at
 /// least the `NOTIONAL` / `MIN_NOTIONAL` minimum, matching what simulation
 /// reads from the recorded market definition.
