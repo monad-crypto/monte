@@ -290,6 +290,7 @@ fn both_sides_carry_the_nominal_quantity() {
     let snapshot = updates[0].as_book_snapshot().unwrap();
     for level in snapshot.bids.iter().chain(&snapshot.asks) {
         assert_eq!(level.quantity(), monte_venues::pyth::NOMINAL_QUANTITY);
+        assert!(level.orders().iter().all(|order| order.order_id.is_none()));
     }
 }
 

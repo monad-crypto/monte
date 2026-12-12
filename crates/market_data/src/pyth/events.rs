@@ -17,9 +17,9 @@
 use crate::recorder_common::{optional_long_value, optional_value, timestamp_us_to_ns};
 use anyhow::{Context, Result, bail};
 use apache_avro::types::Value;
-use monte_core::{InstrumentId, Side, Timestamp};
+use monte_core::{InstrumentId, Timestamp};
 use monte_engine::{BookSnapshot, MarketDataUpdate};
-use monte_feed::{BookOrder, FeedBookLevel};
+use monte_feed::FeedBookLevel;
 use monte_venues::pyth::NOMINAL_QUANTITY;
 use serde::Deserialize;
 
@@ -382,7 +382,10 @@ impl PythQuoteNormalizer {
             self.last_quote = None;
         }
         let (bids, asks) = match quote {
-            Some((bid, ask)) => (vec![level(Side::Buy, bid)], vec![level(Side::Sell, ask)]),
+            Some((bid, ask)) => (
+                vec![FeedBookLevel::aggregate(bid, NOMINAL_QUANTITY)],
+                vec![FeedBookLevel::aggregate(ask, NOMINAL_QUANTITY)],
+            ),
             None => (Vec::new(), Vec::new()),
         };
         let mut updates = vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
@@ -420,18 +423,4 @@ pub(crate) fn usable_quote(tick: &PythTick) -> Option<(f64, f64)> {
     let (bid, ask) = (scaled(bid, tick.exponent), scaled(ask, tick.exponent));
     (bid.is_finite() && ask.is_finite() && bid > 0.0 && ask > 0.0 && bid < ask)
         .then_some((bid, ask))
-}
-
-fn level(side: Side, price: f64) -> FeedBookLevel {
-    let side = match side {
-        Side::Buy => "bid",
-        Side::Sell => "ask",
-    };
-    FeedBookLevel::new(
-        price,
-        vec![BookOrder::new(
-            format!("pyth-{side}:{price:.12}"),
-            NOMINAL_QUANTITY,
-        )],
-    )
 }
