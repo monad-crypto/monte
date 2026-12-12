@@ -5,10 +5,9 @@
 //! resting orders an incoming order met, including those it removed without
 //! trading (an expired order, or one of the taker's own account: see
 //! [`super::adapter`] on self-matching). The layouts are the `events`
-//! module's structs as published on mainnet, the same ones the market data
-//! decoder reads (`crates/market_data/src/aftermath_perps/events.rs`). That
-//! crate depends on this one, so the layouts needed here are repeated
-//! rather than shared.
+//! module's structs as published on mainnet; `ifixed_to_f64` and the order-ID
+//! bit-packing helpers in [`super::ids`] are shared with
+//! `crates/market_data/src/aftermath_perps/`.
 
 use monte_sui_exec::bcs;
 use serde::Deserialize;

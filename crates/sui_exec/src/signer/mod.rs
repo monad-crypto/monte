@@ -122,6 +122,28 @@ impl SuiAccountSigner {
         }
     }
 
+    /// Parse a single Sui signing key in Bech32 (`suiprivkey1...`), raw 32-byte
+    /// hex (`0x...` or 64 hex chars, Ed25519), or Base64 `sui.keystore` format.
+    pub fn parse(raw: &str) -> Result<Self, SignError> {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("suiprivkey") {
+            return Self::from_suiprivkey(trimmed);
+        }
+        let hex_digits = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+            .unwrap_or(trimmed);
+        if hex_digits.len() == 64 && hex_digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let addr: Address = format!("0x{hex_digits}")
+                .parse()
+                .map_err(|err| SignError(format!("invalid 32-byte hex key: {err}")))?;
+            return Ok(Self::Ed25519(Ed25519Signer::from_secret_key(
+                addr.into_inner(),
+            )));
+        }
+        Self::from_base64(trimmed)
+    }
+
     /// The address derived directly from the signer's key(s) (or multisig
     /// committee), before any Address Alias override.
     pub fn key_address(&self) -> Address {

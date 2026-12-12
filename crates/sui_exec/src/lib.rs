@@ -25,7 +25,7 @@ pub mod tx;
 pub use executor::{Executor, Reconciled, SimulateError, SubmitError, SubmitPermit, SubmitPolicy};
 pub use gas::{
     AddressBalanceGas, BudgetLease, GasCoin, GasCoinLease, GasCoinPool, GasError, GasLimits,
-    PriorityFee, gas_price,
+    PriorityFee, apply_net_gas_cost, gas_price,
 };
 pub use outcome::{
     BalanceChange, Event, Execution, ExecutionFailure, GasUsed, MoveAbort, ObjectChange,
@@ -35,7 +35,10 @@ pub use signer::{
     Ed25519Signer, HybridPqMultisigSigner, MlDsa65Signer, SignError, Signer, SuiAccountSigner,
 };
 pub use transport::{EpochInfo, GrpcTransport, Json, ObjectInfo, ObjectOwner, Transport};
-pub use tx::{GasPaymentSource, GasSettings, ValidDuring, assemble, transaction_bytes};
+pub use tx::{
+    GasPaymentSource, GasSettings, ValidDuring, assemble, assemble_address_balance,
+    transaction_bytes,
+};
 
 // BCS as the SDK writes it, for a caller's own pure values and events, and
 // the SDK's types beyond the common ones below.

@@ -13,7 +13,7 @@
 use super::adapter::{AftermathPerpsOrderEntry, Batch, Leg};
 use crate::worker::{
     COMMAND_CAPACITY, Stamp, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue,
-    now_timestamp_ns,
+    now_timestamp_ns, reject_order_request,
 };
 use monte_core::{InternalOrderId, OrderType, TimeInForce};
 use monte_execution::{ExecutionError, OrderEvent, OrderRequest, RejectReason};
@@ -22,8 +22,8 @@ use monte_sui_chain::{
     SuiFeedMode, SuiLiveFeed,
 };
 use monte_sui_exec::{
-    Address, AddressBalanceGas, Digest, Executor, GasLimits, GasPaymentSource, GasSettings,
-    Reconciled, Signer, SubmitError, SubmitPolicy, Transport, ValidDuring, assemble,
+    Address, AddressBalanceGas, Digest, Executor, GasLimits, Reconciled, Signer, SubmitError,
+    SubmitPolicy, Transport, assemble_address_balance,
 };
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -289,7 +289,7 @@ async fn run_worker<T: Transport, S: Signer>(
                 let now = now_timestamp_ns();
                 for req in &chunk {
                     untimed.not_sent(&output, &request_order_id(req));
-                    output.emit_all(reject_request(
+                    output.emit_all(reject_order_request(
                         req,
                         now,
                         RejectReason::NotSent("AftermathPerps venue worker stopped".to_owned()),
@@ -410,20 +410,14 @@ async fn sweep_resting_orders<T: Transport, S: Signer>(
     // balance (a budget held for an ambiguous submit, a top-up it never
     // saw), so it must not hold the sweep back: the chain decides.
     let mut lease = gas.reserve(settings.gas_budget_mist).ok();
-    let tx = assemble(
+    let tx = assemble_address_balance(
         sender,
         ptb,
-        &GasSettings {
-            price: gas_price,
-            budget: settings.gas_budget_mist,
-            payment: GasPaymentSource::AddressBalance(ValidDuring {
-                epoch: context.epoch,
-                through_next_epoch: true,
-                chain: context.chain_digest,
-                nonce: gas.next_nonce(),
-            }),
-            sponsor: None,
-        },
+        gas_price,
+        settings.gas_budget_mist,
+        context.epoch,
+        context.chain_digest,
+        gas.next_nonce(),
     );
     let Ok(sig) = signer.sign_transaction(&tx) else {
         return;
@@ -578,41 +572,6 @@ fn leg_order_id(leg: &Leg) -> InternalOrderId {
     }
 }
 
-fn reject_request(
-    request: &OrderRequest,
-    timestamp: monte_core::Timestamp,
-    reason: RejectReason,
-) -> Vec<OrderEvent> {
-    match request {
-        OrderRequest::Submit(req) => vec![OrderEvent::Rejected {
-            timestamp,
-            internal_order_id: req.internal_order_id.clone(),
-            reason,
-            transaction_hash: None,
-        }],
-        OrderRequest::Cancel(req) => vec![OrderEvent::CancelRejected {
-            timestamp,
-            internal_order_id: req.internal_order_id.clone(),
-            reason,
-            transaction_hash: None,
-        }],
-        OrderRequest::Replace(req) => vec![
-            OrderEvent::CancelRejected {
-                timestamp,
-                internal_order_id: req.cancel.internal_order_id.clone(),
-                reason: reason.clone(),
-                transaction_hash: None,
-            },
-            OrderEvent::Rejected {
-                timestamp,
-                internal_order_id: req.submit.internal_order_id.clone(),
-                reason,
-                transaction_hash: None,
-            },
-        ],
-    }
-}
-
 fn time_batch_not_sent(batch: &Batch, untimed: &mut UntimedRequests, output: &WorkerOutput) {
     for leg in &batch.legs {
         untimed.not_sent(output, &leg_order_id(leg));
@@ -680,20 +639,14 @@ async fn process_chunk<T: Transport, S: Signer>(
         }
     };
 
-    let tx = assemble(
+    let tx = assemble_address_balance(
         sender,
         batch.programmable.clone(),
-        &GasSettings {
-            price: gas_price,
-            budget: settings.gas_budget_mist,
-            payment: GasPaymentSource::AddressBalance(ValidDuring {
-                epoch: context.epoch,
-                through_next_epoch: true,
-                chain: context.chain_digest,
-                nonce: gas.next_nonce(),
-            }),
-            sponsor: None,
-        },
+        gas_price,
+        settings.gas_budget_mist,
+        context.epoch,
+        context.chain_digest,
+        gas.next_nonce(),
     );
 
     if settings.submit_policy == SubmitPolicy::Disabled {

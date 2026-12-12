@@ -15,7 +15,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use monte_core::InstrumentId;
 use monte_sui_chain::objects::MAINNET_GRAPHQL;
-use monte_venues::aftermath_perps::definition::{self, MarketDefinition, MarketSource, MoveObject};
+use monte_venues::aftermath_perps::definition::{
+    self, DEFAULT_API_URL, MarketDefinition, MarketSource, MoveObject,
+};
 use monte_venues::evm::market_definition::ensure_distinct_names;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,7 +27,6 @@ use crate::recorded_instruments::load_recorded;
 
 use super::events::{EVENTS_MODULE, MarketId};
 
-pub(crate) const DEFAULT_API_URL: &str = "https://aftermath.finance";
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 

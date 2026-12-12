@@ -419,11 +419,7 @@ impl BudgetLease {
     pub fn settle(mut self, net_cost: i64) {
         let mut state = lock(&self.gas.state);
         state.reserved = state.reserved.saturating_sub(self.budget);
-        state.balance = if net_cost >= 0 {
-            state.balance.saturating_sub(net_cost as u64)
-        } else {
-            state.balance.saturating_add(net_cost.unsigned_abs())
-        };
+        state.balance = apply_net_gas_cost(state.balance, net_cost);
         self.live = false;
     }
 
@@ -443,6 +439,16 @@ impl Drop for BudgetLease {
         if self.live && !self.sent {
             self.gas.release_held(self.budget);
         }
+    }
+}
+
+/// Apply a signed transaction `net_cost` (negative when storage rebates exceed
+/// charges) to a SUI address balance in MIST.
+pub fn apply_net_gas_cost(balance: u64, net_cost: i64) -> u64 {
+    if net_cost >= 0 {
+        balance.saturating_sub(net_cost as u64)
+    } else {
+        balance.saturating_add(net_cost.unsigned_abs())
     }
 }
 

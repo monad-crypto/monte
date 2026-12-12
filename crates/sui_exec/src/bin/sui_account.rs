@@ -239,12 +239,8 @@ fn run_inspect(args: &[String]) -> Result<String, String> {
         ));
     }
 
-    let signer = if trimmed.starts_with("suiprivkey") {
-        SuiAccountSigner::from_suiprivkey(trimmed)
-    } else {
-        SuiAccountSigner::from_base64(trimmed)
-    }
-    .map_err(|err| format!("invalid key in {}: {err}", path.display()))?;
+    let signer = SuiAccountSigner::parse(trimmed)
+        .map_err(|err| format!("invalid key in {}: {err}", path.display()))?;
 
     let (scheme_name, pk_bytes) = match &signer {
         SuiAccountSigner::MlDsa65(pq) => ("mldsa65", pq.public_key().as_bytes().len()),

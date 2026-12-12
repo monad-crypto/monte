@@ -47,6 +47,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use crate::retry::{Backoff, retry_with};
 use serde_json::{Value, json};
 
 /// Sui's public mainnet GraphQL service.
@@ -58,9 +59,6 @@ pub type ObjectId = [u8; 32];
 /// The service rejects a request body over 5000 bytes. Field names are sent
 /// in chunks that leave room for the query text around them.
 const MAX_NAME_BYTES_PER_REQUEST: usize = 3_000;
-const MAX_ATTEMPTS: u32 = 8;
-const FIRST_BACKOFF: Duration = Duration::from_millis(250);
-const MAX_BACKOFF: Duration = Duration::from_secs(8);
 /// Default TCP/TLS connect timeout for Sui GraphQL requests.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default end-to-end request timeout for Sui GraphQL requests.
@@ -192,7 +190,7 @@ impl ObjectReader {
         Self {
             http,
             url: url.into(),
-            max_attempts: MAX_ATTEMPTS,
+            max_attempts: Backoff::default().attempts,
         }
     }
 
@@ -206,35 +204,40 @@ impl ObjectReader {
     /// has not indexed the checkpoint yet.
     async fn query(&self, query: &str, variables: Value) -> Result<Value, ObjectError> {
         let body = json!({ "query": query, "variables": variables });
-        let mut delay = FIRST_BACKOFF;
-        let mut attempt = 1;
-        loop {
-            let failure = match self.http.post(&self.url).json(&body).send().await {
-                Ok(response) => {
-                    let status = response.status();
-                    if status.is_success() {
-                        match response.json::<Value>().await.map(data_of) {
-                            Ok(Err(ObjectError::Query(errors))) if not_yet_indexed(&errors) => {
-                                ObjectError::Query(errors)
-                            }
-                            Ok(answer) => return answer,
-                            Err(err) => ObjectError::Transport(err.to_string()),
-                        }
-                    } else if status.as_u16() == 429 || status.is_server_error() {
-                        ObjectError::Status(status.as_u16())
-                    } else {
-                        return Err(ObjectError::Status(status.as_u16()));
-                    }
+        let backoff = Backoff {
+            attempts: self.max_attempts,
+            ..Backoff::default()
+        };
+        retry_with(
+            backoff,
+            || async {
+                let response = self
+                    .http
+                    .post(&self.url)
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|err| ObjectError::Transport(err.to_string()))?;
+                let status = response.status();
+                if status.is_success() {
+                    response
+                        .json::<Value>()
+                        .await
+                        .map_err(|err| ObjectError::Transport(err.to_string()))
+                        .and_then(data_of)
+                } else {
+                    Err(ObjectError::Status(status.as_u16()))
                 }
-                Err(err) => ObjectError::Transport(err.to_string()),
-            };
-            if attempt == self.max_attempts {
-                return Err(failure);
-            }
-            attempt += 1;
-            tokio::time::sleep(delay).await;
-            delay = (delay * 2).min(MAX_BACKOFF);
-        }
+            },
+            |err| match err {
+                ObjectError::Transport(_) => true,
+                ObjectError::Status(code) => *code == 429 || *code >= 500,
+                ObjectError::Query(errors) => not_yet_indexed(errors),
+                _ => false,
+            },
+            |_, _| {},
+        )
+        .await
     }
 
     /// The newest checkpoint this service can answer for. It trails the full
@@ -613,6 +616,6 @@ mod tests {
     fn object_reader_new_constructs_with_default_timeouts() {
         let reader = ObjectReader::new(MAINNET_GRAPHQL);
         assert_eq!(reader.url, MAINNET_GRAPHQL);
-        assert_eq!(reader.max_attempts, MAX_ATTEMPTS);
+        assert_eq!(reader.max_attempts, Backoff::default().attempts);
     }
 }

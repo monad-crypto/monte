@@ -31,10 +31,16 @@ use crate::evm::market_definition::{MarketKind, symbol_part};
 
 /// The instrument ID prefix.
 pub const VENUE: &str = "AFPERPS";
+/// Default Aftermath Perpetuals HTTP API base URL.
+pub const DEFAULT_API_URL: &str = "https://aftermath.finance";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 /// Decimals of a raw order price and of a raw size, on every market.
 pub const RAW_DECIMALS: u32 = 9;
+/// A raw 9-decimal price or size as a float.
+pub fn raw_to_f64(raw: u64) -> f64 {
+    raw as f64 / 1e9
+}
 /// The clearing house's Move type, less its collateral type parameter. A
 /// Move type keeps the package that first defined it through every upgrade.
 pub const CLEARING_HOUSE_TYPE: &str = "0x3ec740df8428aa9c93aaef7f8cc1542ac3194fd014826b51bfe245346d64efc7::clearing_house::ClearingHouse";

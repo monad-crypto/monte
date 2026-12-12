@@ -4,6 +4,7 @@
 use super::adapter::AftermathPerpsOrderEntry;
 use super::events::{CanceledOrder, FilledMakerOrders, FilledTakerOrder, decode, ifixed_to_f64};
 use super::ids::{order_price, order_side};
+use crate::aftermath_perps::definition::raw_to_f64;
 use monte_core::{InternalOrderId, Timestamp};
 use monte_execution::{FillLiquidity, OrderEvent};
 use monte_sui_exec::Execution;
@@ -121,8 +122,8 @@ impl AftermathPerpsOrderEntry {
                 fill_id,
                 liquidity: FillLiquidity::Passive,
                 side: order_side(fill.order_id),
-                price: order_price(fill.order_id) as f64 / 1e9,
-                quantity: fill.filled_size as f64 / 1e9,
+                price: raw_to_f64(order_price(fill.order_id)),
+                quantity: raw_to_f64(fill.filled_size),
                 fee_quote: ifixed_to_f64(&fill.maker_fees),
                 transaction_hash: hash.clone(),
                 left_book,
@@ -156,8 +157,8 @@ impl AftermathPerpsOrderEntry {
                 {
                     continue;
                 }
-                let price = order_price(fill.order_id) as f64 / 1e9;
-                let quantity = fill.filled_size as f64 / 1e9;
+                let price = raw_to_f64(order_price(fill.order_id));
+                let quantity = raw_to_f64(fill.filled_size);
                 let fill_id = format!("{}:{}:{}:taker", execution.digest, event_idx, fill_idx);
                 raw_fills.push((fill_id, price, quantity));
             }

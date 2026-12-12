@@ -37,21 +37,22 @@ impl Backoff {
     }
 }
 
-/// Run `request`, again after each of `backoff`'s delays while it fails with
-/// a transient error. `on_retry` hears of every failure that is retried, with
-/// the wait before the next attempt.
-pub async fn retry<T, F, Fut>(
+/// Run `request`, again after each of `backoff`'s delays while `is_transient`
+/// returns `true` for the error. `on_retry` hears of every failure that is
+/// retried, with the wait before the next attempt.
+pub async fn retry_with<T, E, F, Fut>(
     backoff: Backoff,
     mut request: F,
-    mut on_retry: impl FnMut(&FeedError, Duration),
-) -> Result<T, FeedError>
+    mut is_transient: impl FnMut(&E) -> bool,
+    mut on_retry: impl FnMut(&E, Duration),
+) -> Result<T, E>
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Result<T, FeedError>>,
+    Fut: Future<Output = Result<T, E>>,
 {
     for delay in backoff.delays() {
         match request().await {
-            Err(error) if error.is_transient() => {
+            Err(error) if is_transient(&error) => {
                 on_retry(&error, delay);
                 tokio::time::sleep(delay).await;
             }
@@ -59,6 +60,21 @@ where
         }
     }
     request().await
+}
+
+/// Run `request`, again after each of `backoff`'s delays while it fails with
+/// a transient error. `on_retry` hears of every failure that is retried, with
+/// the wait before the next attempt.
+pub async fn retry<T, F, Fut>(
+    backoff: Backoff,
+    request: F,
+    on_retry: impl FnMut(&FeedError, Duration),
+) -> Result<T, FeedError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, FeedError>>,
+{
+    retry_with(backoff, request, FeedError::is_transient, on_retry).await
 }
 
 #[cfg(test)]

@@ -17,16 +17,19 @@ use monte_config::{
 };
 use monte_execution::ExecutionError;
 use monte_market_data::aftermath_perps::fetch_market_definition;
+use monte_market_data::replay::units_per_step;
 use monte_strategy::OrderSizeRules;
 use monte_sui_chain::objects::{MAINNET_GRAPHQL, ObjectReader};
 use monte_sui_chain::{AftermathStreamConfig, SuiFeedMode};
 use monte_sui_exec::{
-    Address, Ed25519Signer, Executor, GasLimits, GasPaymentSource, GasSettings, GrpcTransport,
-    HybridPqMultisigSigner, MlDsa65Signer, Ptb, Signer, SubmitPolicy, SuiAccountSigner, Transport,
-    ValidDuring, assemble,
+    Address, Executor, GasLimits, GrpcTransport, HybridPqMultisigSigner, MlDsa65Signer, Ptb,
+    Signer, SubmitPolicy, SuiAccountSigner, Transport, apply_net_gas_cost,
+    assemble_address_balance,
 };
 use monte_venues::aftermath_perps::balances::fetch_account_snapshot_blocking;
-use monte_venues::aftermath_perps::definition::MarketDefinition;
+use monte_venues::aftermath_perps::definition::{
+    DEFAULT_API_URL as DEFAULT_AFPERPS_API_URL, MarketDefinition,
+};
 use monte_venues::aftermath_perps::order_entry::adapter::{
     AftermathPerpsOrderEntry, IocOrderMode, OrderEntryConfig,
 };
@@ -48,7 +51,6 @@ use monte_venues::strategy_key;
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const DEFAULT_AFPERPS_API_URL: &str = "https://aftermath.finance";
 const DEFAULT_SHUTDOWN_GRACE_SECS: u64 = 10;
 const DEFAULT_PENDING_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_MAX_GAS_PRICE_MIST: u64 = 1_000;
@@ -76,39 +78,7 @@ pub fn aftermath_perps_shutdown_grace(venue: &AftermathPerpsVenueConfig) -> Dura
 /// `sui.keystore` (`flag || key`), or raw 32-byte hex (`0x...` / 64 hex chars,
 /// Ed25519) format.
 pub fn parse_sui_signer(raw: &str) -> Result<SuiAccountSigner, String> {
-    let trimmed = raw.trim();
-    if trimmed.starts_with("suiprivkey") {
-        SuiAccountSigner::from_suiprivkey(trimmed).map_err(|err| err.to_string())
-    } else if let Some(hex_bytes) = decode_hex_32(trimmed) {
-        Ok(SuiAccountSigner::Ed25519(Ed25519Signer::from_secret_key(
-            hex_bytes,
-        )))
-    } else {
-        SuiAccountSigner::from_base64(trimmed).map_err(|err| err.to_string())
-    }
-}
-
-fn decode_hex_32(raw: &str) -> Option<[u8; 32]> {
-    let stripped = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")).unwrap_or(raw);
-    if stripped.len() != 64 || !stripped.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (idx, chunk) in stripped.as_bytes().chunks_exact(2).enumerate() {
-        let hi = hex_nibble(chunk[0])?;
-        let lo = hex_nibble(chunk[1])?;
-        out[idx] = (hi << 4) | lo;
-    }
-    Some(out)
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+    SuiAccountSigner::parse(raw).map_err(|err| err.to_string())
 }
 
 /// Loads the Sui signer key (`suiprivkey1...` Bech32, Base64 keystore key, or
@@ -498,7 +468,8 @@ pub fn build_aftermath_perps_live_venue(
             startup_ptb,
         )
         .map_err(|err| RuntimeBuildError::Venue(format!("startup preparation PTB failed: {err}")))?;
-        apply_net_gas_cost(&mut context.initial_sui_balance_mist, execution.gas.net_cost());
+        context.initial_sui_balance_mist =
+            apply_net_gas_cost(context.initial_sui_balance_mist, execution.gas.net_cost());
     }
 
     let first_client_order_id = SystemTime::now()
@@ -640,25 +611,6 @@ async fn resolve_price_feeds(
     Ok((base_addr, collat_addr))
 }
 
-/// Whole order-size units per base unit when `1 / step` is a whole number,
-/// matching `monte_market_data::replay::size_rules::units_per_step`.
-fn units_per_step(step: f64) -> Option<f64> {
-    if !step.is_finite() || step <= 0.0 {
-        return None;
-    }
-    let inv = 1.0 / step;
-    let rounded = inv.round();
-    (rounded >= 1.0 && (inv - rounded).abs() <= 1e-9 * rounded).then_some(rounded)
-}
-
-fn apply_net_gas_cost(balance_mist: &mut u64, net_cost: i64) {
-    if net_cost >= 0 {
-        *balance_mist = balance_mist.saturating_sub(net_cost as u64);
-    } else {
-        *balance_mist = balance_mist.saturating_add(net_cost.unsigned_abs());
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn submit_startup_ptb(
     rt: &tokio::runtime::Runtime,
@@ -672,20 +624,14 @@ fn submit_startup_ptb(
     gas_budget: u64,
     ptb: Ptb,
 ) -> Result<monte_sui_exec::Execution, String> {
-    let tx = assemble(
+    let tx = assemble_address_balance(
         sender,
         ptb.finish(),
-        &GasSettings {
-            price: gas_price,
-            budget: gas_budget,
-            payment: GasPaymentSource::AddressBalance(ValidDuring {
-                epoch: context.epoch,
-                through_next_epoch: true,
-                chain: context.chain_digest,
-                nonce: context.initial_nonce,
-            }),
-            sponsor: None,
-        },
+        gas_price,
+        gas_budget,
+        context.epoch,
+        context.chain_digest,
+        context.initial_nonce,
     );
     context.initial_nonce = context.initial_nonce.wrapping_add(1);
     let sig = signer
@@ -783,8 +729,8 @@ impl RestingAtStartup for AftermathStartup<'_> {
             ptb,
         )
         .map_err(|err| ExecutionError::new(format!("startup cancel sweep failed: {err}")))?;
-        apply_net_gas_cost(
-            &mut self.context.initial_sui_balance_mist,
+        self.context.initial_sui_balance_mist = apply_net_gas_cost(
+            self.context.initial_sui_balance_mist,
             execution.gas.net_cost(),
         );
         Ok(())
@@ -794,6 +740,7 @@ impl RestingAtStartup for AftermathStartup<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use monte_sui_exec::Ed25519Signer;
 
     #[test]
     fn parses_ed25519_hex_suiprivkey_base64_and_mldsa65_signers() {

@@ -94,6 +94,34 @@ pub fn assemble(
     }
 }
 
+/// Assemble a transaction paid from the sender's SUI address balance with a
+/// two-epoch `ValidDuring` expiration window.
+pub fn assemble_address_balance(
+    sender: Address,
+    programmable: ProgrammableTransaction,
+    price: u64,
+    budget: u64,
+    epoch: u64,
+    chain: Digest,
+    nonce: u32,
+) -> Transaction {
+    assemble(
+        sender,
+        programmable,
+        &GasSettings {
+            price,
+            budget,
+            payment: GasPaymentSource::AddressBalance(ValidDuring {
+                epoch,
+                through_next_epoch: true,
+                chain,
+                nonce,
+            }),
+            sponsor: None,
+        },
+    )
+}
+
 /// The transaction's BCS bytes: what its digest and signature cover.
 pub fn transaction_bytes(transaction: &Transaction) -> Vec<u8> {
     bcs::to_bytes(transaction).expect("a transaction always serializes")

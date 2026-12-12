@@ -45,6 +45,11 @@ pub fn order_price(order_id: u128) -> u64 {
     }
 }
 
+/// The book-wide counter in an order ID: time priority within a price.
+pub fn order_counter(order_id: u128) -> u64 {
+    order_id as u64
+}
+
 /// The venue order ID as monte carries it: the `u128` in decimal, as the
 /// venue's API and explorers show it.
 pub fn venue_order_id(order_id: u128) -> VenueOrderId {
