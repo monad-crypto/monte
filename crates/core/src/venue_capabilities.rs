@@ -326,6 +326,22 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             fills_report_fees: true,
             cancel_all: false,
         },
+        // Established from Travix frontend API client and in-app API docs
+        // (`beta.perp.travix.finance/api-management/api-list`, 2026-12):
+        // `DELETE /api/v1/order/{order_id}?contract_pair_id={id}` cancels by
+        // the venue-assigned `order_id` (not `client_order_id`); the adapter
+        // sends no native modify (repricing uses cancel + submit until
+        // `/api/v1/order/replace` semantics are verified live); limit orders
+        // support GTC (1), IOC (2), FOK (3), and post-only (4) so resting
+        // orders need not be post-only; `/api/v1/order/trades` reports
+        // `actual_fee`/`actual_rebate`/`fee_balance_delta`; and `cancel_all`
+        // stays false until per-order cancel events from `/api/v1/order/cancelAll`
+        // are pinned against a live account.
+        "TRAVIX" => VenueCapabilities {
+            client_order_ids: false,
+            modify: ModifySupport::Unsupported,
+            ..NO_ADAPTER
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -496,6 +512,16 @@ mod tests {
                 true,
                 true,
                 true,
+            ),
+            (
+                "TRAVIX",
+                false,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
             ),
         ];
         for (

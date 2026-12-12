@@ -145,3 +145,43 @@ fn an_address_that_is_no_pool_is_refused() {
     .unwrap_err();
     assert!(error.contains("not a UNIV3 pool"), "{error}");
 }
+
+#[test]
+fn an_inverted_pool_is_refused() {
+    let usdc_weth = ChainPool {
+        factory: MONAD_FACTORY.to_owned(),
+        token0: crate::evm::market_definition::Token {
+            address: USDC.to_owned(),
+            symbol: "USDC".to_owned(),
+            decimals: 6,
+        },
+        token1: crate::evm::market_definition::Token {
+            address: "0xee8c0e9f1bffb4eb878d8f15f368a02a35481242".to_owned(),
+            symbol: "WETH".to_owned(),
+            decimals: 18,
+        },
+        fee: 500,
+        tick_spacing: 10,
+    };
+    let error = resolve(MONAD_CHAIN_ID, MONAD_FACTORY, MON_USDC_POOL, &usdc_weth).unwrap_err();
+    assert!(error.contains("wrong way round"), "{error}");
+
+    // Tier-1 quote (WMON as token0 against a tier-0 token) is also inverted and refused on v3.
+    let wmon_meme = ChainPool {
+        factory: MONAD_FACTORY.to_owned(),
+        token0: crate::evm::market_definition::Token {
+            address: WMON.to_owned(),
+            symbol: "WMON".to_owned(),
+            decimals: 18,
+        },
+        token1: crate::evm::market_definition::Token {
+            address: "0x9999999999999999999999999999999999999999".to_owned(),
+            symbol: "MEME".to_owned(),
+            decimals: 18,
+        },
+        fee: 3000,
+        tick_spacing: 60,
+    };
+    let error = resolve(MONAD_CHAIN_ID, MONAD_FACTORY, MON_USDC_POOL, &wmon_meme).unwrap_err();
+    assert!(error.contains("wrong way round"), "{error}");
+}

@@ -96,6 +96,13 @@ pub enum BalanceSource {
         quote_currency: String,
         signer: crate::coinbase::CoinbaseSigner,
     },
+    /// Travix perpetual account (authenticated via wallet-login Bearer JWT).
+    Travix {
+        rest_url: String,
+        pair_name: String,
+        instrument: String,
+        private_key_hex: String,
+    },
 }
 
 /// Reads use a separate client and a bounded timeout.
@@ -126,9 +133,9 @@ impl BalanceReader {
                 }
             }
             BalanceSource::Binance { .. } | BalanceSource::Bybit { .. } => {}
-            BalanceSource::Coinbase { .. } => {
+            BalanceSource::Coinbase { .. } | BalanceSource::Travix { .. } => {
                 if owner.trim().is_empty() {
-                    return Err(EvmError::new("Coinbase API key name is empty"));
+                    return Err(EvmError::new("account identifier is empty"));
                 }
             }
             _ => {
@@ -203,6 +210,9 @@ impl BalanceReader {
                     kind: "deposited".into(),
                 },
             ]);
+        }
+        if let BalanceSource::Travix { rest_url, pair_name, instrument, private_key_hex } = &self.source {
+            return crate::travix::rest::read_wallet_balances(rest_url, pair_name, instrument, private_key_hex);
         }
         if let BalanceSource::Lighter {
             rest_url,
@@ -452,7 +462,8 @@ impl BalanceReader {
             | BalanceSource::Okx { .. }
             | BalanceSource::Binance { .. }
             | BalanceSource::Bybit { .. }
-            | BalanceSource::Coinbase { .. } => {
+            | BalanceSource::Coinbase { .. }
+            | BalanceSource::Travix { .. } => {
                 unreachable!("read over HTTP above")
             }
         }

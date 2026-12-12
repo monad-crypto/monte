@@ -120,6 +120,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Kraken | `{"pair": "BTC/USD"}` |
 | Upbit | `{"market": "KRW-BTC"}` |
 | Lighter | `{"market_index": 91}` |
+| Travix | `{"symbol": "BTC-USDC"}` |
 | Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` / `DATABENTO_SCHEMA`; named `DB.EQUSM.<symbol>` for `EQUS.MINI` and `<MIC>.<schema namespace>.<symbol>` (e.g. `XNAS.DBCMBP1.<symbol>`, `XNAS.DBMBP10.<symbol>`, `XNAS.DBMBO.<symbol>`) for single-exchange feeds |
 | HelloTrade | `{"native_id": "BTC"}` |
 | Kuru | `{"market_address": "0x..."}` |

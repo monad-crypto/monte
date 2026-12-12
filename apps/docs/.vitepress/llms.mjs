@@ -176,20 +176,21 @@ function buildOrderedSections(pagesByRel, sidebar) {
     ensureSection(sectionName).push(page);
   };
 
+  const promotedGroups = new Map([
+    ["Signal Library", "Signal Library"],
+    ["Market Data by Venue", "Market Data Venues"],
+    ["Order Entry by Venue", "Order Entry Venues"],
+  ]);
+
   for (const group of sidebar || []) {
-    // Promote the nested "Signal Library" group into its own top-level section
+    // Promote large nested groups into their own top-level sections
     // so llms.txt stays easy to scan.
     for (const item of group.items || []) {
-      if (item.text === "Signal Library" && item.items) {
-        const signalLinks = flattenSidebarLinks([item]);
-        for (const rel of signalLinks) {
-          addPageToSection("Signal Library", rel);
-        }
-      } else {
-        const links = flattenSidebarLinks([item]);
-        for (const rel of links) {
-          addPageToSection(group.text, rel);
-        }
+      const promotedSection = item.items ? promotedGroups.get(item.text) : null;
+      const sectionName = promotedSection || group.text;
+      const links = flattenSidebarLinks([item]);
+      for (const rel of links) {
+        addPageToSection(sectionName, rel);
       }
     }
   }

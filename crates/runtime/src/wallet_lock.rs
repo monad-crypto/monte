@@ -70,6 +70,17 @@ pub fn claim_hyperliquid_account(account: &str) -> Result<(), RuntimeBuildError>
     })
 }
 
+/// Claim Travix wallet `account` for this process until it exits.
+pub fn claim_travix_account(account: &str) -> Result<(), RuntimeBuildError> {
+    let account = account.to_ascii_lowercase();
+    claim_named(&format!("travix-{account}"), |holder| {
+        format!(
+            "Travix account {account} is already trading under {holder}. Each strategy \
+             needs its own account; give this one a separate account or stop the other first."
+        )
+    })
+}
+
 /// Claim Lighter API key `api_key_index` of account `account_index` for this
 /// process until it exits: its transaction nonces are one sender's.
 pub fn claim_lighter_api_key(

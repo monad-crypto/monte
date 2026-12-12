@@ -23,6 +23,7 @@ pub enum SourceExchange {
     Perpl,
     Crystal,
     HelloTrade,
+    Travix,
     /// Uniswap v3 pools, drawn as a book of one-tick levels.
     Univ3,
     /// Uniswap v4 pools, drawn as a book of one-tick levels.
@@ -73,6 +74,7 @@ impl SourceExchange {
             Some(("PERPL", _)) => Self::Perpl,
             Some(("CRYSTAL", _)) => Self::Crystal,
             Some(("HELLOTRADE", _)) => Self::HelloTrade,
+            Some(("TRAVIX", _)) => Self::Travix,
             Some(("UNIV3", _)) => Self::Univ3,
             Some(("UNIV4", _)) => Self::Univ4,
             Some(("UPBIT", _)) => Self::Upbit,
@@ -109,6 +111,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
+            | Self::Travix
             | Self::Upbit
             | Self::DatabentoMbo(_)
             | Self::Other(_) => false,
@@ -139,6 +142,7 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
@@ -161,6 +165,7 @@ impl SourceExchange {
             | Self::Kucoin
             | Self::Lighter
             | Self::Okx
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4 => true,
             Self::AftermathPerps
@@ -194,6 +199,7 @@ impl SourceExchange {
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
@@ -228,6 +234,7 @@ impl SourceExchange {
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
+            | Self::Travix
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit

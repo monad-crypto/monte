@@ -108,6 +108,7 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "BYBIT" if monte_core::is_perp_symbol(symbol) => ("bybit/linear/events", bybit_rules),
         "BYBIT" => ("bybit/spot/events", bybit_rules),
         "COINBASE" => ("coinbase/events", coinbase_rules),
+        "TRAVIX" => ("travix/events", travix_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
@@ -216,6 +217,12 @@ fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
         min_notional: None,
         min_quantity: decimal_field(definition, "min_quantity")?,
     })
+}
+
+/// Whole steps of `quantity_step`, `min_notional`, and `min_quantity`, all
+/// decimal text in Travix's `MarketDefinition`.
+fn travix_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    step_and_min_rules(definition, "quantity_step", "min_quantity", "min_notional")
 }
 
 /// Whole lots of `10^-sz_decimals`. A sidecar written before Hyperliquid

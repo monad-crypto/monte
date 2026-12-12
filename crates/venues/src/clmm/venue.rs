@@ -45,11 +45,15 @@ pub struct ClmmPoolParams {
     pub instrument: InstrumentId,
     pub target: ClmmTarget,
     pub executor: [u8; 20],
+    /// `currency0`'s decimals (pool key order).
     pub base_decimals: u32,
+    /// `currency1`'s decimals (pool key order).
     pub quote_decimals: u32,
     pub fee_pips: u32,
     pub tick_spacing: i32,
     pub range_tick_spacings: u32,
+    /// When true, `currency1` is the named base and `currency0` is the named quote.
+    pub inverted: bool,
 }
 
 impl ClmmPoolParams {
@@ -66,6 +70,21 @@ impl ClmmPoolParams {
             return Err(ExecutionError::new("CLMM fee_pips out of range"));
         }
         Ok(())
+    }
+
+    /// Decimals of the named base (`currency0` when straight, `currency1` when inverted).
+    pub(super) fn named_base_decimals(&self) -> u32 {
+        if self.inverted {
+            self.quote_decimals
+        } else {
+            self.base_decimals
+        }
+    }
+
+    /// Whether a limit order on `side` rests below `currentTick` (100% `currency1`),
+    /// matching `MonteClmmExecutor._isPostOnly`'s `isBuy` parameter.
+    pub(super) fn rests_below_tick(&self, side: Side) -> bool {
+        (side == Side::Buy) ^ self.inverted
     }
 }
 
@@ -207,7 +226,7 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
                 "IOC swaps cannot be post_only".to_owned(),
             )));
         }
-        let raw_qty = human_to_raw(request.quantity, self.params.base_decimals)
+        let raw_qty = human_to_raw(request.quantity, self.params.named_base_decimals())
             .map_err(|e| ExecutionError::rejecting(RejectReason::InvalidSize(e)))?;
         let raw_qty_i128 = i128::try_from(raw_qty).map_err(|_| {
             ExecutionError::rejecting(RejectReason::InvalidSize(
@@ -224,13 +243,16 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
             pre_fee_limit,
             self.params.base_decimals,
             self.params.quote_decimals,
+            self.params.inverted,
         )
         .map_err(|e| ExecutionError::rejecting(RejectReason::InvalidPrice(e)))?;
 
-        let zero_for_one = request.side == Side::Sell;
+        // Straight: Sell pays token0 -> token1 (zero_for_one = true).
+        // Inverted: Buy pays token0 (quote) -> token1 (base) (zero_for_one = true).
+        let zero_for_one = (request.side == Side::Sell) ^ self.params.inverted;
         // v3: positive = exactInput, negative = exactOutput.
         // v4: negative = exactInput, positive = exactOutput.
-        // Sell = exactInput of token0 (base); Buy = exactOutput of token0 (base).
+        // In both orientations, Sell = exactInput of named base and Buy = exactOutput of named base.
         let amount_specified = match (&self.params.target, request.side) {
             (ClmmTarget::V3 { .. }, Side::Sell) | (ClmmTarget::V4 { .. }, Side::Buy) => raw_qty_i128,
             (ClmmTarget::V3 { .. }, Side::Buy) | (ClmmTarget::V4 { .. }, Side::Sell) => -raw_qty_i128,
@@ -285,6 +307,7 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
             self.params.range_tick_spacings,
             self.params.base_decimals,
             self.params.quote_decimals,
+            self.params.inverted,
         )
         .map_err(|e| ExecutionError::rejecting(RejectReason::InvalidPrice(e)))?;
 
@@ -292,12 +315,13 @@ impl<T: ChainTransport> ClmmExecutionVenue<T> {
             request.quantity,
             tick_lower,
             tick_upper,
-            self.params.base_decimals,
+            self.params.named_base_decimals(),
+            self.params.inverted,
         )
         .map_err(|e| ExecutionError::rejecting(RejectReason::InvalidSize(e)))?;
 
         let cloid = self.alloc_cloid();
-        let is_buy = request.side == Side::Buy;
+        let is_buy = self.params.rests_below_tick(request.side);
         let calldata = encode_place_limit(
             &self.params.target,
             tick_lower,
@@ -534,18 +558,20 @@ impl<T: ChainTransport> ExecutionVenue for ClmmExecutionVenue<T> {
             self.params.range_tick_spacings,
             self.params.base_decimals,
             self.params.quote_decimals,
+            self.params.inverted,
         )
         .map_err(|e| ExecutionError::rejecting(RejectReason::InvalidPrice(e)))?;
         let liquidity = liquidity_for_base_quantity(
             request.submit.quantity,
             tick_lower,
             tick_upper,
-            self.params.base_decimals,
+            self.params.named_base_decimals(),
+            self.params.inverted,
         )
         .map_err(|e| ExecutionError::rejecting(RejectReason::InvalidSize(e)))?;
 
         let new_cloid = self.alloc_cloid();
-        let is_buy = request.submit.side == Side::Buy;
+        let is_buy = self.params.rests_below_tick(request.submit.side);
         let calldata = encode_replace_limit(
             &self.params.target,
             old_cloid,

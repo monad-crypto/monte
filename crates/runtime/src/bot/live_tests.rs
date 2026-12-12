@@ -330,6 +330,7 @@ fn consecutive_malformed_envelopes_trigger_shutdown_and_sweep() {
         initial_strategy_mode: None,
         busy_poll: false,
         pin_cpu: None,
+        disable_kuru2_reconcile: false,
     };
     let error = live_loop(&mut runtime, &mut MalformedFeed, &comms, &mut stats, &settings)
         .unwrap_err();
@@ -391,6 +392,7 @@ fn heartbeat_resets_consecutive_malformed_envelope_counter() {
         initial_strategy_mode: None,
         busy_poll: false,
         pin_cpu: None,
+        disable_kuru2_reconcile: false,
     };
     let mut feed = InterruptedMalformedFeed { sent: 0 };
     let summary = live_loop(&mut runtime, &mut feed, &comms, &mut stats, &settings)

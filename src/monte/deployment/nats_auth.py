@@ -74,6 +74,7 @@ RECORDER_NATS_VENUES: dict[str, str] = {
     "lighter_recorder": "lighter",
     "okx_recorder": "okx",
     "perpl_recorder": "perpl",
+    "travix_recorder": "travix",
     "univ3_recorder": "univ3",
     "univ4_recorder": "univ4",
     "upbit_recorder": "upbit",

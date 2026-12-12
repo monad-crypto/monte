@@ -10,6 +10,7 @@ pub mod gas_spent;
 pub mod hex;
 pub mod live;
 pub mod market_definition;
+pub mod multicall;
 pub(crate) mod nonce;
 pub(crate) mod rpc;
 #[cfg(test)]

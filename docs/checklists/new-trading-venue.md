@@ -99,6 +99,12 @@
   failures and recovery, configuration), with what only someone changing
   the adapter needs in a final Implementation Notes section. Add a row to
   that README's venue table, a column in its comparison table, the venue to
-  the venue table in `docs/README.md`, and the venue lists in
+  the venue table in `docs/README.md`, the sidebar in
+  `apps/docs/.vitepress/config.mts`, and the venue lists in
   `docs/operations/live-strategies.md` and
   `docs/reference/config-schema.md`.
+- In the PR description, flag notable design decisions, trade-offs, and
+  exchange-specific quirks (for example, order-entry transport or batching
+  choices, signing or nonce rules, rate limits, reject semantics, reconnect
+  recovery edge cases, and what was checked live) so reviewers do not have to
+  infer them from the diff.

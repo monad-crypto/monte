@@ -24,6 +24,9 @@ pub(crate) struct ClmmMarket {
     pub base_decimals: u32,
     pub quote_decimals: u32,
     pub fees: Fees,
+    /// The pool's price is `currency1` per `currency0`. The book inverts it
+    /// so the named base is `currency1`.
+    pub inverted: bool,
 }
 
 /// How a pool's swaps pay fees, in pips (millionths of the input).

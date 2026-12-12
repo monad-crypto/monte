@@ -75,6 +75,7 @@ fn mon_usdc() -> Univ4Market {
         quote_decimals: 6,
         lp_fee: 500,
         tick_spacing: 10,
+        inverted: false,
     }
 }
 
@@ -311,4 +312,91 @@ fn reconcile_pool_recovers_held_pool_and_holds_on_reset_error() {
     assert!(PoolVenue::<Univ4>::reconcile_pool(
         &market, &mut book, bad_chain, false, 18
     ));
+}
+
+#[test]
+fn expected_instrument_is_parsed_and_enforced() {
+    let json = format!(
+        r#"{{
+            "chain_id": 143,
+            "pool_id": "{POOL}",
+            "currency0": "0x0000000000000000000000000000000000000000",
+            "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+            "fee": 500,
+            "tick_spacing": 10,
+            "hooks": "0x0000000000000000000000000000000000000000",
+            "expected_instrument": "UNIV4.143.MONUSDC_500"
+        }}"#
+    );
+    let entry: RecordedPool = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        entry.expected_instrument.as_deref(),
+        Some("UNIV4.143.MONUSDC_500")
+    );
+    check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", entry.expected_instrument.as_deref())
+        .unwrap();
+    check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", None).unwrap();
+
+    let mismatch = check_expected_instrument(
+        POOL,
+        "UNIV4.143.CBBTCUSDC_500",
+        Some("UNIV4.143.USDCCBBTC_500"),
+    )
+    .unwrap_err();
+    assert!(mismatch.to_string().contains("not expected_instrument"), "{mismatch}");
+
+    assert!(check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", Some("")).is_err());
+    assert!(
+        check_expected_instrument(POOL, "UNIV4.143.MONUSDC_500", Some(" UNIV4.143.MONUSDC_500"))
+            .is_err()
+    );
+
+    let null_json = format!(
+        r#"{{
+            "chain_id": 143,
+            "pool_id": "{POOL}",
+            "currency0": "0x0000000000000000000000000000000000000000",
+            "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+            "fee": 500,
+            "tick_spacing": 10,
+            "hooks": "0x0000000000000000000000000000000000000000",
+            "expected_instrument": null
+        }}"#
+    );
+    assert!(serde_json::from_str::<RecordedPool>(&null_json).is_err());
+}
+
+#[test]
+fn from_definition_propagates_inverted_flag() {
+    let usdc = "0x754704bc059f8c67012fed69bc8a327a5aafb603";
+    let cbbtc = "0xd18b7ec58cdf4876f6afebd3ed1730e4ce10414b";
+    let key = PoolKey {
+        currency0: parse_address(usdc).unwrap(),
+        currency1: parse_address(cbbtc).unwrap(),
+        fee: 500,
+        tick_spacing: 10,
+        hooks: [0; 20],
+    };
+    let def = definition::resolve(
+        143,
+        monte_venues::univ4::MONAD_POOL_MANAGER,
+        &key,
+        &monte_venues::evm::market_definition::Token {
+            address: usdc.to_owned(),
+            symbol: "USDC".to_owned(),
+            decimals: 6,
+        },
+        &monte_venues::evm::market_definition::Token {
+            address: cbbtc.to_owned(),
+            symbol: "cbBTC".to_owned(),
+            decimals: 8,
+        },
+    )
+    .unwrap();
+    assert!(def.inverted);
+    let market = Univ4Market::from_definition(&def).unwrap();
+    assert!(market.inverted);
+    assert!(market.clmm().inverted);
+    assert_eq!(market.instrument, "UNIV4.143.CBBTCUSDC_500");
+    assert_eq!((market.base_decimals, market.quote_decimals), (6, 8));
 }

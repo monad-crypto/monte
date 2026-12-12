@@ -190,36 +190,8 @@ pub const DEFAULT_PRIVATE_KEY_ENV: &str = "STRATEGY_PRIVATE_KEY";
 
 /// How a venue uses its signing key, which decides what else may sign with
 /// the same key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyUse {
-    /// Sends its own transactions, numbered from the key's account nonce:
-    /// Crystal, Perpl, and KURU2 with `order_entry` `direct`. A second sender
-    /// on the key would take its nonces, and Perpl and Crystal stop when the
-    /// nonce moves under them.
-    AccountNonce,
-    /// Signs Kuru Relay intents, numbered by the key's own intent nonce on
-    /// the trading wallet, and sends no transaction: KURU2 through Relay. Its
-    /// account nonce never moves.
-    RelayIntents,
-    /// Signs for an off-chain venue (HelloTrade, Hyperliquid, Lighter), whose
-    /// signing nonces are not checked against the others; it shares its key
-    /// with nothing.
-    Unshared,
-}
-
-impl KeyUse {
-    /// Whether venues using one key in these ways can share it: at most one
-    /// of them moves the account nonce, at most one signs Relay intents (two
-    /// would interleave intent nonces and each other's would revert), and
-    /// none is [`KeyUse::Unshared`] unless it is alone.
-    pub fn can_share(uses: &[KeyUse]) -> bool {
-        let count = |kind| uses.iter().filter(|&&used| used == kind).count();
-        uses.len() <= 1
-            || (count(KeyUse::Unshared) == 0
-                && count(KeyUse::AccountNonce) <= 1
-                && count(KeyUse::RelayIntents) <= 1)
-    }
-}
+mod key_use;
+pub use key_use::KeyUse;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
@@ -239,6 +211,7 @@ pub enum VenueConfig {
     Perpl(PerplVenueConfig),
     Binance(BinanceVenueConfig),
     Bybit(BybitVenueConfig),
+    Travix(TravixVenueConfig),
     Univ3(Univ3VenueConfig),
     Univ4(Univ4VenueConfig),
 }
@@ -273,6 +246,7 @@ impl<'de> Deserialize<'de> for VenueConfig {
             "Perpl" => serde_json::from_value(body).map(Self::Perpl),
             "Binance" => serde_json::from_value(body).map(Self::Binance),
             "Bybit" => serde_json::from_value(body).map(Self::Bybit),
+            "Travix" => serde_json::from_value(body).map(Self::Travix),
             "Univ3" => serde_json::from_value(body).map(Self::Univ3),
             "Univ4" => serde_json::from_value(body).map(Self::Univ4),
             other => return Err(de::Error::custom(format!("unknown venue type {other}"))),
@@ -328,6 +302,7 @@ impl VenueConfig {
             Self::Perpl(_) => "Perpl",
             Self::Binance(_) => "Binance",
             Self::Bybit(_) => "Bybit",
+            Self::Travix(_) => "Travix",
             Self::Univ3(_) => "Univ3",
             Self::Univ4(_) => "Univ4",
         }
@@ -347,6 +322,7 @@ impl VenueConfig {
             Self::Perpl(config) => config.instrument.as_ref(),
             Self::Binance(config) => config.instrument.as_ref(),
             Self::Bybit(config) => config.instrument.as_ref(),
+            Self::Travix(config) => config.instrument.as_ref(),
             Self::Univ3(config) => config.instrument.as_ref(),
             Self::Univ4(config) => config.instrument.as_ref(),
         }
@@ -373,7 +349,8 @@ impl VenueConfig {
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Lighter(_)
-            | Self::Perpl(_) => None,
+            | Self::Perpl(_)
+            | Self::Travix(_) => None,
         }
     }
 
@@ -412,7 +389,8 @@ impl VenueConfig {
             | Self::Okx(_)
             | Self::Binance(_)
             | Self::Bybit(_)
-            | Self::Coinbase(_) => KeyUse::Unshared,
+            | Self::Coinbase(_)
+            | Self::Travix(_) => KeyUse::Unshared,
         }
     }
 
@@ -429,6 +407,7 @@ impl VenueConfig {
             Self::Okx(_) | Self::Binance(_) | Self::Bybit(_) => None,
             Self::Coinbase(config) => config.private_key_env.as_deref(),
             Self::Perpl(config) => config.private_key_env.as_deref(),
+            Self::Travix(config) => config.private_key_env.as_deref(),
             Self::Univ3(config) => config.private_key_env.as_deref(),
             Self::Univ4(config) => config.private_key_env.as_deref(),
         }
@@ -448,6 +427,7 @@ impl VenueConfig {
             Self::Perpl(config) => config.tick_size,
             Self::Binance(config) => config.tick_size,
             Self::Bybit(config) => config.tick_size,
+            Self::Travix(config) => config.tick_size,
             Self::Univ3(config) => config.tick_size,
             Self::Univ4(config) => config.tick_size,
         }
@@ -526,6 +506,13 @@ impl VenueConfig {
     pub fn as_bybit(&self) -> Option<&BybitVenueConfig> {
         match self {
             Self::Bybit(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn as_travix(&self) -> Option<&TravixVenueConfig> {
+        match self {
+            Self::Travix(config) => Some(config),
             _ => None,
         }
     }
@@ -870,6 +857,9 @@ pub enum LighterNetworkConfig {
     Mainnet,
     Testnet,
 }
+
+mod travix;
+pub use travix::{TravixNetworkConfig, TravixVenueConfig};
 
 /// Default environment variables holding an OKX venue's API credentials.
 pub const DEFAULT_OKX_API_KEY_ENV: &str = "OKX_API_KEY";
