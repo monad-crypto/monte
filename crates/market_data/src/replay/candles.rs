@@ -2,7 +2,7 @@
 //! The declared range detects truncated files, including a missing final row.
 
 use anyhow::{Context, Result, ensure};
-use monte_core::{Candle, InstrumentId, wall_timestamp_ns};
+use monte_core::{Candle, InstrumentId};
 use serde::Deserialize;
 use std::io::{BufRead, Lines};
 
@@ -31,10 +31,9 @@ impl<R: BufRead> CandleReader<R> {
             !series.instrument.as_str().is_empty()
                 && series.interval_ns > 0
                 && series.start_ns < series.end_ns
-                && series.end_ns <= wall_timestamp_ns()
                 && series.start_ns.is_multiple_of(series.interval_ns)
                 && series.end_ns.is_multiple_of(series.interval_ns),
-            "expected an aligned, nonempty range of closed candles"
+            "expected an aligned, nonempty candle range"
         );
         Ok(Self {
             next_ns: series.start_ns,

@@ -57,7 +57,7 @@ impl CandleSimulator {
         candle: &Candle,
         target_at_close: Option<f64>,
     ) -> Result<CandleResult, &'static str> {
-        let quantity = if candle.volume > 0.0 {
+        let quantity = if candle.volume > 0.0 && self.pending_quantity != 0.0 {
             self.pending_quantity
         } else {
             0.0
@@ -132,12 +132,9 @@ mod tests {
     fn empty_intervals_have_no_fill_and_supply_no_capacity() {
         let mut sim = CandleSimulator::new(0., 0., 1.).unwrap();
         for volume in [3., 0., 3.] {
-            assert_eq!(
-                sim.on_candle(&bar(100., 100., volume), Some(1.))
-                    .unwrap()
-                    .position,
-                0.
-            );
+            let result = sim.on_candle(&bar(100., 100., volume), Some(-1.)).unwrap();
+            assert_eq!(result.position, 0.);
+            assert_eq!(result.fill_quantity.to_string(), "0");
         }
         assert!(CandleSimulator::new(-1., 0., 1.).is_err());
         assert!(CandleSimulator::new(0., 100., 1.).is_err());

@@ -36,7 +36,11 @@ const RESULT_COLUMNS: &str =
 
 /// Run candle replay with the same registry for validation and evaluation.
 pub fn run_cli(args: impl IntoIterator<Item = OsString>, registry: &SignalRegistry) -> Result<()> {
-    let path = args.into_iter().next().context("expected a candle file")?;
+    let mut args = args.into_iter();
+    let path = args.next().context("expected a candle file")?;
+    if let Some(extra) = args.next() {
+        anyhow::bail!("unexpected argument {extra:?}");
+    }
     let config: Config = serde_json::from_reader(io::stdin().lock())?;
     let mut reader = CandleReader::new(BufReader::new(File::open(path)?))?;
     let instrument = reader.series().instrument.clone();

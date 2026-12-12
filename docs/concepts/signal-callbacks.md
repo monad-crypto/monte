@@ -173,6 +173,10 @@ packet-tail shape:
 - **Several intervals interleave** as described in
   [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks), which also
   covers what each tick does in the strategy.
+- **[Candle replay](../core-workflow/candle-replay.md)** resets `TimeClock`
+  and advances `PreviousPacket` together after sampling. If a custom Signal
+  needs to see the clock reset, implement `on_after_packet_signal_changed`.
+  The reset does not trigger `on_signal_update` or `on_signal_valid_update`.
 
 ## Event Time
 
@@ -182,6 +186,7 @@ as `ctx.now_ns()` in callbacks and `MarketDataEngine::now_ns()` outside.
 - **Outside live trading, only these set it:**
   - `MarketDataEngine::on_update_into`, from each update's timestamp.
   - `on_time_clock`, from the clock event's timestamp.
+  - candle replay, from the exclusive end of each candle.
   - signal sampling, from each `ClockSampler` tick, through
     `MarketDataEngine::set_now_ns`.
 - **It is event time, not the wall clock.** It holds one value from a
