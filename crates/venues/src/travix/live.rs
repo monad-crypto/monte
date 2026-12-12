@@ -600,12 +600,8 @@ impl Session {
             Some("channel_data") => {}
             _ => return None,
         }
-        let Some(channel) = msg.get("channel").and_then(Value::as_str) else {
-            return None;
-        };
-        let Some(contents) = msg.get("contents") else {
-            return None;
-        };
+        let channel = msg.get("channel").and_then(Value::as_str)?;
+        let contents = msg.get("contents")?;
         let now = now_timestamp_ns();
 
         if channel.starts_with("v1_orders/") {
