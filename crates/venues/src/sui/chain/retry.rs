@@ -4,7 +4,7 @@
 //! flight, and the same request succeeds moments later. Only such transient
 //! failures ([`FeedError::is_transient`]) are retried: any other error is
 //! returned at once, since asking again would fail the same way.
-use crate::FeedError;
+use crate::sui::chain::FeedError;
 use std::time::Duration;
 
 /// Exponential backoff: wait `initial`, then twice as long each time up to

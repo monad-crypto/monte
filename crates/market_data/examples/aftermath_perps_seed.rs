@@ -28,8 +28,8 @@ use monte_market_data::aftermath_perps::events::{
     EVENTS_MODULE, MarketId, PerpsEvent, decode_event, order_price_raw, order_side, raw_to_f64,
 };
 use monte_market_data::aftermath_perps::seed::{BookSeed, read_seed};
-use monte_sui_chain::objects::{MAINNET_GRAPHQL, ObjectReader};
-use monte_sui_chain::{CheckpointEvents, CheckpointFeed};
+use monte_venues::sui::chain::objects::{MAINNET_GRAPHQL, ObjectReader};
+use monte_venues::sui::chain::{CheckpointEvents, CheckpointFeed};
 
 /// Other readers share the public endpoints' rate limit.
 const DEFAULT_IN_FLIGHT: usize = 2;

@@ -15,7 +15,7 @@
 //! - [`adapter`]: monte's order requests in, order events out.
 //!
 //! This module only builds transactions and reads their outcomes. Signing,
-//! gas, transaction simulation, and the gated submit are `monte-sui-exec`'s.
+//! gas, transaction simulation, and the gated submit are `crate::sui::exec`'s.
 
 pub mod aborts;
 pub mod adapter;

@@ -8,8 +8,14 @@ license.workspace = true
 [dependencies]
 monte-core.workspace = true
 monte-execution.workspace = true
-monte-sui-chain.workspace = true
-monte-sui-exec.workspace = true
+# Sui gRPC / BCS / signing (pinned exactly: signing code is reviewed against these versions).
+sui-rpc = "=0.5.0"
+sui-sdk-types = { version = "=0.5.0", features = ["serde", "hash"] }
+sui-crypto = { version = "=0.5.0", default-features = false, features = ["ed25519", "mldsa65", "bech32"] }
+bcs = "0.1.6"
+rand_core = "0.6"
+tonic = "0.14"
+prost-types = "0.14"
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
@@ -36,6 +42,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 monte-actors.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }
 
 [lints]
 workspace = true

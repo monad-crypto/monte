@@ -12,14 +12,14 @@
 
 use super::contracts::Deployment;
 use monte_execution::RejectReason;
-use monte_sui_exec::{ExecutionFailure, MoveAbort};
+use crate::sui::exec::{ExecutionFailure, MoveAbort};
 use std::str::FromStr;
 
 fn from_the_venue(deployment: &Deployment, abort: &MoveAbort) -> bool {
     abort
         .package
         .as_deref()
-        .and_then(|package| monte_sui_exec::Address::from_str(package).ok())
+        .and_then(|package| crate::sui::exec::Address::from_str(package).ok())
         .is_some_and(|package| {
             package == deployment.call_package || package == deployment.type_package
         })
@@ -119,7 +119,7 @@ pub fn is_missing_order(failure: &ExecutionFailure) -> bool {
             && abort
                 .package
                 .as_deref()
-                .and_then(|package| monte_sui_exec::Address::from_str(package).ok())
+                .and_then(|package| crate::sui::exec::Address::from_str(package).ok())
                 == Some(MISSING_ORDER_PACKAGE)
     })
 }
@@ -141,15 +141,15 @@ pub fn is_missing_position(failure: &ExecutionFailure) -> bool {
             && abort
                 .package
                 .as_deref()
-                .and_then(|package| monte_sui_exec::Address::from_str(package).ok())
-                == Some(monte_sui_exec::Address::from_static("0x2"))
+                .and_then(|package| crate::sui::exec::Address::from_str(package).ok())
+                == Some(crate::sui::exec::Address::from_static("0x2"))
     })
 }
 
 /// Simulated on mainnet (2026-12-09): `cancel_orders` of an order ID that
 /// does not rest aborted in `ordered_map::remove_from_leaf` of this package
 /// with [`MISSING_ORDER_CODE`].
-pub const MISSING_ORDER_PACKAGE: monte_sui_exec::Address = monte_sui_exec::Address::from_static(
+pub const MISSING_ORDER_PACKAGE: crate::sui::exec::Address = crate::sui::exec::Address::from_static(
     "0xf453864f39b7c6122551f665d4fe961b8625853cf89bcae55be4b3b99e848126",
 );
 pub const MISSING_ORDER_MODULE: &str = "ordered_map";

@@ -35,7 +35,7 @@ pub(crate) use crate::onchain::{
 use anyhow::{Result, bail, ensure};
 use apache_avro::types::Value as AvroValue;
 use monte_engine::MarketDataUpdate;
-use monte_sui_chain::{ChainEvent, CheckpointEvents};
+use monte_venues::sui::chain::{ChainEvent, CheckpointEvents};
 use std::path::Path;
 
 /// The incremental row field holding the sequence number of the row's

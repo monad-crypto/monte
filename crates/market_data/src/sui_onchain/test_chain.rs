@@ -14,7 +14,7 @@ use apache_avro::{Reader, Schema, types::Value as AvroValue};
 use monte_core::Side;
 use monte_engine::MarketDataUpdate;
 use monte_feed::TradeUpdate;
-use monte_sui_chain::{ChainEvent, CheckpointEvents};
+use monte_venues::sui::chain::{ChainEvent, CheckpointEvents};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;

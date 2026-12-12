@@ -28,8 +28,8 @@
 
 use super::contracts::{BuilderCode, Deployment, Market, TradingAccount};
 use monte_core::Side;
-use monte_sui_exec::ptb::nested;
-use monte_sui_exec::{Address, Argument, MoveTarget, Ptb, PtbError, SharedObject, TypeTag};
+use crate::sui::exec::ptb::nested;
+use crate::sui::exec::{Address, Argument, MoveTarget, Ptb, PtbError, SharedObject, TypeTag};
 
 /// The Sui clock, a shared object at a fixed address.
 const CLOCK: SharedObject = SharedObject {
@@ -457,8 +457,8 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::aftermath_perps::order_entry::contracts::CapabilityRole;
-    use monte_sui_exec::ProgrammableTransaction;
-    use monte_sui_exec::sui_sdk_types::{Command, Input, SharedInput};
+    use crate::sui::exec::ProgrammableTransaction;
+    use crate::sui::exec::sui_sdk_types::{Command, Input, SharedInput};
 
     fn calls(programmable: &ProgrammableTransaction) -> Vec<String> {
         programmable
@@ -475,7 +475,7 @@ mod tests {
     fn move_call(
         programmable: &ProgrammableTransaction,
         index: usize,
-    ) -> &monte_sui_exec::sui_sdk_types::MoveCall {
+    ) -> &crate::sui::exec::sui_sdk_types::MoveCall {
         match &programmable.commands[index] {
             Command::MoveCall(call) => call,
             other => panic!("command {index} is {other:?}"),
@@ -483,7 +483,7 @@ mod tests {
     }
 
     fn pure<T: serde::Serialize>(value: &T) -> Input {
-        Input::Pure(monte_sui_exec::bcs::to_bytes(value).unwrap())
+        Input::Pure(crate::sui::exec::bcs::to_bytes(value).unwrap())
     }
 
     fn shared(object: SharedObject, mutable: bool) -> Input {

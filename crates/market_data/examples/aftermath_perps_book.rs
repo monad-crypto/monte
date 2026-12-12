@@ -29,7 +29,7 @@ use monte_market_data::aftermath_perps::book::{Anomaly, Applied, PerpsBook};
 use monte_market_data::aftermath_perps::events::{
     EVENTS_MODULE, MarketId, PerpsEvent, decode_event, raw_to_f64,
 };
-use monte_sui_chain::{CheckpointEvents, CheckpointFeed};
+use monte_venues::sui::chain::{CheckpointEvents, CheckpointFeed};
 
 /// A public full node answers 429 well below this many requests at once.
 const DEFAULT_IN_FLIGHT: usize = 3;
@@ -207,7 +207,7 @@ impl Run {
     }
 }
 
-fn fixture_line(checkpoint: &CheckpointEvents, event: &monte_sui_chain::ChainEvent) -> String {
+fn fixture_line(checkpoint: &CheckpointEvents, event: &monte_venues::sui::chain::ChainEvent) -> String {
     serde_json::json!({
         "checkpoint": checkpoint.sequence,
         "timestampMs": checkpoint.timestamp_ms,

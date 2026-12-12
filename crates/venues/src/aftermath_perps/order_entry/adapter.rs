@@ -4,7 +4,7 @@
 //! The adapter does no I/O. [`AftermathPerpsOrderEntry::build`] turns a
 //! strategy cycle's requests into one programmable transaction, refusing
 //! locally what the venue would refuse; the caller signs it and runs it
-//! through `monte-sui-exec`; then [`AftermathPerpsOrderEntry::executed`],
+//! through `crate::sui::exec`; then [`AftermathPerpsOrderEntry::executed`],
 //! [`AftermathPerpsOrderEntry::failed`], or
 //! [`AftermathPerpsOrderEntry::not_sent`] turns what happened into events.
 //! A submit with no definite answer produces no events: reconcile the
@@ -65,7 +65,7 @@ use monte_execution::{
     CancelOrderRequest, FillLiquidity, OrderEvent, OrderRequest, RejectReason, Replacement,
     SubmitOrderRequest,
 };
-use monte_sui_exec::{Execution, ExecutionFailure, ProgrammableTransaction, Ptb, PtbError};
+use crate::sui::exec::{Execution, ExecutionFailure, ProgrammableTransaction, Ptb, PtbError};
 use std::collections::{HashMap, HashSet};
 
 /// Why an invalid order-type combination (such as post-only IOC) is refused.
@@ -896,8 +896,8 @@ mod tests {
     };
     use monte_core::{ActorId, Side, VenueOrderId};
     use monte_execution::{RejectKind, ReplaceOrderRequest};
-    use monte_sui_exec::Event;
-    use monte_sui_exec::sui_sdk_types::{Command, Input};
+    use crate::sui::exec::Event;
+    use crate::sui::exec::sui_sdk_types::{Command, Input};
 
     const INSTRUMENT: &str = "AFTERMATH_PERPS:TEST-PERP";
     const NOW_MS: u64 = 1_796_792_537_381;
@@ -976,7 +976,7 @@ mod tests {
     }
 
     fn pure<T: serde::Serialize>(value: &T) -> Input {
-        Input::Pure(monte_sui_exec::bcs::to_bytes(value).unwrap())
+        Input::Pure(crate::sui::exec::bcs::to_bytes(value).unwrap())
     }
 
     fn calls(batch: &Batch) -> Vec<String> {
@@ -1836,7 +1836,7 @@ mod tests {
             checkpoint: Some(500),
             timestamp_ms: Some(NOW_MS),
             failure: None,
-            gas: monte_sui_exec::GasUsed {
+            gas: crate::sui::exec::GasUsed {
                 computation_cost: 100_000,
                 storage_cost: 0,
                 storage_rebate: 0,
@@ -1904,7 +1904,7 @@ mod tests {
             checkpoint: Some(100),
             timestamp_ms: Some(NOW_MS),
             failure: None,
-            gas: monte_sui_exec::GasUsed {
+            gas: crate::sui::exec::GasUsed {
                 computation_cost: 100_000,
                 storage_cost: 0,
                 storage_rebate: 0,

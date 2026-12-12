@@ -32,8 +32,8 @@ use super::ids::order_side;
 use super::units::{raw_to_f64, snap_price, snap_size};
 use base64::Engine;
 use monte_core::Side;
-use monte_sui_exec::sui_sdk_types::{Argument, Command, Input};
-use monte_sui_exec::{
+use crate::sui::exec::sui_sdk_types::{Argument, Command, Input};
+use crate::sui::exec::{
     Address, Execution, Executor, GasPaymentSource, GasSettings, GrpcTransport, Json,
     ProgrammableTransaction, Ptb, SimulateError, SubmitPolicy, Transaction, TransactionKind,
     Transport, ValidDuring, assemble, bcs,
@@ -539,7 +539,7 @@ fn simulate_orders_on_a_live_market() {
         // unanswered submit can be resolved in seconds instead of at the end
         // of the epoch.
         let mut bounded = proof.transaction(proof.place(&[far_ask]));
-        if let monte_sui_exec::TransactionExpiration::ValidDuring { max_timestamp, .. } =
+        if let crate::sui::exec::TransactionExpiration::ValidDuring { max_timestamp, .. } =
             &mut bounded.expiration
         {
             let now_s = std::time::SystemTime::now()

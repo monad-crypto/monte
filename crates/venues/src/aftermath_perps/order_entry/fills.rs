@@ -7,7 +7,7 @@ use super::ids::{order_price, order_side};
 use crate::aftermath_perps::definition::raw_to_f64;
 use monte_core::{InternalOrderId, Timestamp};
 use monte_execution::{FillLiquidity, OrderEvent};
-use monte_sui_exec::Execution;
+use crate::sui::exec::Execution;
 
 pub(super) struct TakerFill {
     pub(super) fill_id: String,

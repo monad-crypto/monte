@@ -9,7 +9,7 @@
 //! bit-packing helpers in [`super::ids`] are shared with
 //! `crates/market_data/src/aftermath_perps/`.
 
-use monte_sui_exec::bcs;
+use crate::sui::exec::bcs;
 use serde::Deserialize;
 
 /// An order's remaining size now rests on the book.

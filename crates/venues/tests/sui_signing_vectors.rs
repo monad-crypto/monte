@@ -16,8 +16,8 @@
 //! - the signature: Ed25519 over the signing digest, and its wire form
 //!   `0x00 || signature || public key`.
 
-use monte_sui_exec::sui_sdk_types::SimpleSignature;
-use monte_sui_exec::{
+use monte_venues::sui::exec::sui_sdk_types::SimpleSignature;
+use monte_venues::sui::exec::{
     Address, Digest, Ed25519Signer, GasPaymentSource, GasSettings, MoveTarget, ObjectReference,
     Ptb, Signer, Transaction, UserSignature, ValidDuring, assemble, transaction_bytes,
 };

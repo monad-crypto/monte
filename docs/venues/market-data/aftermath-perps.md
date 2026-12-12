@@ -16,11 +16,11 @@ On-chain order-by-order perpetuals feed for Aftermath Perpetuals on Sui mainnet,
 
 ::: warning Watch out
 - **Expired orders stay on-chain until touched:** Aftermath does not emit a cancel when an order's `expiration_timestamp_ms` passes. An expired order remains in the on-chain book (and in this feed) until a match removes it — arriving as a `FilledMakerOrders` entry with `filled_size == 0` (also used for expire-maker self-trade prevention) rather than a `CanceledOrder`, printing no trade. A top-of-book quote can therefore be an unfillable expired order.
-- **Pre-checkpoint streaming is not live yet:** `SUI_FEED_MODE=executed` (`AftermathExecutedFeed` in `monte-sui-chain`) currently returns `FeedError::NotYetAvailable` rather than falling back silently. Live market data and passive fill ingestion currently run on finalized Sui gRPC v2 checkpoints (~225 ms cadence); recorders never connect directly to Sui validators.
+- **Pre-checkpoint streaming is not live yet:** `SUI_FEED_MODE=executed` (`AftermathExecutedFeed` in `monte_venues::sui::chain`) currently returns `FeedError::NotYetAvailable` rather than falling back silently. Live market data and passive fill ingestion currently run on finalized Sui gRPC v2 checkpoints (~225 ms cadence); recorders never connect directly to Sui validators.
 - **Funding rows omit index/mark prices today:** `UpdatedFunding` and `SettledFunding` archive cumulative funding rates and per-account settlements to the `funding` stream, while `index_price_e9` and `mark_price_e9` are currently `null`.
 :::
 
-Shared on-chain recording behavior (modes, windows, snapshots, resume): [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md). On-chain B+ tree seeding details: [Aftermath Perps Book Seed](aftermath-perps-seed.md). Order entry: [Aftermath Perps Order Entry](../order-entry/aftermath-perps.md).
+Shared on-chain recording behavior (modes, windows, snapshots, resume): [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md). Order entry: [Aftermath Perps Order Entry](../order-entry/aftermath-perps.md).
 
 ## How the Feed Works
 
@@ -75,9 +75,35 @@ Book-building rules (`SourceExchange::AftermathPerps`):
 
 ### Seeding
 
-- **On-chain B+ tree walk by default:** with `AFPERPS_SEED_FROM_CHAIN=true` (the default), the recorder walks each market's on-chain B+ tree over Sui GraphQL at checkpoint `start - 1` before applying events, and writes a full `orderbook_snapshots` row every minute. See [Aftermath Perps Book Seed](aftermath-perps-seed.md) for the Move object layout, consistency checks, and verification tool.
+- **On-chain B+ tree walk by default:** with `AFPERPS_SEED_FROM_CHAIN=true` (the default), the recorder walks each market's on-chain B+ tree over Sui GraphQL (`object(address:, atCheckpoint:)`) at checkpoint `start - 1` before applying events, and writes a full `orderbook_snapshots` row every minute. Every read targets the same checkpoint so the tree cannot be torn across transactions (Sui gRPC cannot read historical dynamic fields by checkpoint). An inconsistent seed is retried up to three times before failing.
 - **Snapshot fallback & empty-start guard:** if chain seeding is disabled (`AFPERPS_SEED_FROM_CHAIN=false`), the recorder recovers from the newest archived snapshot; starting with an empty book requires `ALLOW_EMPTY_BOOK_START=true`.
 - **Replay:** `HistoricalMarketDataReader` resolves `AFPERPS.<SYMBOL>` from segment headers, seeds from the newest `orderbook_snapshots` row at or before the start time, and replays `order_events` from checkpoints strictly after the snapshot through the same `PerpsBook` and `normalize` functions as the live recorder.
+
+::: details On-chain B+ Tree Layout, Consistency Checks & Zero-Size Removals
+Each side of a `clearing_house::ClearingHouse` orderbook is an `ordered_map::Map<orderbook::Order>` B+ tree (package `0xf453864f39b7c6122551f665d4fe961b8625853cf89bcae55be4b3b99e848126`) keyed by `u128` order ID:
+
+| Object | How it is reached | What it holds |
+| --- | --- | --- |
+| `clearing_house::ClearingHouse` | The market's object ID | `orderbook: Orderbook { id, counter, best_ask_price, best_bid_price }` as its last field |
+| `ordered_map::Map<orderbook::Order>` | Dynamic object field of `orderbook.id` (`keys::AsksMapKey` / `keys::BidsMapKey`) | Side header: `size`, `root`, `first`, and tree fan-out limits |
+| `ordered_map::Branch` | Dynamic field of the map, keyed by `u64` node ID | `keys: vector<u128>`, `kids: vector<u64>` |
+| `ordered_map::Leaf<orderbook::Order>` | Dynamic field of the map, keyed by `u64` node ID | `keys_vals: vector<Pair { key: u128, val: Order }>`, `next: u64` |
+
+The seed reader (`crates/market_data/src/aftermath_perps/seed.rs` on `crates/venues/src/sui/chain/objects.rs`) walks from `root` via `multiGetDynamicFields` and refuses a seed if any check fails:
+- No map or node version exceeds the clearing house's version.
+- Each map yields exactly `size` orders in strictly ascending order ID, within branch bounds and on the expected side.
+- Leaves chain from `first` to `next == 0` in walk order.
+- Best bid/ask match `best_bid_price` / `best_ask_price`, and no order ID counter exceeds `Orderbook.counter`.
+
+Zero-size `FilledMakerOrders` removals (`filled_size == 0`, `remaining_size == 0`, no `CanceledOrder` emitted) carry `cancelation_reason` from `clearing_house::process_fill_maker` (which tests expiry before account, so count self-matches by comparing maker and taker accounts rather than reason code):
+
+| Reason | Meaning |
+| --- | --- |
+| `4` | Reduce-only resting order clipped to maker's position |
+| `5` | Resting order's `expiration_timestamp_ms` has passed |
+| `6` | Resting order belongs to taker's own account (not expired) |
+| `7` | Maker fill restored due to bad debt |
+:::
 
 ## Recording and Development
 
@@ -155,8 +181,16 @@ cargo run -p monte-market-data --example aftermath_perps_book -- \
     https://fullnode.mainnet.sui.io:443 --last 2000
 ```
 
+Verify chain seeding end-to-end (seed at checkpoint N, replay `--count` checkpoints, re-seed, and require identical books):
+
+```sh
+cargo run -p monte-market-data --example aftermath_perps_seed -- \
+    https://fullnode.mainnet.sui.io:443 --count 300 \
+    --market 0x05b5c3bea84c4b8f33cf592d899008336dcbae8c9c6c75b2f8e7b8f7878744c1
+```
+
 List the event types in one checkpoint:
 
 ```sh
-cargo run -p monte-sui-chain --example checkpoint_events -- "$SUI_GRPC_URL" "$CHECKPOINT"
+cargo run -p monte-venues --example sui_checkpoint_events -- "$SUI_GRPC_URL" "$CHECKPOINT"
 ```

@@ -16,10 +16,10 @@
 //! [`Executor::submit`] can make one, and only after the policy, the gas
 //! limits, and every signature have been checked.
 
-use crate::gas::{GasError, GasLimits};
-use crate::outcome::{Execution, ExecutionFailure, Malformed};
-use crate::transport::Transport;
-use crate::tx::last_valid_epoch;
+use crate::sui::exec::gas::{GasError, GasLimits};
+use crate::sui::exec::outcome::{Execution, ExecutionFailure, Malformed};
+use crate::sui::exec::transport::Transport;
+use crate::sui::exec::tx::last_valid_epoch;
 use std::fmt;
 use std::time::Duration;
 use sui_crypto::{SuiVerifier, UserSignatureVerifier};
@@ -32,17 +32,17 @@ use tonic::{Code, Status};
 /// build one. The type itself is public:
 ///
 /// ```
-/// let _ = std::mem::size_of::<monte_sui_exec::SubmitPermit>();
+/// let _ = std::mem::size_of::<monte_venues::sui::exec::SubmitPermit>();
 /// ```
 ///
 /// but neither of these compiles:
 ///
 /// ```compile_fail
-/// let permit = monte_sui_exec::SubmitPermit { _cleared: () };
+/// let permit = monte_venues::sui::exec::SubmitPermit { _cleared: () };
 /// ```
 ///
 /// ```compile_fail
-/// let permit = monte_sui_exec::SubmitPermit::new();
+/// let permit = monte_venues::sui::exec::SubmitPermit::new();
 /// ```
 #[derive(Debug)]
 pub struct SubmitPermit {
@@ -316,7 +316,7 @@ impl<T: Transport> Executor<T> {
     }
 
     /// Read the current Sui epoch and reference gas price from the transport.
-    pub async fn epoch(&mut self) -> Result<crate::EpochInfo, Status> {
+    pub async fn epoch(&mut self) -> Result<crate::sui::exec::EpochInfo, Status> {
         self.transport.epoch().await
     }
 
@@ -459,8 +459,8 @@ impl<T: Transport> Executor<T> {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::SubmitPermit;
-    use crate::outcome::testing::executed;
-    use crate::transport::{EpochInfo, ObjectInfo, Transport};
+    use crate::sui::exec::outcome::testing::executed;
+    use crate::sui::exec::transport::{EpochInfo, ObjectInfo, Transport};
     use std::collections::VecDeque;
     use sui_rpc::proto::sui::rpc::v2 as proto;
     use sui_sdk_types::{Address, Digest, Transaction, UserSignature};
@@ -567,11 +567,11 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
-    use crate::gas::GasLimits;
-    use crate::outcome::testing::{executed, move_abort};
-    use crate::ptb::Ptb;
-    use crate::signer::{Ed25519Signer, Signer};
-    use crate::tx::{GasPaymentSource, GasSettings, ValidDuring, assemble};
+    use crate::sui::exec::gas::GasLimits;
+    use crate::sui::exec::outcome::testing::{executed, move_abort};
+    use crate::sui::exec::ptb::Ptb;
+    use crate::sui::exec::signer::{Ed25519Signer, Signer};
+    use crate::sui::exec::tx::{GasPaymentSource, GasSettings, ValidDuring, assemble};
     use sui_sdk_types::Digest;
 
     /// A fixed, public test seed. It holds nothing and must never be funded.
@@ -921,7 +921,7 @@ mod tests {
 
     #[tokio::test]
     async fn submit_verifies_mldsa65_and_hybrid_multisig_signatures() {
-        use crate::signer::{HybridPqMultisigSigner, MlDsa65Signer};
+        use crate::sui::exec::signer::{HybridPqMultisigSigner, MlDsa65Signer};
 
         let pq = MlDsa65Signer::from_seed([0x22; 32]);
         let hybrid = HybridPqMultisigSigner::new(
@@ -984,7 +984,7 @@ mod tests {
 
     #[tokio::test]
     async fn submit_accepts_aliased_mldsa65_signer_only_when_alias_is_configured() {
-        use crate::signer::MlDsa65Signer;
+        use crate::sui::exec::signer::MlDsa65Signer;
 
         let existing_sender = Address::new([0xAA; 32]);
         let pq_alias = MlDsa65Signer::from_seed([0x44; 32]).with_sender_address(existing_sender);

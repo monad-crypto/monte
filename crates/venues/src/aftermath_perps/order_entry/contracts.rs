@@ -19,7 +19,7 @@
 //! [`market_from`] refuses a market whose version is not the deployment's.
 
 use super::units::Grid;
-use monte_sui_exec::{Address, Json, ObjectInfo, ObjectOwner, SharedObject, StructTag, TypeTag};
+use crate::sui::exec::{Address, Json, ObjectInfo, ObjectOwner, SharedObject, StructTag, TypeTag};
 use std::fmt;
 use std::str::FromStr;
 
@@ -124,8 +124,8 @@ impl Deployment {
     ) -> StructTag {
         StructTag::new(
             package,
-            monte_sui_exec::Identifier::new(module).expect("a Move identifier"),
-            monte_sui_exec::Identifier::new(name).expect("a Move identifier"),
+            crate::sui::exec::Identifier::new(module).expect("a Move identifier"),
+            crate::sui::exec::Identifier::new(name).expect("a Move identifier"),
             parameters,
         )
     }

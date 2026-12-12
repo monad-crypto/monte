@@ -24,7 +24,7 @@ use crate::test_env::with_env;
 use anyhow::Result;
 use apache_avro::{Reader, Schema, types::Value as AvroValue};
 use monte_engine::MarketDataUpdate;
-use monte_sui_chain::{ChainEvent, CheckpointFeed};
+use monte_venues::sui::chain::{ChainEvent, CheckpointFeed};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;

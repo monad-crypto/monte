@@ -6,8 +6,8 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use apache_avro::types::Value as AvroValue;
 use monte_engine::MarketDataUpdate;
-use monte_sui_chain::ChainEvent;
-use monte_sui_chain::objects::ObjectReader;
+use monte_venues::sui::chain::ChainEvent;
+use monte_venues::sui::chain::objects::ObjectReader;
 use monte_venues::aftermath_perps::definition::VENUE;
 
 use crate::onchain::DatasetSpec;

@@ -20,10 +20,11 @@ Address Alias), and runs on its own `aftermath-perps-oe` worker thread
 > fails fast with `FeedError::NotYetAvailable` rather than silently falling
 > back.
 
-Code: `crates/sui_exec` (`monte-sui-exec`: PTB building, Ed25519 + ML-DSA-65
-signing, `AddressBalanceGas`, `GasCoinPool`, transaction simulation, and the
-compile-time `SubmitPermit` gate) and `crates/venues/src/aftermath_perps/order_entry/`
-(the venue adapter and `aftermath-perps-oe` worker). Market data is separate:
+Code: `crates/venues/src/sui/exec/` (`monte_venues::sui::exec`: PTB building,
+Ed25519 + ML-DSA-65 signing, `AddressBalanceGas`, `GasCoinPool`, transaction
+simulation, and the compile-time `SubmitPermit` gate) and
+`crates/venues/src/aftermath_perps/order_entry/` (the venue adapter and
+`aftermath-perps-oe` worker). Market data is separate:
 [Aftermath Perps market data](../market-data/aftermath-perps.md).
 
 ## Contents
@@ -197,7 +198,7 @@ strategy kill switch.
 
 ## Failures and Recovery
 
-- **Low-level safety gate (`SubmitPermit`):** `monte_sui_exec::Executor::new`
+- **Low-level safety gate (`SubmitPermit`):** `monte_venues::sui::exec::Executor::new`
   defaults to `SubmitPolicy::Disabled` and `Transport::execute` requires a
   `SubmitPermit` only `Executor::submit` can mint (pinned by `compile_fail`
   doctests). In `--live` runtime configs, `AftermathPerpsVenueConfig.submit_enabled`
@@ -358,7 +359,7 @@ broadcast, `SubmitPolicy::Disabled`) via the ignored live test
   timed (`send_start_ts` / `send_done_ts` around `execute`, default timing for
   refused/dropped requests), verified by
   `every_request_is_timed_sent_or_not_including_submit_cancel_and_reconcile`.
-- **Signing vectors:** `crates/sui_exec/tests/signing_vectors.rs` pins
+- **Signing vectors:** `crates/venues/tests/sui_signing_vectors.rs` pins
   BLAKE2b-256 intent `[0, 0, 0]` + BCS transaction bytes, transaction digest,
   signing digest, and Ed25519 signature byte-for-byte against independent
   Python vectors using RFC 8032 section 7.1 TEST 1.

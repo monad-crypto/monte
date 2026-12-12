@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use monte_core::InstrumentId;
-use monte_sui_chain::objects::MAINNET_GRAPHQL;
+use monte_venues::sui::chain::objects::MAINNET_GRAPHQL;
 use monte_venues::aftermath_perps::definition::{
     self, DEFAULT_API_URL, MarketDefinition, MarketSource, MoveObject,
 };

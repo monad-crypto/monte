@@ -104,7 +104,7 @@ pub fn fetch_account_snapshot_blocking(
 /// shortened spelling (leading zeros dropped) names the same market.
 pub fn canonical_object_id(id: &str) -> Result<String, EvmError> {
     use std::str::FromStr;
-    monte_sui_exec::Address::from_str(id.trim())
+    crate::sui::exec::Address::from_str(id.trim())
         .map(|address| address.to_string().to_ascii_lowercase())
         .map_err(|e| EvmError::new(format!("{id:?} is not a Sui object ID: {e}")))
 }

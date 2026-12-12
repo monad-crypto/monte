@@ -25,7 +25,7 @@ use crate::onchain::engine::{ALLOW_EMPTY_BOOK_START, EngineSettings, empty_book_
 use crate::onchain::live::LiveSink;
 use anyhow::{Result, bail, ensure};
 use apache_avro::types::Value as AvroValue;
-use monte_sui_chain::{ChainEvent, CheckpointEvents};
+use monte_venues::sui::chain::{ChainEvent, CheckpointEvents};
 use std::collections::BTreeMap;
 
 pub(crate) struct Engine<V: SuiVenue> {

@@ -2,12 +2,12 @@
 //! them is tested without a network.
 //!
 //! [`GrpcTransport`] is the only implementation that talks to a node, over
-//! `sui.rpc.v2` gRPC. `monte-sui-chain` exposes its `sui_rpc::Client`, and
+//! `sui.rpc.v2` gRPC. `crate::sui::chain` exposes its `sui_rpc::Client`, and
 //! this wraps the same client; the object and epoch reads here belong in
 //! that crate once it grows them.
 
-use crate::executor::SubmitPermit;
-use crate::outcome::execution_mask;
+use crate::sui::exec::executor::SubmitPermit;
+use crate::sui::exec::outcome::execution_mask;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::str::FromStr;
@@ -131,7 +131,7 @@ pub trait Transport: Send {
 
     /// Broadcast a signed transaction. The only call here that changes
     /// chain state. It needs a [`SubmitPermit`], which only
-    /// [`crate::Executor::submit`] makes.
+    /// [`crate::sui::exec::Executor::submit`] makes.
     fn execute(
         &mut self,
         permit: SubmitPermit,
@@ -163,7 +163,7 @@ pub trait Transport: Send {
 /// A Sui full node over gRPC.
 ///
 /// The client is private, so that nothing holding a transport can reach the
-/// node's `ExecuteTransaction` except through [`crate::Executor::submit`].
+/// node's `ExecuteTransaction` except through [`crate::sui::exec::Executor::submit`].
 #[derive(Clone)]
 pub struct GrpcTransport(Client);
 
@@ -186,7 +186,7 @@ impl GrpcTransport {
 pub(crate) fn transaction_proto(transaction: &Transaction) -> proto::Transaction {
     let mut bcs = proto::Bcs::default();
     bcs.name = Some("TransactionData".to_owned());
-    bcs.value = Some(crate::tx::transaction_bytes(transaction).into());
+    bcs.value = Some(crate::sui::exec::tx::transaction_bytes(transaction).into());
     let mut message = proto::Transaction::default();
     message.bcs = Some(bcs);
     message
@@ -451,8 +451,8 @@ mod tests {
 
     #[test]
     fn the_node_receives_exactly_the_signed_bytes() {
-        use crate::ptb::Ptb;
-        use crate::tx::{GasPaymentSource, GasSettings, ValidDuring, assemble, transaction_bytes};
+        use crate::sui::exec::ptb::Ptb;
+        use crate::sui::exec::tx::{GasPaymentSource, GasSettings, ValidDuring, assemble, transaction_bytes};
         let mut ptb = Ptb::new();
         ptb.pure(&7u64).unwrap();
         let gas = GasSettings {

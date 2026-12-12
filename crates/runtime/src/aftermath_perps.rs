@@ -19,9 +19,9 @@ use monte_execution::ExecutionError;
 use monte_market_data::aftermath_perps::fetch_market_definition;
 use monte_market_data::replay::units_per_step;
 use monte_strategy::OrderSizeRules;
-use monte_sui_chain::objects::{MAINNET_GRAPHQL, ObjectReader};
-use monte_sui_chain::{AftermathStreamConfig, SuiFeedMode};
-use monte_sui_exec::{
+use monte_venues::sui::chain::objects::{MAINNET_GRAPHQL, ObjectReader};
+use monte_venues::sui::chain::{AftermathStreamConfig, SuiFeedMode};
+use monte_venues::sui::exec::{
     Address, Executor, GasLimits, GrpcTransport, HybridPqMultisigSigner, MlDsa65Signer, Ptb,
     Signer, SubmitPolicy, SuiAccountSigner, Transport, apply_net_gas_cost,
     assemble_address_balance,
@@ -543,7 +543,7 @@ async fn resolve_price_feeds(
     venue: &AftermathPerpsVenueConfig,
     deployment: &Deployment,
     graphql_url: &str,
-    ch_obj: &monte_sui_exec::ObjectInfo,
+    ch_obj: &monte_venues::sui::exec::ObjectInfo,
 ) -> Result<(Address, Address), RuntimeBuildError> {
     if let (Some(base), Some(collat)) = (
         venue.base_price_feed_id.as_deref(),
@@ -559,7 +559,7 @@ async fn resolve_price_feeds(
             .json
             .as_ref()
             .and_then(|j| j.at(&["market_params", "core_params", name]))
-            .and_then(monte_sui_exec::Json::as_u64)
+            .and_then(monte_venues::sui::exec::Json::as_u64)
             .ok_or_else(|| {
                 RuntimeBuildError::Venue(format!(
                     "ClearingHouse missing market_params.core_params.{name}"
@@ -623,7 +623,7 @@ fn submit_startup_ptb(
     gas_price: u64,
     gas_budget: u64,
     ptb: Ptb,
-) -> Result<monte_sui_exec::Execution, String> {
+) -> Result<monte_venues::sui::exec::Execution, String> {
     let tx = assemble_address_balance(
         sender,
         ptb.finish(),
@@ -740,7 +740,7 @@ impl RestingAtStartup for AftermathStartup<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use monte_sui_exec::Ed25519Signer;
+    use monte_venues::sui::exec::Ed25519Signer;
 
     #[test]
     fn parses_ed25519_hex_suiprivkey_base64_and_mldsa65_signers() {

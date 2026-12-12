@@ -197,7 +197,7 @@ pub(crate) fn balance_reader(
                 graphql_url: v
                     .graphql_url
                     .clone()
-                    .unwrap_or_else(|| monte_sui_chain::objects::MAINNET_GRAPHQL.to_owned()),
+                    .unwrap_or_else(|| monte_venues::sui::chain::objects::MAINNET_GRAPHQL.to_owned()),
                 account_object_id: v
                     .account_id
                     .clone()

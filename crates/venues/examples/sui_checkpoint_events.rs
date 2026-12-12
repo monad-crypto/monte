@@ -1,5 +1,5 @@
 //! Print (checkpoint, transaction, event index, Move type) from a finalized checkpoint.
-use monte_sui_chain::CheckpointFeed;
+use monte_venues::sui::chain::CheckpointFeed;
 use sui_rpc::Client;
 
 #[tokio::main(flavor = "current_thread")]

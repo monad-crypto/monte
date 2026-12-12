@@ -17,7 +17,7 @@
 //! object is locked. What remains to guard is the sum: the budgets of the
 //! transactions in flight together must fit in the balance.
 
-use crate::outcome::Execution;
+use crate::sui::exec::outcome::Execution;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -99,7 +99,7 @@ impl fmt::Display for GasError {
 impl std::error::Error for GasError {}
 
 /// The most gas one transaction may name, so that a mistaken setting
-/// cannot spend more than a bounded amount. [`crate::Executor::submit`]
+/// cannot spend more than a bounded amount. [`crate::sui::exec::Executor::submit`]
 /// refuses a transaction outside them before anything is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GasLimits {
@@ -455,7 +455,7 @@ pub fn apply_net_gas_cost(balance: u64, net_cost: i64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outcome::{GasUsed, ObjectChange};
+    use crate::sui::exec::outcome::{GasUsed, ObjectChange};
     use std::collections::HashSet;
     use std::sync::Barrier;
     use sui_sdk_types::Digest;

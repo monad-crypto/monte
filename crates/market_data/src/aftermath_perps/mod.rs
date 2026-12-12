@@ -23,8 +23,8 @@ mod recorder_tests;
 
 use anyhow::{Context, Result, bail};
 use dotenvy::dotenv;
-use monte_sui_chain::objects::ObjectReader;
-use monte_sui_chain::{AftermathExecutedFeed, AftermathStreamConfig, CheckpointFeed, SuiLiveFeed};
+use monte_venues::sui::chain::objects::ObjectReader;
+use monte_venues::sui::chain::{AftermathExecutedFeed, AftermathStreamConfig, CheckpointFeed, SuiLiveFeed};
 use std::env;
 
 use crate::sui_onchain::run::{RunConfig, run};

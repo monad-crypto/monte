@@ -602,7 +602,7 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
                 let (signer, sender_alias) =
                     crate::aftermath_perps::load_sui_signer_for_venue(venue, af)
                         .map_err(|error| CliError::Live(format!("AftermathPerps: {error}")))?;
-                let sender = monte_sui_exec::Signer::address(&signer);
+                let sender = monte_venues::sui::exec::Signer::address(&signer);
                 if let Some((_, key_addr)) = sender_alias
                     && key_addr != sender
                 {

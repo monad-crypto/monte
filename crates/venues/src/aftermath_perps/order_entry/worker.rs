@@ -17,11 +17,11 @@ use crate::worker::{
 };
 use monte_core::{InternalOrderId, OrderType, TimeInForce};
 use monte_execution::{ExecutionError, OrderEvent, OrderRequest, RejectReason};
-use monte_sui_chain::{
+use crate::sui::chain::{
     AftermathExecutedFeed, AftermathStreamConfig, CheckpointFeed, EventStream, FeedSource,
     SuiFeedMode, SuiLiveFeed,
 };
-use monte_sui_exec::{
+use crate::sui::exec::{
     Address, AddressBalanceGas, Digest, Executor, GasLimits, Reconciled, Signer, SubmitError,
     SubmitPolicy, Transport, assemble_address_balance,
 };
@@ -444,7 +444,7 @@ fn ingest_checkpoint_events(
     maker_event_type: &str,
     cancel_event_type: &str,
     seen: &mut BoundedSeenFills,
-    checkpoint: &monte_sui_chain::CheckpointEvents,
+    checkpoint: &crate::sui::chain::CheckpointEvents,
     output: &mut WorkerOutput,
 ) {
     let now = now_timestamp_ns();
@@ -740,8 +740,8 @@ async fn reconcile_ambiguous<T: Transport>(
     adapter: &mut AftermathPerpsOrderEntry,
     executor: &mut Executor<T>,
     batch: &Batch,
-    tx: &monte_sui_exec::Transaction,
-    lease: monte_sui_exec::BudgetLease,
+    tx: &crate::sui::exec::Transaction,
+    lease: crate::sui::exec::BudgetLease,
     digest: &str,
     cause: &str,
     settings: &AftermathPerpsWorkerSettings,
@@ -806,12 +806,12 @@ mod tests {
     use crate::worker::wait_for_timings;
     use monte_core::{ActorId, InstrumentId, Side, VenueOrderId};
     use monte_execution::{CancelOrderRequest, ExecutionVenue, SubmitOrderRequest};
-    use monte_sui_exec::rpc_proto::{
+    use crate::sui::exec::rpc_proto::{
         Bcs, Event, ExecuteTransactionResponse, ExecutedTransaction, ExecutionStatus,
         GasCostSummary, SimulateTransactionResponse, TransactionEffects, TransactionEvents,
     };
-    use monte_sui_exec::tonic::Status;
-    use monte_sui_exec::{Ed25519Signer, EpochInfo, ObjectInfo, SubmitPermit, Transaction, UserSignature};
+    use crate::sui::exec::tonic::Status;
+    use crate::sui::exec::{Ed25519Signer, EpochInfo, ObjectInfo, SubmitPermit, Transaction, UserSignature};
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 

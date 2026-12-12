@@ -1633,7 +1633,6 @@ dependencies = [
  "monte-signals",
  "monte-simulator",
  "monte-strategy",
- "monte-sui-chain",
  "monte-venues",
  "num-bigint",
  "num-traits",
@@ -1699,8 +1698,6 @@ dependencies = [
  "monte-signals",
  "monte-simulator",
  "monte-strategy",
- "monte-sui-chain",
- "monte-sui-exec",
  "monte-venues",
  "serde",
  "serde_json",
@@ -1770,41 +1767,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "monte-sui-chain"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "prost-types",
- "reqwest",
- "serde_json",
- "sui-rpc",
- "sui-sdk-types",
- "tokio",
- "tonic",
-]
-
-[[package]]
-name = "monte-sui-exec"
-version = "0.1.0"
-dependencies = [
- "bcs",
- "getrandom 0.3.4",
- "monte-sui-chain",
- "prost-types",
- "rand_core 0.6.4",
- "serde",
- "sui-crypto",
- "sui-rpc",
- "sui-sdk-types",
- "tokio",
- "tonic",
-]
-
-[[package]]
 name = "monte-venues"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bcs",
  "chrono",
  "ed25519-dalek",
  "futures-util",
@@ -1815,12 +1782,12 @@ dependencies = [
  "monte-actors",
  "monte-core",
  "monte-execution",
- "monte-sui-chain",
- "monte-sui-exec",
  "num-bigint",
  "num-traits",
  "poseidon-hash",
+ "prost-types",
  "rand 0.9.4",
+ "rand_core 0.6.4",
  "reqwest",
  "ring",
  "secp256k1",
@@ -1829,8 +1796,12 @@ dependencies = [
  "sha2 0.10.9",
  "sha3",
  "subtle",
+ "sui-crypto",
+ "sui-rpc",
+ "sui-sdk-types",
  "tokio",
  "tokio-tungstenite",
+ "tonic",
  "zeroize",
 ]
 

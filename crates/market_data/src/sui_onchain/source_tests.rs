@@ -1,6 +1,6 @@
 use super::*;
 use crate::sui_onchain::test_chain::{FakeChain, Frame};
-use monte_sui_chain::AftermathExecutedFeed;
+use monte_venues::sui::chain::AftermathExecutedFeed;
 
 const STALL: Duration = Duration::from_secs(30);
 

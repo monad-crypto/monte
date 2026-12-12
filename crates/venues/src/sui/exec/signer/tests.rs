@@ -1,6 +1,6 @@
 use super::*;
-use crate::ptb::Ptb;
-use crate::tx::{GasPaymentSource, GasSettings, ValidDuring, assemble};
+use crate::sui::exec::ptb::Ptb;
+use crate::sui::exec::tx::{GasPaymentSource, GasSettings, ValidDuring, assemble};
 use sui_crypto::SuiVerifier;
 use sui_crypto::UserSignatureVerifier;
 use sui_crypto::ed25519::Ed25519VerifyingKey;

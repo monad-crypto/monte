@@ -24,8 +24,6 @@ monte-market-data.workspace = true
 monte-post-trade.workspace = true
 monte-simulator.workspace = true
 monte-strategy.workspace = true
-monte-sui-chain.workspace = true
-monte-sui-exec.workspace = true
 monte-venues.workspace = true
 monte-signals.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }

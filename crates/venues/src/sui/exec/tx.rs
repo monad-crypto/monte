@@ -46,7 +46,7 @@ impl ValidDuring {
 pub enum GasPaymentSource {
     /// Gas coins the gas owner holds. A coin is an owned object: a second
     /// transaction naming the same coin version locks it, so reserve coins
-    /// through a [`crate::GasCoinPool`].
+    /// through a [`crate::sui::exec::GasCoinPool`].
     Coins {
         objects: Vec<ObjectReference>,
         /// The epoch the transaction is built in, and the last it may
@@ -140,7 +140,7 @@ pub fn last_valid_epoch(transaction: &Transaction) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ptb::Ptb;
+    use crate::sui::exec::ptb::Ptb;
 
     fn valid_during(through_next_epoch: bool) -> ValidDuring {
         ValidDuring {
