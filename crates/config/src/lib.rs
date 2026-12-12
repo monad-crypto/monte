@@ -11,6 +11,7 @@ mod component_config;
 mod extended;
 mod iteration_validation;
 mod price_collar;
+mod signal_runner;
 mod trading_hours;
 mod validation;
 
@@ -26,6 +27,11 @@ pub use component_config::{
     SignalConfig,
 };
 pub use extended::{DEFAULT_EXTENDED_API_KEY_ENV, ExtendedNetworkConfig, ExtendedVenueConfig};
+pub use signal_runner::{
+    DEFAULT_SIGNAL_NATS_PREFIX, DEFAULT_STALE_FEED_AGE_SECONDS, MAX_STALE_FEED_AGE_SECONDS,
+    SignalOutputConfig, SignalRunnerConfig, SignalRunnerFeedOverride, SignalSinkConfig,
+    is_valid_subject_token,
+};
 pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 
 use price_collar::validate_max_order_price_deviation_bps;
