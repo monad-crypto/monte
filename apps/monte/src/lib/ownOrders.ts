@@ -5,7 +5,7 @@
 import * as f from "./format.ts";
 import { isStopped, telemetry } from "./health.ts";
 import { botAgeMs, contributing, dataNow, state, tradedInstruments } from "./store.ts";
-import type { Strategy } from "./types.ts";
+import type { Order, Strategy } from "./types.ts";
 
 const FILL_FADE_MS = 3000;
 
@@ -40,7 +40,8 @@ export const ownKey = (side: "buy" | "sell", price: unknown) => `${side}|${Numbe
  * Our orders at each price of an instrument: one strategy's, or every
  * reporting one's. A fully filled order stays a few seconds where it filled.
  */
-export function ownOrdersAt(instrument: string, strategyId?: string): Map<string, OwnLevel> {
+/** `leaveOut` drops orders shown on their own elsewhere, such as manual ones. */
+export function ownOrdersAt(instrument: string, strategyId?: string, leaveOut?: (order: Order) => boolean): Map<string, OwnLevel> {
   const levels = new Map<string, OwnLevel>();
   const level = (side: "buy" | "sell", price: unknown) => {
     const key = ownKey(side, price);
@@ -54,7 +55,7 @@ export function ownOrdersAt(instrument: string, strategyId?: string): Map<string
   };
   for (const strategy of contributing(strategyId)) {
     for (const order of strategy.active_orders ?? []) {
-      if (order.instrument !== instrument) continue;
+      if (order.instrument !== instrument || leaveOut?.(order)) continue;
       const remaining = Number(order.remaining_quantity ?? order.quantity) || 0;
       if (remaining <= 0) continue;
       const entry = level(order.side, order.price);

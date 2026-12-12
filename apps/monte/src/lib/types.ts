@@ -180,7 +180,24 @@ export interface Alert {
 export type ControlPayload =
   | { command: "set_mode"; mode: string }
   | { command: "set_drawdown_params"; drawdown_reduce: number; drawdown_shutdown: number }
-  | { command: "reset_high_water_mark" };
+  | { command: "reset_high_water_mark" }
+  | OrderPayload;
+
+/**
+ * An order placed or cancelled by hand from a ladder. `request_id` names the
+ * request: sent again after no answer, it is answered as the first time and
+ * never placed twice.
+ */
+export type OrderPayload =
+  | { command: "place_order"; request_id: string; instrument: string; side: "buy" | "sell"; price: number; quantity: number; post_only: boolean }
+  | { command: "cancel_order"; request_id: string; internal_order_id: string }
+  | { command: "cancel_manual_orders"; request_id: string; instrument: string };
+
+/**
+ * Why the backend refuses every control: it was started read-only, or it
+ * wants a control token (X-Control-Token) that this console was not given.
+ */
+export type ControlRefusal = "read-only" | "token";
 
 // ---------- Simulations: what `strategy_simulation` wrote, as the backend serves it ----------
 

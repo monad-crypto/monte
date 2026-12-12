@@ -26,7 +26,25 @@
   .ds-button:hover:not(:disabled) { background: var(--button-hover); }
 }
 .ds-button:active:not(:disabled) { transform: scale(var(--press-scale)); }
-.ds-button:disabled { opacity: 0.45; }
+.ds-button:disabled { opacity: var(--opacity-disabled); }
+/* Unavailable but still focusable, so its tip can say why: dimmed the same way. */
+.ds-button[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: not-allowed; }
+/* Busy is not unavailable: it keeps full strength while it works. */
+.ds-button--busy:disabled { opacity: 1; cursor: progress; }
+
+/* A ring with one quarter drawn, turning: in place of a button's icon. */
+.ds-spinner {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: ds-spin 0.8s linear infinite;
+}
+@keyframes ds-spin { to { transform: rotate(1turn); } }
+/* Still turning, slowly: without motion there would be no sign of work. */
+@media (prefers-reduced-motion: reduce) { .ds-spinner { animation-duration: 2.4s; } }
 
 .ds-button--primary {
   --button-bg: var(--color-primary-bg);

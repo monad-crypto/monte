@@ -6,19 +6,19 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Button, Card, CardHeader, CompareTable, DataTable, EmptyState, IconButton, Legend, PageHeader, Segmented, Stat, StatGroup, Tabs, Tag, TimeChart,
-  holdHeight, useAutoHeight, type Column, type Marker, type TabItem,
+  holdHeight, useAutoHeight, useToast, type Column, type Marker, type TabItem,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { parseMarket, venueName } from "../../lib/market.ts";
+import { parseMarket, quoteOf, venueName } from "../../lib/market.ts";
 import {
-  caseFigures, dailyPnl, fillsBetween, pnlParts, positionPath, reasonLabel, setSimTab, tabsFor, toggleCompare, useSimView, windowAround, type SimTab,
+  COMPARE_LIMIT, caseFigures, dailyPnl, fillsBetween, pnlParts, positionPath, quoted, reasonLabel, setSimTab, tabsFor, useSimView, windowAround, type SimTab,
 } from "../../lib/simulations.ts";
 import { dayLabel, dayTimeLabel } from "../../lib/timeTicks.ts";
 import type { SimulationDetail, SimulationFill } from "../../lib/types.ts";
 import { navigate, routeHref } from "../../app/router.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { loadDetail, reloadList, useSimulation, useSimulationList } from "./data.ts";
-import { windowLabel } from "./SimulationsPage.tsx";
+import { toggleOrSay, windowLabel } from "./SimulationsPage.tsx";
 import "./simulations.css";
 
 const MS_PER_NS = 1e-6;
@@ -33,7 +33,11 @@ const WINDOWS = [
 /** Past this many, the price chart shows them as a count rather than as marks. */
 const MARKER_LIMIT = 400;
 
-const money = (v: number) => f.signed(v, 2);
+/** Amounts of a case, with the currency it quotes in: "+12.40 USDC". */
+const moneyOf = (sim: SimulationDetail) => {
+  const quote = quoteOf(sim.instruments ?? []);
+  return (v: number | null) => quoted(v, quote);
+};
 
 function Figures({ sim }: { sim: SimulationDetail }) {
   const fig = caseFigures(sim);
@@ -48,11 +52,11 @@ function Figures({ sim }: { sim: SimulationDetail }) {
         <Stat
           label="PnL"
           info="Net of fees, marked to the fair value at the end of the run"
-          value={f.signed(fig.pnl, 2)}
+          value={quoted(fig.pnl, fig.quote)}
           tone={f.tone(fig.pnl)}
-          sub={fig.gas != null ? `${f.signed(fig.net, 2)} after ${f.fixed(fig.gas, 2)} gas` : fig.quote || undefined}
+          sub={fig.gas != null ? `${quoted(fig.net, fig.quote)} after ${f.fixed(fig.gas, 2)} gas` : undefined}
         />
-        <Stat label="Max drawdown" info="The deepest fall from the high water mark" value={f.fixed(fig.maxDrawdown, 2)} sub={fig.pnl != null && fig.maxDrawdown ? `${f.fixed(fig.pnl / fig.maxDrawdown, 2)} PnL per drawdown` : undefined} />
+        <Stat label="Max drawdown" info="The deepest fall from the high water mark" value={fig.maxDrawdown == null ? "—" : `${f.fixed(fig.maxDrawdown, 2)}${fig.quote ? ` ${fig.quote}` : ""}`} sub={fig.pnl != null && fig.maxDrawdown ? `${f.fixed(fig.pnl / fig.maxDrawdown, 2)} PnL per drawdown` : undefined} />
         <Stat label="Fills" value={fig.fills.toLocaleString("en-US")} sub={`${f.money(fig.volume, fig.quote)} filled`} />
         <Stat label="Passive" info="Share of the volume that rested on the book rather than crossed the spread" value={f.percent(fig.passiveShare, 0)} sub={meanMarkout != null ? `Markout 16s ${f.signed(meanMarkout, 3)} a fill` : undefined} />
         <Stat label="Rejects" info="Share of submits the venue refused" value={f.percent(fig.rejectRate, 1)} tone={fig.rejectRate != null && fig.rejectRate > 0.01 ? "warning" : ""} sub={`${rejects.toLocaleString("en-US")} of ${submits.toLocaleString("en-US")} submits`} />
@@ -67,6 +71,7 @@ function Figures({ sim }: { sim: SimulationDetail }) {
  * before it ended, and the last bar is the net, from zero.
  */
 function PnlBreakdown({ sim }: { sim: SimulationDetail }) {
+  const money = moneyOf(sim);
   const parts = pnlParts(sim);
   if (!parts) {
     return (
@@ -120,6 +125,7 @@ function PnlBreakdown({ sim }: { sim: SimulationDetail }) {
 
 /** The PnL made on each day: one bad day and a steady loss read differently. */
 function DailyPnl({ sim }: { sim: SimulationDetail }) {
+  const money = moneyOf(sim);
   const days = useMemo(() => dailyPnl(sim.states), [sim]);
   const largest = Math.max(...days.map(d => Math.abs(d.pnl)), 1e-9);
   const best = days.reduce((a, b) => (b.pnl > a.pnl ? b : a), days[0]);
@@ -140,7 +146,8 @@ function DailyPnl({ sim }: { sim: SimulationDetail }) {
               data-tip={`${dayLabel(d.day)}${d.partial ? " (part of the day)" : ""} · ${money(d.pnl)}`}
             >
               <span className="sim-days__plot">
-                <span className={`sim-days__bar sim-days__bar--${d.pnl >= 0 ? "pos" : "neg"}`} style={{ ["--share" as string]: Math.abs(d.pnl) / largest }} />
+                {/* A flat day is neither: a grey mark on the line, not a sliver of gain. */}
+                <span className={`sim-days__bar sim-days__bar--${d.pnl > 0 ? "pos" : d.pnl < 0 ? "neg" : "zero"}`} style={{ ["--share" as string]: Math.abs(d.pnl) / largest }} />
               </span>
               <span className="sim-days__label">{dayLabel(d.day)}</span>
               <span className="sr-only">{money(d.pnl)}</span>
@@ -153,6 +160,7 @@ function DailyPnl({ sim }: { sim: SimulationDetail }) {
 }
 
 function PerformanceTab({ sim }: { sim: SimulationDetail }) {
+  const money = moneyOf(sim);
   const [hoverT, setHoverT] = useState<number | null>(null);
   const points = sim.states.map(s => ({ t: s.timestamp_ns * MS_PER_NS, pnl: s.pnl, drawdown: s.drawdown }));
   const pnl = points.map(p => ({ t: p.t, v: p.pnl }));
@@ -385,6 +393,7 @@ function ActivityTab({ sim }: { sim: SimulationDetail }) {
 }
 
 function LiveTab({ sim }: { sim: SimulationDetail }) {
+  const money = moneyOf(sim);
   const live = sim.live;
   if (!live) return <EmptyState icon="strategy" title="No live run covers these days" />;
   const simPoints = sim.states.map(s => ({ t: s.timestamp_ns * MS_PER_NS, v: s.pnl }));
@@ -392,6 +401,7 @@ function LiveTab({ sim }: { sim: SimulationDetail }) {
   const simEnd = simPoints[simPoints.length - 1]?.v ?? null;
   const liveEnd = livePoints[livePoints.length - 1]?.v ?? null;
   const fills = caseFigures(sim).fills;
+  const endGap = simEnd != null && liveEnd != null ? liveEnd - simEnd : null;
   // How far apart the two ran: the largest gap at any shared moment.
   // Both are in time order: one pass, each live point against the next simulated one.
   let widest = 0;
@@ -428,14 +438,14 @@ function LiveTab({ sim }: { sim: SimulationDetail }) {
             before="Simulation"
             after="Live"
             rows={[
-              { label: "PnL at the end", before: <span className={f.tone(simEnd)}>{f.signed(simEnd, 2)}</span>, after: <span className={f.tone(liveEnd)}>{f.signed(liveEnd, 2)}</span> },
+              { label: "PnL at the end", before: <span className={f.tone(simEnd)}>{money(simEnd)}</span>, after: <span className={f.tone(liveEnd)}>{money(liveEnd)}</span> },
               { label: "Fills", before: fills.toLocaleString("en-US"), after: live.fills != null ? live.fills.toLocaleString("en-US") : "—" },
             ]}
           />
           <dl className="sim__gap">
-            <div><dt>Gap at the end</dt><dd>{simEnd != null && liveEnd != null ? f.signed(liveEnd - simEnd, 2) : "—"}</dd></div>
+            <div><dt>Live − simulated, at the end</dt><dd className={f.tone(endGap)}>{money(endGap)}</dd></div>
             <div><dt>Widest gap</dt><dd>{f.fixed(widest, 2)}</dd></div>
-            <div><dt>Live made of the simulation</dt><dd>{simEnd && liveEnd != null && simEnd > 0 ? f.percent(liveEnd / simEnd, 0) : "—"}</dd></div>
+            <div><dt>Live as a share of simulated PnL</dt><dd>{simEnd && liveEnd != null && simEnd > 0 ? f.percent(liveEnd / simEnd, 0) : "—"}</dd></div>
           </dl>
         </div>
       </Card>
@@ -447,6 +457,7 @@ export function SimulationPage({ id }: { id: string }) {
   const entry = useSimulation(id);
   const list = useSimulationList();
   const { tab, compare } = useSimView();
+  const toast = useToast();
   const panelBox = useAutoHeight();
   useEffect(() => {
     loadDetail(id);
@@ -460,7 +471,7 @@ export function SimulationPage({ id }: { id: string }) {
         <PageHeader compact title={id.split("--").pop() ?? id} subtitle={<Tag outline>Simulation</Tag>} actions={back} />
         {entry.status === "loading"
           ? <EmptyState icon="flask" title="Reading the case…" />
-          : <EmptyState icon="alert" title="Could not read this case" action={<Button onClick={() => loadDetail(id)}>Try again</Button>}>{entry.status === "error" ? entry.message : "This backend serves no simulations."}</EmptyState>}
+          : <EmptyState icon="alert" title="Could not read this case" action={<Button onClick={() => loadDetail(id, true)}>Try again</Button>}>{entry.status === "error" ? entry.message : "This backend serves no simulations."}</EmptyState>}
       </div>
     );
   }
@@ -469,6 +480,8 @@ export function SimulationPage({ id }: { id: string }) {
   const current = tabs.includes(tab) ? tab : "performance";
   const items: TabItem<SimTab>[] = tabs.map(value => ({ value, label: TAB_LABEL[value] }));
   const compared = compare.includes(sim.id);
+  // Full, the button stays focusable (aria-disabled): its tip is reachable, and a press says why.
+  const full = !compared && compare.length >= COMPARE_LIMIT;
   return (
     <div className="page page--simulation">
       <PageHeader
@@ -487,9 +500,10 @@ export function SimulationPage({ id }: { id: string }) {
             {back}
             <IconButton
               icon={compared ? "check" : "plus"}
-              label={compared ? "Remove from the comparison" : "Add to the comparison"}
+              label={compared ? "Remove from the comparison" : full ? `Up to ${COMPARE_LIMIT} at once: remove one to add this` : "Add to the comparison"}
               aria-pressed={compared}
-              onClick={() => toggleCompare(sim.id)}
+              aria-disabled={full || undefined}
+              onClick={() => toggleOrSay(sim.id, toast)}
             />
           </>
         }

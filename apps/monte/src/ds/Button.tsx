@@ -10,23 +10,33 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: "sm" | "md" | "lg";
   icon?: IconName;
   iconRight?: IconName;
+  /**
+   * Working on what it started: a spinner in place of the icon, and no
+   * second press until it is done. The label stays, so the width holds.
+   */
+  busy?: boolean;
   children?: ReactNode;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", icon, iconRight, className, children, type = "button", ...rest },
+  { variant = "secondary", size = "md", icon, iconRight, busy = false, className, children, type = "button", disabled, ...rest },
   ref,
 ) {
+  const iconSize = size === "sm" ? 15 : 17;
   return (
     <button
       ref={ref}
       type={type}
-      className={cx("ds-button", `ds-button--${variant}`, `ds-button--${size}`, (iconRight === "chevronRight" || iconRight === "chevronLeft") && "ds-button--morph", className)}
+      className={cx("ds-button", `ds-button--${variant}`, `ds-button--${size}`, (iconRight === "chevronRight" || iconRight === "chevronLeft") && "ds-button--morph", busy && "ds-button--busy", className)}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
       {...rest}
     >
-      {icon ? <Icon name={icon} size={size === "sm" ? 15 : 17} /> : null}
+      {busy
+        ? <span className="ds-spinner" style={{ width: iconSize, height: iconSize }} aria-hidden="true" />
+        : icon ? <Icon name={icon} size={iconSize} /> : null}
       {children}
-      {iconRight ? <Icon name={iconRight} size={size === "sm" ? 15 : 17} /> : null}
+      {iconRight ? <Icon name={iconRight} size={iconSize} /> : null}
     </button>
   );
 });

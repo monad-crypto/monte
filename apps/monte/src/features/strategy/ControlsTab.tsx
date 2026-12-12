@@ -97,7 +97,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
         <CardHeader reorder={sortable.reorder("limits")} title="Drawdown limits" subtitle={`Drawdown now ${strategy.drawdown == null ? "unknown (mark invalid)" : f.fixed(strategy.drawdown, 2)} · 0 turns a limit off`} />
         <form className="limits" onSubmit={submit}>
           <TextField label={inUnit("Reduce at")} type="number" step="any" min="0" value={reduce} error={errors.reduce} onChange={e => { setReduce(e.target.value); setErrors({}); }} disabled={locked} />
-          <TextField label={inUnit("Shutdown at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
+          <TextField label={inUnit("Stop at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
           <Button type="submit" variant="primary" disabled={locked || unchanged} data-tip={unchanged ? "These are the limits in effect" : undefined}>
             {pending?.kind === "limits" ? "Applying…" : "Apply limits"}
           </Button>
@@ -126,7 +126,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
     ),
     sent: (
       <Card flush>
-        <CardHeader reorder={sortable.reorder("sent")} title="Sent from this console" subtitle="This session only" />
+        <CardHeader reorder={sortable.reorder("sent")} title="Sent from this console" subtitle="This session only · times in UTC" />
         <ol className="actions-log">
           {actions.map(action => (
             <li key={`${action.at}-${action.what}`} className="actions-log__item">
@@ -143,11 +143,13 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
   };
   return (
     <div className="controls">
-      {refused
-        ? <Notice>The backend refuses controls: it was started read-only. Modes and limits can only be changed through a backend that accepts them.</Notice>
-        : controlsEnabled
-          ? <Notice tone="warning">Changes here go to the live strategy. Each one asks for confirmation first; a reset is confirmed by holding its button.</Notice>
-          : <Notice>This console is read-only. Start it with <code>MONTE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
+      {refused === "token"
+        ? <Notice>The backend refuses controls: it wants a control token this console was not given. Start the console with <code>MONTE_CONTROL_TOKEN</code> set to the backend's token.</Notice>
+        : refused
+          ? <Notice>The backend refuses controls: it was started read-only. Modes and limits can only be changed through a backend that accepts them.</Notice>
+          : controlsEnabled
+            ? <Notice tone="warning">Changes here go to the live strategy. Each one asks for confirmation first; a reset is confirmed by holding its button.</Notice>
+            : <Notice>This console is read-only. Start it with <code>MONTE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
       {controlsEnabled && !refused && reason ? <Notice live tone={busy ? "info" : "warning"}>{reason}.</Notice> : null}
       <div ref={sortable.container} className="card-slots">
         {sortable.order.map((id, index) => <div key={id} {...sortable.slot((index === 1 || index === 2) && "card-slots__half")}>{cards[id]}</div>)}

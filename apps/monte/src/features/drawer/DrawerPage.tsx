@@ -9,7 +9,7 @@ import { clamp01, riskInk } from "../strategies/riskInk.ts";
 import { focusMain, toggleDrawer } from "../../lib/desktop.ts";
 import * as f from "../../lib/format.ts";
 import { SEVERITY_RANK, telemetry, isStopped } from "../../lib/health.ts";
-import { quoteOf, sumByCurrency } from "../../lib/market.ts";
+import { parseMarket, quoteOf, sumByCurrency } from "../../lib/market.ts";
 import {
   dataFrozen, dataNow, notConnected, openAlerts, setAcked, severityOf, state, tradedInstruments, useTopics,
 } from "../../lib/store.ts";
@@ -30,12 +30,16 @@ function fleet() {
   const critical = open.filter(alert => alert.severity === "critical").length;
   const warnings = open.length - critical;
   const link = notConnected() ? "Not connected" : dataFrozen() ? "Disconnected" : state.connection.backendDegraded ? "Backend degraded" : null;
-  const tone: Tone = link ? "frozen" : critical ? "critical" : warnings ? "warning" : "ok";
   const at = dataNow();
-  const pnl = sumByCurrency(Array.from(state.strategies.values())
+  const strategies = Array.from(state.strategies.values());
+  // Not reporting is never all clear, even with its alert acknowledged.
+  const offline = strategies.filter(s => telemetry(s, at).state === "offline").length;
+  const stale = strategies.filter(s => telemetry(s, at).state === "stale").length;
+  const tone: Tone = link ? "frozen" : critical ? "critical" : warnings || offline || stale ? "warning" : "ok";
+  const pnl = sumByCurrency(strategies
     .filter(s => telemetry(s, at).state !== "offline")
     .map(s => ({ currency: quoteOf(tradedInstruments(s)), amount: f.finite(s.pnl) })));
-  return { open: open.length, critical, warnings, link, tone, pnl };
+  return { open: open.length, critical, warnings, offline, stale, link, tone, pnl };
 }
 
 function ordered(): Strategy[] {
@@ -78,10 +82,14 @@ function useShape(island: Rect | null, expanded: boolean, notched: boolean) {
   }, [island, expanded, notched]);
 }
 
-function Tab({ edge, tone, open, pnl, island, dragging, handlers }: {
+function Tab({ edge, tone, open, critical, link, pnl, island, dragging, handlers }: {
   edge: string;
   tone: Tone;
   open: number;
+  /** Critical alerts: still marked while the tab is greyed by a lost link. */
+  critical: number;
+  /** What is wrong with the link to the backend, if anything. */
+  link: string | null;
   /** The fleet's PnL, shown in the island's right ear. */
   pnl: number | null;
   /** The screen has a notch: the tab can grow into its island. */
@@ -98,10 +106,14 @@ function Tab({ edge, tone, open, pnl, island, dragging, handlers }: {
         // The way into the screen, in the grip's own (unturned) frame: right for left and top, left for right and bottom.
         edge === "left" || edge === "top" ? "drawer-tab--in-fwd" : "drawer-tab--in-back",
         dragging && "is-dragging",
+        tone === "frozen" && critical > 0 && "drawer-tab--held-critical",
       )}
       role="button"
       tabIndex={0}
-      aria-label={open ? `${open} open ${f.plural(open, "alert")}; open the drawer` : "Open the drawer"}
+      // Greyed, the tab no longer says why by colour: the label does.
+      aria-label={link
+        ? `${link}; ${open} open ${f.plural(open, "alert")}; open the drawer`
+        : open ? `${open} open ${f.plural(open, "alert")}; open the drawer` : "Open the drawer"}
       {...handlers}
     >
       {/* Placed along a line that turns with the tab: a column standing, a row lying. */}
@@ -167,22 +179,28 @@ function Header({ pinned, onPin, onFold, notched }: { pinned: boolean; onPin: ()
       <div className="drawer__head-row">
         <span className="drawer__dot" aria-hidden />
         <span className="drawer__headline">
-          <RollingText>{t.link ?? headline(t.critical, t.warnings)}</RollingText>
+          <RollingText>{t.link ?? headline(t)}</RollingText>
         </span>
         {notched ? null : <Actions pinned={pinned} onPin={onPin} onFold={onFold} withOpen />}
       </div>
       <div className="drawer__totals">
         {totals.length ? totals.map(([currency, amount]) => <Total key={currency} currency={currency} amount={amount} />) : <span className="subtle">No PnL yet</span>}
+        {/* The total leaves out strategies gone offline: say so, or it reads as the whole fleet. */}
+        {totals.length && t.offline ? <span className="drawer__excluded">excl. {t.offline} offline</span> : null}
         <span className="drawer__count">{state.strategies.size} strategies</span>
       </div>
     </header>
   );
 }
 
-function headline(critical: number, warnings: number): string {
-  if (!critical && !warnings) return "All clear";
-  const parts = [critical ? `${critical} critical` : "", warnings ? `${warnings} ${f.plural(warnings, "warning")}` : ""];
-  return parts.filter(Boolean).join(" · ");
+function headline({ critical, warnings, offline, stale }: { critical: number; warnings: number; offline: number; stale: number }): string {
+  const parts = [
+    critical ? `${critical} critical` : "",
+    warnings ? `${warnings} ${f.plural(warnings, "warning")}` : "",
+    offline ? `${offline} offline` : "",
+    stale ? `${stale} stale` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "All clear";
 }
 
 function Total({ currency, amount }: { currency: string; amount: number }) {
@@ -211,6 +229,7 @@ function Gauge({ strategy }: { strategy: Strategy }) {
       aria-valuemin={0}
       aria-valuemax={1}
       aria-valuenow={gauge.share ?? undefined}
+      aria-valuetext={gauge.label}
       style={{ ["--gauge-share" as string]: share ?? 0, ["--gauge-ink" as string]: riskInk(share, gauge.reduce, "var(--color-text-subtle)") }}
     >
       <span className="drawer-gauge__fill" />
@@ -245,7 +264,7 @@ function Detail({ strategy }: { strategy: Strategy }) {
   const stats: [string, string][] = [
     ["Drawdown", f.fixed(strategy.drawdown, 2)],
     ["Reduce at", f.limit(strategy.drawdown_reduce)],
-    ["Shutdown at", f.limit(strategy.drawdown_shutdown)],
+    ["Stop at", f.limit(strategy.drawdown_shutdown)],
     ["High water", f.fixed(strategy.high_water_mark, 2)],
     ["Fills", f.compact(strategy.fills, 0)],
     ["Volume", f.money(strategy.fill_volume_quote, currency)],
@@ -283,7 +302,7 @@ function Detail({ strategy }: { strategy: Strategy }) {
           {positions.map(p => (
             <li key={p.instrument}>
               <MarketName instrument={p.instrument} size="sm" showKind={false} />
-              <span className="drawer-detail__position">{f.signed(p.position, 4)}</span>
+              <span className="drawer-detail__position">{f.compact(p.position)} {parseMarket(p.instrument).base}</span>
             </li>
           ))}
         </ul>
@@ -304,14 +323,18 @@ function Row({ strategy, open, index, onToggle }: { strategy: Strategy; open: bo
   const alert = (state.alertsByStrategy.get(id) ?? []).find(item => !item.acked);
   const mode = strategy.mode && strategy.mode !== "Normal" ? strategy.mode : null;
   const series = (state.samples.get(id) ?? []).map(sample => sample.pnl);
+  // Said in the row whatever its alerts: an acknowledged alert must not make a silent strategy look healthy.
+  const tele = telemetry(strategy, dataNow());
+  const quiet = tele.state === "online" ? null : tele.ageMs == null ? "No status yet" : `${tele.label} · ${f.duration(tele.ageMs)}`;
   return (
     <li className={cx("drawer-row", open && "is-open", alert && `drawer-row--${alert.severity}`)} data-key={id} style={{ ["--i" as string]: index }}>
       <button type="button" className="drawer-row__main" aria-expanded={open} onClick={onToggle}>
         <SeverityDot severity={severityOf(id)} />
         <span className="drawer-row__name">
           <span className="drawer-row__title">{f.strategyName(id)}</span>
-          {mode || alert ? (
+          {mode || alert || quiet ? (
             <span className="drawer-row__sub">
+              {quiet ? <span className="drawer-row__quiet">{quiet}</span> : null}
               {mode ? <RollingText className={cx("drawer-row__mode", isStopped(mode) && "is-stopped")}>{f.modeLabel(mode)}</RollingText> : null}
               {alert ? <span className="drawer-row__alert">{alert.title}</span> : null}
             </span>
@@ -430,7 +453,7 @@ export function DrawerPage() {
       <div className="drawer__shape">
         {drawer.expanded
           ? <Panel pinned={drawer.pinned} onPin={() => drawer.setPinned(!drawer.pinned)} onFold={drawer.fold} onFit={drawer.fit} notched={notched} />
-          : <Tab edge={drawer.edge} tone={t.tone} open={t.open} pnl={pnl} island={!!drawer.island} dragging={drawer.dragging} handlers={drawer.tab} />}
+          : <Tab edge={drawer.edge} tone={t.tone} open={t.open} critical={t.critical} link={t.link} pnl={pnl} island={!!drawer.island} dragging={drawer.dragging} handlers={drawer.tab} />}
       </div>
     </div>
   );

@@ -9,13 +9,13 @@ import { arrange, moved } from "../../lib/layout.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
 import {
-  LEVELS, dataNow, now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
+  LEVELS, dataFrozen, dataNow, now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
 } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { navigate } from "../../app/router.ts";
 import { canPopOut, popOut } from "../../app/popout.ts";
 import { LadderCard, toggleExpanded } from "../books/Ladder.tsx";
-import { ModeState, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
+import { ModeState, SeverityDot, TelemetryLabel, statusClock } from "../strategies/bits.tsx";
 import { sortedStrategies } from "../strategies/model.tsx";
 import { StatsStrip } from "./StrategyStats.tsx";
 import { PerformanceTab } from "./PerformanceTab.tsx";
@@ -232,7 +232,8 @@ export function StrategyPage({ id }: { id: string }) {
           <>
             <TelemetryLabel strategy={strategy} />
             <ModeState strategy={strategy} />
-            <span>Status {tele.ageMs == null ? "never received" : f.age(tele.ageMs)}</span>
+            {/* Frozen, the age would stop at the last update and look current: the time says what it is. */}
+            <span>{tele.ageMs == null ? "Status never received" : dataFrozen() ? `Status as of ${statusClock(strategy) ?? "—"}` : `Status ${f.age(tele.ageMs)}`}</span>
             {start ? <span data-tip={start.exact ? undefined : "Counted from when the backend first saw this run"} tabIndex={start.exact ? undefined : 0}>{start.exact ? "Running for" : "Up for at least"} {f.duration(now() - start.at)}</span> : null}
           </>
         }

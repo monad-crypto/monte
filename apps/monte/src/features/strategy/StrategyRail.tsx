@@ -11,10 +11,11 @@ import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state, useTopics 
 import type { Strategy } from "../../lib/types.ts";
 import { openSection } from "./openSection.ts";
 import { HealthStrip } from "../health/Health.tsx";
-import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
+import { MODE_CHOICES, controlState, pendingLabel, recheckControls, refusalNote, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
 import { AlertSlot } from "./AlertSlot.tsx";
+import { statusAsOf } from "../strategies/bits.tsx";
 import { FundsSummary } from "./Funds.tsx";
 import "./rail.css";
 
@@ -49,10 +50,11 @@ function Risk({ strategy }: { strategy: Strategy }) {
   const share = limited && shown != null ? shown / shutdown : null;
   const reduceShare = limited && reduce != null && reduce > 0 ? clamp01(reduce / shutdown) : null;
   const level = drawdownLevel(strategy);
+  const stale = statusAsOf(strategy);
   return (
     <Section id="rail-risk" icon="shield" title="Risk" aside={strategy.pnl_mark_valid === false ? <Tag tone="warning">Mark invalid</Tag> : null}>
       <div
-        className={cx("risk", `risk--${level}`)}
+        className={cx("risk", `risk--${level}`, stale && "rail--stale")}
         style={{
           ["--risk-fill" as string]: riskInk(share, reduceShare, "var(--color-ok)"),
           ["--risk-ink" as string]: riskInk(share, reduceShare, "var(--color-text)"),
@@ -61,7 +63,7 @@ function Risk({ strategy }: { strategy: Strategy }) {
       >
         <div className="risk__figure">
           <RollingNumber className="risk__value" value={drawdown} />
-          <span className="risk__of">{limited ? <>of {f.limit(shutdown)}</> : "no shutdown limit"}</span>
+          <span className="risk__of">{limited ? <>of {f.limit(shutdown)}</> : "no stop limit"}</span>
         </div>
         <div
           className="risk__track"
@@ -80,12 +82,13 @@ function Risk({ strategy }: { strategy: Strategy }) {
           {reduceShare != null ? (
             <span className="risk__scale-mark" style={{ left: `${Math.min(78, Math.max(22, reduceShare * 100))}%` }}>Reduce {f.limit(reduce)}</span>
           ) : null}
-          <span className="risk__scale-end">{limited ? `Shutdown ${f.limit(shutdown)}` : "Shutdown off"}</span>
+          <span className="risk__scale-end">{limited ? `Stop ${f.limit(shutdown)}` : "No stop limit"}</span>
         </div>
         <dl className="risk__facts">
           <div><dt>Room to shutdown</dt><dd>{limited ? f.fixed(room, 2) : "no limit"}</dd></div>
           <div><dt>High water</dt><dd>{f.fixed(strategy.high_water_mark, 2)}</dd></div>
         </dl>
+        {stale ? <p className="rail__note">{stale}</p> : null}
       </div>
     </Section>
   );
@@ -115,10 +118,11 @@ function useChanges(values: Map<string, number>, scope: unknown): Map<string, nu
 function Positions({ strategy }: { strategy: Strategy }) {
   const positions = strategy.positions ?? [];
   const changes = useChanges(new Map(positions.map(p => [p.instrument, Number(p.position) || 0])), strategy.strategy_id);
+  const stale = statusAsOf(strategy);
   return (
     <Section id="rail-position" icon="layers" title="Position" aside={onlyPosition(strategy) != null ? <span className="muted">{f.compact(onlyPosition(strategy))}</span> : undefined}>
       {positions.length === 0 ? <EmptyState size="inline" title="No positions" /> : null}
-      <ul className="rail__list">
+      <ul className={cx("rail__list", stale && "rail--stale")}>
         {positions.map(p => {
           const change = (Number(p.position) || 0) - (Number(p.starting_position) || 0);
           const moved = changes.get(p.instrument);
@@ -130,12 +134,14 @@ function Positions({ strategy }: { strategy: Strategy }) {
                 <b key={String(p.position)} className={cx(moved != null && "rail__pulse", moved === 1 && "rail__pulse--up", moved === -1 && "rail__pulse--down")}>
                   {f.compact(p.position)} {parseMarket(p.instrument).base}
                 </b>
-                <span className={f.tone(change)}>{change > 0 ? "+" : ""}{f.quantity(change)} this run</span>
+                {/* A position moving is neither good nor bad: no profit or loss colour. */}
+                <span className="muted">{change > 0 ? "+" : ""}{f.quantity(change)} this run</span>
               </span>
             </li>
           );
         })}
       </ul>
+      {stale && positions.length ? <p className="rail__note">{stale}</p> : null}
     </Section>
   );
 }
@@ -153,6 +159,23 @@ function Funds({ strategy }: { strategy: Strategy }) {
   );
 }
 
+/**
+ * Asks the backend again after the operator fixed what it refused for (a
+ * token set, a restart without --read-only), instead of reloading the page.
+ */
+function RecheckButton() {
+  const [checking, setChecking] = useState(false);
+  const check = () => {
+    setChecking(true);
+    void recheckControls().finally(() => setChecking(false));
+  };
+  return (
+    <button type="button" className="rail__note-action" disabled={checking} aria-busy={checking} onClick={check}>
+      {checking ? "Checking…" : "Check again"}
+    </button>
+  );
+}
+
 function Mode({ strategy }: { strategy: Strategy }) {
   const control = useStrategyControl();
   const current = settableMode(strategy.mode);
@@ -165,7 +188,12 @@ function Mode({ strategy }: { strategy: Strategy }) {
       <Section id="rail-mode" icon="sliders" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
         <div className="rail__mode-text"><StatusDot tone={tone} /> {f.modeLabel(strategy.mode)}</div>
         <PendingNote strategy={strategy} />
-        <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled ? "The backend refuses controls: it runs read-only" : "Read-only console"}</p>
+        {controlsEnabled && state.controlsRefused ? (
+          <p className="rail__note">
+            <Icon name="shield" size={12} /> {refusalNote(state.controlsRefused)}
+            <RecheckButton />
+          </p>
+        ) : <p className="rail__note"><Icon name="shield" size={12} /> Read-only console</p>}
       </Section>
     );
   }
@@ -295,7 +323,7 @@ function peekBody(strategy: Strategy, id: string): ReactNode {
     const level = drawdownLevel(strategy);
     return (
       <>
-        <div className="rail-peek__value">{drawdown == null ? "—" : f.fixed(drawdown, 2)} <span className="muted">{shutdown ? `of ${f.limit(shutdown)}` : "no shutdown limit"}</span></div>
+        <div className="rail-peek__value">{drawdown == null ? "—" : f.fixed(drawdown, 2)} <span className="muted">{shutdown ? `of ${f.limit(shutdown)}` : "no stop limit"}</span></div>
         <Meter value={shutdown && drawdown != null ? drawdown / shutdown : null} mark={shutdown && reduce ? reduce / shutdown : null} tone={level === "ok" ? "" : level} label="Drawdown against the limits" />
       </>
     );

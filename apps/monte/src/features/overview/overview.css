@@ -10,7 +10,8 @@
 .alert-item .alert-row { padding-right: var(--space-2); }
 .alert-item__ack { margin-right: var(--space-2); color: var(--color-text-subtle); }
 .alert-item--acked .alert-row { color: var(--color-text-subtle); }
-.alert-item--acked .alert-row__icon,
+/* Above the severity colours below: an acknowledged alert keeps its shape but not its colour. */
+.alert-item--acked .alert-row .alert-row__icon,
 .alert-item--acked .alert-row__source,
 .alert-item--acked .alert-row__title { color: var(--color-text-muted); }
 .alert-item--acked .alert-row__title { font-weight: var(--weight-regular); }

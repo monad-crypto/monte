@@ -36,6 +36,8 @@
 .ds-table tbody tr:last-child td { border-bottom: 0; }
 .ds-table--dense td { --row-height: 46px; }
 .ds-table--interactive tbody tr { cursor: pointer; transition: background var(--duration-fast); }
+/* Inset: an outset ring would be clipped by the scroll box around the table. */
+.ds-table--interactive tbody tr:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset-inset); }
 @media (hover: hover) { .ds-table--interactive tbody tr:hover { background: var(--color-surface-hover); } }
 .ds-table tbody tr[aria-selected="true"] { background: var(--color-surface-active); }
 .ds-table tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 0 var(--color-accent); }

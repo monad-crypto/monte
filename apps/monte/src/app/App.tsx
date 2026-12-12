@@ -15,13 +15,14 @@ import { ConnectionBanner, SideNav, TopBar } from "./Shell.tsx";
 import { toggleNotifications } from "./notifications.ts";
 import { RightPanel } from "../features/strategy/StrategyRail.tsx";
 import { navigate, useRoute, type Route } from "./router.ts";
-import { PendingWatcher } from "./controls.tsx";
+import { PendingWatcher, recheckControls } from "./controls.tsx";
 import { connectionActions } from "./connection.ts";
 import { setPageName, updateTabSignal } from "./tabSignal.ts";
 import { useUrlState } from "./urlState.ts";
 import { buildShortcuts, NARROW_RAIL } from "./shortcuts.ts";
 import { available, cancelPending, dispatch, type Scope, type Shortcut } from "./keys.ts";
 import { SequenceHint, ShortcutSheet } from "./ShortcutSheet.tsx";
+import { initSounds } from "../lib/sounds.ts";
 
 // Pages that are not on screen when the console opens load when first shown:
 // the drawer and the watch window are windows of their own, Settings is rare.
@@ -79,8 +80,14 @@ function useBackend(route: Route) {
     return stream;
   }, []);
 
+  useEffect(() => initSounds(), []);
+
+  // Whether the backend takes controls: asked at start, and again every 15 s
+  // while it refuses, so a fixed token or a restart is picked up unasked.
   useEffect(() => {
-    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
+    void recheckControls();
+    const timer = window.setInterval(() => { if (store.state.controlsRefused) void recheckControls(); }, 15_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {

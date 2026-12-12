@@ -15,9 +15,13 @@
 .stats-strip dd { margin: 0; font-size: var(--text-stat); line-height: 1.15; font-weight: var(--weight-medium); letter-spacing: -0.025em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stats-strip__sub { color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stats-strip__meter { padding-top: var(--space-1-5); }
+/* The figure's unit, quieter than the figure: "−24.47 USDC", "169.8K MON". */
+.stats-strip__unit { margin-left: 0.3em; color: var(--color-text-muted); font-size: var(--text-md); font-weight: var(--weight-regular); letter-spacing: 0; }
+/* A strategy gone quiet: its last figures stay, muted, so they do not read as live. */
+.stats-strip--stale dd { color: var(--color-text-muted); }
 @container main (max-width: 760px) {
   .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats-strip__item { padding: var(--space-3) var(--space-4); }
-  .stats-strip dd { font-size: 24px; }
+  .stats-strip dd { font-size: var(--text-stat-sm); }
 }
 

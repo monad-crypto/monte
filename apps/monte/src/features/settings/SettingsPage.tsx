@@ -4,11 +4,14 @@
 
 import { useState, type ReactNode } from "react";
 import { Button, KeyCombo, type IconName, Segmented, Select, Stepper, Switch, Tabs, useToast, ListItem, PageHeader, SectionLabel } from "../../ds/index.ts";
-import { backendLabel, controlsEnabled } from "../../lib/api.ts";
+import { backendLabel, clickTradingBuilt, controlsEnabled } from "../../lib/api.ts";
 import { isDesktop, toggleDrawer, toggleWatch } from "../../lib/desktop.ts";
 import { LEVELS, MARKET_WINDOWS, setPref, state, useTopics } from "../../lib/store.ts";
 import { toggleNotifications } from "../../app/notifications.ts";
+import { refusalNote } from "../../app/controls.tsx";
 import { RANGES } from "../strategy/PerformanceTab.tsx";
+import { preloadSounds } from "../../lib/sounds.ts";
+import { IDLE_DISARM_MS, armable, setArmed, trading } from "../../lib/clickTrading.ts";
 import { AppearanceSettings } from "./Appearance.tsx";
 import "./settings.css";
 
@@ -19,8 +22,8 @@ function Row({ icon, title, detail, children }: { icon: IconName; title: string;
   return <ListItem as="div" size="lg" leading={icon} title={title} detail={detail} action={children} />;
 }
 
-function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
-  return <Switch checked={checked} onChange={onChange}><span className="sr-only">{label}</span></Switch>;
+function Toggle({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean }) {
+  return <Switch checked={checked} onChange={onChange} disabled={disabled}><span className="sr-only">{label}</span></Switch>;
 }
 
 /** A heading inside a tab, when it holds settings for more than one page. */
@@ -29,7 +32,7 @@ function Group({ children }: { children: ReactNode }) {
 }
 
 export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
-  useTopics("prefs", "status");
+  useTopics("prefs", "status", "trading");
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("general");
   const prefs = state.prefs;
@@ -54,6 +57,9 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
               </Row>
               <Row icon="bell" title="Desktop notifications" detail={`New critical alerts and a lost connection, while ${isDesktop ? "monte" : "this tab"} is not in front.`}>
                 <Toggle label="Desktop notifications" checked={prefs.notify} onChange={() => void toggleNotifications(toast)} />
+              </Row>
+              <Row icon="pulse" title="Sounds" detail="Click trading only: arming and disarming it, and an order placed or not.">
+                <Toggle label="Sounds" checked={prefs.sounds} onChange={on => { if (on) preloadSounds(); setPref("sounds", on); }} />
               </Row>
               <Row icon="sidebar" title="Folded navigation" detail={<>Only icons and status dots down the left. Also <KeyCombo keys="mod+b" /></>}>
                 <Toggle label="Folded navigation" checked={prefs.navCollapsed} onChange={on => setPref("navCollapsed", on)} />
@@ -114,9 +120,25 @@ export function SettingsPage({ onShortcuts }: { onShortcuts: () => void }) {
               <Row icon="pulse" title="Backend" detail="Where the console reads the fleet from.">
                 <span className="settings__value">{backendLabel}</span>
               </Row>
-              <Row icon="bolt" title="Controls" detail={controlsEnabled ? "This console can change strategy modes and limits." : "Read only: modes and limits are changed elsewhere."}>
-                <span className="settings__value">{controlsEnabled ? "On" : "Off"}</span>
+              {/* "status" re-renders this when the backend starts or stops refusing controls. */}
+              <Row
+                icon="bolt"
+                title="Controls"
+                detail={!controlsEnabled ? "Read only: modes and limits are changed elsewhere."
+                  : state.controlsRefused ? `${refusalNote(state.controlsRefused)}.`
+                    : "This console can change strategy modes and limits."}
+              >
+                <span className="settings__value">{!controlsEnabled ? "Off" : state.controlsRefused ? "Refused" : "On"}</span>
               </Row>
+              {clickTradingBuilt ? (
+                <Row
+                  icon="target"
+                  title="Click trading"
+                  detail={armable() ?? `Orders placed from a book's price grid, each through a ticket, into the strategy that trades it. Off at every launch, and again after ${IDLE_DISARM_MS / 60_000} minutes unused.`}
+                >
+                  <Toggle label="Click trading" checked={trading.armed} disabled={!!armable() && !trading.armed} onChange={setArmed} />
+                </Row>
+              ) : null}
               <Row icon="info" title="State" detail={state.connection.message || undefined}>
                 <span className="settings__value">{{ live: "Live", degraded: "Degraded", down: "Disconnected", connecting: "Connecting" }[state.connection.state]}</span>
               </Row>

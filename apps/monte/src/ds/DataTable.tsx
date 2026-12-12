@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { cx } from "./cx.ts";
 import { Icon } from "./Icon.tsx";
 import { useArrivals } from "./arrivals.tsx";
@@ -42,9 +42,31 @@ export function DataTable<Row>({
 }: DataTableProps<Row>) {
   const keys = rows.map(rowKey);
   const fresh = useArrivals(keys, scope);
+  // Rows that can be picked make a grid, so a reader announces which are selected.
+  const selectable = onRowClick != null && (selectedKeys != null || selectedKey !== undefined);
+  // A row that acts is a stop for the keyboard: Enter or Space acts, the arrows move between rows.
+  const onRowKey = (event: KeyboardEvent<HTMLTableRowElement>, row: Row) => {
+    // Keys aimed at a control inside the row (a box, a button) are that control's.
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onRowClick?.(row);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const next = event.key === "ArrowDown" ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
+      if (next instanceof HTMLElement) {
+        event.preventDefault();
+        next.focus();
+      }
+    }
+  };
   return (
     <div className={cx("ds-table-scroll", height != null && "ds-table-scroll--fixed", className)} style={height != null ? { height } : undefined}>
-      <table className={cx("ds-table", dense && "ds-table--dense", onRowClick && "ds-table--interactive")} aria-label={label}>
+      <table
+        className={cx("ds-table", dense && "ds-table--dense", onRowClick && "ds-table--interactive")}
+        aria-label={label}
+        role={selectable ? "grid" : undefined}
+        aria-multiselectable={selectable && selectedKeys != null ? true : undefined}
+      >
         <thead>
           <tr>
             {columns.map(column => {
@@ -84,6 +106,8 @@ export function DataTable<Row>({
                 className={fresh.has(key) ? "is-new" : undefined}
                 aria-selected={selectedKeys ? selectedKeys.has(key) : selectedKey != null ? selectedKey === key : undefined}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
+                tabIndex={onRowClick ? 0 : undefined}
+                onKeyDown={onRowClick ? event => onRowKey(event, row) : undefined}
               >
                 {columns.map(column => (
                   <td key={column.key} data-col={column.key} className={cx(column.align === "right" && "ds-table__right")}>

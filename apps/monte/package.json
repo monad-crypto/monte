@@ -21,6 +21,7 @@
   "dependencies": {
     "@hayderkg/detent": "^0.1.4",
     "@web3icons/react": "^4.1.28",
+    "button-sounds": "1.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

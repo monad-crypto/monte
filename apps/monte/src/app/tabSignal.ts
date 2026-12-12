@@ -36,6 +36,16 @@ let iconLink: HTMLLinkElement | null = null;
 /** What the console knows of its backend, as far as the tab is concerned. */
 export type Link = "ok" | "frozen" | "unreached" | "degraded";
 
+/**
+ * Whether the fleet's health can be told at all: not while the data is frozen
+ * or has never arrived, when every colour on screen is only the last one
+ * known. A backend that lost just its market data still reports its
+ * strategies, so their health stays known.
+ */
+export function healthUnknown(): boolean {
+  return notConnected() || (dataFrozen() && state.connection.state !== "degraded");
+}
+
 /** The title and icon for the fleet as it stands. Exported for tests. */
 export function tabState(open: Alert[], link: Link, page: string | null = null): { title: string; dot: Dot } {
   // The page the tab is on, for the browser's history and tab list; the menu bar item leaves it out.

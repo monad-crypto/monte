@@ -32,6 +32,8 @@ const API_PATHS: [&str; 7] = [
     "/healthz",
     "/simulations",
 ];
+/// The one API path that changes anything: the only one given the control token.
+const CONTROL_PATH: &str = "/strategy-control";
 pub const CONNECTION_PAGE: &str = "/__desktop/connection";
 const STATUS_PATH: &str = "/__desktop/status";
 const NATIVE_PATHS: [&str; 7] = [
@@ -150,6 +152,8 @@ pub struct Server {
     pub assets: Assets,
     pub settings_path: PathBuf,
     pub native: Native,
+    /// Added to every control from the app's own pages; see `control_token_from_env`.
+    pub control_token: Option<String>,
 }
 
 impl Server {
@@ -194,7 +198,10 @@ impl Server {
             .any(|api| path == *api || path.starts_with(&format!("{api}/")))
         {
             client.set_read_timeout(None)?;
-            return self.forward(client, &head, &rest);
+            let token = (path == CONTROL_PATH && self.own_origin(&request))
+                .then_some(self.control_token.as_deref())
+                .flatten();
+            return self.forward(client, &backend_head(&head, token), &rest);
         }
         match (request.method.as_str(), path) {
             ("GET", "/__desktop/drawer") => {
@@ -266,8 +273,8 @@ impl Server {
         !self.tunnel.is_direct() && self.tunnel.settings().ssh_host.is_empty()
     }
 
-    /// Passes the request through unchanged, Host and Origin included, and
-    /// streams the answer back, so the event stream flows as it arrives.
+    /// Passes the request through, Host and Origin unchanged, and streams the
+    /// answer back, so the event stream flows as it arrives.
     fn forward(&self, mut client: TcpStream, head: &[u8], rest: &[u8]) -> io::Result<()> {
         let backend = self
             .tunnel
@@ -554,6 +561,67 @@ fn read_head(stream: &mut TcpStream) -> io::Result<Option<(Vec<u8>, Vec<u8>)>> {
     }
 }
 
+/// Request headers the backend never gets from the page: the connection's
+/// options (it is always closed after one request) and a control token.
+const DROPPED_HEADERS: [&str; 3] = ["connection", "keep-alive", "x-control-token"];
+
+/// The request head as the backend gets it. The connection closes after this
+/// one request: only a connection's first head is read here, so one kept
+/// alive would carry the next request (a control among them) past this
+/// check. `token` is added as `X-Control-Token`.
+fn backend_head(head: &[u8], token: Option<&str>) -> Vec<u8> {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.split("\r\n").filter(|line| !line.is_empty());
+    let mut out = String::with_capacity(head.len() + 128);
+    if let Some(request_line) = lines.next() {
+        out.push_str(request_line);
+        out.push_str("\r\n");
+    }
+    for line in lines {
+        let name = line.split(':').next().unwrap_or_default().trim();
+        if DROPPED_HEADERS
+            .iter()
+            .any(|dropped| name.eq_ignore_ascii_case(dropped))
+        {
+            continue;
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("Connection: close\r\n");
+    if let Some(token) = token {
+        out.push_str("X-Control-Token: ");
+        out.push_str(token);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    out.into_bytes()
+}
+
+/// `MONTE_CONTROL_TOKEN`: the token a backend started with a fixed control
+/// token wants on every control. It never puts that token in its page, so the
+/// app adds it here, to controls from its own pages only. `None` when unset,
+/// or when it could not be sent as a header (it is then left out, and the
+/// backend refuses the controls).
+pub fn control_token_from_env() -> Option<String> {
+    let value = std::env::var("MONTE_CONTROL_TOKEN").ok()?;
+    let token = value.trim();
+    if token.is_empty() {
+        return None;
+    }
+    if !valid_token(token) {
+        eprintln!("monte: MONTE_CONTROL_TOKEN left out: it must be printable ASCII");
+        return None;
+    }
+    Some(token.to_string())
+}
+
+/// Printable ASCII, so it can go in a header as it is, and no longer than any
+/// real token.
+fn valid_token(token: &str) -> bool {
+    token.len() <= 1024 && token.bytes().all(|byte| (0x20..0x7f).contains(&byte))
+}
+
 fn respond(
     stream: &mut TcpStream,
     status: &str,
@@ -653,5 +721,33 @@ mod tests {
         assert_eq!(request.path(), "/events");
         assert_eq!(request.header("host"), Some("127.0.0.1:1"));
         assert!(Request::parse(b"GET http://elsewhere/ HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    const CONTROL_HEAD: &[u8] = b"POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1:1\r\nOrigin: http://127.0.0.1:1\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\nx-control-token: from-the-page\r\nContent-Length: 2\r\n\r\n";
+
+    #[test]
+    fn the_backend_gets_one_request_per_connection_and_only_our_token() {
+        let head = String::from_utf8(backend_head(CONTROL_HEAD, Some("abc123"))).unwrap();
+        assert_eq!(
+            head,
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1:1\r\nOrigin: http://127.0.0.1:1\r\nContent-Length: 2\r\nConnection: close\r\nX-Control-Token: abc123\r\n\r\n"
+        );
+        let head = String::from_utf8(backend_head(CONTROL_HEAD, None)).unwrap();
+        assert!(!head.to_ascii_lowercase().contains("x-control-token"));
+        assert!(head.ends_with("Content-Length: 2\r\nConnection: close\r\n\r\n"));
+        // Still a request the head reader takes as it was.
+        let request = Request::parse(head.as_bytes()).unwrap();
+        assert_eq!(request.path(), "/strategy-control");
+        assert_eq!(request.header("origin"), Some("http://127.0.0.1:1"));
+    }
+
+    #[test]
+    fn a_token_that_cannot_be_a_header_is_left_out() {
+        assert!(valid_token("0f3a9c"));
+        assert!(valid_token("a b~!"));
+        assert!(!valid_token("abc\r\nX-Other: 1"));
+        assert!(!valid_token("abc\n"));
+        assert!(!valid_token("clé"));
+        assert!(!valid_token(&"a".repeat(1025)));
     }
 }

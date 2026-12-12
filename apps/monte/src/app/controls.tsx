@@ -12,7 +12,7 @@ import { telemetry, isReduceMode } from "../lib/health.ts";
 import {
   dataFrozen, dataNow, pendingDone, putStrategy, setControlsRefused, setPending, startAction, state, useTopics, type Pending,
 } from "../lib/store.ts";
-import type { ControlPayload, Strategy } from "../lib/types.ts";
+import type { ControlPayload, ControlRefusal, Strategy } from "../lib/types.ts";
 
 /** How long a strategy has to show an accepted change before the console says it has not. */
 export const CONFIRM_TIMEOUT_MS = 5000;
@@ -20,7 +20,7 @@ export const CONFIRM_TIMEOUT_MS = 5000;
 export const MODE_CHOICES = [
   { mode: "Normal", label: "Normal", text: "Quote both sides" },
   { mode: "ReducePosition", label: "Reduce", text: "Only place orders that reduce the position" },
-  { mode: "Stopped", label: "Stopped", text: "Cancel orders and stop quoting" },
+  { mode: "Stopped", label: "Stop", text: "Cancel orders and stop quoting" },
 ] as const;
 
 /** The mode a control can set that matches the strategy's current mode. */
@@ -39,6 +39,23 @@ function stopping(id: string): boolean {
   return (sent?.command === "set_mode" && sent.mode === "Stopped") || (pending?.kind === "mode" && pending.mode === "Stopped");
 }
 
+/** Why the backend refuses every control, in one line. */
+/**
+ * Asks the backend again whether it takes controls, and believes the answer:
+ * a refusal is never kept past the backend changing its mind (a token set
+ * right, a restart without --read-only). No answer changes nothing.
+ */
+export async function recheckControls(): Promise<void> {
+  const refused = await api.backendRefusesControls();
+  if (refused !== undefined) setControlsRefused(refused);
+}
+
+export function refusalNote(refusal: ControlRefusal): string {
+  return refusal === "token"
+    ? "The backend refuses controls: it wants a control token"
+    : "The backend refuses controls: it runs read-only";
+}
+
 /**
  * Whether what the console shows of a strategy is current enough to act on.
  * Stopping and reducing are always allowed: they only lower risk, whatever
@@ -50,7 +67,7 @@ export function controlState(strategy: Strategy): { busy: boolean; stale: boolea
   const id = strategy.strategy_id;
   const busy = state.inflight.has(id) || state.pending.has(id);
   if (state.controlsRefused) {
-    return { busy, stale: true, reason: "The backend refuses controls: it runs read-only", allows: () => false };
+    return { busy, stale: true, reason: refusalNote(state.controlsRefused), allows: () => false };
   }
   const frozen = dataFrozen();
   const tele = telemetry(strategy, dataNow());
@@ -78,6 +95,7 @@ export function useStrategyControl() {
   // `pending`: what the strategy's status will show once the change took effect.
   async function send(strategy: Strategy, what: string, payload: ControlPayload, dialog: ConfirmOptions, held = false, pending: Pending | null = null) {
     const id = strategy.strategy_id;
+    const name = f.strategyName(id);
     const stop = payload.command === "set_mode" && payload.mode === "Stopped";
     if (stop ? stopping(id) : state.inflight.has(id)) return false;
     if (!held && !(await confirm(dialog))) return false;
@@ -91,16 +109,21 @@ export function useStrategyControl() {
       if (result.status) putStrategy(result.status);
       if (result.unknown) {
         // It may have reached the strategy: watch its status as if accepted.
-        toast(`No reply from ${f.strategyName(id)} (${result.message}). It may have applied; watching its status.`, "info");
+        toast(`No reply from ${name} (${result.message}). It may have applied; watching its status.`, "info");
         watch("no reply");
         if (pending) settle("waiting", "no reply yet");
         return false;
       }
-      if (result.readOnly) setControlsRefused(true);
+      if (result.refused) {
+        setControlsRefused(result.refused);
+        void recheckControls();
+      }
       if (!result.accepted) {
         const reason = result.message || "unknown reason";
         settle("refused", reason);
-        toast(`Refused: ${reason}`, "error");
+        // A bare status code says nothing to an operator; what matters is that nothing changed.
+        const http = /^HTTP (\d+)$/.exec(reason);
+        toast(`${name} refused ${what}: ${http ? `the backend answered HTTP ${http[1]} (nothing changed)` : reason}`, "error");
         return false;
       }
       const current = state.strategies.get(id);
@@ -108,16 +131,16 @@ export function useStrategyControl() {
         // Accepted is not applied: say so once the strategy's status shows it.
         settle("waiting");
         watch("accepted");
-        toast("Sent; waiting for the strategy to confirm", "info");
+        toast(`${what} sent to ${name}; waiting for its status`, "info");
       } else {
         settle("applied");
-        toast("Change applied", "ok");
+        toast(`${name}: change applied`, "ok");
       }
       return true;
     } catch (error) {
       const reason = (error as Error).message;
       settle("refused", `could not send: ${reason}`);
-      toast(`Could not send: ${reason}`, "error");
+      toast(`Could not send ${what} to ${name}: ${reason}`, "error");
       return false;
     }
   }
@@ -129,10 +152,12 @@ export function useStrategyControl() {
         ? "Stopping cancels its orders and it stops quoting until set back to Normal."
         : mode === "ReducePosition" ? "It will only place orders that reduce its position."
           : "It will quote both sides again.";
-      return send(strategy, `Switch to ${f.modeLabel(mode)}`, { command: "set_mode", mode }, {
-        title: `Switch ${name} to ${f.modeLabel(mode)}?`,
+      // Stop is an action, not a place to switch to: it reads as one.
+      const action = mode === "Stopped" ? "Stop" : `Switch to ${f.modeLabel(mode)}`;
+      return send(strategy, action, { command: "set_mode", mode }, {
+        title: mode === "Stopped" ? `Stop ${name}?` : `Switch ${name} to ${f.modeLabel(mode)}?`,
         body: <><b>{name}</b> is in <b>{f.modeLabel(strategy.mode)}</b>. {effect}{statusAge(strategy)}</>,
-        confirmLabel: `Switch to ${f.modeLabel(mode)}`,
+        confirmLabel: action,
         danger: mode === "Stopped",
       }, held, { kind: "mode", mode, from: String(strategy.mode ?? ""), since: Date.now() });
     },
@@ -148,12 +173,12 @@ export function useStrategyControl() {
           <>
             <CompareTable rows={[
               { label: "Reduce at", before: f.limit(strategy.drawdown_reduce), after: f.limit(reduce) },
-              { label: "Shutdown at", before: f.limit(strategy.drawdown_shutdown), after: f.limit(shutdown) },
+              { label: "Stop at", before: f.limit(strategy.drawdown_shutdown), after: f.limit(shutdown) },
             ]} />
             <ModalNote>{drawdown == null ? "Current drawdown is unknown: the PnL mark is invalid." : `Current drawdown is ${f.fixed(drawdown, 2)}.`}</ModalNote>
             {trips ? (
               <ModalNote tone="danger">
-                The new {trips === "Stopped" ? "shutdown" : "reduce"} limit is at or below the current drawdown: {name} switches
+                The new {trips === "Stopped" ? "stop" : "reduce"} limit is at or below the current drawdown: {name} switches
                 to <b>{trips}</b> as soon as it is applied.
               </ModalNote>
             ) : null}
