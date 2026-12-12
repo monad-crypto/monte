@@ -1,183 +1,106 @@
 # OKX Order Entry
 
-- **OKX order entry trades one spot pair (`cash` mode) or one linear perpetual
-  swap (`cross` margin, `net_mode`).** Orders are sent over OKX's v5 private
-  WebSocket (`wss://ws.okx.com/ws/v5/private`, or Demo Trading
-  `wss://wspap.okx.com/ws/v5/private`) on the `okx-oe` worker thread.
-- **API credentials (HMAC-SHA256).** Put the API key, secret, and passphrase in
-  `OKX_API_KEY`, `OKX_API_SECRET`, and `OKX_API_PASSPHRASE` in the strategy's
-  `--secrets-env` file (or override the env var names with `api_key_env`,
-  `api_secret_env`, and `api_passphrase_env`). Each strategy should use its own
-  sub-account and API key; startup claims exclusive locks on both the hashed
-  API key and the OKX account `uid` (from `/api/v5/account/config`).
-- **Perps require `leverage` and `net_mode`; spot requires
-  `target_base_quantity`.** Startup checks `net_mode` and sets cross-margin
-  leverage on perps, and refuses to start if the account rests orders on
-  another instrument.
-- **Swap sizes are converted between base units and contracts.** The strategy
-  works in base units (matching OKX market data); the adapter divides by
-  `ctVal` on the wire and multiplies back on fills and positions.
-- **In-place modifies (`batch-amend-orders`, `cxlOnFail: false`).** An amend
-  keeps the order's `ordId` and `clOrdId`; when an amend is refused, the parent
-  order stays resting.
-- **A lost connection is recovered; anything that may leave the position wrong
-  is fatal:** a fill or order the strategy did not place, a liquidation or ADL
-  event, or a position/balance mismatch after reconnect.
+Live trading on OKX Spot (`cash` mode) and linear perpetual swaps (`cross` margin, `net_mode`) over OKX's v5 private WebSocket.
 
-Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md#comparison).
-Market data: [OKX Market Data](../market-data/okx.md).
+| | |
+| --- | --- |
+| **Products & IDs** | Spot (`OKX.BTCUSDT`, `BTC-USDT`) and linear perpetual swaps (`OKX.BTCUSDTP`, `BTC-USDT-SWAP`) |
+| **Transport** | Private WS v5 (`wss://ws.okx.com/ws/v5/private`, Demo `wspap.okx.com`; `okx-oe` worker) |
+| **Auth & gas** | `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE` (HMAC-SHA256) · no gas |
+| **Order types** | `limit` (`Gtc`), `post_only`, `ioc` (market orders and `Ioc` + `post_only` refused locally; `post_only` not required) |
+| **Client order IDs** | Yes (`clOrdId`, 29-char alphanumeric; pre-ack cancels supported) |
+| **Native modify** | In-place `batch-amend-orders` (`cxlOnFail: false`; refused amend keeps parent; not pipelined) |
+| **Fills** | `orders` WS channel |
+| **Fees** | Reported per fill (`fills_report_fees: true`; fee config keys refused) |
+| **Position & margin** | Perps: `cross` margin, `net_mode`, `leverage` required, contract conversion via `ctVal` · Spot: `cash` mode, `target_base_quantity` required |
+| **Startup** | Cancels own instrument; resting orders on another instrument stop startup |
+| **Shutdown** | Batched `batch-cancel-orders` in chunks of 20 (`shutdown_grace_secs`: `10` s) |
+| **Dead-man switch** | `cancel-all-after` (30 s, refreshed every 15 s) |
+| **Reconnect & recovery** | Reconnects, REST `cancel-batch-orders`, settles via `trade/order` + `trade/fills`, verifies position/balance, re-arms dead-man switch |
+| **Market data** | [OKX Market Data](../market-data/okx.md) |
 
-## Contents
+::: warning Watch out
+- **Swap sizes convert between base units and contracts:** strategies work in base units (matching OKX market data); the adapter divides by `ctVal` on the wire and multiplies back on fills and positions.
+- **Perps require `net_mode`:** hedge (`long_short_mode`) aborts startup.
+- **Dead-man switch failures trigger recovery:** a failed `cancel-all-after` refresh is treated as a health failure (cancelling open orders and reconciling); failure to re-arm after recovery is fatal.
+- **One sub-account and API key per strategy:** startup locks both the hashed API key and OKX `uid`, and refuses to start if any order rests on another instrument.
+:::
 
-- [Orders](#orders)
-- [Fills and Fees](#fills-and-fees)
-- [Position and Margin](#position-and-margin)
-- [Startup and Shutdown](#startup-and-shutdown)
-- [Failures and Recovery](#failures-and-recovery)
-- [Timestamps](#timestamps)
-- [Configuration](#configuration)
-- [Implementation Notes](#implementation-notes)
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Client order IDs (`clOrdId`):** each order gets a 29-character alphanumeric
-  `clOrdId` before it is sent (`o` + 16 hex digits of the session start
-  timestamp + 12 hex digits of a sequence counter). Cancels and amends name it
-  directly, so a cancel can be sent before OKX acknowledges the order. A cancel
-  requested before placement is sent removes the order locally with nothing on
-  the wire. If an early cancel sent before acknowledgment is refused as
-  not-found (`51400`), it is retried once when the placement is
-  acknowledged.
-- **Batching:** queued requests are flushed in chunks of up to 20 per WebSocket
-  frame (`batch-cancel-orders`, `batch-amend-orders`, `batch-orders`), cancels
-  first, then amends, then placements. At most 64 frames await replies at once.
-- **Order types:** `Gtc` + `post_only: true` sends `post_only`; `Gtc` +
-  `post_only: false` sends `limit`; `Ioc` sends `ioc`. Market orders and
-  `Ioc` + `post_only` are refused locally.
-- **`post_only` orders that would cross:** OKX pushes `state: "canceled"` with
-  `cancelSource: "31"` directly without `state: "live"` on the `orders` channel
-  (and rejects crossing post-only amends with `51511`); both are reported as
-  `PostOnlyWouldCross`. Other immediate cancellations (such as self-trade
-  prevention `cancelSource: "32"` or system cancels) are reported as `Expired`.
-- **IOC orders that match nothing** expire (`OrderEvent::Expired`), not
-  counted as submit rejections.
-- **Modify:** a replace sends one `batch-amend-orders` entry with
-  `cxlOnFail: false`, `newPx`, and `newSz` (total size including already-filled
-  lots). `batch-amend-orders` `sCode: "0"` only acknowledges gateway receipt;
-  the amend resolves from the `orders` channel push carrying its `reqId`:
-  `amendResult: "0"` transitions the order's internal ID from parent to child
-  (`CancelAccepted(parent)` + `Accepted(child)`), while `amendResult: "-1"` or
-  a non-zero `sCode` keeps the parent resting (`CancelRejected(parent,
-  BatchRolledBack)` + `Rejected(child)`). A cancel targeting the child while an
-  amend is in flight is held until the amend resolves, then flushed if the
-  amend succeeded. Modifies are not pipelined (`ModifyPipelining::None`).
-- **Grid and minimums:** prices must be whole multiples of `tickSz` (never
-  silently rounded; off-tick is `InvalidPrice`). Sizes must be whole multiples
-  of `lotSz * ctVal` and at least `minSz * ctVal` (off-grid or below minimum is
-  `InvalidSize`). Simulation reads the same `lot_size`, `min_size`, and
-  `contract_value` from OKX segment headers (`recorded_size_rules`).
+| Aspect | Behavior |
+| --- | --- |
+| **Client order IDs** | 29-char alphanumeric `clOrdId` (`o` + 16 hex session-start + 12 hex seq); cancels and amends name it directly |
+| **Pre-ack cancels** | Cancel before send removes locally with nothing on the wire; early cancel refused as not-found (`51400`) retries once on placement ack |
+| **Batching** | Flushed in chunks of up to **20** per WS frame (`batch-cancel-orders`, `batch-amend-orders`, `batch-orders`), cancels first, then amends, then placements |
+| **In-flight limit** | Up to **64** frames await replies at once |
+| **GTC** | `Gtc` + `post_only: false` → `limit` (market orders refused locally) |
+| **Post-only** | `Gtc` + `post_only: true` → `post_only`. Crossing pushes `state: "canceled"` with `cancelSource: "31"` (no `live`) and crossing amends return `51511` → `PostOnlyWouldCross`. Other immediate cancels (e.g. STP `cancelSource: "32"`) map to `Expired` |
+| **IOC** | `Ioc` → `ioc` (`Ioc` + `post_only` refused locally); unmatched IOC maps to `Expired`, not counted as submit rejection |
+| **Modify** | In-place `batch-amend-orders` (`cxlOnFail: false`, `newPx`, `newSz` = total size incl. filled). Gateway `sCode: "0"` is not final; resolves on `orders` push by `reqId`: `amendResult: "0"` transitions parent → child, while `amendResult: "-1"` or non-zero `sCode` keeps parent resting (`BatchRolledBack`). Cancels targeting the child while in flight wait until resolution. Not pipelined (`ModifyPipelining::None`) |
+| **Price grid** | Multiples of `tickSz` (`InvalidPrice`, never rounded) |
+| **Size grid** | Multiples of `lotSz * ctVal` and ≥ `minSz * ctVal` (`InvalidSize`); simulation reads the same limits via `recorded_size_rules` |
 
 ## Fills and Fees
 
-- **Acceptance:** for plain `limit` orders, the `batch-orders` reply
-  (`sCode: "0"`) or the first `orders` push accepts the order and records OKX's
-  `ordId`. For `post_only` and `ioc` orders, acceptance waits for the `orders`
-  channel push so a crossing `post_only` order is rejected cleanly without a
-  spurious `Accepted`.
-- **Fills** come from the `orders` WebSocket channel (and `GET /api/v5/trade/fills`
-  during reconnect recovery), deduplicated by `tradeId`. `execType` `"M"` maps
-  to `Passive`, `"T"` to `Aggressive`.
-- **Fees** come from each fill's `fillFee` / `fee` (OKX reports fees as
-  negative when paid and positive for rebates; the adapter negates them to
-  match `OrderEvent::Filled.fee_quote`). On spot buys where OKX charges the fee
-  in the base currency (`fillFeeCcy == base`), `fee_quote` is converted at the
-  fill price (`-raw_fee * fill_price`). Fee config overrides (`maker_fee_bps`,
-  `taker_fee_bps`) are refused.
+- **Acceptance:** plain `limit` accepts on `batch-orders` reply (`sCode: "0"`) or first `orders` push (recording `ordId`). `post_only` and `ioc` wait for the `orders` push so crossing `post_only` orders reject cleanly without a spurious `Accepted`.
+- **Fills:** from `orders` WS channel (and `GET /api/v5/trade/fills` on recovery), deduplicated by `tradeId`. `execType` `"M"` → `Passive`, `"T"` → `Aggressive`.
+- **Fees:** negated from `fillFee` / `fee` (OKX reports paid fees as negative, rebates as positive). Spot buy fees charged in base currency (`fillFeeCcy == base`) convert via `-raw_fee * fill_price`. `maker_fee_bps` and `taker_fee_bps` are refused.
 
 ## Position and Margin
 
-- **Perpetual swaps (`-SWAP`):** `cross` margin (`tdMode: "cross"`), `net_mode`
-  only (hedge `long_short_mode` is refused at startup). `leverage` is required
-  and set at startup via `POST /api/v5/account/set-leverage`. Starting position
-  is read from `GET /api/v5/account/positions` (`pos * ctVal`).
-- **Spot pairs:** `cash` mode (`tdMode: "cash"`). `leverage` is refused.
-  Starting position is read from `GET /api/v5/account/balance` (`cashBal` of
-  the base asset) minus `target_base_quantity`.
+| | Spot (`BTC-USDT`) | Perpetual swap (`BTC-USDT-SWAP`) |
+| --- | --- | --- |
+| **Margin mode** | `cash` (`tdMode: "cash"`) | `cross` (`tdMode: "cross"`), `net_mode` only (hedge refused) |
+| **Leverage** | Refused in config | Required (whole number ≥ 1, ≤ `lever`); set via `POST /api/v5/account/set-leverage` |
+| **Starting position** | `GET /api/v5/account/balance` (`cashBal` of base) − `target_base_quantity` | `GET /api/v5/account/positions` (`pos * ctVal`) |
 
 ## Startup and Shutdown
 
 Startup, before any order:
 
-1. Claims exclusive locks on the hashed API key and, after reading
-   `GET /api/v5/account/config`, on the OKX account `uid` (refusing to start if
-   `uid` is missing) before any account mutation.
-2. Resolves `native_id` from `GET /api/v5/public/instruments` and verifies it
-   maps to `instrument` and that `tick_size` is a multiple of `tickSz`.
-3. For perps, verifies `leverage <= lever` and checks `GET /api/v5/account/config`
-   for `posMode == "net_mode"`.
-4. Lists all open orders on the account via `GET /api/v5/trade/orders-pending`.
-   Any resting order on another instrument stops startup. Resting orders on the
-   configured instrument are cancelled in batches of 20 through
-   `resting_at_startup`.
-5. For perps, sets cross-margin leverage and reads the starting position; for
-   spot, reads the starting base balance.
-6. Opens the private WebSocket, sends `login`, and subscribes to the `orders`
-   channel for the instrument.
-7. Arms OKX's `POST /api/v5/trade/cancel-all-after` dead-man switch
-   (`timeOut: "30"`).
+1. Claims exclusive locks on hashed API key and OKX `uid` (`GET /api/v5/account/config`, refusing if `uid` is missing) before any account mutation.
+2. Resolves `native_id` from `GET /api/v5/public/instruments`, checking `instrument` mapping and `tick_size` as a multiple of `tickSz`.
+3. Perps: verifies `leverage <= lever` and `posMode == "net_mode"`.
+4. Lists all open orders (`GET /api/v5/trade/orders-pending`); any order on another instrument stops startup. Cancels own instrument in batches of 20 (`resting_at_startup`).
+5. Perps: sets cross-margin leverage and reads starting position. Spot: reads starting base balance.
+6. Opens private WS, sends `login`, subscribes to `orders` for the instrument.
+7. Arms `POST /api/v5/trade/cancel-all-after` dead-man switch (`timeOut: "30"`).
 
 Shutdown:
 
-- **No cancel-all for spot or swap:** OKX's `mass-cancel` is options-only and
-  `cancel-all-after` is a dead-man switch, so shutdown cancels order by order
-  in batches of 20 (`batch-cancel-orders`).
-- **Dead-man switch:** armed at startup (`timeOut: "30"`) and refreshed every
-  15 s (5 s per-request timeout) on the heartbeat loop. Disarmed
-  (`timeOut: "0"`) only after a clean shutdown or fatal sweep; if the REST
-  sweep fails, the switch stays armed so OKX cancels any remaining resting
-  orders.
-- **`shutdown_grace_secs`** (default 10) bounds the wait.
-- **Dropping the venue with orders still open** cancels them over the socket
-  and sweeps `GET /api/v5/trade/orders-pending` over REST.
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | Batched `batch-cancel-orders` in chunks of 20 (OKX's `mass-cancel` is options-only) |
+| **Shutdown grace** | `shutdown_grace_secs` (default `10` s) |
+| **Dead-man switch** | `cancel-all-after` (`timeOut: "30"`), refreshed every 15 s (5 s timeout); disarmed (`timeOut: "0"`) only after a clean shutdown or successful fatal REST sweep |
+| **Fatal / drop sweep** | Socket `batch-cancel-orders` (if connected) + REST `orders-pending` sweep; switch stays armed if REST sweep fails |
 
 ## Failures and Recovery
 
-- **A lost or silent connection is recovered.** The worker rejects unsent
-  queued commands as `NotSent`, reconnects with backoff, logs in and
-  resubscribes to `orders`, cancels open orders via REST `cancel-batch-orders`,
-  settles each open order from `GET /api/v5/trade/order` and
-  `GET /api/v5/trade/fills`, confirms the account's position (perps) or base
-  balance (spot) matches the counted fills, and re-arms `cancel-all-after`
-  before resuming trading.
-- **A failed dead-man switch refresh** is treated as a health failure: it
-  triggers reconnect recovery (cancelling open orders and reconciling) and
-  stops the venue fatally if `cancel-all-after` cannot be re-armed.
-- **Fatal:** a liquidation, ADL, or delivery event (`full_liquidation`,
-  `partial_liquidation`, `adl`, `delivery`), an order or fill on another
-  instrument or a `clOrdId` the strategy did not place, an acknowledged order
-  that vanishes during recovery, a recovery timeout, a failed dead-man switch
-  re-arm after recovery, or a position/balance mismatch after reconnect.
-  Ambiguous request timeouts (`50004`, `51149`) trigger reconnect recovery to
-  reconcile order state over REST.
-- **On a fatal**, the worker cancels open orders over the socket (if connected),
-  sweeps remaining resting orders on the instrument over REST, and disarms
-  `cancel-all-after` only if the REST sweep succeeded.
-- **Rate limits:** `50011`, `50013`, and `51513` map to `RateLimited` for the
-  strategy's rate-limit backoff.
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **Rate limits** (`50011`, `50013`, `51513`) | Backoff | `RejectReason::RateLimited` → strategy rate-limit backoff |
+| **Lost or silent WS** | Recoverable | Rejects unsent queued commands as `NotSent`, reconnects with backoff, logs in and resubscribes, cancels via REST `cancel-batch-orders`, settles from `trade/order` + `trade/fills`, verifies position/balance, and re-arms `cancel-all-after` |
+| **Ambiguous timeouts** (`50004`, `51149`) | Recoverable | Triggers reconnect recovery to reconcile order state over REST |
+| **Failed dead-man switch refresh** | Recoverable | Treated as health failure: triggers reconnect recovery; fatal if `cancel-all-after` cannot be re-armed |
+| **Liquidation, ADL, or delivery** (`full_liquidation`, `partial_liquidation`, `adl`, `delivery`) | Fatal | Socket cancels + REST sweep (disarming switch only if sweep succeeds) and stop |
+| **Foreign instrument or unknown `clOrdId`** | Fatal | Socket cancels + REST sweep and stop |
+| **Vanished acknowledged order or recovery timeout** | Fatal | Socket cancels + REST sweep and stop |
+| **Balance or position mismatch** | Fatal | Socket cancels + REST sweep and stop |
 
 ## Timestamps
 
-- **Send times (`send_start_ts`, `send_done_ts`):** around each WebSocket text
-  frame write; locally refused or unsent requests receive default timing via
-  `UntimedRequests`.
-- **`venue_ts`:** OKX's millisecond timestamp (`ts` on order/amend replies,
-  `fillTime` on fills, `cTime` / `uTime` on `orders` channel updates). Local
-  refusals and replies without a timestamp leave `venue_ts` empty.
+| Field | Source |
+| --- | --- |
+| `send_start_ts` / `send_done_ts` | Around WS text frame write (local/unsent requests timed via `UntimedRequests`) |
+| `venue_ts` | OKX millisecond timestamps: `ts` on order/amend replies, `fillTime` on fills, `cTime` / `uTime` on `orders` updates; local refusals and untimed replies carry none |
 
 ## Configuration
 
-Perpetual swap example:
+Perpetual swap (`runtime.json`):
 
 ```json
 {
@@ -195,7 +118,7 @@ Perpetual swap example:
 }
 ```
 
-Spot example:
+Spot (`runtime.json`):
 
 ```json
 {
@@ -213,26 +136,25 @@ Spot example:
 }
 ```
 
-- **`native_id`:** OKX `instId` (`BTC-USDT` for spot, `BTC-USDT-SWAP` for
-  perpetual swap). Must match the kind of `instrument`.
-- **`leverage`:** required for perps (whole number >= 1); refused on spot.
-- **`target_base_quantity`:** required at live startup for spot; refused on
-  perps.
-- **`network`:** `mainnet` (default) or `testnet` (OKX Demo Trading:
-  `wss://wspap.okx.com/ws/v5/private` and `x-simulated-trading: 1`).
-- **`api_key_env`, `api_secret_env`, `api_passphrase_env`:** optional env var
-  names; default to `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE`.
-- **`shutdown_grace_secs`:** optional (default 10).
-- **No fee keys:** `maker_fee_bps` and `taker_fee_bps` are refused.
+### Config fields
+
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `native_id` | Yes | — | OKX `instId` (`BTC-USDT` spot, `BTC-USDT-SWAP` perp); must match `instrument` kind |
+| `tick_size` | Yes | — | Whole multiple of `tickSz` |
+| `leverage` | Perps | — | Whole number ≥ 1; refused on spot |
+| `target_base_quantity` | Spot live | — | Base balance held when flat; refused on perps |
+| `network` | No | `"mainnet"` | `"mainnet"` or `"testnet"` (Demo Trading: `wspap.okx.com` + `x-simulated-trading: 1`) |
+| `api_key_env` | No | `OKX_API_KEY` | Env var override in `--secrets-env` |
+| `api_secret_env` | No | `OKX_API_SECRET` | Env var override in `--secrets-env` |
+| `api_passphrase_env` | No | `OKX_API_PASSPHRASE` | Env var override in `--secrets-env` |
+| `shutdown_grace_secs` | No | `10` | Seconds to wait for shutdown cancels |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap; fee keys refused |
 
 ## Implementation Notes
 
-- **Code:** `crates/venues/src/okx/`: `mod.rs` (market definitions and network
-  URLs), `signing.rs` (RFC 2104 HMAC-SHA256 + Base64), `units.rs` (spot and
-  swap contract/lot/tick conversions), `orders.rs` with `orders/replies.rs` and
-  `orders/settle.rs`, `live.rs` with `live/recovery.rs`, and
-  `order_entry_tests.rs`. Runtime wiring is in `crates/runtime/src/okx.rs`.
-- **Capabilities** (`monte_core::venue_capabilities`, `OKX`):
-  `client_order_ids: true`, `modify: ModifySupport::Supported`,
-  `rejected_modify_keeps_parent: true`, `modify_pipelining: None`,
-  `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false`.
+| Component | Path / Value |
+| --- | --- |
+| Code | `crates/venues/src/okx/`: `mod.rs` (market defs, URLs), `signing.rs` (RFC 2104 HMAC-SHA256 + Base64), `units.rs`, `orders.rs` (`replies.rs`, `settle.rs`), `live.rs` (`recovery.rs`), `order_entry_tests.rs` · runtime: `crates/runtime/src/okx.rs` |
+| Capabilities (`OKX`) | `client_order_ids: true`, `modify: Supported`, `rejected_modify_keeps_parent: true`, `modify_pipelining: None`, `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false` |

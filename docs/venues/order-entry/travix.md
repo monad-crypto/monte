@@ -1,129 +1,87 @@
 # Travix Order Entry
 
-- **Travix order entry trades one perpetual market.** Authentication uses the
-  strategy's EVM wallet private key (`private_key_env`) via EIP-191
-  `personal_sign` (`POST /api/v1/auth/nonce` + `POST /api/v1/auth/connect`) to
-  obtain a Bearer JWT. Orders and cancels go over REST (`/api/v1/order`,
-  `DELETE /api/v1/order/{id}`), while order updates, position updates, and
-  liquidations stream over the authenticated WebSocket (`v1_orders`,
-  `v1_positions`).
-- **One wallet, one strategy.** Travix's wallet lock claims the strategy's
-  derived EVM wallet address so two processes cannot share the same account.
-  Open orders on another contract pair stop startup.
-- **No modify.** `price_change_mode: modify` is refused at startup; Quoters
-  reprice with cancel + new order.
-- **No venue-routed client order IDs for cancels.** Cancels address orders by
-  venue-assigned `order_id` (`client_order_ids: false`). `OrderManager` waits
-  for `Accepted` (carrying `venue_order_id`) before issuing a cancel.
-- **Unconfirmed default fees.** Travix has not published a public fee schedule,
-  so `default_fee_bps` in `crates/venues/src/fees.rs` is `None`. Live fills
-  read exact `actual_fee`, `actual_rebate`, and `fee_balance_delta` from
-  `GET /api/v1/order/trades`; simulations must set explicit `fees_bps`.
-- **A lost connection is recovered; anything that may leave the position wrong
-  is fatal:** a fill the strategy did not place, a `position_liquidated` event
-  on `v1_positions`, or a position the fills do not explain after a reconnect.
+Live trading on Travix perpetuals using EIP-191 wallet-login Bearer JWT over REST for orders/cancels and an authenticated WebSocket (`v1_orders`, `v1_positions`) for updates.
 
-Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md#comparison).
-Market data: [Travix Market Data](../market-data/travix.md).
+| | |
+| --- | --- |
+| **Products & IDs** | Perpetuals (`TRAVIX.MONUSDCP`, `MON-USDC`) |
+| **Transport** | REST (`/api/v1/order`) + private WS (`v1_orders`, `v1_positions`; `travix-oe` worker) |
+| **Auth & gas** | EIP-191 `personal_sign` (`private_key_env`) → Bearer JWT · no gas |
+| **Order types** | Limit `GTC` (`1`), `IOC` (`2`), `Post-Only` (`4`) (`post_only` not required) |
+| **Client order IDs** | No for cancels (`client_order_ids: false`; cancels require venue `order_id`, no pre-ack cancels) |
+| **Native modify** | No (`price_change_mode: modify` refused at startup) |
+| **Fills** | `v1_orders` WS triggers `GET /api/v1/order/trades` |
+| **Fees** | Reported per trade (`fills_report_fees: true`; fee config keys refused; simulation requires explicit `fees_bps`) |
+| **Position & margin** | `cross` (`2`, default) or `isolated` (`1`), optional `leverage`; starting position from `GET /api/v1/position` |
+| **Startup** | Cancels own market; resting orders on another market stop startup |
+| **Shutdown** | Per-order REST `DELETE` + open-orders sweep (`shutdown_grace_secs`: `10` s) |
+| **Dead-man switch** | None |
+| **Reconnect & recovery** | Re-authenticates JWT, reconnects WS, reconciles `order`, `order/trades`, and `position` |
+| **Market data** | [Travix Market Data](../market-data/travix.md) |
 
-## Contents
+::: warning Watch out
+- **Live funded-account order entry has not yet been run:** tested against an in-process fake Travix REST + WS server only.
+- **Unconfirmed default fees:** Travix has not published a public fee schedule, so `default_fee_bps` is `None`. Live fills read exact fees from `GET /api/v1/order/trades`; simulations must specify explicit `fees_bps`.
+- **No pre-ack cancels and no modify:** `client_order_ids: false` means `OrderManager` holds cancels until `Accepted` supplies `venue_order_id`. `price_change_mode: modify` is refused.
+- **One wallet, one strategy:** wallet lock claims the derived EVM address; open orders on another contract pair stop startup.
+:::
 
-- [Orders](#orders)
-- [Fills and Fees](#fills-and-fees)
-- [Position and Margin](#position-and-margin)
-- [Startup and Shutdown](#startup-and-shutdown)
-- [Failures and Recovery](#failures-and-recovery)
-- [Configuration](#configuration)
-- [Implementation Notes](#implementation-notes)
+Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md) · Comparison: [Order Entry](README.md#comparison).
 
 ## Orders
 
-- **Submission**: `POST /api/v1/order` with `pair_name`, `side` (`1` buy, `2`
-  sell), `is_market: false`, decimal `price` and `quantity`, `lever`,
-  `margin_type` (`1` isolated, `2` cross), `time_in_force` (`1` GTC, `2` IOC,
-  `4` Post-Only), `idempotency_key`, and `client_order_id`.
-- **Cancellation**: `DELETE /api/v1/order/{order_id}?contract_pair_id={pair_id}`.
-  Because `client_order_ids: false`, `OrderManager` holds cancels until the
-  submit acknowledgement supplies `venue_order_id`; a direct cancel for an
-  unacknowledged order is rejected locally with `RejectReason::InvalidOrder`.
-- **No modify.** `price_change_mode: modify` is rejected at startup.
-- **`post_only` Quoters** send `time_in_force: 4`. Resting orders need not be
-  post-only.
-- **Tick and size checks**: `tick_size` must be an integer multiple of the
-  market's `price_tick`. Prices off the tick (`InvalidPrice`), quantities off
-  `quantity_step` or outside `[min_quantity, max_quantity]` (`InvalidSize`),
-  and orders below `min_notional` (`BelowMinimumValue`) fail fast locally
-  before any HTTP request is sent.
-- **Send times**: every submitted or cancelled request records `send_start_ts`
-  and `send_done_ts` around the REST call (or marks `sent: false` on local
-  rejection) so post-trade latency accounting is complete.
-- **Reject classification**: HTTP 429 or rate-limit messages map to
-  `RejectReason::RateLimited`; post-only crosses map to `PostOnlyWouldCross`;
-  already-filled / not-live cancels map to `OrderAlreadyFilled` /
-  `OrderNotLive`; price/size/notional rejections map to `InvalidPrice`,
-  `InvalidSize`, and `BelowMinimumValue`; insufficient margin and other venue
-  rejections map to `VenueError`.
+| Aspect | Behavior |
+| --- | --- |
+| **Submission** | `POST /api/v1/order` with `pair_name`, `side` (`1` buy, `2` sell), `is_market: false`, decimal `price`/`quantity`, `lever`, `margin_type` (`1` isolated, `2` cross), `time_in_force`, `idempotency_key`, and `client_order_id` |
+| **GTC** | `time_in_force: 1` |
+| **IOC** | `time_in_force: 2` |
+| **Post-only** | `time_in_force: 4`; crossing maps to `PostOnlyWouldCross` |
+| **Cancellation** | `DELETE /api/v1/order/{order_id}?contract_pair_id={pair_id}`. `OrderManager` waits for `venue_order_id` (`client_order_ids: false`); direct cancel of an unacked order fails locally with `InvalidOrder` |
+| **Modify** | Refused at startup (`price_change_mode: modify`) |
+| **Local checks** | `tick_size` must be an integer multiple of `price_tick`. Off-tick (`InvalidPrice`), off `quantity_step` or outside `[min_quantity, max_quantity]` (`InvalidSize`), and `< min_notional` (`BelowMinimumValue`) fail fast locally before HTTP send |
+| **Send times** | `send_start_ts` and `send_done_ts` recorded around each REST call (`sent: false` on local reject) |
+| **Reject mapping** | HTTP 429 / rate-limit → `RateLimited`; post-only cross → `PostOnlyWouldCross`; already-filled / not-live cancel → `OrderAlreadyFilled` / `OrderNotLive`; price/size/notional → local codes; insufficient margin / other → `VenueError` |
 
 ## Fills and Fees
 
-- **Acceptance**: the `POST /api/v1/order` acknowledgement (or an earlier
-  `v1_orders` WebSocket update) accepts the order.
-- **Fills and exact fees**: `v1_orders` updates signal partial or full fills
-  and trigger a `GET /api/v1/order/trades` reconciliation query so each fill
-  emits with its venue `trade_id`, execution price/quantity, venue
-  timestamp, and exact net fee (`actual_fee - actual_rebate`, or
-  `fee_balance_delta`).
-- **Order end**: terminal `v1_orders` statuses (`filled`, `cancelled`,
-  `expired`, `rejected`) close the tracked order once fills are reconciled.
-  Unsolicited venue cancellations are reported as expiries.
+- **Acceptance:** `POST /api/v1/order` ack (or earlier `v1_orders` WS update) accepts the order.
+- **Fills & exact fees:** `v1_orders` partial/full fill updates trigger `GET /api/v1/order/trades` reconciliation, emitting each fill with `trade_id`, price/quantity, venue timestamp, and exact net fee (`actual_fee - actual_rebate`, or `fee_balance_delta`).
+- **Order end:** terminal `v1_orders` statuses (`filled`, `cancelled`, `expired`, `rejected`) close the tracked order once fills reconcile. Unsolicited venue cancels map to `Expired`.
+- **No fee overrides:** `maker_fee_bps` and `taker_fee_bps` are refused live (`fills_report_fees: true`).
 
 ## Position and Margin
 
-- **Margin mode and leverage**: configured via `margin_type` (`2` cross,
-  default, or `1` isolated) and `leverage` (optional; defaults to the
-  contract's `default_leverage`, validated against `max_leverage`).
-- **Starting position** is read from `GET /api/v1/position` at startup (long
-  positive, short negative); see
-  [Position At Startup](../../operations/live-strategies.md#position-at-startup).
-- **Wallet telemetry**: reads account collateral (`GET /api/v1/account/balance`)
-  and the market's open position (`GET /api/v1/position`).
-- **Fatal**: a fill on an unknown order, a `position_liquidated` event on
-  `v1_positions`, or a post-reconnect position mismatch against expected fills.
+- **Margin & leverage:** `margin_type` (`2` cross default, or `1` isolated) and optional `leverage` (defaults to contract `default_leverage`, validated ≤ `max_leverage`).
+- **Starting position:** read from `GET /api/v1/position` (long positive, short negative); see [Position At Startup](../../operations/live-strategies.md#position-at-startup).
+- **Wallet telemetry:** polls collateral (`GET /api/v1/account/balance`) and open position (`GET /api/v1/position`).
 
 ## Startup and Shutdown
 
 Startup, before any order:
 
-1. Resolves the contract pair via `GET /api/v1/contract/pairs` and
-   `GET /api/v1/contract/pairs/{id}`, checking `instrument`, `tick_size`, and
-   `leverage <= max_leverage`.
-2. Authenticates the strategy's EVM wallet via `POST /api/v1/auth/nonce` +
-   EIP-191 `personal_sign` + `POST /api/v1/auth/connect`.
-3. Queries `GET /api/v1/order` (open orders): refuses to start if any open
-   order belongs to another contract pair, and cancels all resting orders on
-   the configured market.
-4. Snapshots existing trade IDs (`GET /api/v1/order/trades`) and starting
-   position (`GET /api/v1/position`), then connects and authenticates the
-   private WebSocket (`{"type":"auth","token":"<jwt>"}`).
+1. Resolves contract pair via `GET /api/v1/contract/pairs` and `GET /api/v1/contract/pairs/{id}`, checking `instrument`, `tick_size`, and `leverage <= max_leverage`.
+2. Authenticates EVM wallet via `POST /api/v1/auth/nonce` + EIP-191 `personal_sign` + `POST /api/v1/auth/connect`.
+3. Queries `GET /api/v1/order`: refuses startup if any order rests on another pair; cancels all resting orders on the configured market.
+4. Snapshots existing trade IDs (`GET /api/v1/order/trades`) and starting position (`GET /api/v1/position`), then connects and authenticates the private WS (`{"type":"auth","token":"<jwt>"}`).
 
 Shutdown:
 
-- Cancels all active orders by `order_id` over REST, then performs a final
-  `GET /api/v1/order` sweep on the configured market.
-- On a fatal error, performs the same REST cancel sweep before exiting so
-  resting orders are not left behind.
+| Event | Behavior |
+| --- | --- |
+| **Graceful shutdown** | Cancels all active orders by `order_id` over REST, then runs a final `GET /api/v1/order` sweep |
+| **Shutdown grace** | `shutdown_grace_secs` (default `10` s) |
+| **Dead-man switch** | None |
+| **Fatal / drop sweep** | Same per-order REST cancel + open-orders sweep before exiting |
 
 ## Failures and Recovery
 
-- **WebSocket disconnect or auth expiry**: the worker re-authenticates via
-  wallet login, reconnects the private WebSocket, fetches `GET /api/v1/order`,
-  `GET /api/v1/order/trades`, and `GET /api/v1/position`, reconciles any fills
-  or order closures that occurred during the outage, and verifies the venue
-  position matches expected fills. Any unexplained position drift is fatal.
-- **Resting orders on another market**: fatal at startup.
-- **Liquidation**: `position_liquidated` on `v1_positions` is immediately
-  fatal.
+| Condition | Severity | Behavior |
+| --- | --- | --- |
+| **HTTP 429 / rate limit** | Backoff | `RejectReason::RateLimited` → strategy backoff |
+| **WS disconnect or auth expiry** | Recoverable | Re-authenticates via wallet login, reconnects private WS, fetches `GET /api/v1/order`, `GET /api/v1/order/trades`, and `GET /api/v1/position`, reconciles fills/closures, and verifies position matches expected fills |
+| **Unknown order or fill** | Fatal | Per-order REST cancel + open-orders sweep and stop |
+| **Liquidation** (`position_liquidated` on `v1_positions`) | Fatal | Per-order REST cancel + open-orders sweep and stop |
+| **Post-reconnect position drift** | Fatal | Per-order REST cancel + open-orders sweep and stop |
 
 ## Configuration
 
@@ -143,29 +101,30 @@ Shutdown:
 }
 ```
 
-- `network`: `"mainnet"` (default: `https://beta.perp.travix.finance`,
-  `wss://beta.perp.travix.finance/ws`) or `"staging"`
-  (`https://perp.travix.so`, `wss://perp.travix.so/ws`).
-- `rest_url` / `websocket_url`: optional URL overrides.
-- `pair_name`: Travix contract pair symbol (e.g. `"MON-USDC"`, `"BTC-USDC"`).
-- `private_key_env`: environment variable holding the hex EVM private key
-  (defaults to `STRATEGY_PRIVATE_KEY`).
-- `leverage`: optional positive integer (`<= max_leverage`); defaults to the
-  market's `default_leverage`.
-- `margin_type`: `2` (cross, default) or `1` (isolated).
-- `maker_fee_bps` / `taker_fee_bps`: refused (fees come from venue trade
-  records).
+### Config fields
+
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| `pair_name` | Yes | — | Travix contract pair symbol (e.g. `"MON-USDC"`, `"BTC-USDC"`) |
+| `tick_size` | Yes | — | Integer multiple of market `price_tick` |
+| `network` | No | `"mainnet"` | `"mainnet"` (`beta.perp.travix.finance`) or `"staging"` (`perp.travix.so`) |
+| `rest_url` | No | By `network` | Optional REST base URL override |
+| `websocket_url` | No | By `network` | Optional WebSocket URL override |
+| `private_key_env` | No | `STRATEGY_PRIVATE_KEY` | Env var holding hex EVM private key |
+| `leverage` | No | Market `default_leverage` | Positive integer ≤ `max_leverage` |
+| `margin_type` | No | `2` | `2` (cross) or `1` (isolated) |
+| `shutdown_grace_secs` | No | `10` | Seconds to wait for shutdown cancels |
+| `max_order_quantity` | No | *(none)* | Optional per-order base size cap |
+| `max_order_quote_notional` | No | *(none)* | Optional per-order quote notional cap; `maker_fee_bps` / `taker_fee_bps` refused |
 
 ## Implementation Notes
 
-- Worker thread: `travix-oe` (`crates/venues/src/travix/live.rs`).
-- EIP-191 login signing: `crates/venues/src/travix/signing.rs`.
-- Order state machine and reconciliation: `crates/venues/src/travix/orders.rs`.
-- REST client and reject classification: `crates/venues/src/travix/rest.rs`.
-- Unit validation and formatting: `crates/venues/src/travix/units.rs`.
-- Runtime wiring: `crates/runtime/src/travix.rs`.
-- **Verification**: tested against an in-process fake Travix REST + private
-  WebSocket server (`crates/venues/src/travix/order_entry_tests.rs`) covering
-  startup cancels, foreign-market refusal, local/venue rejects, submit/fill/fee
-  reconciliation, cancel, action timing, reconnect recovery, shutdown cancel,
-  and fatal liquidation. Live funded-account order entry has not yet been run.
+| Component | Path |
+| --- | --- |
+| Worker (`travix-oe`) | `crates/venues/src/travix/live.rs` |
+| EIP-191 login signing | `crates/venues/src/travix/signing.rs` |
+| Order state & reconciliation | `crates/venues/src/travix/orders.rs` |
+| REST client & reject mapping | `crates/venues/src/travix/rest.rs` |
+| Unit validation & formatting | `crates/venues/src/travix/units.rs` |
+| Runtime wiring | `crates/runtime/src/travix.rs` |
+| Tests | `crates/venues/src/travix/order_entry_tests.rs` (in-process fake REST + WS server; live funded-account order entry not yet run) |
