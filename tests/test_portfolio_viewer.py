@@ -34,6 +34,26 @@ class PortfolioViewerTests(unittest.TestCase):
         ])).encode())
         self.assertEqual(metrics.volume('next-session')['volume_traded_usd'], 0)
 
+    def test_effective_drawdown_uses_native_disabled_values_not_startup_limits(self):
+        from io import BytesIO
+        stamp = module.time.time_ns()
+        payload = dict(strategies=[dict(session_id='s', timestamp_ns=stamp,
+            fill_volume_quote=0, fills=0, drawdown_reduce=0, drawdown_shutdown=0)])
+        metrics = module.NativeStrategyMetrics('http://local/status', fetch=lambda *a, **k: BytesIO(json.dumps(payload).encode()))
+        result = metrics.volume('s')
+        self.assertEqual(result['effective_drawdown'], dict(drawdown_reduce=0, drawdown_shutdown=0))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = dict(run_id='test', parameters=dict(drawdown_reduce_usd=100, drawdown_shutdown_usd=200), assumptions='', limitations='')
+            (root/'manifest.json').write_text(json.dumps(manifest))
+            (root/'s-portfolio.latest.json').write_text(json.dumps(dict(market_time_ns=stamp, markets=[])))
+            state = module.LivePaper(root, native_metrics=metrics).state()
+            self.assertEqual(state['parameters']['drawdown_reduce_usd'], 0)
+            self.assertEqual(json.loads((root/'manifest.json').read_text())['parameters']['drawdown_reduce_usd'], 100)
+        payload['strategies'][0]['timestamp_ns'] -= 10_000_000_000
+        metrics.next_read = 0
+        self.assertIsNone(metrics.volume('s')['effective_drawdown']['drawdown_reduce'])
+
     def test_native_volume_failure_and_size_limit_do_not_fake_zero(self):
         from io import BytesIO
         from unittest.mock import Mock

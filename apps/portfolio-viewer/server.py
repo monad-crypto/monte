@@ -39,7 +39,7 @@ class NativeStrategyMetrics:
                 if not isinstance(payload, dict) or not isinstance(payload.get('strategies'), list):
                     raise ValueError('Invalid native strategy status')
                 self.snapshots = [{key: s.get(key) for key in
-                    ('session_id', 'timestamp_ns', 'fills', 'fill_volume_quote')}
+                    ('session_id', 'timestamp_ns', 'fills', 'fill_volume_quote', 'drawdown_reduce', 'drawdown_shutdown')}
                     for s in payload['strategies'] if isinstance(s, dict)]
                 self.error = None
             except (OSError, ValueError, TypeError) as error:
@@ -58,7 +58,11 @@ class NativeStrategyMetrics:
         return dict(volume_traded_usd=value, volume_traded_asof_ns=stamp,
             volume_traded_fill_count=snapshot.get('fills'),
             volume_traded_status='Stale native volume' if stale else 'current',
-            volume_traded_source='native cumulative executed buy + sell notional')
+            volume_traded_source='native cumulative executed buy + sell notional',
+            effective_drawdown={key: snapshot.get(key) if not stale and isinstance(snapshot.get(key), (int, float))
+                and not isinstance(snapshot.get(key), bool) and math.isfinite(snapshot[key]) and snapshot[key] >= 0 else None
+                for key in ('drawdown_reduce', 'drawdown_shutdown')},
+            effective_drawdown_status='stale' if stale else 'current', effective_drawdown_asof_ns=stamp)
 
 
 class Replay:
@@ -282,6 +286,13 @@ class LivePaper:
             execution_mode='LIVE PAPER · real incoming feeds · native simulated execution',
             snapshot_time_ns=state['market_time_ns'],run_id=self.manifest['run_id'],
             parameters=self.manifest['parameters'],assumptions=self.manifest['assumptions'],limitations=self.manifest['limitations'],progress=0)
+        if self.native_metrics:
+            effective = state.get('effective_drawdown', {})
+            state['parameters'] = dict(state['parameters'],
+                drawdown_reduce_usd=effective.get('drawdown_reduce'),
+                drawdown_shutdown_usd=effective.get('drawdown_shutdown'),
+                drawdown_controls_status=state.get('effective_drawdown_status', 'unavailable'),
+                drawdown_controls_asof_ns=state.get('effective_drawdown_asof_ns'))
         if state.get('quote_policy'):
             state['parameters'] = dict(state['parameters'], continuous=state['quote_policy'])
         if state.get('alpha_policy'):
