@@ -724,6 +724,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     pub(super) strategy_log: strategy_control::StrategyLog,
     feed_sequences: FeedSequences,
     feed_silence: FeedSilence,
+    feed_stale_ages: FeedStaleAges,
     packet_order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
     pub(super) backlog_recovery: BacklogRecovery,
 }
@@ -764,6 +765,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             strategy_log: strategy_control::StrategyLog::disabled(),
             feed_sequences: FeedSequences::default(),
             feed_silence: FeedSilence::from_config(config),
+            feed_stale_ages: FeedStaleAges::from_config(config),
             packet_order_event_cycles: Vec::new(),
             backlog_recovery: BacklogRecovery::default(),
         })
@@ -922,6 +924,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
+        if let Some(log_msg) = self.feed_silence.should_drop_out_of_order(&packet) {
+            if let Some(message) = log_msg {
+                eprintln!("live {message}");
+                self.strategy_log.warn(now, message);
+            }
+            return Ok(cycles);
+        }
         // Marked before the packet is applied, so data the strategy cannot
         // trust never prices an order, and recovering releases the hold in the
         // same cycle.
@@ -932,7 +941,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
             || is_unexpected_snapshot(&packet, &self.runner.engine.market_data)
         {
             true => None,
-            false => update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now),
+            false => update_feed_age_with_limits(
+                &mut self.runner.engine.market_data,
+                &packet,
+                envelope,
+                now,
+                &self.feed_stale_ages,
+            ),
         };
         let fresh_again = age_change.as_ref().is_some_and(|hold| !hold.holds);
         if let Some(hold) = age_change
@@ -1039,7 +1054,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
     /// for, then the cycle a released feed hold is owed, then a PnL-mark
     /// resume or trading hours boundary.
     #[cfg(test)]
-    fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+    pub(super) fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         self.on_timed_event_with_silence_check(now, true)
     }
 

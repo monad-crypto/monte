@@ -129,11 +129,88 @@ Shared recorder runtime settings, supervision, and spool rules: [Live Recording 
   | `BINANCE_DEPTH_SNAPSHOT_LIMIT` | `1000` | Levels per side for diff-stream REST snapshots |
   | `BINANCE_DEPTH_LEVELS` | `20` | Levels per side for `partial` stream |
   | `BINANCE_DEPTH_INTERVAL` | `100ms` | Depth stream push interval |
+  | `BINANCE_RECORD_BOOK_TICKER` | `false` | `true`/`1` subscribes to `<symbol>@bookTicker` and publishes valid 1-level `BookSnapshot` envelopes on `md.binance.<symbol>.bbo` (live stream only; `default` channel and Avro archive unchanged; opt in per instrument via `feed_overrides.<instrument>.channel: "bbo"` in [Config Schema](../../reference/config-schema.md#runtime-config)) |
   | `BINANCE_SPOT_WS_URL` | `wss://stream.binance.com:9443` | Spot WebSocket URL |
   | `BINANCE_USDM_WS_URL` | `wss://fstream.binance.com/public` | USD-M WebSocket URL (`BINANCE_PERP_WS_URL` alias) |
   | `BINANCE_WS_URL` | *(none)* | Fallback for both WebSocket URLs |
   | `BINANCE_SPOT_REST_URL` | `https://api.binance.com` | Spot `exchangeInfo` and depth snapshots |
   | `BINANCE_USDM_REST_URL` | `https://fapi.binance.com` | USD-M `exchangeInfo` and depth snapshots |
+
+### Low-Latency Top-Of-Book (.bbo Channel)
+
+`binance_recorder` provides an opt-in `.bbo` live stream backed by Binance's
+`<symbol>@bookTicker` stream for strategies that want faster top-of-book updates
+than `@depth@100ms`.
+
+- **Default is off (`BINANCE_RECORD_BOOK_TICKER=false`):** when unset or
+  `false`/`0`, `binance_recorder` subscribes only to `@depth@100ms` (or
+  `@depth20@100ms`) and `@trade` — zero extra WebSocket subscriptions, zero
+  archive changes, and zero impact on existing deployments.
+- **When to enable it:** standalone Monte prod hosts that want lower-latency
+  top-of-book pricing than `@depth@100ms` directly from `binance_recorder`. Set
+  `"BINANCE_RECORD_BOOK_TICKER": "true"` (or `"1"`) under `extra_env` in the
+  recorder's `production-services.json` entry.
+- **When to leave it disabled:** hosts where an external gateway already
+  publishes `.bbo` envelopes to NATS. Leaving `BINANCE_RECORD_BOOK_TICKER=false`
+  avoids opening duplicate Binance WebSocket stream subscriptions and prevents
+  two publishers from colliding on `md.binance.<symbol>.bbo`.
+- **Operational behavior:**
+  - **Live-only stream:** publishes each valid `@bookTicker` update as a 1-level
+    `BookSnapshot` envelope on `md.binance.<symbol>.bbo` (for example
+    `md.binance.btcusdt.bbo` for spot and `md.binance.btcusdtp.bbo` for USD-M
+    perpetuals). Nothing from `@bookTicker` is written to the `default` channel
+    or the native Avro archive. Crossed (`bid > ask`) or non-positive/non-finite
+    ticks are dropped with a warning without affecting the `default` book or
+    archive.
+  - **Independent `bbo` publisher session:** `.bbo` envelopes carry their own
+    `binance-bbo-...` `publisher_session_id` and per-instrument sequence
+    separate from the `default` channel.
+  - **Shared WebSocket connection and event loop:** `@bookTicker` rides on the
+    category recorder's existing WebSocket connection and event loop alongside
+    `@depth@100ms` and `@trade` (3 streams per symbol instead of 2). Because
+    `@bookTicker` pushes on every top-of-book change — at much higher message
+    rate than 100 ms depth diffs — consider Binance's per-connection stream
+    budget and recorder CPU/event-loop load before enabling
+    `BINANCE_RECORD_BOOK_TICKER` across a large symbol list on an archival
+    recorder. Unknown wire fields on `@bookTicker` are audited once per
+    WebSocket session to avoid per-tick JSON rescanning on the shared loop.
+  - **Hot-toggleable on config refresh:** toggling `BINANCE_RECORD_BOOK_TICKER`
+    sends WebSocket `SUBSCRIBE` or `UNSUBSCRIBE` for `<symbol>@bookTicker` on
+    existing markets without restarting the recorder. Hot-enabling rotates the
+    `bbo` `publisher_session_id` so consumers re-seed cleanly from sequence `0`,
+    while hot-disabling flushes pending `.bbo` batchers and stops publishing.
+    Market lists remain add-only on config refresh (newly added symbols inherit
+    the active `BINANCE_RECORD_BOOK_TICKER` setting; removing symbols still
+    requires a restart).
+
+Consume the `.bbo` channel per instrument in `runtime.json` via
+`feed_overrides`:
+
+```json
+{
+  "feed_overrides": {
+    "BINANCE.BTCUSDTP": {
+      "channel": "bbo",
+      "seeding_mode": "immediate",
+      "trades_lead_the_book": false,
+      "caps_book_depth": false,
+      "stale_age_seconds": 2.0
+    }
+  }
+}
+```
+
+Because `.bbo` emits 1-level top-of-book `BookSnapshot` envelopes with no trade
+stream, setting `seeding_mode: "immediate"`, `trades_lead_the_book: false`, and
+`caps_book_depth: false` aligns the Engine feed policy with top-of-book data.
+Those three policy fields can also be placed in `strategy.json` `feed_settings`
+when you want matching behavior in offline `signal_sampling` and
+`strategy_simulation` (with `runtime.json` `feed_overrides` overriding
+field-by-field in live runs).
+See [Config Schema](../../reference/config-schema.md#runtime-config) and
+[Per-Feed Overrides And Custom Feeds](../../operations/live-strategies.md#per-feed-overrides-and-custom-feeds)
+for additional override fields, custom gateway subjects, and `--dry-run` /
+`--shadow-live` validation steps.
 
 ### Output
 
@@ -214,6 +291,26 @@ Combined streams (`/stream?streams=...`) wrap each message as `{"stream": "<name
 | `pu` | no | yes | Previous message's `u` | Equal to prior `u` in all 4,272 messages checked | Archived as `previousFinalUpdateId` |
 | `b`, `a` | no | yes | `[price, quantity]` levels, best first | | Archived as `payload.bids`, `payload.asks` |
 | `st` | no | yes | Undocumented | Always `1` | Archived as `st` |
+
+#### Book ticker fields (`@bookTicker`, opt-in)
+
+Subscribed only when `BINANCE_RECORD_BOOK_TICKER` is `true` or `1`. Published on
+the `.bbo` live stream channel (`md.binance.<symbol>.bbo`) as a 1-level
+`BookSnapshot`; not written to the Avro archive. Crossed (`bid > ask`) or
+non-positive/non-finite ticks are dropped with a warning without affecting the
+`default` book or archive.
+
+| Field | Spot | USD-M | Meaning | Recorder |
+| --- | --- | --- | --- | --- |
+| `e` | no | yes | Event type, `bookTicker` | Checked as known, dropped |
+| `u` | yes | yes | Order book update id | Published as `source_sequence` |
+| `s` | yes | yes | Symbol | Normalized to route to the market's `.bbo` batcher |
+| `ps` | no | yes | Pair | Checked as known, dropped |
+| `b`, `B` | yes | yes | Best bid price and quantity | Published as the single bid level (must be finite and positive) |
+| `a`, `A` | yes | yes | Best ask price and quantity | Published as the single ask level (must be finite, positive, and `>= b`) |
+| `T` | no | yes | Transaction time | Published as `event_ts_ns` (falls back to `E`, then receive time on spot) |
+| `E` | no | yes | Event time | Fallback for `event_ts_ns` if `T` is absent |
+| `st` | no | yes | Undocumented | Checked as known, dropped |
 
 #### Aggregate trades (`@aggTrade`, not subscribed)
 

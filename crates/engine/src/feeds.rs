@@ -126,6 +126,14 @@ impl Feeds {
         self.slot(index).trades_lead_the_book
     }
 
+    pub(crate) fn set_trades_lead_the_book_at(
+        &mut self,
+        index: FeedIndex,
+        trades_lead_the_book: bool,
+    ) {
+        self.slots[index.get()].trades_lead_the_book = trades_lead_the_book;
+    }
+
     /// Whether the mark changed.
     pub(crate) fn set_stale_at(&mut self, index: FeedIndex, stale: bool) -> bool {
         let slot = &mut self.slots[index.get()];
@@ -144,7 +152,11 @@ impl Feeds {
 
     /// Build a feed for a new instrument, after every existing one. The
     /// caller checks it has none yet.
-    pub(crate) fn push(&mut self, feed: Feed) -> FeedIndex {
+    pub(crate) fn push_with_trades_lead_the_book(
+        &mut self,
+        feed: Feed,
+        trades_lead_the_book: bool,
+    ) -> FeedIndex {
         let source = SourceExchange::from_instrument(feed.instrument());
         let index = FeedIndex(
             u32::try_from(self.slots.len()).expect("an engine holds fewer than 2^32 feeds"),
@@ -164,7 +176,7 @@ impl Feeds {
             stale: false,
             gapped: false,
             order_by_order: source.is_order_by_order(),
-            trades_lead_the_book: source.trades_lead_the_book(),
+            trades_lead_the_book,
         });
         self.by_id.insert(position, index);
         self.by_instrument.insert(instrument, index);

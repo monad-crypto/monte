@@ -63,11 +63,14 @@ const HEARTBEAT_PERIOD: Duration = Duration::from_secs(20);
 const SILENCE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 
 mod book_sync;
+mod book_ticker;
 mod config;
 mod depth_snapshot;
 mod diff_book;
 
-use config::{BinanceCategory, BookStream, Config, MarketConfig, market_streams};
+use config::{
+    BinanceCategory, BookStream, Config, MarketConfig, book_ticker_stream, market_streams,
+};
 use diff_book::{DiffBook, SnapshotFetcher, SnapshotResult};
 
 pub async fn run_from_env() -> Result<()> {
@@ -100,6 +103,7 @@ struct CategoryApp {
     book_stream: BookStream,
     depth_levels: u16,
     depth_interval: String,
+    record_book_ticker: bool,
     markets: HashMap<String, MarketRuntime>,
     /// The book each diff-depth market follows, by symbol; empty on the
     /// partial stream.
@@ -112,8 +116,13 @@ struct CategoryApp {
     subscription_request_id: u64,
     publisher: BestEffortNatsPublisher,
     publisher_session_id: String,
+    bbo_publisher_session_id: String,
     /// Stream field names already reported by [`CategoryApp::warn_unknown_fields`].
     reported_unknown_fields: HashSet<String>,
+    /// Whether `@bookTicker` wire fields have been audited on this WebSocket
+    /// session. Checked once per connection rather than on every BBO tick to
+    /// avoid a second JSON pass on the shared archival event loop.
+    checked_book_ticker_fields: bool,
 }
 
 impl CategoryApp {
@@ -123,6 +132,7 @@ impl CategoryApp {
         let min_event_timestamp_ns = recording_start_ns.saturating_sub(lookback_ns);
         let publisher = BestEffortNatsPublisher::from_env("binance-market-data-writer");
         let publisher_session_id = new_publisher_session_id("binance");
+        let bbo_publisher_session_id = new_publisher_session_id("binance-bbo");
         let mut apps = Vec::new();
         let http = depth_snapshot::http_client()?;
         for category in [BinanceCategory::Spot, BinanceCategory::Usdm] {
@@ -134,6 +144,7 @@ impl CategoryApp {
                     Ok((
                         market.symbol.clone(),
                         MarketRuntime {
+                            instrument_symbol: market.instrument_symbol.clone(),
                             live: LiveBatcher::new(
                                 publisher.clone(),
                                 LiveEnvelopeHeader::for_market(
@@ -143,6 +154,14 @@ impl CategoryApp {
                                     &publisher_session_id,
                                 ),
                             ),
+                            bbo_live: config.record_book_ticker.then(|| {
+                                new_bbo_batcher(
+                                    &publisher,
+                                    &market.instrument_symbol,
+                                    category,
+                                    &bbo_publisher_session_id,
+                                )
+                            }),
                             writer: new_background(
                                 schema,
                                 config.avro_codec.codec(),
@@ -176,6 +195,7 @@ impl CategoryApp {
                 book_stream: config.book_stream,
                 depth_levels: config.depth_levels,
                 depth_interval: config.depth_interval.clone(),
+                record_book_ticker: config.record_book_ticker,
                 markets,
                 diff_books,
                 fetcher: SnapshotFetcher::new(
@@ -189,8 +209,10 @@ impl CategoryApp {
                 min_event_timestamp_ns,
                 subscription_request_id: 0,
                 reported_unknown_fields: HashSet::new(),
+                checked_book_ticker_fields: false,
                 publisher: publisher.clone(),
                 publisher_session_id: publisher_session_id.clone(),
+                bbo_publisher_session_id: bbo_publisher_session_id.clone(),
             });
         }
         if apps.is_empty() {
@@ -211,6 +233,7 @@ impl CategoryApp {
         let (mut ws, receive_clock) = connect_websocket(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
+        self.checked_book_ticker_fields = false;
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
         let mut last_message = Instant::now();
@@ -325,6 +348,46 @@ impl CategoryApp {
             return Ok(());
         }
 
+        if new_config.record_book_ticker != self.record_book_ticker {
+            let mut existing: Vec<String> = self.markets.keys().cloned().collect();
+            existing.sort();
+            let bbo_streams: Vec<String> = existing
+                .iter()
+                .map(|symbol| book_ticker_stream(symbol))
+                .collect();
+            if new_config.record_book_ticker {
+                self.bbo_publisher_session_id = new_publisher_session_id("binance-bbo");
+                self.checked_book_ticker_fields = false;
+                if !bbo_streams.is_empty() {
+                    self.send_subscription_command(ws, "SUBSCRIBE", &bbo_streams, "bookTicker")
+                        .await?;
+                }
+                for symbol in &existing {
+                    if let Some(market) = self.markets.get_mut(symbol) {
+                        market.bbo_live = Some(new_bbo_batcher(
+                            &self.publisher,
+                            &market.instrument_symbol,
+                            self.category,
+                            &self.bbo_publisher_session_id,
+                        ));
+                    }
+                }
+            } else {
+                if !bbo_streams.is_empty() {
+                    self.send_subscription_command(ws, "UNSUBSCRIBE", &bbo_streams, "bookTicker")
+                        .await?;
+                }
+                for symbol in &existing {
+                    if let Some(market) = self.markets.get_mut(symbol)
+                        && let Some(mut bbo) = market.bbo_live.take()
+                    {
+                        bbo.flush();
+                    }
+                }
+            }
+            self.record_book_ticker = new_config.record_book_ticker;
+        }
+
         let new_markets = new_config
             .markets
             .iter()
@@ -349,18 +412,33 @@ impl CategoryApp {
     where
         S: Sink<Message, Error = WsError> + Unpin,
     {
+        let streams = self.market_streams(&market.symbol);
+        self.send_subscription_command(ws, "SUBSCRIBE", &streams, &market.symbol)
+            .await
+    }
+
+    async fn send_subscription_command<S>(
+        &mut self,
+        ws: &mut S,
+        method: &str,
+        params: &[String],
+        label: &str,
+    ) -> Result<()>
+    where
+        S: Sink<Message, Error = WsError> + Unpin,
+    {
         self.subscription_request_id += 1;
         ws.send(Message::Text(
             json!({
-                "method": "SUBSCRIBE",
-                "params": self.market_streams(&market.symbol),
+                "method": method,
+                "params": params,
                 "id": self.subscription_request_id,
             })
             .to_string()
             .into(),
         ))
         .await
-        .with_context(|| format!("failed to subscribe Binance {}", market.symbol))?;
+        .with_context(|| format!("failed to {method} Binance {label}"))?;
         Ok(())
     }
 
@@ -369,6 +447,7 @@ impl CategoryApp {
         self.markets.insert(
             market.symbol.clone(),
             MarketRuntime {
+                instrument_symbol: market.instrument_symbol.clone(),
                 live: LiveBatcher::new(
                     self.publisher.clone(),
                     LiveEnvelopeHeader::for_market(
@@ -378,6 +457,14 @@ impl CategoryApp {
                         &self.publisher_session_id,
                     ),
                 ),
+                bbo_live: self.record_book_ticker.then(|| {
+                    new_bbo_batcher(
+                        &self.publisher,
+                        &market.instrument_symbol,
+                        self.category,
+                        &self.bbo_publisher_session_id,
+                    )
+                }),
                 writer: new_background(
                     self.schema,
                     config.avro_codec.codec(),
@@ -399,6 +486,7 @@ impl CategoryApp {
             self.book_stream,
             self.depth_levels,
             &self.depth_interval,
+            self.record_book_ticker,
             symbol,
         )
     }
@@ -415,6 +503,9 @@ impl CategoryApp {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+            if let Some(bbo) = market.bbo_live.as_mut() {
+                bbo.flush();
+            }
         }
         for market in self.markets.values_mut() {
             market.writer.release()?;
@@ -430,8 +521,16 @@ impl CategoryApp {
     }
 
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
-        let envelope: WsCombinedEnvelope = serde_json::from_str(text)
-            .with_context(|| format!("bad Binance websocket message {text}"))?;
+        let envelope: WsCombinedEnvelope = match serde_json::from_str(text) {
+            Ok(envelope) => envelope,
+            Err(error) => {
+                if book_ticker::is_subscription_ack(text) {
+                    return Ok(());
+                }
+                return Err(error)
+                    .with_context(|| format!("bad Binance websocket message {text}"));
+            }
+        };
         let stream = envelope.stream.to_ascii_lowercase();
         // Fields are checked after the message is published: a scan of a
         // large diff costs about as much as decoding it.
@@ -443,9 +542,46 @@ impl CategoryApp {
             let result = self.handle_trade(envelope.data.get(), received_timestamp_ns);
             self.warn_unknown_fields("trade", envelope.data, TRADE_FIELDS);
             result
+        } else if stream.contains("@bookticker") {
+            let result = self.handle_book_ticker(envelope.data.get(), received_timestamp_ns);
+            if !self.checked_book_ticker_fields {
+                self.checked_book_ticker_fields = true;
+                self.warn_unknown_fields(
+                    "bookTicker",
+                    envelope.data,
+                    book_ticker::BOOK_TICKER_FIELDS,
+                );
+            }
+            result
         } else {
             Ok(())
         }
+    }
+
+    fn handle_book_ticker(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
+        let tick = match book_ticker::decode_book_ticker(data, received_timestamp_ns) {
+            Ok(tick) => tick,
+            Err(error) => {
+                eprintln!(
+                    "Binance {} bookTicker skipped: {error}",
+                    self.category.as_str()
+                );
+                return Ok(());
+            }
+        };
+        let Some(market) = self.markets.get_mut(&tick.symbol) else {
+            return Ok(());
+        };
+        let Some(bbo_live) = market.bbo_live.as_mut() else {
+            return Ok(());
+        };
+        bbo_live.add(
+            tick.event_timestamp_ns,
+            received_timestamp_ns,
+            Some(tick.update_id),
+            vec![tick.to_live_update()],
+        );
+        Ok(())
     }
 
     /// Report a field Binance has started sending that the recorder does not
@@ -556,9 +692,30 @@ impl CategoryApp {
     }
 }
 
+fn new_bbo_batcher(
+    publisher: &BestEffortNatsPublisher,
+    instrument_symbol: &str,
+    category: BinanceCategory,
+    bbo_session_id: &str,
+) -> LiveBatcher {
+    LiveBatcher::new(
+        publisher.clone(),
+        LiveEnvelopeHeader::for_market_channel(
+            binance::VENUE,
+            instrument_symbol,
+            Some(category.as_str()),
+            book_ticker::BBO_CHANNEL,
+            bbo_session_id,
+        ),
+    )
+}
+
 struct MarketRuntime {
+    instrument_symbol: String,
     /// The live envelope the events of the current socket read gather in.
     live: LiveBatcher,
+    /// Dedicated `.bbo` live batcher when `BINANCE_RECORD_BOOK_TICKER` is enabled.
+    bbo_live: Option<LiveBatcher>,
     writer: BackgroundAvroWriter,
 }
 

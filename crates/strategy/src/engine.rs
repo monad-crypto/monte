@@ -9,7 +9,6 @@ use crate::{
 use monte_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
 use monte_config::{PnlMarkSignalConfig, StrategyConfig};
 use monte_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
-use monte_engine::max_book_depth_bps_from_settings;
 use monte_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, actor_order_status,
 };
@@ -189,7 +188,7 @@ impl StrategyEngine {
             &config.feeds,
             signal_registry,
         )?;
-        market_data.set_max_book_depth_bps(max_book_depth_bps_from_settings(&config.feed_settings));
+        market_data.apply_feed_settings(&config.feed_settings);
         let strategy = StrategyRuntime::from_config(config, options)?;
         let pnl_mark_signals = pnl_mark_signals_for_config(config, options)?;
         if pnl_mark_signals.is_empty() {
