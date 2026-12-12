@@ -424,6 +424,13 @@ class MarketDataCatalogTests(unittest.TestCase):
                 "UNIV4",
                 "143.MONUSDC_500",
             ),
+            (
+                "slipstream",
+                "incremental",
+                "0x5ecb73050f35d8bd67231512c3bef91ad0b3dcc7",
+                "SLIPSTREAM",
+                "99901.KNTQHYPE_200",
+            ),
         ]
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

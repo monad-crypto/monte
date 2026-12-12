@@ -108,7 +108,39 @@ pub(crate) trait ClmmProtocol: 'static {
     ) -> Result<Self::Snapshot>;
     fn from_snapshot(snapshot: &Self::Snapshot) -> Result<PoolState>;
     fn snapshot_block(snapshot: &Self::Snapshot) -> i64;
+    /// Returns `timestamp_ns` of a snapshot row.
     fn snapshot_timestamp_ns(snapshot: &Self::Snapshot) -> i64;
+}
+
+/// Deserialize an optional non-null string field for recorded instrument entries.
+pub(crate) fn deserialize_non_null_string<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// Refuse recording when a host asserts `expected_instrument` and chain resolution disagrees.
+pub(crate) fn check_expected_instrument(
+    venue: &str,
+    native_id: &str,
+    resolved: &str,
+    expected: Option<&str>,
+) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if expected.is_empty() || expected != expected.trim() {
+        anyhow::bail!("{venue} pool {native_id} has invalid expected_instrument {expected:?}");
+    }
+    if resolved != expected {
+        anyhow::bail!(
+            "{venue} pool {native_id} resolved to {resolved}, not expected_instrument {expected}"
+        );
+    }
+    Ok(())
 }
 
 fn partition_root<P: ClmmProtocol>(root: &Path, dataset: &str, pool: &P::Market) -> PathBuf {
@@ -500,6 +532,25 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
             let pool = &self.pools[index];
             match result {
                 Ok(chain) => {
+                    if chain.dynamic_fee_pips.is_some()
+                        && state.books[index].pool().dynamic_fee_pips != chain.dynamic_fee_pips
+                        && let Err(error) =
+                            state.books[index].set_dynamic_fee_pips(chain.dynamic_fee_pips)
+                    {
+                        eprintln!(
+                            "{} {}: updating dynamic fee after block {} failed: {error:#}",
+                            P::VENUE,
+                            pool.instrument(),
+                            at.number
+                        );
+                        needs_full.push(index);
+                        continue;
+                    }
+                    if chain.unstaked_fee_pips.is_some()
+                        && state.books[index].pool().unstaked_fee_pips != chain.unstaked_fee_pips
+                    {
+                        state.books[index].set_unstaked_fee_pips(chain.unstaked_fee_pips);
+                    }
                     if !state.books[index]
                         .pool()
                         .matches_window(&chain, DEPTH_TICKS)

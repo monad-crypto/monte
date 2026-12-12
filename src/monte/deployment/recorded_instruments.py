@@ -11,7 +11,8 @@ Every recorder resolves its own market definitions, so each lists the
 venue's native IDs and names the market itself: Hyperliquid takes
 ``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, Kuru, KURU2, and
 Crystal ``{"market_address": "0x..."}``, Perpl ``{"market_id": 10}``,
-Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Uniswap v4 the
+Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Aerodrome / Aero
+Slipstream ``{"chain_id": 99901, "pool_address": "0x..."}``, Uniswap v4 the
 pool ID and the key it hashes from (``chain_id``, ``pool_id``, ``currency0``,
 ``currency1``, ``fee``, ``tick_spacing``, ``hooks``), and Binance and Bybit,
 whose symbols repeat across spot and perpetuals, ``{"category": "spot",
@@ -61,6 +62,7 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "perpl_recorder": {"market_id": int},
     # A pool is named within its chain, so the chain is part of its native ID.
     "univ3_recorder": {"chain_id": int, "pool_address": str},
+    "slipstream_recorder": {"chain_id": int, "pool_address": str},
     # A v4 pool's ID is its key's hash, so the key is listed with it.
     "univ4_recorder": {
         "chain_id": int,
@@ -102,10 +104,13 @@ def _valid_native_id(value: Any, kind: type) -> bool:
 # An entry may name its market for a reader, such as ``"KURU2.MONUSDC"`` beside
 # an address. Recorders ignore it; it is never checked against the market.
 COMMENT_KEY = "comment"
-# A UNIV4 entry may assert the instrument ID the recorder resolves on chain,
-# failing startup if the naming rule produces anything else.
+# Optional overrides per CLMM recorder binary.
 EXPECTED_INSTRUMENT_KEY = "expected_instrument"
-_EXPECTED_INSTRUMENT_RECORDERS = {"univ4_recorder"}
+FACTORY_ADDRESS_KEY = "factory_address"
+POOL_MANAGER_ADDRESS_KEY = "pool_manager_address"
+_EXPECTED_INSTRUMENT_RECORDERS = {"univ3_recorder", "univ4_recorder", "slipstream_recorder"}
+_FACTORY_ADDRESS_RECORDERS = {"univ3_recorder", "slipstream_recorder"}
+_POOL_MANAGER_ADDRESS_RECORDERS = {"univ4_recorder"}
 
 
 def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
@@ -126,22 +131,35 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
     optional_keys = {COMMENT_KEY}
     if binary in _EXPECTED_INSTRUMENT_RECORDERS:
         optional_keys.add(EXPECTED_INSTRUMENT_KEY)
+    if binary in _FACTORY_ADDRESS_RECORDERS:
+        optional_keys.add(FACTORY_ADDRESS_KEY)
+    if binary in _POOL_MANAGER_ADDRESS_RECORDERS:
+        optional_keys.add(POOL_MANAGER_ADDRESS_KEY)
     instruments: list[Any] = []
     seen: list[dict[str, Any]] = []
     for item in value:
+        extra_keys = set(item) - set(native_keys) if isinstance(item, dict) else set()
         if (
             not isinstance(item, dict)
-            or set(item) - optional_keys != set(native_keys)
+            or not set(native_keys).issubset(item)
+            or not extra_keys.issubset(optional_keys)
             or not isinstance(item.get(COMMENT_KEY, ""), str)
             or (
                 EXPECTED_INSTRUMENT_KEY in item
                 and not _valid_native_id(item[EXPECTED_INSTRUMENT_KEY], str)
             )
+            or (
+                FACTORY_ADDRESS_KEY in item
+                and not _valid_native_id(item[FACTORY_ADDRESS_KEY], str)
+            )
+            or (
+                POOL_MANAGER_ADDRESS_KEY in item
+                and not _valid_native_id(item[POOL_MANAGER_ADDRESS_KEY], str)
+            )
             or not all(_valid_native_id(item[key], kind) for key, kind in native_keys.items())
         ):
-            optional_desc = f'a "{COMMENT_KEY}" string'
-            if EXPECTED_INSTRUMENT_KEY in optional_keys:
-                optional_desc += f' and/or "{EXPECTED_INSTRUMENT_KEY}" string'
+            optional_names = ", ".join(f'"{key}"' for key in sorted(optional_keys))
+            optional_desc = f"string field(s) {optional_names}"
             raise ValueError(
                 f"recorder {name}: invalid instrument {item!r}; {binary} takes "
                 f"{entry_shape} entries, each optionally with {optional_desc}"

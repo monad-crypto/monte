@@ -1,14 +1,14 @@
-//! Uniswap v3 pools on Monad as a level venue.
+//! Uniswap v3 pools on supported EVM chains as a level venue.
 //!
 //! Each pool is its own contract. Its book is drawn from its liquidity as
 //! for every concentrated-liquidity pool: see [`crate::clmm::book`] and
 //! `docs/venues/market-data/univ3.md`. The archive keeps the pool's events as
 //! logged and its whole state every minute; replay and the live stream both
 //! draw the book from those.
-mod chain;
-mod events;
+pub(crate) mod chain;
+pub(crate) mod events;
 pub(crate) mod protocol;
-mod store;
+pub(crate) mod store;
 
 pub(crate) use protocol::Univ3;
 
@@ -35,6 +35,8 @@ pub(crate) struct Univ3Market {
     /// The pool's fee, in pips.
     pub fee: u32,
     pub tick_spacing: i32,
+    /// The named base is `token1`. Decimals stay in pool order; the book flips.
+    pub inverted: bool,
 }
 
 impl Univ3Market {
@@ -58,6 +60,7 @@ impl Univ3Market {
             quote_decimals: definition.quote_decimals,
             fee: definition.fee,
             tick_spacing: definition.tick_spacing,
+            inverted: definition.inverted,
         })
     }
 
@@ -68,7 +71,7 @@ impl Univ3Market {
             base_decimals: self.base_decimals,
             quote_decimals: self.quote_decimals,
             fees: Fees::Univ3 { fee: self.fee },
-            inverted: false,
+            inverted: self.inverted,
         }
     }
 }

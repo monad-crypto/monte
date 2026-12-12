@@ -1,4 +1,4 @@
-//! Uniswap v3 on Monad: pool identity and storage layout.
+//! Multi-chain Uniswap v3 pool identity and storage layout.
 //!
 //! Each v3 pool is its own contract, deployed by the factory and named by its
 //! address. Its state can be read at any block from its storage:
@@ -13,23 +13,65 @@ use sha3::{Digest, Keccak256};
 
 /// Uniswap's v3 factory on Monad mainnet (chain 143), as Uniswap's own
 /// deployments list gives it.
+/// Uniswap's v3 factory on Monad.
 pub const MONAD_FACTORY: &str = "0x204faca1764b154221e35c0d20abb3c525710498";
 
-/// Uniswap's v3 factory on chain `chain_id`. Only Monad's is known.
+/// Uniswap's v3 factory on chain `chain_id`.
 pub fn factory(chain_id: u64) -> Result<&'static str, String> {
-    crate::clmm::ensure_known_chain(definition::VENUE, chain_id)?;
-    Ok(MONAD_FACTORY)
+    let chain = crate::clmm::require_chain(definition::VENUE, chain_id)?;
+    chain.univ3_factory.ok_or_else(|| {
+        format!(
+            "{} on chain {chain_id} ({}) has no default factory configured",
+            definition::VENUE,
+            chain.name
+        )
+    })
 }
+
+/// Storage slot indices for a Uniswap v3-compatible pool contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolStorageLayout {
+    pub slot0: u128,
+    pub liquidity: u128,
+    pub ticks: u128,
+    pub tick_bitmap: u128,
+}
+
+/// Vanilla Uniswap v3 pool storage slots (`UniswapV3Pool`).
+pub const UNIV3_STORAGE: PoolStorageLayout = PoolStorageLayout {
+    slot0: 0,
+    liquidity: 4,
+    ticks: 5,
+    tick_bitmap: 6,
+};
+
+/// Aerodrome Slipstream (`CLPool`) storage slots on Base (`8453`)
+/// (slots `11..14` hold gauge reward fields; `15` holds `stakedLiquidity`, `16` total active `liquidity`).
+pub const BASE_SLIPSTREAM_STORAGE: PoolStorageLayout = PoolStorageLayout {
+    slot0: 6,
+    liquidity: 16,
+    ticks: 17,
+    tick_bitmap: 18,
+};
+
+/// Aerodrome Slipstream (`CLPool`) storage slots verified on Elysium (`99901`)
+/// (`slot 12` holds `stakedLiquidity`; `slot 13` holds total active `liquidity`).
+pub const ELYSIUM_SLIPSTREAM_STORAGE: PoolStorageLayout = PoolStorageLayout {
+    slot0: 6,
+    liquidity: 13,
+    ticks: 14,
+    tick_bitmap: 15,
+};
 
 /// `slot0`: `sqrtPriceX96` (160 bits), `tick` (24, signed), then oracle and
 /// protocol-fee fields this venue does not read.
-pub const SLOT0_SLOT: u128 = 0;
+pub const SLOT0_SLOT: u128 = UNIV3_STORAGE.slot0;
 /// `liquidity`, a `uint128`.
-pub const LIQUIDITY_SLOT: u128 = 4;
+pub const LIQUIDITY_SLOT: u128 = UNIV3_STORAGE.liquidity;
 /// `ticks`: `mapping(int24 => Tick.Info)`.
-const TICKS_SLOT: u128 = 5;
+const TICKS_SLOT: u128 = UNIV3_STORAGE.ticks;
 /// `tickBitmap`: `mapping(int16 => uint256)`.
-const TICK_BITMAP_SLOT: u128 = 6;
+const TICK_BITMAP_SLOT: u128 = UNIV3_STORAGE.tick_bitmap;
 
 /// A storage slot as a word.
 pub fn slot(index: u128) -> Word {
@@ -44,17 +86,27 @@ fn keccak(words: &[Word]) -> Word {
     hasher.finalize().into()
 }
 
+/// The slot holding the first word of `tick`'s `Tick.Info` in `ticks_slot`.
+pub fn tick_slot_at(ticks_slot: u128, tick: i32) -> Word {
+    keccak(&[int_word(i128::from(tick)), uint_word(ticks_slot)])
+}
+
+/// The slot holding tick bitmap word `word` in `bitmap_slot`.
+pub fn tick_bitmap_slot_at(bitmap_slot: u128, word: i16) -> Word {
+    keccak(&[int_word(i128::from(word)), uint_word(bitmap_slot)])
+}
+
 /// The slot holding the first word of `tick`'s `Tick.Info`: `liquidityGross`
 /// in its low 128 bits and `liquidityNet` in its high.
 pub fn tick_slot(tick: i32) -> Word {
-    keccak(&[int_word(i128::from(tick)), uint_word(TICKS_SLOT)])
+    tick_slot_at(TICKS_SLOT, tick)
 }
 
 /// The slot holding tick bitmap word `word`: bit `b` is set when compressed
 /// tick `word * 256 + b` (a tick divided by the spacing) has liquidity
 /// referencing it.
 pub fn tick_bitmap_slot(word: i16) -> Word {
-    keccak(&[int_word(i128::from(word)), uint_word(TICK_BITMAP_SLOT)])
+    tick_bitmap_slot_at(TICK_BITMAP_SLOT, word)
 }
 
 /// The price and tick `slot0` packs.
