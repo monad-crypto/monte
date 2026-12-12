@@ -15,6 +15,7 @@ test("compact quantities", () => {
   assert.equal(f.compact(-2_500_000), "−2.5M");
   assert.equal(f.compact(12_345), "12.3K");
   assert.equal(f.compact(812), "812");
+  assert.equal(f.compact(-9547.4), "−9,547");
   assert.equal(f.compact(0.25), "0.25");
   assert.equal(f.compact(0.001), "0.001");
   assert.equal(f.compact(0.00571778), "0.00572");
