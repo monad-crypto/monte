@@ -25,6 +25,8 @@ export interface DataTableProps<Row> {
   sort?: { key: string; dir: 1 | -1 };
   onSort?: (key: string) => void;
   selectedKey?: string | null;
+  /** Several rows chosen at once (ticked for a comparison, say); with it, selectedKey is not used. */
+  selectedKeys?: ReadonlySet<string>;
   onRowClick?: (row: Row) => void;
   dense?: boolean;
   empty?: ReactNode;
@@ -36,7 +38,7 @@ export interface DataTableProps<Row> {
 }
 
 export function DataTable<Row>({
-  columns, rows, rowKey, label, sort, onSort, selectedKey, onRowClick, dense, empty, className, height, scope,
+  columns, rows, rowKey, label, sort, onSort, selectedKey, selectedKeys, onRowClick, dense, empty, className, height, scope,
 }: DataTableProps<Row>) {
   const keys = rows.map(rowKey);
   const fresh = useArrivals(keys, scope);
@@ -80,7 +82,7 @@ export function DataTable<Row>({
                 key={key}
                 data-key={key}
                 className={fresh.has(key) ? "is-new" : undefined}
-                aria-selected={selectedKey != null ? selectedKey === key : undefined}
+                aria-selected={selectedKeys ? selectedKeys.has(key) : selectedKey != null ? selectedKey === key : undefined}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
               >
                 {columns.map(column => (

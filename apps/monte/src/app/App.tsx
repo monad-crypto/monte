@@ -9,6 +9,7 @@ import { dataFrozen, onAlerts, onLayoutChange, setPref, state, strategyInstrumen
 import { OverviewPage } from "../features/overview/OverviewPage.tsx";
 import { StrategyPage, STRATEGY_TABS } from "../features/strategy/StrategyPage.tsx";
 import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
+import { simulationPageName } from "../lib/simulations.ts";
 import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
 import { ConnectionBanner, SideNav, TopBar } from "./Shell.tsx";
 import { toggleNotifications } from "./notifications.ts";
@@ -26,6 +27,9 @@ import { SequenceHint, ShortcutSheet } from "./ShortcutSheet.tsx";
 // the drawer and the watch window are windows of their own, Settings is rare.
 const DrawerPage = lazy(() => import("../features/drawer/DrawerPage.tsx").then(m => ({ default: m.DrawerPage })));
 const WatchPage = lazy(() => import("../features/watch/WatchPage.tsx").then(m => ({ default: m.WatchPage })));
+// Simulations are read now and then, away from the live pages.
+const SimulationsPage = lazy(() => import("../features/simulations/SimulationsPage.tsx").then(m => ({ default: m.SimulationsPage })));
+const SimulationPage = lazy(() => import("../features/simulations/SimulationPage.tsx").then(m => ({ default: m.SimulationPage })));
 const loadSettings = () => import("../features/settings/SettingsPage.tsx");
 const SettingsPage = lazy(() => loadSettings().then(m => ({ default: m.SettingsPage })));
 // Fetched once the console is idle, so Settings still opens at once.
@@ -90,7 +94,8 @@ function useBackend(route: Route) {
   // The tab's title names the page: history, the tab list and screen readers say where this is.
   useEffect(() => {
     setPageName(route.page === "strategy" ? f.strategyName(route.id)
-      : route.page === "overview" ? "Overview" : route.page === "markets" ? "Instruments" : route.page === "settings" ? "Settings" : null);
+      : route.page === "overview" ? "Overview" : route.page === "markets" ? "Instruments" : route.page === "settings" ? "Settings"
+      : route.page === "simulations" ? simulationPageName(route.id) : null);
   }, [route]);
 
   // A new focus or workspace changes which books the stream must carry.
@@ -176,6 +181,7 @@ function commands(toast: ToastFn, shortcuts: Shortcut[], scope: Scope): Command[
     ...actions,
     { id: "go-overview", group: "Go to", label: "Overview", icon: "overview", shortcut: "g o", run: () => navigate({ page: "overview" }) },
     { id: "go-markets", group: "Go to", label: "Instruments", icon: "markets", shortcut: "g i", run: () => navigate({ page: "markets" }) },
+    { id: "go-simulations", group: "Go to", label: "Simulations", icon: "flask", shortcut: "g m", run: () => navigate({ page: "simulations" }) },
   ];
   for (const [index, s] of sortedStrategies(null).entries()) {
     list.push({
@@ -362,6 +368,7 @@ function Console() {
             {route.page === "overview" ? <OverviewPage /> : null}
             {route.page === "strategy" ? <StrategyPage key={route.id} id={route.id} /> : null}
             {route.page === "markets" ? <MarketsPage /> : null}
+            {route.page === "simulations" ? <Suspense fallback={null}>{route.id ? <SimulationPage key={route.id} id={route.id} /> : <SimulationsPage />}</Suspense> : null}
             {route.page === "settings" ? <Suspense fallback={null}><SettingsPage onShortcuts={() => setSheetOpen(true)} /></Suspense> : null}
           </main>
           {railId ? <RightPanel id={railId} /> : null}

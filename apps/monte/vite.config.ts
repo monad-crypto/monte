@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 // forwarded to the backend, so the browser never needs CORS or credentials.
 const backend = process.env.MONTE_BACKEND || "http://127.0.0.1:8787";
 const port = Number(process.env.MONTE_PORT || 8790);
-const API_PATHS = ["/events", "/state.json", "/strategy-log", "/strategy-history", "/strategy-control", "/healthz"];
+const API_PATHS = ["/events", "/state.json", "/strategy-log", "/strategy-history", "/strategy-control", "/healthz", "/simulations"];
 // The Host header is passed through unchanged: the backend accepts a request
 // whose Origin matches its Host, so a control sent from this page (Origin
 // 127.0.0.1:8790) is let through, and one from any other site is still refused.

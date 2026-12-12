@@ -140,9 +140,30 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   the current rate, and every balance, with a link to the explorer. The
   strategy reads balances every 30 s; one that failed or is older than 90 s
   shows as unavailable, not as a number that may no longer hold.
+- **Simulations** (`#/simulations`, `g` then `m`): what `strategy_simulation`
+  wrote, a card per run and a row per case, judged by the same figures: PnL
+  (and after gas, when the spec counts it), max drawdown, fills, volume, the
+  passive share, the reject rate and the furthest position. Ticking two to
+  four cases compares them: their figures side by side, the best of each in
+  bold, and their PnL on one clock (each from its own start when their days
+  differ). A case opens as a strategy does, with its figures and four tabs:
+  PnL with its drawdown and position, where it came from (spread captured,
+  adverse selection, fees, inventory and gas, as a waterfall down to the
+  net) and what each day made; fills against the fair value, a window
+  that centres on the fill picked in the table; order traffic and rejects by
+  reason; and, when the same strategy ran live over those days, the two
+  against each other. The pages say they are not live and offer no control.
+  The backend serves them at `GET /simulations` (every run, with each case's
+  summary) and `GET /simulations/<case>` (its states cut down to a chartable
+  size, fills, hourly traffic and rejects, and optionally `breakdown`:
+  `spread − adverse − fees + inventory = pnl`); today only the mock does
+  (`mock/simulations.mjs`, synthetic numbers), and a backend without them is
+  shown as such.
 - **Links keep the view.** The URL carries the columns, the view and the
   health and market filters of the overview (`#/overview?columns=risk&show=all&health=critical&market=OKX.BTCUSDTP`),
-  the section of a strategy page (`#/strategy/<id>?tab=log`), and the
+  the section of a strategy page (`#/strategy/<id>?tab=log`), the cases
+  compared (`#/simulations?compare=<case>,<case>`) and a case's tab
+  (`#/simulations/<case>?tab=fills`), and the
   instruments, view, chart window, orders, levels and open charts of the
   Instruments page (`#/markets?markets=KURU2.MONUSDC,OKX.BTCUSDTP&view=both&window=15m&levels=12`).
 
@@ -371,7 +392,7 @@ Rules the keys keep:
 | --- | --- | --- |
 | `⌘K`, `/` | Everywhere | Search or run a command |
 | `?` | Everywhere | Keyboard shortcuts |
-| `g` then `o` / `i` / `s` | Everywhere | Overview / Instruments / the strategy list |
+| `g` then `o` / `i` / `m` / `s` | Everywhere | Overview / Instruments / Simulations / the strategy list |
 | `g` then `1`–`9` | Everywhere | Strategy 1 to 9, in the list's order |
 | `n` / `Shift`+`n` | Everywhere | Next / previous strategy needing attention, worst first |
 | `⌘[` / `⌘]` | Everywhere | Back and forward through the pages seen, as the arrows left of search do |

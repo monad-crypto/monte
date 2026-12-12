@@ -23,13 +23,14 @@ use crate::settings::{Settings, valid_host};
 use crate::tunnel::Tunnel;
 
 /// Paths that belong to the backend. Must match `API_PATHS` in `vite.config.ts`.
-const API_PATHS: [&str; 6] = [
+const API_PATHS: [&str; 7] = [
     "/events",
     "/state.json",
     "/strategy-log",
     "/strategy-history",
     "/strategy-control",
     "/healthz",
+    "/simulations",
 ];
 pub const CONNECTION_PAGE: &str = "/__desktop/connection";
 const STATUS_PATH: &str = "/__desktop/status";

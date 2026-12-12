@@ -222,6 +222,7 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
     // Go to
     { id: "go-overview", keys: "g o", label: "Overview", group: "Go to", scope: "global", run: () => navigate({ page: "overview" }) },
     { id: "go-instruments", keys: "g i", label: "Instruments", group: "Go to", scope: "global", run: () => navigate({ page: "markets" }) },
+    { id: "go-simulations", keys: "g m", label: "Simulations", group: "Go to", scope: "global", run: () => navigate({ page: "simulations" }) },
     // The open strategy's link if there is one, else the first: arrows and Tab go on from there.
     { id: "go-switcher", keys: "g s", label: "Strategy list", group: "Go to", scope: "global", run: () => { document.querySelector<HTMLElement>(".sidenav__strategy[aria-current=page], .sidenav__strategy")?.focus(); } },
     { id: "go-back", keys: "mod+[", label: "Back", group: "Go to", scope: "global", run: () => goBack() },

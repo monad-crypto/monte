@@ -8,6 +8,7 @@ import {
   type StrategyView,
 } from "../lib/store.ts";
 import { DEFAULT_PREFS } from "../lib/prefs.ts";
+import { COMPARE_VIEWS, SIM_TABS, setCompare, setCompareView, setSimTab, simView, useSimView } from "../lib/simulations.ts";
 import type { Severity } from "../lib/types.ts";
 import { hashParams, parseRoute, provideParams, replaceParams, routeHref, useHash, type Route } from "./router.ts";
 
@@ -38,6 +39,15 @@ function applyFromUrl(hash: string) {
   } else if (route.page === "strategy") {
     const tab = pick(params.get("tab"), STRATEGY_TABS);
     if (tab && tab !== state.prefs.strategyTab) setPref("strategyTab", tab);
+  } else if (route.page === "simulations") {
+    if (route.id) {
+      const tab = pick(params.get("tab"), SIM_TABS);
+      if (tab) setSimTab(tab);
+    } else {
+      // The cases to compare are part of the address, as the overview's filters are.
+      setCompare((params.get("compare") ?? "").split(",").map(item => item.trim()).filter(Boolean));
+      setCompareView(pick(params.get("figures"), COMPARE_VIEWS) ?? "table");
+    }
   } else if (route.page === "markets") {
     const list = (name: string) => (params.get(name) ?? "").split(",").map(item => item.trim()).filter(Boolean);
     if (params.has("markets")) {
@@ -74,6 +84,12 @@ function currentParams(hash: string): URLSearchParams {
     if (ui.instrumentFilter) params.set("market", [...ui.instrumentFilter].sort().join(","));
   } else if (route.page === "strategy") {
     params.set("tab", state.prefs.strategyTab);
+  } else if (route.page === "simulations") {
+    if (route.id) params.set("tab", simView().tab);
+    else if (simView().compare.length) {
+      params.set("compare", simView().compare.join(","));
+      if (simView().compareView !== "table") params.set("figures", simView().compareView);
+    }
   } else if (route.page === "markets") {
     if (state.prefs.workspace.length) params.set("markets", state.prefs.workspace.map(panel => panel.instrument).join(","));
     if (state.prefs.marketView !== DEFAULT_PREFS.marketView) params.set("view", state.prefs.marketView);
@@ -92,6 +108,7 @@ provideParams((route: Route) => currentParams(routeHref(route, new URLSearchPara
 export function useUrlState() {
   const hash = useHash();
   useTopics("prefs");
+  useSimView();
   const seen = useRef<string | null>(null);
   useEffect(() => {
     if (hash !== seen.current) applyFromUrl(hash);

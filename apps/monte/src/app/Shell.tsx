@@ -86,6 +86,7 @@ export function SideNav({ route }: { route: Route }) {
         <NavLink route={route} to={{ page: "markets" }} icon="markets" label="Instruments" kbd="g i">
           {state.prefs.workspace.length ? <span className="sidenav__count">{state.prefs.workspace.length}</span> : null}
         </NavLink>
+        <NavLink route={route} to={{ page: "simulations" }} icon="flask" label="Simulations" kbd="g m" />
         <div className="sidenav__section" id="sidenav-strategies">
           <span className="sidenav__heading">Strategies</span>
           <span className="sidenav__count">{strategies.length}</span>
