@@ -1,5 +1,6 @@
 //! Replay for venues that archive absolute level changes: Binance, Bitget,
-//! Bybit, Gate, OKX, Coinbase, Lighter and Kraken.
+//! Bybit, CDC, Coinbase, Gate, Kraken, KuCoin, Lighter, OKX, Polymarket, and
+//! Upbit.
 //!
 //! Their event streams share one payload union (snapshot, level changes,
 //! trade), so one reader serves them all. Each event replays as the live

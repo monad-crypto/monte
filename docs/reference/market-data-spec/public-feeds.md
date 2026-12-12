@@ -1,17 +1,18 @@
 # Public Websocket Feeds
 
-How the CDC, Hyperliquid, Coinbase, Kraken, and Upbit recorders lay out their
-segments. Read the [spec overview](README.md) first for the replay contract
-and clocks. How replay normalizes each venue's rows is on its page:
+How the CDC, Hyperliquid, Coinbase, Kraken, Polymarket, and Upbit recorders lay
+out their segments. Read the [spec overview](README.md) first for the replay
+contract and clocks. How replay normalizes each venue's rows is on its page:
 [CDC](../../venues/market-data/cdc.md),
 [Hyperliquid](../../venues/market-data/hyperliquid.md),
 [Coinbase](../../venues/market-data/coinbase.md),
-[Kraken](../../venues/market-data/kraken.md), and
+[Kraken](../../venues/market-data/kraken.md),
+[Polymarket](../../venues/market-data/polymarket.md), and
 [Upbit](../../venues/market-data/upbit.md).
 
 ## Shared Layout
 
-All five write one event stream as Avro OCF files:
+All six write one event stream as Avro OCF files:
 
 ```text
 data/
@@ -20,7 +21,7 @@ data/
       <market>/            cdc: <instrument_name>, e.g. BTC_USD or BTCUSD-PERP;
         YYYY/                hyperliquid: <coin>; coinbase: <product_id>;
           MM/                kraken: <pair with - for />, e.g. USDC-USD;
-            DD/              upbit: <market>, e.g. KRW-BTC
+            DD/              polymarket: <token_id>; upbit: <market>, e.g. KRW-BTC
               <segment_start_ns>.avro
               <segment_start_ns>_<segment_end_ns>.avro
 ```
@@ -40,4 +41,5 @@ data/
 | Hyperliquid | [hyperliquid_market_event.avsc](../../../crates/market_data/schemas/hyperliquid_market_event.avsc) |
 | Coinbase | [coinbase_market_event.avsc](../../../crates/market_data/schemas/coinbase_market_event.avsc) |
 | Kraken | [kraken_market_event.avsc](../../../crates/market_data/schemas/kraken_market_event.avsc) |
+| Polymarket | [polymarket_market_event.avsc](../../../crates/market_data/schemas/polymarket_market_event.avsc) |
 | Upbit | [upbit_market_event.avsc](../../../crates/market_data/schemas/upbit_market_event.avsc) |

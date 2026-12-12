@@ -46,7 +46,7 @@ corrections below.
 
 | | Coalesced level books | Order-by-order books |
 | --- | --- | --- |
-| Venues | Binance, Bitget, Bybit, CDC, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Pyth Pro, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), and Kuru (retired; archived data only) |
+| Venues | Binance, Bitget, Bybit, CDC, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Polymarket, Pyth Pro, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), and Kuru (retired; archived data only) |
 | Book | Aggregate price levels, sent on a cadence | Rebuilt from each order's create, change, cancel, and fill, from finalized blocks |
 | Trades | A separate stream, so a trade can arrive before the book update it causes | Carried with the order change they cause |
 | Cadence | Fixed throttle, such as 100 ms | Block time |
@@ -86,8 +86,8 @@ are in [Timestamps](timestamps.md).
   UNIV3, UNIV4); see [Feed settings](strategies/config.md#feed-settings).
   Venues often send far deeper books; see
   [How far a book reaches](../architecture/venue-book-messages.md#how-far-a-book-reaches).
-- **Shallow full-image level venues** (HelloTrade, Hyperliquid, Upbit) are not
-  capped, but wait for a book image.
+- **Shallow or bounded-range level venues** (HelloTrade, Hyperliquid,
+  Polymarket, Upbit) are not capped, but wait for a book image.
 - **Databento** is not capped and applies no trade to its book; non-MBO
   Databento feeds do not wait for a book image, while Databento MBO
   (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) waits for a snapshot like other order-by-order venues.
@@ -141,7 +141,7 @@ dispatching the trade callback:
 | Applies | Venues | Why |
 | --- | --- | --- |
 | On | Binance, Bitget, Bybit, CDC, HelloTrade, Kraken, Lighter, OKX | Trades reliably lead the matching book reduction |
-| Off | Coinbase, Gate, Hyperliquid, KuCoin, Upbit | The leading-trade pattern is less consistent (or not yet established) |
+| Off | Coinbase, Gate, Hyperliquid, KuCoin, Polymarket, Upbit | The leading-trade pattern is less consistent, or the book already leads trades (Polymarket) |
 | Off | Pyth Pro | Resolves to `SourceExchange::Other`, and publishes no trades |
 | Off | Databento | Non-MBO resolves to `SourceExchange::Other` and MBO to `SourceExchange::DatabentoMbo`; neither applies trades to its book |
 | Not needed | Crystal, KURU2, Perpl, Kuru | Order updates already carry the book change |

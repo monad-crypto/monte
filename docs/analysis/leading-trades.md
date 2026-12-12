@@ -14,9 +14,10 @@ The conclusion from the sampled MON data is:
   `GATE` (see [Gate](../venues/market-data/gate.md#trades-and-book-alignment)),
   `HYPERLIQUID`, `KUCOIN` (see
   [KuCoin](../venues/market-data/kucoin.md#trades-and-book-alignment)),
-  `TRAVIX` (unmeasured pending live production volume), and `UPBIT` (see
-  [Upbit](#upbit)), where the observed relationship is less consistently a clean
-  leading-trade pattern.
+  `POLYMARKET` (see [Polymarket](#polymarket)), `TRAVIX` (unmeasured pending live
+  production volume), and `UPBIT` (see [Upbit](#upbit)), where the observed
+  relationship is less consistently a clean leading-trade pattern (or the book
+  already leads trades).
 - It is not needed for order-by-order venues such as `KURU1` and `PERPL`, where
   normalized order events already carry the book-state changes from the source
   event.
@@ -319,4 +320,31 @@ removed or shrunk the level, enabling local leading-trade subtraction on the
 live Engine would double-subtract those fills. `SourceExchange::trades_lead_the_book`
 is therefore `false` for `EXTENDED`, and the simulator uses `book_lead_ns = 5 ms`
 to cover the observed 3.2 ms book lead without double-counting trades.
+
+### Polymarket
+
+Polymarket has no MON market, so it was measured on two live 5-minute BTC
+Up/Down outcome markets recorded on 2026-12-11: an initial 75.8 s capture of
+`btc-updown-5m-1796976900` (`Up`, 123 trades) and the checked-in 95.7 s fixture
+of `POLYMARKET.BTCUPDOWN5M1796977800_UP_6C76E172` under
+`tests/fixtures/market_data/polymarket/` (08:31–08:32 UTC, 376 trades).
+
+On Polymarket's CLOB `market` WebSocket, matching-engine fills emit
+`price_change` level updates and a post-match `book` snapshot immediately, while
+`last_trade_price` (which carries the on-chain settlement `transaction_hash`)
+is emitted afterward and stamped with its later publish time. Matching each
+trade to exact-size reductions on the passive side at the trade price within
+±2 s:
+
+| Sample | Trades | Exact passive reduction before trade | Exact reduction after trade only | No exact match | `trade_rx - book_rx` p10 / p50 / p90 (ms) | `trade_ts - book_ts` p10 / p50 / p90 (ms) |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| `btc-updown-5m-1796976900` (`Up`, 75.8 s) | 123 | 111 (90.2%) | 0 | 12 | 16.8 / 21.6 / 32.0 | 20.0 / 23.0 / 32.0 |
+| `POLYMARKET.BTCUPDOWN5M1796977800_UP_6C76E172` (fixture, 95.7 s) | 376 | 356 (94.7%) | 1 | 19 | 5.2 / 21.6 / 39.5 | 20.0 / 24.0 / 40.0 |
+
+The single after-only match on the 376-trade fixture occurred 913.8 ms after the
+trade (an unrelated cancel at the same round size). Because Polymarket's book
+already reflects the fill ~22 ms before `last_trade_price` arrives, enabling
+local leading-trade subtraction would double-subtract resting liquidity on nearly
+every print. `SourceExchange::trades_lead_the_book` is therefore left disabled
+for `POLYMARKET`.
 

@@ -73,6 +73,7 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | **Gate** | [✓](docs/venues/market-data/gate.md) | | Off-chain | Spot, perpetual | Levels |
 | **Kraken** | [✓](docs/venues/market-data/kraken.md) | [✓](docs/venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
 | **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
+| **Polymarket** | [✓](docs/venues/market-data/polymarket.md) | | Off-chain | Prediction market | Levels |
 | **Upbit** | [✓](docs/venues/market-data/upbit.md) | | Off-chain | Spot | Levels |
 | **NASDAQ** | [✓](docs/venues/market-data/nasdaq.md) (Databento) | | Off-chain | US equities | Top of book, levels, order by order |
 | **NYSE** | [✓](docs/venues/market-data/nyse.md) (Databento) | | Off-chain | US equities | Levels, order by order |

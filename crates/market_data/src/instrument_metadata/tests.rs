@@ -51,6 +51,7 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "KURU2.FOOUSDC",
         "CRYSTAL.FOOUSDC",
         "PERPL.FOOAUSDP",
+        "POLYMARKET.FEDJAN2027_YES_01234567",
         "UNIV3.143.MONUSDC_3000",
         "UNIV4.143.MONUSDC_500",
         "CDC.NEWUSD",

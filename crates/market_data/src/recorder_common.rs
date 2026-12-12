@@ -312,6 +312,11 @@ pub(crate) fn optional_bool_value(value: Option<bool>) -> Value {
     optional_value(value.map(Value::Boolean))
 }
 
+/// A nullable `string`, as every recording schema declares it: `["null", "string"]`.
+pub(crate) fn optional_string_value(value: Option<String>) -> Value {
+    optional_value(value.map(Value::String))
+}
+
 /// The recording schemas' side enums, whose symbols are `[Reserved0, Buy, Sell]`.
 pub(crate) fn side_avro_enum(side: Side) -> Value {
     match side {

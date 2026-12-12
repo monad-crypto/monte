@@ -51,6 +51,16 @@ impl LocalBook {
             self.asks.iter().map(level).collect(),
         )
     }
+
+    /// Highest bid price currently in the book, if any.
+    pub(crate) fn best_bid(&self) -> Option<f64> {
+        self.bids.keys().next_back().copied().map(f64::from_bits)
+    }
+
+    /// Lowest ask price currently in the book, if any.
+    pub(crate) fn best_ask(&self) -> Option<f64> {
+        self.asks.keys().next().copied().map(f64::from_bits)
+    }
 }
 
 fn set_level(side: &mut BTreeMap<u64, f64>, price: f64, size: f64) {
@@ -219,8 +229,12 @@ mod tests {
         let (bids, asks) = book.image();
         assert_eq!(bids, vec![level(100.5, 4.0), level(100.0, 2.0)]);
         assert_eq!(asks, vec![level(101.0, 1.5), level(102.0, 1.0)]);
+        assert_eq!(book.best_bid(), Some(100.5));
+        assert_eq!(book.best_ask(), Some(101.0));
         book.clear();
         assert_eq!(book.image(), (vec![], vec![]));
+        assert_eq!(book.best_bid(), None);
+        assert_eq!(book.best_ask(), None);
     }
 
     #[test]

@@ -45,6 +45,7 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "cdc_recorder": {"instrument_name": str},
     "coinbase_recorder": {"product_id": str},
     "kraken_recorder": {"pair": str},
+    "polymarket_recorder": {"token_id": str},
     "upbit_recorder": {"market": str},
     "extended_recorder": {"market": str},
     "lighter_recorder": {"market_index": int},

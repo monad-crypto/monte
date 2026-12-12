@@ -34,6 +34,9 @@ use std::collections::BTreeMap;
 ///   on receive time (and KuCoin is not yet a simulation venue).
 /// - **Lighter:** some trades' venue time is seconds before they arrive, not
 ///   when they matched.
+/// - **Polymarket:** market-data-only; book updates (`price_change` and
+///   post-trade `book`) lead `last_trade_price`, and multi-hour clock stability
+///   is deferred until simulation is enabled.
 /// - **On chain and HelloTrade:** replay carries no venue time.
 /// - **Pyth Pro:** a price feed, not a venue to trade on; its venue time is
 ///   when publishers last moved the price, which lags its tick time by the
@@ -63,6 +66,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
         | SourceExchange::Kuru
         | SourceExchange::Kuru2
         | SourceExchange::Perpl
+        | SourceExchange::Polymarket
         | SourceExchange::Crystal
         | SourceExchange::Univ3
         | SourceExchange::Univ4
@@ -170,6 +174,7 @@ mod tests {
             "TRAVIX.BTCUSDCP",
             "HELLOTRADE.BTCUSDCP",
             "PERPL.MONAUSDP",
+            "POLYMARKET.FEDJAN2027_YES_01234567",
             "KURU2.MONUSDC",
             "CRYSTAL.MONUSDC",
             "UNIV4.ETHUSDC",

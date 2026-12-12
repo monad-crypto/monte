@@ -289,7 +289,7 @@ What you run — and where — depends on what changed:
 
 \*Recorders that pick up `instruments` file changes automatically without a
 restart: **Hyperliquid, Binance, Bitget, Bybit, CDC, Gate, KuCoin, OKX,
-Coinbase, Kraken, Upbit, and Lighter**.
+Coinbase, Kraken, Polymarket, Upbit, and Lighter**.
 
 ### Pull and rebuild
 
@@ -442,7 +442,7 @@ To add or remove instruments on a host:
      --execute
    ```
 
-4. **Restart the recorder if needed** *(target host)*. The 12 venues marked
+4. **Restart the recorder if needed** *(target host)*. The 13 venues marked
    *Hot-reloads* below pick up changes automatically without a restart. For
    other venues, restart the unit:
 
@@ -467,6 +467,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Crypto.com (CDC) | `cdc_recorder` | `{"instrument_name": "BTC_USD"}` or `{"instrument_name": "BTCUSD-PERP"}` | Hot-reloads |
 | Coinbase | `coinbase_recorder` | `{"product_id": "MON-USD"}` | Hot-reloads |
 | Kraken | `kraken_recorder` | `{"pair": "BTC/USD"}` | Hot-reloads |
+| Polymarket | `polymarket_recorder` | `{"token_id": "<clob_token_id>", "comment": "..."}` | Hot-reloads; `"comment"` is optional and ignored |
 | Upbit | `upbit_recorder` | `{"market": "KRW-BTC"}` | Hot-reloads |
 | Lighter | `lighter_recorder` | `{"market_index": 91}` | Hot-reloads |
 | Extended | `extended_recorder` | `{"market": "BTC-USD"}` or `{"market": "BTCSPOT-USD"}` | Read at startup; restart to add/remove markets |

@@ -1,10 +1,10 @@
-# Market Data
+# Market Data Venues
 
-What each venue publishes and how we record it. Every venue page follows a standard **Feed Briefing** layout: an **At a Glance** spec table and **Watch out** callout at the top, **How the Feed Works** and **Gaps and Validity** in the middle, and **Recording and Development** (with copy-pasteable `production-services.json` configuration, env vars, and collapsible wire/benchmark reference tables) at the bottom.
+Each page covers one venue's public market data: what we record, how its
+instrument IDs work, how its book and trades behave, and how to run its
+recorder.
 
-- What a venue sends in general, packet clocks, book corrections, and when a
-  feed is invalid: [Market Data](../../concepts/market-data.md).
-- Running recorders (shared environment, supervision, repair):
+- How recorders are configured and run on a host:
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - How segments are stored and replayed:
   [Market Data Storage and Replay Specification](../../reference/market-data-spec/README.md).
@@ -30,6 +30,7 @@ What each venue publishes and how we record it. Every venue page follows a stand
 | [Kraken](kraken.md) | Off-chain | Levels (diffs) | Trades lead | Live-only | Yes (Levels) | [Yes](../order-entry/kraken.md) |
 | [KuCoin](kucoin.md) | Off-chain | Levels (diffs) | No local cleaning | Live-only | Signals only | No |
 | [OKX](okx.md) | Off-chain | Levels (diffs) | Trades lead | Live-only | Yes (Levels) | [Yes](../order-entry/okx.md) |
+| [Polymarket](polymarket.md) | Off-chain | Levels (diffs) | Book leads | Live-only | Signals only | No |
 | [Upbit](upbit.md) | Off-chain | Levels (images) | No local cleaning | Live-only | Signals only | No |
 | [NASDAQ](nasdaq.md) (via Databento) | Off-chain | Top of book, levels, order by order | No local cleaning | Yes (Databento) | Signals only | No |
 | [NYSE](nyse.md) (via Databento) | Off-chain | Levels, order by order | No local cleaning | Yes (Databento) | Signals only | No |
