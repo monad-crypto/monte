@@ -170,8 +170,9 @@ target/release/monte_bot \
   --initial-strategy-mode normal
 ```
 
-Optional `--sim-config` JSON (defaults to `50 ms` latencies and each venue's
-default maker/taker fees from `monte_venues::fees` when omitted):
+Optional `--sim-config` JSON (defaults to `50 ms` order latencies, `0 ms` fill
+delta, backlog recovery disabled, and each venue's default maker/taker fees
+from `monte_venues::fees` when omitted):
 
 ```json
 {
@@ -205,9 +206,13 @@ default maker/taker fees from `monte_venues::fees` when omitted):
   notifications after market data. Setting `max_feed_age_seconds` enables
   NATS delivery-backlog recovery: if incoming envelopes lag past that age,
   open simulated orders are canceled, backlog is drained for one quiet window,
-  and each feed waits for a fresh full book snapshot before resuming with
-  existing simulated positions intact. Overdue timers (>= 100 ms) preempt
-  pending feed packets so simulated latencies do not starve under busy feeds.
+  and feeds resume with existing simulated positions intact once cancels drain
+  (requiring a fresh non-empty `BookSnapshot` on snapshot-backed venues, while
+  incremental-only venues such as Lighter, OKX, and Coinbase resume directly
+  after the quiet window). Overdue strategy clock/markout timers and engine
+  deadlines (>= 100 ms) preempt pending feed packets so they do not starve
+  under busy feeds (without triggering feed-silence checks while packets are
+  waiting).
 - **Known limits:** simulated orders never impact the real order book, on-chain
   KURU2 gas is not metered in live-sim, and venue order size rules are not
   queried from exchange APIs (pass `size_steps` / `min_order_notionals` in

@@ -722,11 +722,60 @@ fn fill_delta_vs_md_ms_delays_fill_notification_and_schedules_wakeup() {
     );
 }
 
+fn hyperliquid_runtime_config_json() -> &'static str {
+    r#"{
+        "strategy_id": "Strategy:hl_btc_test",
+        "venue": {
+            "type": "Hyperliquid",
+            "instrument": "HYPERLIQUID.BTCUSDCP",
+            "native_id": "BTC",
+            "leverage": 5,
+            "tick_size": 1.0
+        },
+        "strategy": {
+            "feeds": [
+                { "instrument": "HYPERLIQUID.BTCUSDCP" }
+            ],
+            "signals": [
+                {
+                    "id": "Microprice:mid",
+                    "type": "Microprice",
+                    "instrument": "HYPERLIQUID.BTCUSDCP",
+                    "exclude_own_orders": true
+                }
+            ],
+            "actors": [
+                {
+                    "id": "Quoter:q",
+                    "type": "Quoter",
+                    "instrument": "HYPERLIQUID.BTCUSDCP",
+                    "valuation": "Microprice:mid",
+                    "quantity": 0.1,
+                    "iterations_max": 2,
+                    "iterations_widen": 1,
+                    "baseline_edge_bps": 2.5,
+                    "prop_skew_entry": 0.5,
+                    "prop_skew_exit": 0.5,
+                    "prop_maintain": 0.5,
+                    "prop_improve": 0.5,
+                    "post_only": true
+                }
+            ],
+            "pnl_mark_signal": "Microprice:mid",
+            "pnl_monitor_params": {
+                "drawdown_reduce": 100.0,
+                "drawdown_shutdown": 200.0
+            }
+        }
+    }"#
+}
+
 #[test]
-fn overdue_timer_preempts_busy_feed_for_live_sim() {
+fn overdue_timer_preempts_busy_feed_without_triggering_feed_silence() {
     use crate::bot::live::{OVERDUE_TIMER_PREEMPT_NS, overdue_timer_preempts_feed};
 
-    let runtime = build_sim_runtime(lighter_runtime_config_json(), None);
+    let clock = SimulatedClock::install(BASE_NS);
+    let mut runtime = build_sim_runtime(lighter_runtime_config_json(), None);
     assert!(runtime.runner.venue.prioritizes_overdue_timers());
 
     assert!(!overdue_timer_preempts_feed(
@@ -745,10 +794,234 @@ fn overdue_timer_preempts_busy_feed_for_live_sim() {
         BASE_NS + OVERDUE_TIMER_PREEMPT_NS
     ));
     assert!(!overdue_timer_preempts_feed(true, None, BASE_NS));
+
+    // Seed the feed, then jump clock past both the markout timer (+100ms
+    // overdue) and the 30s off-chain feed-silence limit while a busy feed
+    // reports `has_pending_data() == true`. Overdue timer preemption must run
+    // the timer WITHOUT marking the feed stale while packets are queued.
+    feed_snapshot(&mut runtime, "LIGHTER.ETHUSDCP", BASE_NS, BASE_NS, 2000.0, 2001.0);
+    assert!(runtime.runner.engine.feeds_valid());
+
+    clock.advance_to(BASE_NS + 35_000 * MS);
+    struct BusyFeedOnce {
+        reads: usize,
+    }
+    impl LiveFeed for BusyFeedOnce {
+        fn has_pending_data(&mut self) -> anyhow::Result<bool> {
+            Ok(true)
+        }
+        fn next_message(&mut self, _timeout: Duration, _busy_poll: bool) -> anyhow::Result<LiveRead> {
+            self.reads += 1;
+            // After the overdue timer preempts and runs, deliver one heartbeat
+            // so `max_messages: Some(1)` exits cleanly.
+            Ok(LiveRead::Message(monte_market_data::live_consume::NatsMessage {
+                subscription_id: 1,
+                subject: "md.heartbeat".to_owned(),
+                reply: None,
+                payload: br#"{"type":"heartbeat"}"#.to_vec(),
+            }))
+        }
+    }
+    let mut feed = BusyFeedOnce { reads: 0 };
+    let comms = strategy_control::StrategyComms::offline("Strategy:preempt_test");
+    let settings = ShadowLiveSettings {
+        max_messages: Some(1),
+        ..ShadowLiveSettings::default()
+    };
+    drive_live(&mut runtime, &mut feed, &comms, &settings, "test").unwrap();
+    assert_eq!(feed.reads, 1);
+    assert!(
+        runtime.runner.engine.feeds_valid(),
+        "overdue timer preemption must not mark a feed silent while packets are queued"
+    );
 }
 
 #[test]
-fn backlog_recovery_cancels_orders_drains_quiet_window_and_resumes_on_fresh_snapshot() {
+fn backlog_recovery_snapshot_venue_gates_cancels_silence_empty_and_quiet_snapshots() {
+    let clock = SimulatedClock::install(BASE_NS);
+    let mut runtime = build_sim_runtime(
+        hyperliquid_runtime_config_json(),
+        Some(
+            r#"{
+                "default_submit_latency_to_md_ms": 10,
+                "default_cancel_latency_to_md_ms": 3000,
+                "max_feed_age_seconds": 2.0,
+                "starting_positions": { "HYPERLIQUID.BTCUSDCP": 0.75 }
+            }"#,
+        ),
+    );
+    let comms = strategy_control::StrategyComms::offline("Strategy:backlog_snap_test");
+    let mut stats = ShadowLiveStats::default();
+    let instrument = InstrumentId::from("HYPERLIQUID.BTCUSDCP");
+    let make_meta = |published_ns: Option<u64>, seq: u64| EnvelopeMeta {
+        feed_id: "hyperliquid".to_owned(),
+        exchange: "HYPERLIQUID".to_owned(),
+        instrument: instrument.clone(),
+        channel: "l2".to_owned(),
+        publisher_sequence: Some(seq),
+        publisher_session_id: Some("sess-1".to_owned()),
+        event_ts_ns: published_ns,
+        received_ts_ns: published_ns,
+        normalized_ts_ns: published_ns,
+        published_ts_ns: published_ns,
+    };
+    let make_snapshot_envelope = |published_ns: Option<u64>, packet_ts: u64, seq: u64| ParsedEnvelope {
+        meta: make_meta(published_ns, seq),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+            BookSnapshot::new(
+                packet_ts,
+                "HYPERLIQUID.BTCUSDCP",
+                vec![
+                    FeedBookLevel::aggregate(100_000.0, 5.0),
+                    FeedBookLevel::aggregate(99_990.0, 5.0),
+                ],
+                vec![
+                    FeedBookLevel::aggregate(100_010.0, 5.0),
+                    FeedBookLevel::aggregate(100_020.0, 5.0),
+                ],
+            ),
+        ))),
+    };
+
+    // Missing published_ts_ns degrades gracefully (not treated as stale).
+    let no_pub_env = make_snapshot_envelope(None, BASE_NS, 1);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&no_pub_env, BASE_NS)
+            .unwrap()
+            .is_none()
+    );
+    runtime.on_envelope(no_pub_env, BASE_NS).unwrap();
+    clock.advance_to(BASE_NS + 10 * MS);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert!(runtime.runner.engine.feeds_valid());
+    assert!(runtime.open_order_count() >= 1);
+
+    // Delivery lags > 2s behind: cancels orders (3s cancel latency) and marks feed gapped.
+    let stale_recv = BASE_NS + 3_500 * MS;
+    clock.advance_to(stale_recv);
+    let stale_env = make_snapshot_envelope(Some(BASE_NS + 100 * MS), BASE_NS + 100 * MS, 2);
+    let cancel_cycles = runtime
+        .backlog_delivery_gate(&stale_env, stale_recv)
+        .unwrap()
+        .expect("stale envelope should be discarded and trigger recovery");
+    assert!(!cancel_cycles.is_empty());
+    assert!(!runtime.runner.engine.feeds_valid());
+    assert_eq!(runtime.backlog_recovery.episodes(), 1);
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
+    assert_eq!(runtime.backlog_recovery.gapped_count(), 1);
+    assert!(runtime.backlog_recovery.is_draining());
+
+    // Fresh snapshot inside the 2s quiet window is discarded (#2).
+    let during_quiet = stale_recv + 1_000 * MS;
+    clock.advance_to(during_quiet);
+    let quiet_env = make_snapshot_envelope(Some(during_quiet), during_quiet, 3);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&quiet_env, during_quiet)
+            .unwrap()
+            .is_some()
+    );
+    assert!(runtime.backlog_recovery.is_draining());
+
+    // Past the 2s quiet window (+2.1s), cancels have NOT drained yet (3s cancel
+    // latency), so a fresh snapshot must still be discarded (#3).
+    let before_cancels_drain = stale_recv + 2_100 * MS;
+    clock.advance_to(before_cancels_drain);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert!(runtime.open_order_count() >= 1);
+    let blocked_env = make_snapshot_envelope(Some(before_cancels_drain), before_cancels_drain, 4);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&blocked_env, before_cancels_drain)
+            .unwrap()
+            .is_some()
+    );
+    assert!(!runtime.backlog_recovery.is_draining());
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
+
+    // Advance past 3s cancel latency so simulated cancels drain.
+    let after_cancels = stale_recv + 3_100 * MS;
+    clock.advance_to(after_cancels);
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert_eq!(runtime.open_order_count(), 0);
+
+    // Non-snapshot trade update is discarded (#4).
+    let trade_env = ParsedEnvelope {
+        meta: make_meta(Some(after_cancels), 5),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::trade_update(
+            "HYPERLIQUID.BTCUSDCP",
+            TradeUpdate::new(after_cancels, Side::Buy, 100_005.0, 0.1),
+        ))),
+    };
+    assert!(
+        runtime
+            .backlog_delivery_gate(&trade_env, after_cancels)
+            .unwrap()
+            .is_some()
+    );
+
+    // Empty BookSnapshot unseed marker is rejected (#5).
+    let empty_snap_env = ParsedEnvelope {
+        meta: make_meta(Some(after_cancels), 6),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+            BookSnapshot::new(
+                after_cancels,
+                "HYPERLIQUID.BTCUSDCP",
+                Vec::<FeedBookLevel>::new(),
+                Vec::<FeedBookLevel>::new(),
+            ),
+        ))),
+    };
+    assert!(
+        runtime
+            .backlog_delivery_gate(&empty_snap_env, after_cancels)
+            .unwrap()
+            .is_some()
+    );
+
+    // Snapshot with genuinely stale packet_ts (> 30s STALE_FEED_AGE_NS) is rejected (#6).
+    let wait_ts = after_cancels + 32_000 * MS;
+    clock.advance_to(wait_ts);
+    let stale_pkt_env = make_snapshot_envelope(Some(wait_ts), BASE_NS, 7);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&stale_pkt_env, wait_ts)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
+
+    // A quiet-book snapshot (packet_ts 5s old, > 2s max_feed_age_seconds but
+    // within 30s STALE_FEED_AGE_NS, with fresh published_ts_ns) resynchronizes
+    // the feed and preserves simulated position.
+    let fresh_ts = wait_ts + 100 * MS;
+    clock.advance_to(fresh_ts);
+    let quiet_book_snap = make_snapshot_envelope(Some(fresh_ts), fresh_ts - 5_000 * MS, 8);
+    assert!(
+        runtime
+            .backlog_delivery_gate(&quiet_book_snap, fresh_ts)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 0);
+    assert_eq!(runtime.backlog_recovery.gapped_count(), 0);
+    runtime.on_envelope(quiet_book_snap, fresh_ts).unwrap();
+    assert!(runtime.runner.engine.feeds_valid());
+    assert_eq!(
+        runtime
+            .runner
+            .engine
+            .strategy
+            .position_for_instrument(&instrument),
+        0.75,
+        "backlog recovery must preserve simulated positions"
+    );
+    assert_eq!(runtime.backlog_recovery.discarded(), 6);
+}
+
+#[test]
+fn backlog_recovery_incremental_venue_resumes_without_snapshot_and_handles_boundary() {
     let clock = SimulatedClock::install(BASE_NS);
     let mut runtime = build_sim_runtime(
         lighter_runtime_config_json(),
@@ -757,11 +1030,11 @@ fn backlog_recovery_cancels_orders_drains_quiet_window_and_resumes_on_fresh_snap
                 "default_submit_latency_to_md_ms": 10,
                 "default_cancel_latency_to_md_ms": 10,
                 "max_feed_age_seconds": 2.0,
-                "starting_positions": { "LIGHTER.ETHUSDCP": 0.75 }
+                "starting_positions": { "LIGHTER.ETHUSDCP": 0.5 }
             }"#,
         ),
     );
-    let comms = strategy_control::StrategyComms::offline("Strategy:backlog_test");
+    let comms = strategy_control::StrategyComms::offline("Strategy:backlog_inc_test");
     let mut stats = ShadowLiveStats::default();
     let instrument = InstrumentId::from("LIGHTER.ETHUSDCP");
     let make_meta = |published_ns: u64, seq: u64| EnvelopeMeta {
@@ -776,110 +1049,70 @@ fn backlog_recovery_cancels_orders_drains_quiet_window_and_resumes_on_fresh_snap
         normalized_ts_ns: Some(published_ns),
         published_ts_ns: Some(published_ns),
     };
-    let make_snapshot_envelope = |published_ns: u64, packet_ts: u64, seq: u64| ParsedEnvelope {
-        meta: make_meta(published_ns, seq),
+
+    // Seed Lighter once (as happens on WS connect).
+    let init = ParsedEnvelope {
+        meta: make_meta(BASE_NS, 1),
         packet: Some(MarketDataPacket::single(MarketDataUpdate::book_snapshot(
             BookSnapshot::new(
-                packet_ts,
+                BASE_NS,
                 "LIGHTER.ETHUSDCP",
-                vec![
-                    FeedBookLevel::aggregate(2000.0, 5.0),
-                    FeedBookLevel::aggregate(1980.0, 5.0),
-                ],
-                vec![
-                    FeedBookLevel::aggregate(2001.0, 5.0),
-                    FeedBookLevel::aggregate(2021.0, 5.0),
-                ],
+                vec![FeedBookLevel::aggregate(2000.0, 5.0)],
+                vec![FeedBookLevel::aggregate(2001.0, 5.0)],
             ),
         ))),
     };
-
-    // Seed with a fresh snapshot; orders rest after submit latency.
-    let env0 = make_snapshot_envelope(BASE_NS, BASE_NS, 1);
-    assert!(
-        runtime
-            .backlog_delivery_gate(&env0, BASE_NS)
-            .unwrap()
-            .is_none()
-    );
-    runtime.on_envelope(env0, BASE_NS).unwrap();
+    assert!(runtime.backlog_delivery_gate(&init, BASE_NS).unwrap().is_none());
+    runtime.on_envelope(init, BASE_NS).unwrap();
     clock.advance_to(BASE_NS + 10 * MS);
     between_messages(&mut runtime, &comms, &mut stats).unwrap();
     assert!(runtime.runner.engine.feeds_valid());
-    assert!(runtime.open_order_count() >= 1);
 
-    // Delivery lags > 2s behind: cancels orders and marks feed gapped.
+    // Stale envelope triggers recovery: Lighter is gapped, NOT waiting for a periodic snapshot.
     let stale_recv = BASE_NS + 3_500 * MS;
     clock.advance_to(stale_recv);
-    let stale_env = make_snapshot_envelope(BASE_NS + 100 * MS, BASE_NS + 100 * MS, 2);
-    let cancel_cycles = runtime
-        .backlog_delivery_gate(&stale_env, stale_recv)
-        .unwrap()
-        .expect("stale envelope should be discarded and trigger recovery");
-    assert!(!cancel_cycles.is_empty());
-    assert!(!runtime.runner.engine.feeds_valid());
+    let stale_trade = ParsedEnvelope {
+        meta: make_meta(BASE_NS + 100 * MS, 2),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::trade_update(
+            "LIGHTER.ETHUSDCP",
+            TradeUpdate::new(BASE_NS + 100 * MS, Side::Buy, 2000.5, 0.1),
+        ))),
+    };
+    assert!(
+        runtime
+            .backlog_delivery_gate(&stale_trade, stale_recv)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(runtime.backlog_recovery.episodes(), 1);
-    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
-    assert!(runtime.backlog_recovery.is_draining());
+    assert_eq!(runtime.backlog_recovery.gapped_count(), 1);
+    assert_eq!(runtime.backlog_recovery.waiting_count(), 0);
+    assert!(!runtime.runner.engine.feeds_valid());
 
-    // Advance past cancel latency so simulated cancels drain.
+    // Drain cancels, then send a fresh trade at exact `stale_recv + quiet_ns` boundary:
+    // incremental venue resumes directly without needing a BookSnapshot.
     clock.advance_to(stale_recv + 20 * MS);
     between_messages(&mut runtime, &comms, &mut stats).unwrap();
     assert_eq!(runtime.open_order_count(), 0);
 
-    // Fresh snapshot arriving inside the 2s quiet window is still discarded.
-    let during_quiet = stale_recv + 1_000 * MS;
-    clock.advance_to(during_quiet);
-    let quiet_env = make_snapshot_envelope(during_quiet, during_quiet, 3);
-    assert!(
-        runtime
-            .backlog_delivery_gate(&quiet_env, during_quiet)
-            .unwrap()
-            .is_some()
-    );
-    assert!(runtime.backlog_recovery.is_draining());
-
-    // After the 2s quiet window, non-snapshot updates are still discarded.
-    let after_quiet = stale_recv + 2_100 * MS;
-    clock.advance_to(after_quiet);
-    let trade_env = ParsedEnvelope {
-        meta: make_meta(after_quiet, 4),
+    let exact_boundary = stale_recv + 2_000 * MS;
+    clock.advance_to(exact_boundary);
+    let fresh_trade = ParsedEnvelope {
+        meta: make_meta(exact_boundary, 3),
         packet: Some(MarketDataPacket::single(MarketDataUpdate::trade_update(
             "LIGHTER.ETHUSDCP",
-            TradeUpdate::new(after_quiet, Side::Buy, 2000.5, 0.1),
+            TradeUpdate::new(exact_boundary, Side::Buy, 2000.5, 0.1),
         ))),
     };
     assert!(
         runtime
-            .backlog_delivery_gate(&trade_env, after_quiet)
-            .unwrap()
-            .is_some()
-    );
-    assert!(!runtime.backlog_recovery.is_draining());
-    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
-
-    // A snapshot with a stale packet timestamp is also rejected.
-    let stale_pkt_env = make_snapshot_envelope(after_quiet, BASE_NS, 5);
-    assert!(
-        runtime
-            .backlog_delivery_gate(&stale_pkt_env, after_quiet)
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(runtime.backlog_recovery.waiting_count(), 1);
-
-    // A fresh full snapshot resynchronizes the feed while preserving position.
-    let fresh_ts = after_quiet + 100 * MS;
-    clock.advance_to(fresh_ts);
-    let fresh_env = make_snapshot_envelope(fresh_ts, fresh_ts, 6);
-    assert!(
-        runtime
-            .backlog_delivery_gate(&fresh_env, fresh_ts)
+            .backlog_delivery_gate(&fresh_trade, exact_boundary)
             .unwrap()
             .is_none()
     );
-    assert_eq!(runtime.backlog_recovery.waiting_count(), 0);
-    runtime.on_envelope(fresh_env, fresh_ts).unwrap();
+    assert_eq!(runtime.backlog_recovery.gapped_count(), 0);
+    assert!(!runtime.backlog_recovery.is_draining());
+    runtime.on_envelope(fresh_trade, exact_boundary).unwrap();
     assert!(runtime.runner.engine.feeds_valid());
     assert_eq!(
         runtime
@@ -887,9 +1120,27 @@ fn backlog_recovery_cancels_orders_drains_quiet_window_and_resumes_on_fresh_snap
             .engine
             .strategy
             .position_for_instrument(&instrument),
-        0.75,
-        "backlog recovery must preserve simulated positions"
+        0.5
     );
-    assert!(runtime.backlog_recovery.discarded() >= 4);
+
+    // A stale envelope arriving at that exact boundary timestamp must start
+    // episode 2 cleanly (no `>` vs `<` off-by-one skip).
+    let stale2 = ParsedEnvelope {
+        meta: make_meta(BASE_NS + 100 * MS, 4),
+        packet: Some(MarketDataPacket::single(MarketDataUpdate::trade_update(
+            "LIGHTER.ETHUSDCP",
+            TradeUpdate::new(BASE_NS + 100 * MS, Side::Sell, 2000.5, 0.1),
+        ))),
+    };
+    assert!(
+        runtime
+            .backlog_delivery_gate(&stale2, exact_boundary)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(runtime.backlog_recovery.episodes(), 2);
+    assert_eq!(runtime.backlog_recovery.gapped_count(), 1);
+    assert!(!runtime.runner.engine.feeds_valid());
 }
+
 

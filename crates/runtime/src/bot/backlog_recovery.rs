@@ -3,13 +3,19 @@
 //! When incoming envelopes lag past the configured `max_feed_age_seconds`,
 //! open simulated orders are canceled, every feed is marked gapped, untrusted
 //! backlog messages are drained for one full quiet window, and each feed stays
-//! gapped until a fresh full book snapshot replaces its book—preserving
-//! simulated positions and PnL across the gap.
+//! gapped until cancels drain and (for snapshot-backed venues) a fresh full
+//! book snapshot replaces its book—preserving simulated positions and PnL
+//! across the gap.
 
 use super::*;
+use monte_engine::SourceExchange;
 
 #[derive(Default)]
 pub(in crate::bot) struct BacklogRecovery {
+    /// All feeds marked gapped by the current backlog episode.
+    gapped: BTreeSet<InstrumentId>,
+    /// Subset of `gapped` feeds whose exchange requires a fresh full
+    /// `BookSnapshot` before resuming (`feed_waits_for_a_snapshot() == true`).
     waiting: BTreeSet<InstrumentId>,
     draining: bool,
     cancels_drained: bool,
@@ -18,10 +24,20 @@ pub(in crate::bot) struct BacklogRecovery {
     last_stale_ns: u64,
 }
 
+impl BacklogRecovery {
+    fn is_active(&self) -> bool {
+        self.draining || !self.gapped.is_empty()
+    }
+}
+
 #[cfg(test)]
 impl BacklogRecovery {
     pub(in crate::bot) fn waiting_count(&self) -> usize {
         self.waiting.len()
+    }
+
+    pub(in crate::bot) fn gapped_count(&self) -> usize {
+        self.gapped.len()
     }
 
     pub(in crate::bot) fn discarded(&self) -> u64 {
@@ -37,11 +53,7 @@ impl BacklogRecovery {
     }
 }
 
-pub(in crate::bot) fn delivery_is_stale(
-    published_ns: u64,
-    received_ns: u64,
-    max_age_seconds: f64,
-) -> bool {
+fn delivery_is_stale(published_ns: u64, received_ns: u64, max_age_seconds: f64) -> bool {
     published_ns == 0
         || received_ns.saturating_sub(published_ns) as f64 > max_age_seconds * 1_000_000_000.0
 }
@@ -61,21 +73,26 @@ impl<V: LiveVenue> LiveRuntime<V> {
             return Ok(None);
         };
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        let stale = delivery_is_stale(envelope.meta.published_ts_ns.unwrap_or(0), now, max_age);
-        if !stale && self.backlog_recovery.waiting.is_empty() {
+        // Only classify delivery as stale when `published_ts_ns` is present;
+        // envelopes without a publisher timestamp degrade gracefully.
+        let stale = envelope
+            .meta
+            .published_ts_ns
+            .is_some_and(|published_ns| delivery_is_stale(published_ns, now, max_age));
+        if !stale && !self.backlog_recovery.is_active() {
             return Ok(None);
         }
 
         let quiet_ns = (max_age * 1_000_000_000.0) as u64;
         let mut cycles = Vec::new();
         if stale {
-            if self.backlog_recovery.episodes == 0
-                || now.saturating_sub(self.backlog_recovery.last_stale_ns) > quiet_ns
+            if !self.backlog_recovery.is_active()
+                || now.saturating_sub(self.backlog_recovery.last_stale_ns) >= quiet_ns
             {
                 self.backlog_recovery.episodes += 1;
                 self.backlog_recovery.draining = true;
                 self.backlog_recovery.cancels_drained = false;
-                self.backlog_recovery.waiting = self
+                self.backlog_recovery.gapped = self
                     .runner
                     .engine
                     .market_data
@@ -83,7 +100,16 @@ impl<V: LiveVenue> LiveRuntime<V> {
                     .keys()
                     .cloned()
                     .collect();
-                for instrument in &self.backlog_recovery.waiting {
+                self.backlog_recovery.waiting = self
+                    .backlog_recovery
+                    .gapped
+                    .iter()
+                    .filter(|instrument| {
+                        SourceExchange::from_instrument(instrument).feed_waits_for_a_snapshot()
+                    })
+                    .cloned()
+                    .collect();
+                for instrument in &self.backlog_recovery.gapped {
                     self.runner
                         .engine
                         .market_data
@@ -94,12 +120,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 }
                 let message = format!(
                     "live-sim delivery backlog exceeds {max_age}s; source={} sequence={:?} \
-                     session={:?}; canceling orders, discarding untrusted data and awaiting \
-                     fresh full snapshots for {} feeds",
+                     session={:?}; canceling orders, discarding untrusted data and gating {} \
+                     feeds ({} awaiting fresh full snapshots)",
                     envelope.meta.instrument,
                     envelope.meta.publisher_sequence,
                     envelope.meta.publisher_session_id,
-                    self.backlog_recovery.waiting.len()
+                    self.backlog_recovery.gapped.len(),
+                    self.backlog_recovery.waiting.len(),
                 );
                 eprintln!("{message}");
                 self.strategy_log.warn(now, message);
@@ -117,6 +144,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
             return Ok(Some(cycles));
         }
 
+        // Non-stale envelopes prove the recorder is alive right now; record
+        // them in `FeedSilence` so off-chain feeds waiting up to 60s for a
+        // periodic snapshot do not trip the 30s silence timer.
+        self.feed_silence
+            .heard_envelope(&self.runner.engine.market_data, envelope, now);
+
         // Old and fresh publishers can interleave during a queued burst. Wait
         // for one complete freshness window before reseeding any feed.
         if now.saturating_sub(self.backlog_recovery.last_stale_ns) < quiet_ns {
@@ -133,30 +166,69 @@ impl<V: LiveVenue> LiveRuntime<V> {
             return Ok(Some(cycles));
         }
 
+        // Incremental-only venues (e.g. Lighter, OKX, Coinbase) do not emit
+        // periodic BookSnapshots; release their gap holds once the quiet window
+        // and cancels have drained so they do not deadlock.
+        let incremental_ready: Vec<InstrumentId> = self
+            .backlog_recovery
+            .gapped
+            .iter()
+            .filter(|instrument| !self.backlog_recovery.waiting.contains(*instrument))
+            .cloned()
+            .collect();
+        for instrument in incremental_ready {
+            self.feed_sequences.feeds.remove(&instrument);
+            self.runner
+                .engine
+                .market_data
+                .set_feed_gapped(&instrument, false);
+            self.backlog_recovery.gapped.remove(&instrument);
+            let message = format!(
+                "live-sim incremental feed {instrument} resumed after backlog drain; {} feeds \
+                 still await snapshots",
+                self.backlog_recovery.waiting.len()
+            );
+            self.strategy_log.info(now, message);
+            self.status_dirty = true;
+        }
+
         let instrument = &envelope.meta.instrument;
         if self.backlog_recovery.waiting.contains(instrument) {
-            let is_fresh_snapshot = envelope.packet.as_ref().is_some_and(|packet| {
-                !delivery_is_stale(packet.timestamp(), now, max_age)
-                    && !is_unexpected_snapshot(packet, &self.runner.engine.market_data)
-                    && packet
-                        .updates()
-                        .first()
-                        .is_some_and(|update| update.as_book_snapshot().is_some())
+            let snapshot_update = envelope.packet.as_ref().and_then(|packet| {
+                // Delivery freshness (`now - published_ts_ns <= max_age`) is
+                // already proven above; check `packet.timestamp()` against
+                // `STALE_FEED_AGE_NS` so quiet off-chain minute book images
+                // (which carry the last venue update timestamp) are accepted
+                // while genuinely stale data is rejected.
+                let age_ok = packet.timestamp() > 0
+                    && now.saturating_sub(packet.timestamp()) <= STALE_FEED_AGE_NS;
+                let update = packet.updates().first()?;
+                let snapshot = update.as_book_snapshot()?;
+                // Reject empty BookSnapshot unseed markers emitted when a
+                // recorder loses its book.
+                let non_empty = !snapshot.bids.is_empty() || !snapshot.asks.is_empty();
+                (age_ok
+                    && non_empty
+                    && !is_unexpected_snapshot(packet, &self.runner.engine.market_data))
+                .then_some(update)
             });
-            if !is_fresh_snapshot {
+            let Some(update) = snapshot_update else {
                 self.backlog_recovery.discarded += 1;
                 return Ok(Some(cycles));
-            }
+            };
             // Deliberate, validated full-book replacement after discarded
             // deltas. Restart sequence tracking here rather than releasing on
             // a timer.
             self.feed_sequences.feeds.remove(instrument);
-            self.feed_sequences.reseeding.insert(instrument.clone());
+            if update.is_recorder_book_snapshot() {
+                self.feed_sequences.reseeding.insert(instrument.clone());
+            }
             self.runner
                 .engine
                 .market_data
                 .set_feed_gapped(instrument, false);
             self.backlog_recovery.waiting.remove(instrument);
+            self.backlog_recovery.gapped.remove(instrument);
             let message = format!(
                 "live-sim feed {instrument} resynchronized from fresh full snapshot \
                  sequence={:?} session={:?} packet_ts={:?}; {} feeds still await snapshots",
