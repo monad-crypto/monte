@@ -1,0 +1,402 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, animateCards, animateLayout, cx, useToast, type Command, type ToastFn } from "../ds/index.ts";
+import * as api from "../lib/api.ts";
+import { applyAppearance, resolveMode } from "../lib/appearance.ts";
+import { isDesktop } from "../lib/desktop.ts";
+import * as f from "../lib/format.ts";
+import * as store from "../lib/store.ts";
+import { dataFrozen, onAlerts, onLayoutChange, setPref, state, strategyInstruments, useStore, useTopics } from "../lib/store.ts";
+import { OverviewPage } from "../features/overview/OverviewPage.tsx";
+import { StrategyPage, STRATEGY_TABS } from "../features/strategy/StrategyPage.tsx";
+import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
+import { simulationPageName } from "../lib/simulations.ts";
+import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
+import { ConnectionBanner, SideNav, TopBar } from "./Shell.tsx";
+import { toggleNotifications } from "./notifications.ts";
+import { RightPanel } from "../features/strategy/StrategyRail.tsx";
+import { navigate, useRoute, type Route } from "./router.ts";
+import { PendingWatcher, recheckControls } from "./controls.tsx";
+import { connectionActions } from "./connection.ts";
+import { setPageName, updateTabSignal } from "./tabSignal.ts";
+import { useUrlState } from "./urlState.ts";
+import { buildShortcuts, NARROW_RAIL } from "./shortcuts.ts";
+import { available, cancelPending, dispatch, type Scope, type Shortcut } from "./keys.ts";
+import { SequenceHint, ShortcutSheet } from "./ShortcutSheet.tsx";
+import { initSounds } from "../lib/sounds.ts";
+
+// Pages that are not on screen when the console opens load when first shown:
+// the drawer and the watch window are windows of their own, Settings is rare.
+const DrawerPage = lazy(() => import("../features/drawer/DrawerPage.tsx").then(m => ({ default: m.DrawerPage })));
+const WatchPage = lazy(() => import("../features/watch/WatchPage.tsx").then(m => ({ default: m.WatchPage })));
+// Simulations are read now and then, away from the live pages.
+const SimulationsPage = lazy(() => import("../features/simulations/SimulationsPage.tsx").then(m => ({ default: m.SimulationsPage })));
+const SimulationPage = lazy(() => import("../features/simulations/SimulationPage.tsx").then(m => ({ default: m.SimulationPage })));
+const loadSettings = () => import("../features/settings/SettingsPage.tsx");
+const SettingsPage = lazy(() => loadSettings().then(m => ({ default: m.SettingsPage })));
+// Fetched once the console is idle, so Settings still opens at once.
+if (typeof window !== "undefined" && !/^#\/?(drawer|watch)\b/.test(window.location.hash)) setTimeout(() => void loadSettings(), 3000);
+
+// Cards travel to their new places when a preference rearranges them, and
+// the open alerts close up over one that was acknowledged.
+onLayoutChange(change => {
+  if (change.kind === "cards") animateCards({ exits: change.exits });
+  else animateLayout(document.querySelectorAll(".alert-list"), { exits: true });
+});
+
+
+
+/** Keeps the event stream, history and log in step with what is on screen. */
+function useBackend(route: Route) {
+  const focused = route.page === "strategy" ? route.id : route.page === "drawer" || route.page === "watch" ? null : state.prefs.selected;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  // The risk columns compare each strategy's fair value with its book, so they need every traded book.
+  const everyTraded = route.page === "overview" && state.prefs.tableView === "risk";
+  const everyTradedRef = useRef(everyTraded);
+  everyTradedRef.current = everyTraded;
+
+  // The drawer and the watch window show no books: their stream carries none.
+  const bookless = route.page === "drawer" || route.page === "watch";
+  const stream = useMemo(() => {
+    const sync = () => stream.open(bookless ? new Set<string>() : store.wantedInstruments(focusedRef.current, everyTradedRef.current));
+    const stream = Object.assign(
+      api.createStream({
+        snapshot: data => {
+          store.applySnapshot(data);
+          explainModes();
+          sync();
+        },
+        log: store.applyLog,
+        instruments: store.applyInstruments,
+        open: () => focusedRef.current && load(focusedRef.current),
+        alive: store.backendAlive,
+        error: ({ retryAt, silent }) => store.setDisconnected(
+          retryAt == null ? "Lost the event stream; reconnecting…" : silent ? "No updates from the backend" : "Cannot reach the backend",
+          retryAt,
+        ),
+      }),
+      { sync },
+    );
+    return stream;
+  }, []);
+
+  useEffect(() => initSounds(), []);
+
+  // Whether the backend takes controls: asked at start, and again every 15 s
+  // while it refuses, so a fixed token or a restart is picked up unasked.
+  useEffect(() => {
+    void recheckControls();
+    const timer = window.setInterval(() => { if (store.state.controlsRefused) void recheckControls(); }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    stream.sync();
+    connectionActions.retryNow = stream.retryNow;
+    return () => stream.close();
+  }, [stream]);
+
+  // The tab title and notifications follow every recount, even in the background.
+  useEffect(() => onAlerts(updateTabSignal), []);
+  // The tab's title names the page: history, the tab list and screen readers say where this is.
+  useEffect(() => {
+    setPageName(route.page === "strategy" ? f.strategyName(route.id)
+      : route.page === "overview" ? "Overview" : route.page === "markets" ? "Instruments" : route.page === "settings" ? "Settings"
+      : route.page === "simulations" ? simulationPageName(route.id) : null);
+  }, [route]);
+
+  // A new focus or workspace changes which books the stream must carry.
+  useTopics("prefs");
+  const workspaceKey = state.prefs.workspace.map(panel => panel.instrument).join("|");
+  useEffect(() => {
+    stream.sync();
+    if (focused) load(focused);
+  }, [stream, focused, workspaceKey]);
+
+  useEffect(() => {
+    stream.sync();
+  }, [stream, everyTraded]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      store.sample();
+      // History is fetched once per strategy and run, then kept current from the stream.
+      const id = focusedRef.current;
+      if (id && !state.history.has(id) && !historyLoading.has(id)) loadHistory(id);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+}
+
+const historyLoading = new Set<string>();
+async function loadHistory(id: string) {
+  if (historyLoading.has(id)) return;
+  historyLoading.add(id);
+  try {
+    store.setHistory(id, await api.fetchHistory(id));
+  } catch (error) {
+    console.warn(error);
+  } finally {
+    // A failed fetch is retried after a pause, not every second.
+    setTimeout(() => historyLoading.delete(id), state.history.has(id) ? 0 : 10_000);
+  }
+}
+
+async function loadLog(id: string) {
+  try {
+    store.replaceLog(id, (await api.fetchLog(id)).lines ?? []);
+  } catch (error) {
+    console.warn(error);
+  }
+}
+
+function load(id: string) {
+  loadHistory(id);
+  loadLog(id);
+}
+
+/**
+ * Why a strategy is stopped or reducing is only in its log. Live changes
+ * arrive on the stream; for one that was already out of Normal when the
+ * console opened, its stored log is read once, so "stopped by itself" is
+ * not reported as a plain stop after a reload.
+ */
+const explained = new Set<string>();
+function explainModes() {
+  for (const strategy of store.state.strategies.values()) {
+    const id = strategy.strategy_id;
+    if (strategy.mode === "Normal" || explained.has(id) || store.state.modeChanges.has(id)) continue;
+    explained.add(id);
+    void loadLog(id);
+  }
+}
+
+
+function commands(toast: ToastFn, shortcuts: Shortcut[], scope: Scope): Command[] {
+  // What can be done here first, each with its key, so the menu teaches them.
+  const actions: Command[] = available(shortcuts, scope)
+    .filter(shortcut => shortcut.command && shortcut.id !== "menu")
+    .map(shortcut => ({
+      id: `k-${shortcut.id}`,
+      group: "Actions",
+      label: shortcut.command!.label ?? shortcut.label,
+      icon: shortcut.command!.icon,
+      shortcut: shortcut.keys,
+      run: () => { shortcut.run(new KeyboardEvent("keydown")); },
+    }));
+  const list: Command[] = [
+    ...actions,
+    { id: "go-overview", group: "Go to", label: "Overview", icon: "overview", shortcut: "g o", run: () => navigate({ page: "overview" }) },
+    { id: "go-markets", group: "Go to", label: "Instruments", icon: "markets", shortcut: "g i", run: () => navigate({ page: "markets" }) },
+    { id: "go-simulations", group: "Go to", label: "Simulations", icon: "flask", shortcut: "g m", run: () => navigate({ page: "simulations" }) },
+  ];
+  for (const [index, s] of sortedStrategies(null).entries()) {
+    list.push({
+      id: `s-${s.strategy_id}`,
+      group: "Strategies",
+      label: f.strategyName(s.strategy_id),
+      hint: f.modeLabel(s.mode),
+      icon: "strategy",
+      keywords: strategyInstruments(s).join(" "),
+      shortcut: index < 9 ? `g ${index + 1}` : undefined,
+      run: () => navigate({ page: "strategy", id: s.strategy_id }),
+    });
+  }
+  const current = state.prefs.selected;
+  if (current) {
+    for (const [index, tab] of STRATEGY_TABS.entries()) {
+      list.push({
+        id: `t-${tab.value}`,
+        group: `${f.strategyName(current)}`,
+        label: tab.label,
+        icon: tab.value === "log" ? "log" : tab.value === "controls" ? "sliders" : tab.value === "orders" ? "orders" : "chart",
+        shortcut: scope === "strategy" ? String(index + 1) : undefined,
+        run: () => {
+          setPref("strategyTab", tab.value);
+          navigate({ page: "strategy", id: current });
+        },
+      });
+    }
+  }
+  VIEW_KEYS.forEach((key, index) => list.push({
+    id: `v-${key}`,
+    group: "Table columns",
+    label: `${VIEWS[key].label} columns`,
+    hint: VIEWS[key].hint,
+    icon: "layers",
+    shortcut: scope === "overview" ? String(index + 1) : undefined,
+    run: () => {
+      setPref("tableView", key);
+      navigate({ page: "overview" });
+    },
+  }));
+  for (const instrument of Array.from(state.instruments).sort()) {
+    list.push({
+      id: `m-${instrument}`,
+      group: "Add to instruments",
+      label: instrument,
+      icon: "book",
+      run: () => {
+        addPanels([instrument]);
+        navigate({ page: "markets" });
+      },
+    });
+  }
+  list.push({
+    id: "keys",
+    group: "Preferences",
+    label: state.prefs.characterKeys ? "Turn off single-key shortcuts" : "Turn on single-key shortcuts",
+    hint: "For voice input",
+    icon: "sliders",
+    run: () => setPref("characterKeys", !state.prefs.characterKeys),
+  });
+  list.push({
+    id: "notify",
+    group: "Preferences",
+    label: state.prefs.notify ? "Turn off desktop notifications" : "Turn on desktop notifications",
+    hint: "Critical alerts while in the background",
+    icon: "bell",
+    run: () => void toggleNotifications(toast),
+  });
+  list.push({
+    id: "theme",
+    group: "Preferences",
+    label: state.prefs.theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
+    icon: state.prefs.theme === "dark" ? "sun" : "moon",
+    shortcut: "shift+t",
+    run: () => setPref("theme", state.prefs.theme === "dark" ? "light" : "dark"),
+  });
+  return list;
+}
+
+function Console() {
+  const route = useRoute();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const toast = useToast();
+  useBackend(route);
+  useUrlState();
+  useTopics("prefs");
+
+  const { theme, themeMode, palette, customAccent, customChrome, marketColors, pnlColors, density } = state.prefs;
+  useEffect(() => {
+    applyAppearance({ mode: theme, palette, custom: { accent: customAccent, chrome: customChrome }, market: marketColors, pnl: pnlColors, density });
+  }, [theme, palette, customAccent, customChrome, marketColors, pnlColors, density]);
+  // Following the system: light or dark as macOS changes.
+  useEffect(() => {
+    if (themeMode !== "system") return;
+    const query = window.matchMedia?.("(prefers-color-scheme: light)");
+    const follow = () => { const mode = resolveMode("system"); if (mode !== state.prefs.theme) setPref("themeMode", "system"); };
+    follow();
+    query?.addEventListener?.("change", follow);
+    return () => query?.removeEventListener?.("change", follow);
+  }, [themeMode]);
+
+  // The strategy on screen is the one other views follow.
+  const routeId = route.page === "strategy" ? route.id : null;
+  useEffect(() => {
+    if (routeId && state.prefs.selected !== routeId) setPref("selected", routeId);
+  }, [routeId]);
+
+  const openMenu = useCallback(() => setMenuOpen(true), []);
+
+  // Narrowing the window under the breakpoint folds the panel, as a narrow start does.
+  useEffect(() => {
+    const query = window.matchMedia?.(NARROW_RAIL);
+    if (!query) return;
+    const onChange = (event: MediaQueryListEvent) => { if (event.matches) setPref("railCollapsed", true); };
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+
+  // One table of shortcuts feeds the key handler, the sheet, the menu and the hints.
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const shortcuts = useMemo(() => buildShortcuts({
+    route: () => routeRef.current,
+    toggleMenu: () => { setSheetOpen(false); setMenuOpen(open => !open); },
+    openMenu: () => setMenuOpen(true),
+    toggleSheet: () => { setMenuOpen(false); setSheetOpen(open => !open); },
+    toast,
+  }), [toast]);
+  const scope: Scope = route.page;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const overlay = menuOpen || sheetOpen || document.querySelector(".ds-scrim, .ds-popover") != null;
+      if (dispatch(event, shortcuts, { scope: routeRef.current.page, characterKeys: state.prefs.characterKeys, overlay })) return;
+      // Esc in a field leaves the field, so the page's keys work again.
+      if (event.key === "Escape" && event.target instanceof HTMLElement && event.target.matches("input, textarea, select")) event.target.blur();
+    };
+    const onBlur = () => cancelPending();
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [menuOpen, sheetOpen, shortcuts]);
+
+  // Only what the frame itself shows: each page and panel follows its own data.
+  const frozen = useStore(dataFrozen);
+  const railId = useStore(() => (route.page === "strategy" && state.strategies.has(route.id) ? route.id : null));
+  if (route.page === "drawer") {
+    return (
+      <>
+        <Suspense fallback={null}><DrawerPage /></Suspense>
+        <TooltipLayer />
+      </>
+    );
+  }
+  if (route.page === "watch") {
+    return (
+      <div className={cx("watch-shell", frozen && "shell--frozen")}>
+        <Suspense fallback={null}><WatchPage /></Suspense>
+        <TooltipLayer />
+      </div>
+    );
+  }
+  return (
+    <div
+      className={cx(
+        "shell",
+        "shell--top",
+        frozen && "shell--frozen",
+        state.prefs.navCollapsed && "shell--nav-folded",
+        isDesktop && "shell--titlebar",
+        railId && (state.prefs.railCollapsed ? "shell--rail-folded" : "shell--rail-open"),
+      )}
+      style={{ ["--rail-width" as string]: `${state.prefs.railWidth}px` }}
+    >
+      <SideNav route={route} />
+      <div className="main">
+        <TopBar onSearch={openMenu} />
+        <div className="frame">
+          <main className="frame__page">
+            {route.page === "overview" ? <OverviewPage /> : null}
+            {route.page === "strategy" ? <StrategyPage key={route.id} id={route.id} /> : null}
+            {route.page === "markets" ? <MarketsPage /> : null}
+            {route.page === "simulations" ? <Suspense fallback={null}>{route.id ? <SimulationPage key={route.id} id={route.id} /> : <SimulationsPage />}</Suspense> : null}
+            {route.page === "settings" ? <Suspense fallback={null}><SettingsPage onShortcuts={() => setSheetOpen(true)} /></Suspense> : null}
+          </main>
+          {railId ? <RightPanel id={railId} /> : null}
+        </div>
+      </div>
+      <ConnectionBanner />
+      <PendingWatcher />
+      <TooltipLayer />
+      {menuOpen ? <CommandMenu commands={commands(toast, shortcuts, scope)} onClose={() => setMenuOpen(false)} /> : null}
+      {sheetOpen ? <ShortcutSheet shortcuts={shortcuts} scope={scope} onClose={() => setSheetOpen(false)} /> : null}
+      <SequenceHint shortcuts={shortcuts} scope={scope} />
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <Console />
+      </ConfirmProvider>
+    </ToastProvider>
+  );
+}

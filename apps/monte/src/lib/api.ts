@@ -1,0 +1,328 @@
+// The only module that talks to the backend. Everything else receives plain
+// data through the handlers given to `createStream`, so a desktop shell can
+// swap this transport without touching the views.
+
+import type { ControlPayload, ControlRefusal, History, LogLine, SimulationDetail, SimulationList, Snapshot, Strategy } from "./types.ts";
+
+declare const __MONTE__: { controlsEnabled: boolean; clickTrading?: boolean; backendLabel: string; backendUrl: string };
+
+const config = typeof __MONTE__ === "undefined"
+  ? { controlsEnabled: false, backendLabel: "", backendUrl: "" }
+  : __MONTE__;
+const base = String(config.backendUrl || "").replace(/\/+$/, "");
+
+export const controlsEnabled = config.controlsEnabled === true;
+/**
+ * Click trading is built in only on request (MONTE_CLICK_TRADING=1): the
+ * runtime must take order commands, and today's refuses them. Without it the
+ * console offers no way to arm it; manual orders already on a book still
+ * show and cancel.
+ */
+export const clickTradingBuilt = controlsEnabled && config.clickTrading === true;
+export const backendLabel = config.backendLabel || window.location.host;
+
+const url = (path: string) => `${base}${path}`;
+
+export interface StreamHandlers {
+  snapshot: (data: Snapshot) => void;
+  log: (data: { strategy_id: string; lines?: LogLine[] }) => void;
+  instruments: (data: { available_instruments?: string[] }) => void;
+  open?: () => void;
+  /** The stream is quiet but the backend answered its health check. */
+  alive?: () => void;
+  /**
+   * The stream dropped. `retryAt` is when it will be opened again, or null
+   * while the browser retries by itself; `silent` when it was dropped here
+   * because nothing arrived and the backend did not answer either.
+   */
+  error?: (info: { retryAt: number | null; silent?: boolean }) => void;
+}
+
+/** Waits between attempts to reopen a stream the browser gave up on. */
+export const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000, 30_000];
+
+/**
+ * The backend sends updates only when something changes, and its keepalive
+ * is an SSE comment the browser never reports. So a quiet stream is not a
+ * dead one: after this long without events the backend is asked whether it
+ * is there, and the stream is reopened only if it does not answer.
+ */
+const SILENCE_LIMIT_MS = 5000;
+const PROBE_TIMEOUT_MS = 5000;
+/** A stream quiet this long is reopened even if the backend answers, in case only the stream stalled. */
+const REOPEN_QUIET_MS = 60_000;
+
+/** Whether the backend answers its health check in time. */
+export async function backendAnswers(): Promise<boolean> {
+  const abort = new AbortController();
+  const timer = window.setTimeout(() => abort.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(url("/healthz"), { signal: abort.signal, cache: "no-store" });
+    // The backend answers a bare "ok"; anything else (a proxy's fallback page) is not it.
+    return response.ok && (await response.text()).trim() === "ok";
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** The wait before attempt `attempt` (counted from 0). */
+export function retryDelay(attempt: number): number {
+  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+}
+
+/**
+ * Opens the event stream for the given ladder instruments. Calling `open`
+ * again with a different set replaces the stream, as the backend sends books
+ * only for the instruments a stream asks for.
+ *
+ * The browser retries a dropped stream by itself, but gives up for good when
+ * the server answers with an error (a proxy whose backend is down does), so
+ * a closed stream is reopened here, with growing waits, until it comes back.
+ */
+export function createStream(handlers: StreamHandlers) {
+  let source: EventSource | null = null;
+  let key: string | null = null;
+  let attempt = 0;
+  let retryTimer: number | undefined;
+  let lastEvent = 0;
+  let watchdog: number | undefined;
+  let probing = false;
+  let lastAlive = 0;
+
+  function connect() {
+    window.clearTimeout(retryTimer);
+    retryTimer = undefined;
+    source?.close();
+    lastEvent = Date.now();
+    lastAlive = lastEvent;
+    const current = new EventSource(url(`/events?instruments=${encodeURIComponent(key ?? "")}`));
+    source = current;
+    const json = <T,>(handler: (data: T) => void) => (event: MessageEvent) => {
+      lastEvent = Date.now();
+      attempt = 0;
+      try {
+        handler(JSON.parse(event.data) as T);
+      } catch (error) {
+        console.error("bad event", error);
+      }
+    };
+    for (const name of ["snapshot", "books", "status", "strategies"]) {
+      current.addEventListener(name, json(handlers.snapshot) as EventListener);
+    }
+    current.addEventListener("strategy_log", json(handlers.log) as EventListener);
+    current.addEventListener("instruments", json(handlers.instruments) as EventListener);
+    current.addEventListener("open", () => {
+      lastEvent = Date.now();
+      handlers.open?.();
+    });
+    current.onerror = () => {
+      if (source !== current) return;
+      if (current.readyState === EventSource.CLOSED) scheduleRetry();
+      else handlers.error?.({ retryAt: null });
+    };
+    if (watchdog == null) {
+      watchdog = window.setInterval(() => {
+        const quietSince = Math.max(lastEvent, lastAlive);
+        if (!source || retryTimer != null || probing || Date.now() - quietSince <= SILENCE_LIMIT_MS) return;
+        const quiet = source;
+        probing = true;
+        void backendAnswers().then(alive => {
+          probing = false;
+          if (source !== quiet) return; // replaced or closed meanwhile
+          if (alive) {
+            // Quiet but there: nothing changed. Keep the stream, unless it
+            // has been quiet so long that the stream itself may have stalled.
+            lastAlive = Date.now();
+            if (lastAlive - lastEvent > REOPEN_QUIET_MS) connect();
+            else handlers.alive?.();
+            return;
+          }
+          quiet.close();
+          scheduleRetry(true);
+        });
+      }, 2000);
+    }
+  }
+
+  function scheduleRetry(silent = false) {
+    const wait = retryDelay(attempt);
+    attempt += 1;
+    window.clearTimeout(retryTimer);
+    retryTimer = window.setTimeout(connect, wait);
+    handlers.error?.({ retryAt: Date.now() + wait, silent });
+  }
+
+  function open(instruments: Iterable<string>) {
+    const next = Array.from(new Set(instruments)).sort().join(",");
+    // A closed or retrying stream is left to its retry; it opens with the new set.
+    if (next === key && source) return;
+    key = next;
+    if (retryTimer != null) return;
+    connect();
+  }
+
+  return {
+    open,
+    /** Reconnects now instead of waiting for the next attempt. */
+    retryNow() {
+      if (key == null) return;
+      attempt = 0;
+      connect();
+    },
+    close: () => {
+      window.clearTimeout(retryTimer);
+      window.clearInterval(watchdog);
+      retryTimer = undefined;
+      watchdog = undefined;
+      source?.close();
+      source = null;
+      key = null;
+    },
+  };
+}
+
+/** How long a history or log request may take before it is given up. */
+const FETCH_TIMEOUT_MS = 15_000;
+
+async function getJson<T>(path: string): Promise<T> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url(path), { signal: abort.signal });
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type ControlBody = { accepted?: boolean; message?: string; status?: Strategy };
+
+/** A control's reply: JSON when it is an object, its text as the message otherwise. */
+export function parseControlBody(text: string): ControlBody {
+  if (!text.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ControlBody) : { message: text.trim() };
+  } catch {
+    return { message: text.trim() };
+  }
+}
+
+export function fetchHistory(strategyId: string): Promise<History> {
+  return getJson(`/strategy-history?strategy_id=${encodeURIComponent(strategyId)}`);
+}
+
+export function fetchLog(strategyId: string): Promise<{ lines?: LogLine[] }> {
+  return getJson(`/strategy-log?strategy_id=${encodeURIComponent(strategyId)}`);
+}
+
+/**
+ * Simulation results the backend can read. Null when it serves none: a
+ * backend that predates them answers 404, and a static host answers with a
+ * page rather than JSON.
+ */
+export async function fetchSimulations(): Promise<SimulationList | null> {
+  try {
+    const list = await getJson<SimulationList>("/simulations");
+    return Array.isArray(list?.runs) ? list : null;
+  } catch (error) {
+    if (error instanceof SyntaxError || (error instanceof Error && error.message.endsWith("HTTP 404"))) return null;
+    throw error;
+  }
+}
+
+export function fetchSimulation(id: string): Promise<SimulationDetail> {
+  return getJson(`/simulations/${encodeURIComponent(id)}`);
+}
+
+export interface ControlResult {
+  accepted: boolean;
+  message: string;
+  status: Strategy | null;
+  /**
+   * The request reached the backend but no answer came back from the
+   * strategy, so the change may or may not have been applied.
+   */
+  unknown: boolean;
+  /** The backend refuses every control, and why; null when it took this one in. */
+  refused?: ControlRefusal | null;
+}
+
+/**
+ * The refusal of every control a backend's answer states, or null. Both come
+ * as a 403; only the message tells a missing or wrong control token from a
+ * read-only backend.
+ */
+export function controlRefusal(status: number, message: string): ControlRefusal | null {
+  if (status !== 403) return null;
+  if (/control.token/i.test(message)) return "token";
+  if (/read.only/i.test(message)) return "read-only";
+  // Another 403 (a proxy, say) refuses this request, not every control.
+  return null;
+}
+
+/** How long to wait for a control's answer before calling it unknown. */
+export const CONTROL_TIMEOUT_MS = 10_000;
+
+/** Sends one control command. */
+export async function sendControl(strategyId: string, payload: ControlPayload): Promise<ControlResult> {
+  if (!controlsEnabled) {
+    return { accepted: false, message: "Controls are disabled in this console", status: null, unknown: false };
+  }
+  const abort = new AbortController();
+  const timer = window.setTimeout(() => abort.abort(), CONTROL_TIMEOUT_MS);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(url("/strategy-control"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strategy_id: strategyId, ...payload }),
+      signal: abort.signal,
+    });
+    text = await response.text();
+  } catch (error) {
+    if ((error as Error).name === "AbortError") {
+      return { accepted: false, message: `no answer within ${CONTROL_TIMEOUT_MS / 1000} s`, status: null, unknown: true };
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+  const body = parseControlBody(text);
+  const message = (typeof body.message === "string" ? body.message : "") || (response.ok ? "" : `HTTP ${response.status}`);
+  return {
+    accepted: response.ok && body.accepted !== false,
+    message,
+    status: body.status || null,
+    // The viewer answers 502 when the request went out over NATS but the strategy did not reply in time.
+    unknown: (response.status === 502 || response.status === 504) && /timed out|timeout/i.test(message),
+    refused: controlRefusal(response.status, message),
+  };
+}
+
+/**
+ * Whether the backend refuses every control, and why, asked once up front so
+ * the controls are not shown armed against a backend that refuses them. The
+ * request names no strategy: a read-only backend, or one that wants a control
+ * token it was not given, refuses it with 403 before reading it; any other
+ * rejects it as incomplete without sending anything.
+ */
+/** Whether the backend refuses every control, and why; undefined when it cannot be asked. */
+export async function backendRefusesControls(): Promise<ControlRefusal | null | undefined> {
+  if (!controlsEnabled) return null;
+  try {
+    const response = await fetch(url("/strategy-control"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const body = parseControlBody(await response.text());
+    return controlRefusal(response.status, typeof body.message === "string" ? body.message : "");
+  } catch {
+    return undefined;
+  }
+}
