@@ -11,7 +11,8 @@ Every recorder resolves its own market definitions, so each lists the
 venue's native IDs and names the market itself: Hyperliquid takes
 ``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, Kuru, KURU2, and
 Crystal ``{"market_address": "0x..."}``, Perpl ``{"market_id": 10}``,
-Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Uniswap v4 the
+Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Aerodrome / Aero
+Slipstream ``{"chain_id": 99901, "pool_address": "0x..."}``, Uniswap v4 the
 pool ID and the key it hashes from (``chain_id``, ``pool_id``, ``currency0``,
 ``currency1``, ``fee``, ``tick_spacing``, ``hooks``), and Binance and Bybit,
 whose symbols repeat across spot and perpetuals, ``{"category": "spot",
@@ -61,6 +62,7 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "perpl_recorder": {"market_id": int},
     # A pool is named within its chain, so the chain is part of its native ID.
     "univ3_recorder": {"chain_id": int, "pool_address": str},
+    "slipstream_recorder": {"chain_id": int, "pool_address": str},
     # A v4 pool's ID is its key's hash, so the key is listed with it.
     "univ4_recorder": {
         "chain_id": int,
@@ -106,8 +108,8 @@ COMMENT_KEY = "comment"
 EXPECTED_INSTRUMENT_KEY = "expected_instrument"
 FACTORY_ADDRESS_KEY = "factory_address"
 POOL_MANAGER_ADDRESS_KEY = "pool_manager_address"
-_EXPECTED_INSTRUMENT_RECORDERS = {"univ3_recorder", "univ4_recorder"}
-_FACTORY_ADDRESS_RECORDERS = {"univ3_recorder"}
+_EXPECTED_INSTRUMENT_RECORDERS = {"univ3_recorder", "univ4_recorder", "slipstream_recorder"}
+_FACTORY_ADDRESS_RECORDERS = {"univ3_recorder", "slipstream_recorder"}
 _POOL_MANAGER_ADDRESS_RECORDERS = {"univ4_recorder"}
 
 
